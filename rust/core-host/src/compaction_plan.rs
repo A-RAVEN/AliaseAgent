@@ -19,7 +19,7 @@ pub(crate) fn decide(method: &str, args: &Value) -> Decision {
         "plan.wait" => {
             let window: i64 = read(&args["window"])?;
             let projected: i64 = read(&args["projected"])?;
-            let bound = threshold(window, read(&args["percent"])?, 75);
+            let bound = threshold(window, &args["percent"], WAIT_DEFAULT);
             Ok(json!({"wait": window > 0 && projected > bound,"threshold":bound}))
         }
         "plan.safe" => {
@@ -100,8 +100,29 @@ fn budget(b: Budget) -> Decision {
     }))
 }
 
-fn threshold(window: i64, percent: Option<i64>, default: i64) -> i64 {
-    let p = percent.filter(|n| (1..=100).contains(n)).unwrap_or(default);
+const BATCH_DEFAULT: i64 = 25;
+const WAIT_DEFAULT: i64 = 75;
+pub(crate) const PERCENT_FIELDS: [(&str, i64); 2] = [
+    ("compaction_threshold_percent", BATCH_DEFAULT),
+    ("compaction_wait_threshold_percent", WAIT_DEFAULT),
+];
+fn percent(value: &Value) -> Option<i64> {
+    value.as_i64().filter(|n| (1..=100).contains(n))
+}
+// Resolve on the runtime copy only. Neither authoring nor diagnostics
+// should change the user's stored settings.
+pub(crate) fn resolve_percentages(template: &mut Value, mut invalid: impl FnMut(&'static str, i64)) {
+    for (key, default) in PERCENT_FIELDS {
+        let value = template.get(key);
+        let valid = value.and_then(percent);
+        if value.is_some() && valid.is_none() {
+            invalid(key, default)
+        }
+        template[key] = json!(valid.unwrap_or(default));
+    }
+}
+fn threshold(window: i64, value: &Value, default: i64) -> i64 {
+    let p = percent(value).unwrap_or(default);
     (i128::from(window.max(0)) * i128::from(p) / 100) as i64
 }
 
@@ -135,7 +156,8 @@ struct Node {
 struct Plan {
     history: Vec<Row>,
     window: i64,
-    percent: Option<i64>,
+    #[serde(default)]
+    percent: Value,
     floor: Option<i64>,
     #[serde(default)]
     closed: Vec<Node>,
@@ -182,7 +204,7 @@ impl Tree {
 
 impl Plan {
     fn threshold(&self) -> i64 {
-        threshold(self.window, self.percent, 25)
+        threshold(self.window, &self.percent, BATCH_DEFAULT)
     }
 
     // Distance excludes the current row. L1 checks the oldest row of its

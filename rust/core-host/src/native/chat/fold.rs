@@ -870,6 +870,11 @@ pub(super) async fn project(
     defs: &Value,
     background: bool,
 ) -> Result<Projection, RpcError> {
+    // Authorized tool checks reload Config too. Report once per actual
+    // projection, outside both the fast path and the recheck under the gate.
+    for (key, default) in &cfg.percentage_defaults {
+        eprintln!("[compaction] invalid_percentage field={key} using_default={default}");
+    }
     let gate = turn
         .state
         .generating

@@ -74,7 +74,12 @@ pub(super) fn normalize(v: &Value) -> Result<(i64, &'static str), &'static str> 
             .collect::<std::collections::HashSet<_>>()
             .len()
             > 1
-        || (hit.is_some() && miss.is_some() && add(hit.unwrap(), miss.unwrap())? != total)
+        || read
+            .or(cached)
+            .or(cached_input)
+            .or(hit)
+            .zip(miss)
+            .is_some_and(|(r, m)| r.checked_add(m) != Some(total))
         || get("completion_tokens")
             .zip(get("output_tokens"))
             .is_some_and(|(a, b)| a != b)
@@ -87,11 +92,32 @@ pub(super) fn normalize(v: &Value) -> Result<(i64, &'static str), &'static str> 
     Ok((total, source))
 }
 
+// A split is not self-authenticating on a forwarding endpoint. Verify it
+// against an independently reported total from this same successful request.
+// Only allow-listed counters have reached this point.
+pub(super) fn confirmed(fields: &Value) -> Result<(i64, &'static str), &'static str> {
+    let (total, source) = normalize(fields)?;
+    if source == "messages.split.v1" {
+        if fields["prompt_tokens"].as_i64() == Some(total) {
+            return Ok((total, "prompt.total.v1"));
+        }
+        if let (Some(hit), Some(miss)) = (
+            fields["prompt_cache_hit_tokens"].as_i64(),
+            fields["prompt_cache_miss_tokens"].as_i64(),
+        ) {
+            if hit.checked_add(miss) == Some(total) {
+                return Ok((total, "prompt.hit_miss.v1"));
+            }
+        }
+        return Err("unverified_split");
+    }
+    Ok((total, source))
+}
+
 pub(super) struct Record {
     pub id: String,
     pub data: Value,
     pub main: bool,
-    verified: bool,
     persisted: bool,
 }
 impl Record {
@@ -103,14 +129,17 @@ impl Record {
         retry: Option<&str>,
     ) -> Result<Self, RpcError> {
         let id = new_id();
-        let main = !matches!(purpose, "seam" | "l1" | "l2" | "summary_repair" | "video_analysis");
+        let main = !matches!(
+            purpose,
+            "seam" | "l1" | "l2" | "summary_repair" | "video_analysis"
+        );
         let mut data = json!({"attemptId":id,"sessionId":turn.sid,"memberId":turn.member(),
           "runId":turn.run_id,"clientSendId":turn.task(),"purpose":purpose,"retryOf":retry,
           "startedAt":now_ms(),"model":cfg.model,"provider":cfg.template["provider"],
           "protocol":"messages","version":1,"window":cfg.window,"budget":budget,
           "configHash":digest(&json!([cfg.model,cfg.window,cfg.thinking,cfg.effort,cfg.names,cfg.template_name,cfg.provider["base_url"]])),
           "stage":"preflight","uploaded":false,"actualInputTokens":null,"reason":"pending"});
-        if !main && !matches!(purpose,"seam"|"video_analysis") {
+        if !main && !matches!(purpose, "seam" | "video_analysis") {
             let snapshot = cfg.compaction.as_ref().ok().and_then(Option::as_ref);
             data["summaryTemplate"] = json!({
                 "consumer":cfg.template_name,
@@ -125,7 +154,7 @@ impl Record {
                 forecast::Previous {
                     id: id.clone(),
                     total: None,
-                    approved: false,
+                    comparable: false,
                     base: budget["localInputTokens"].as_i64().unwrap_or(0),
                     scope: budget["scope"].as_str().unwrap_or_default().into(),
                     length: budget["messageCount"].as_u64().unwrap_or_default() as usize,
@@ -142,7 +171,6 @@ impl Record {
             id,
             data,
             main,
-            verified: forecast::verified_route(cfg),
             persisted: true,
         })
     }
@@ -159,16 +187,24 @@ impl Record {
             }
         }
     }
-    pub fn media_dispatch(&mut self,turn:&Turn,items:Vec<Value>)->Result<(),RpcError>{
-        self.data["videoDeliveries"]=json!(items);
-        self.data["stage"]=json!("media_assembled");
-        self.data["triggerSeq"]=turn.lease["triggerSeq"].clone();
-        if !self.persist(turn,"pending"){return Err(failed("视频投递记录写入失败，未提交"))}
+    pub fn media_dispatch(&mut self, turn: &Turn, items: Vec<Value>) -> Result<(), RpcError> {
+        self.data["videoDeliveries"] = json!(items);
+        self.data["stage"] = json!("media_assembled");
+        self.data["triggerSeq"] = turn.lease["triggerSeq"].clone();
+        if !self.persist(turn, "pending") {
+            return Err(failed("视频投递记录写入失败，未提交"));
+        }
         Ok(())
     }
     pub fn uploaded(&mut self, turn: &Turn, sha: String, bytes: usize) {
-        if let Some(items)=self.data.get_mut("videoDeliveries").and_then(Value::as_array_mut){
-            for item in items{item["delivery"]=json!("uploaded");}
+        if let Some(items) = self
+            .data
+            .get_mut("videoDeliveries")
+            .and_then(Value::as_array_mut)
+        {
+            for item in items {
+                item["delivery"] = json!("uploaded");
+            }
         }
         self.data["uploaded"] = json!(true);
         self.data["uploadedAt"] = json!(now_ms());
@@ -188,12 +224,7 @@ impl Record {
         } else if self.data["uploaded"] != true {
             "upload_unconfirmed"
         } else {
-            match normalize(&fields) {
-                Ok((_, "messages.split.v1"))
-                    if !self.verified || fields["cache_creation_input_tokens"] != 0 =>
-                {
-                    "unverified_split"
-                }
+            match confirmed(&fields) {
                 Ok((total, source)) => {
                     self.data["actualInputTokens"] = json!(total);
                     self.data["source"] = json!(source);
@@ -216,7 +247,11 @@ impl Record {
         {
             if self.persisted {
                 prev.total = self.data["actualInputTokens"].as_i64();
-                prev.approved = self.data["source"] == "messages.split.v1"
+                prev.comparable = prev.total.is_some()
+                    && forecast::text_only(&self.data["budget"])
+                    && self.data["counts"]["cache_creation_input_tokens"]
+                        .as_i64()
+                        .is_none_or(|v| v == 0)
                     && self.data["retryOf"].is_null()
                     && matches!(self.data["purpose"].as_str(), Some("main" | "tool"));
             }
@@ -360,4 +395,27 @@ fn usage_counter_contract() {
     ] {
         assert!(a(v).is_err());
     }
+}
+
+#[test]
+fn usage_disjoint_needs_corroboration() {
+    let mut raw =
+        json!({"input_tokens":19,"cache_read_input_tokens":7,"cache_creation_input_tokens":3});
+    assert_eq!(confirmed(&counts(&raw)), Err("unverified_split"));
+    raw["prompt_tokens"] = json!(29);
+    assert_eq!(confirmed(&counts(&raw)), Ok((29, "prompt.total.v1")));
+    raw["prompt_tokens"] = json!(26);
+    assert_eq!(confirmed(&counts(&raw)), Err("counter_conflict"));
+    for conflict in [
+        json!({"prompt_tokens":29,"prompt_tokens_details":{"cached_tokens":7},"prompt_cache_miss_tokens":1}),
+        json!({"prompt_tokens":29,"input_tokens":22,"cache_read_input_tokens":7,"cache_creation_input_tokens":0,"prompt_cache_miss_tokens":1}),
+    ] {
+        assert_eq!(confirmed(&counts(&conflict)), Err("counter_conflict"));
+    }
+    raw.as_object_mut().unwrap().remove("prompt_tokens");
+    raw["prompt_cache_hit_tokens"] = json!(7);
+    raw["prompt_cache_miss_tokens"] = json!(22);
+    assert_eq!(confirmed(&counts(&raw)), Ok((29, "prompt.hit_miss.v1")));
+    raw["prompt_cache_hit_tokens"] = json!(6);
+    assert_eq!(confirmed(&counts(&raw)), Err("counter_conflict"));
 }

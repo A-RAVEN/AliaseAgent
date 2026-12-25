@@ -2416,15 +2416,57 @@ async fn usage_verified_tool_only_and_late_reply() {
         .insert("A".into(), json!({"attemptId":next.id,"breakdown":{}}));
     let raw =
         json!({"input_tokens":2000,"cache_read_input_tokens":200,"cache_creation_input_tokens":0});
+    // A familiar name and URL cannot prove disjoint counters.
     next.finish(&t, "completed", &raw);
+    assert_eq!(next.data["reason"], "unverified_split");
+    assert!(next.data["actualInputTokens"].is_null());
+    assert_eq!(next.data["counts"], raw);
+    assert_eq!(
+        calc(&t, &cfg, 2, "tool", false, 0, "read")["decision"],
+        "unconfirmed_previous"
+    );
+    let mut next = usage::Record::begin(&t, &cfg, "main", &before, None).unwrap();
+    next.uploaded(&t, "three".into(), 22);
+    t.state
+        .latest
+        .lock()
+        .unwrap()
+        .insert("A".into(), json!({"attemptId":next.id,"breakdown":{}}));
+    let mut total = raw.clone();
+    total["prompt_tokens"] = json!(2200);
+    next.finish(&t, "completed", &total);
     old.finish(&t, "completed", &json!({"prompt_tokens":99}));
     assert_eq!(
         t.state.latest.lock().unwrap()["A"]["breakdown"]["actualInputTokens"],
         2200
     );
     let tool = calc(&t, &cfg, 2, "tool", false, 0, "read");
-    assert_eq!(tool["inputTokens"], 2500);
-    assert_eq!(tool["fits"], false);
+    assert_eq!(tool["shadow"]["inputTokens"], 2500);
+    assert_eq!(tool["shadow"]["fits"], false);
+    assert_eq!(tool["inputTokens"], 2100);
+    assert_eq!(tool["fits"], true);
+    assert_eq!(tool["decision"], "unverified_upstream");
+    let mut renamed = cfg.clone();
+    renamed.template["provider"] = json!("任意名称");
+    assert_eq!(calc(&t, &renamed, 2, "tool", false, 0, "read"), tool);
+    for field in ["provider_id", "credential_revision", "base_url"] {
+        let mut other = renamed.clone();
+        other.provider[field] = if field == "credential_revision" {
+            json!(9)
+        } else {
+            json!("other")
+        };
+        assert_eq!(
+            calc(&t, &other, 2, "tool", false, 0, "read")["decision"],
+            "scope_changed"
+        );
+    }
+    let mut run = t.clone();
+    run.run_id = new_id();
+    assert_eq!(
+        calc(&run, &cfg, 2, "tool", false, 0, "read")["decision"],
+        "scope_changed"
+    );
     let mut changed = t.clone();
     changed.work_execution = Some("new-grant".into());
     let mut other = cfg.clone();
@@ -2437,8 +2479,36 @@ async fn usage_verified_tool_only_and_late_reply() {
         calc(&t, &cfg, 2, "tool", true, 0, "read"),
         calc(&t, &cfg, 2, "tool", false, 1, "read"),
     ] {
+        assert!(b["candidateTokens"].is_null());
         assert_eq!(b["inputTokens"], 2100);
         assert_eq!(b["fits"], true);
+    }
+    let mut capped = cfg.clone();
+    capped.provider["models"] = json!([{"id":cfg.model,"max_output_tokens":300}]);
+    let before = calc(&t, &capped, 1, "main", false, 0, "read");
+    let mut confirmed = usage::Record::begin(&t, &capped, "main", &before, None).unwrap();
+    confirmed.uploaded(&t, "four".into(), 23);
+    confirmed.finish(&t, "completed", &json!({"prompt_tokens":2000}));
+    let shadow = calc(&t, &capped, 2, "tool", false, 0, "read")["shadow"].clone();
+    assert_eq!(shadow["inputTokens"], 2300);
+    assert_eq!(shadow["reservedOutputTokens"], 100);
+    assert_eq!(shadow["fits"], true);
+    for (images, retry, media) in [
+        (1, None, false),
+        (0, Some("attempt"), false),
+        (0, None, true),
+    ] {
+        let mut first = calc(&t, &cfg, 1, "main", retry.is_some(), images, "read");
+        if media {
+            first["videoReserveTokens"] = json!(302);
+        }
+        let mut old = usage::Record::begin(&t, &cfg, "main", &first, retry).unwrap();
+        old.uploaded(&t, "prior".into(), 50);
+        old.finish(&t, "completed", &total);
+        assert_eq!(old.data["actualInputTokens"], 2200);
+        let after = calc(&t, &cfg, 2, "tool", false, 0, "read");
+        assert_eq!(after["decision"], "unverified_source");
+        assert!(after["candidateTokens"].is_null());
     }
     let mut rejected = usage::Record::begin(&t, &cfg, "tool", &tool, None).unwrap();
     rejected.finish(&t, "rejected", &Value::Null);
@@ -3437,4 +3507,98 @@ async fn work_proof_unbindable_goals_do_not_create_work() {
         assert!(work_call(&host,&new_id(),input).is_err());
     }
     assert_eq!(db(&core).unwrap().query_row("SELECT COUNT(*) FROM group_work",[],|r|r.get::<_,i64>(0)).unwrap(),0);
+}
+
+#[tokio::test]
+async fn usage_thresholds_loaded_and_planned_independently() {
+    use crate::compaction_plan::{decide, resolve_percentages};
+    let root = Scratch::new();
+    let core = fixture::core(&root.0);
+    let sid = tracked_group(&core);
+    let mut raw = store::load_config(&core).unwrap();
+    let a = "compaction_threshold_percent";
+    let b = "compaction_wait_threshold_percent";
+    for (input, expected, errors) in [
+        (json!({}), (25, 75), 0),
+        (json!({a:1,b:100}), (1, 100), 0),
+        (json!({a:100,b:1}), (100, 1), 0),
+        (json!({a:"42",b:63}), (25, 63), 1),
+        (json!({a:37,b:49.9}), (37, 75), 1),
+        (json!({a:0,b:-1}), (25, 75), 2),
+        (json!({a:101,b:true}), (25, 75), 2),
+        (json!({a:42.0,b:null}), (25, 75), 2),
+    ] {
+        let mut checked = input.clone();
+        let mut seen = vec![];
+        resolve_percentages(&mut checked, |field, default| {
+            seen.push((field.to_string(), default))
+        });
+        assert_eq!(seen.len(), errors);
+        let t = &mut raw["agent_types"]["general"];
+        for k in [a, b] {
+            t.as_object_mut().unwrap().remove(k);
+            if let Some(v) = input.get(k) {
+                t[k] = v.clone()
+            }
+        }
+        let bytes = serde_json::to_vec(&raw).unwrap();
+        fs::write(&core.config, &bytes).unwrap();
+        let cfg = model::Config::load(&core, &sid, Some("A")).unwrap();
+        assert_eq!(fs::read(&core.config).unwrap(), bytes);
+        assert_eq!(cfg.template[a], expected.0);
+        assert_eq!(cfg.template[b], expected.1);
+        for window in [500000i64, 1000000, 17003] {
+            for value in [&cfg.template, &input] {
+                let batch = decide(
+                    "plan.bands",
+                    &json!({"window":window,"history":[],"percent":value[a]}),
+                )
+                .unwrap();
+                assert_eq!(batch["threshold"], window * expected.0 as i64 / 100);
+                let limit = window * expected.1 as i64 / 100;
+                for n in [limit, limit + 1] {
+                    let wait = decide(
+                        "plan.wait",
+                        &json!({"window":window,"projected":n,"percent":value[b]}),
+                    )
+                    .unwrap();
+                    assert_eq!(wait["threshold"], limit);
+                    assert_eq!(wait["wait"], n > limit);
+                }
+            }
+        }
+    }
+    assert!(
+        decide(
+            "plan.wait",
+            &json!({"window":"400","projected":8,"percent":"a"})
+        )
+        .is_err()
+    );
+    assert!(
+        decide(
+            "plan.bands",
+            &json!({"window":400,"history":false,"percent":-1})
+        )
+        .is_err()
+    );
+}
+
+#[tokio::test]
+async fn usage_reloads_report_once_at_projection() {
+    let root = Scratch::new();
+    let core = fixture::core(&root.0);
+    let sid = tracked_group(&core);
+    let turn = work_turn(&core, &sid, "A");
+    let mut raw = store::load_config(&core).unwrap();
+    raw["agent_types"]["general"]["compaction_wait_threshold_percent"] = json!("not-a-number");
+    fs::write(&core.config, serde_json::to_vec(&raw).unwrap()).unwrap();
+    for _ in 0..2 {
+        let check = model::Config::load(&core, &sid, Some("A")).unwrap();
+        assert_eq!(check.template["compaction_wait_threshold_percent"], 75);
+    }
+    let cfg = model::Config::load(&core, &sid, Some("A")).unwrap();
+    assert_eq!(cfg.percentage_defaults, [("compaction_wait_threshold_percent", 75)]);
+    fold::project(&turn, &cfg, "", &json!([]), false).await.unwrap();
+    turn.finish();
 }

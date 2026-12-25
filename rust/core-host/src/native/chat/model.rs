@@ -11,6 +11,7 @@ pub(super) use projection::{history, render_row, validate_attachment};
 
 #[derive(Clone)]
 pub(super) struct Config {
+    pub percentage_defaults: Vec<(&'static str, i64)>,
     pub compaction: Result<Option<store::compaction::Snapshot>, String>,
     pub template_name: String,
     pub template: Value,
@@ -145,10 +146,17 @@ impl Config {
             return Err(invalid(format!("工作路径不可用：{}", workspace.display())));
         }
         let global = store::load_config(core)?;
-        let template = global["agent_types"]
+        let mut template = global["agent_types"]
             .get(&template_name)
             .cloned()
             .ok_or_else(|| invalid(format!("模板 {template_name} 不存在")))?;
+        if !template.is_object() {
+            return Err(invalid("模板格式无效"));
+        }
+        let mut percentage_defaults = Vec::new();
+        crate::compaction_plan::resolve_percentages(&mut template, |key, default| {
+            percentage_defaults.push((key, default));
+        });
         let target = required(&template, "provider")?;
         let provider = match global["providers"].get(target) {
             Some(p) => p.clone(),
@@ -277,6 +285,7 @@ impl Config {
             .collect::<Vec<String>>()
             .join("\n\n");
         Ok(Self {
+            percentage_defaults,
             compaction: store::compaction::snapshot(&global, &template_name, &template),
             template_name,
             template,

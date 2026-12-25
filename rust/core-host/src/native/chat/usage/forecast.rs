@@ -5,7 +5,7 @@ use super::*;
 pub(in crate::native::chat) struct Previous {
     pub id: String,
     pub total: Option<i64>,
-    pub approved: bool,
+    pub comparable: bool,
     pub base: i64,
     pub scope: String,
     pub length: usize,
@@ -60,14 +60,21 @@ fn apply(b: &mut Value, window: i64, candidate: Option<i64>, enabled: bool) {
     b["excessTokens"] = json!(excess.min(i128::from(i64::MAX)) as i64);
 }
 
-// Route-specific evidence: calibrate-gateway-context-usage/evidence/comparison.md.
-// Removing the entry withdraws the rule; no per-user setting or stored factor.
-pub(super) fn verified_route(cfg: &model::Config) -> bool {
-    cfg.template["provider"] == "field"
-        && cfg.model == "deepseek/deepseek-flash"
-        && cfg.provider["base_url"]
-            .as_str()
-            .is_some_and(|url| url.trim_end_matches('/') == "http://127.0.0.1:3425")
+pub(super) fn text_only(b: &Value) -> bool {
+    b["imageCount"] == 0
+        && !b["videoReserveTokens"].is_number()
+        && !b["audioReserveTokens"].is_number()
+}
+
+// These identify a *local* authorization, not an upstream. A display
+// name lookup has already happened in Config::load_from.
+fn binding(provider: &Value) -> Option<(&str, i64, &str)> {
+    let id = provider["provider_id"].as_str()?.trim();
+    let endpoint = provider["base_url"].as_str()?.trim().trim_end_matches('/');
+    let revision = provider
+        .get("credential_revision")
+        .map_or(Some(0), Value::as_i64)?;
+    (!id.is_empty() && !endpoint.is_empty() && revision >= 0).then_some((id, revision, endpoint))
 }
 
 pub(in crate::native::chat) fn prepare(
@@ -85,17 +92,20 @@ pub(in crate::native::chat) fn prepare(
         .iter()
         .map(|m| (&m.id, &m.revision))
         .collect::<Vec<_>>();
+    let local = binding(&cfg.provider);
     let scope = digest(&json!([
-        1,
+        2,
+        turn.run_id,
+        "messages",
         turn.core.root,
         turn.sid,
         turn.member(),
         turn.mode(),
         turn.lease["configRevision"],
-        cfg.template["provider"],
-        cfg.provider["base_url"],
+        local,
         cfg.model,
         cfg.window,
+        cfg.catalog_output(),
         cfg.thinking,
         cfg.effort,
         system,
@@ -105,25 +115,36 @@ pub(in crate::native::chat) fn prepare(
     ]));
     let history = turn.state.previous.lock().unwrap();
     let prev = history.get(turn.member().unwrap_or(""));
-    let result = predict(prev, &scope, messages, b["inputTokens"].as_i64().unwrap());
-
+    let result = match predict(prev, &scope, messages, b["inputTokens"].as_i64().unwrap()) {
+        Err(reason) => Err(reason),
+        Ok(_) if local.is_none() => Err("unverified_authorization"),
+        Ok(_) if retry || purpose != "tool" || !text_only(b) => Err("unverified_class"),
+        Ok(_) if !prev.is_some_and(|p| p.comparable) => Err("unverified_source"),
+        Ok(value) => Ok(value),
+    };
     b["scope"] = json!(scope);
     b["messageHash"] = json!(signature(messages));
     b["messageCount"] = json!(messages.len());
     b["class"] = json!(purpose);
-    if let Some(p) = prev {
+    if let Some(p) = prev.filter(|p| p.scope == scope && local.is_some()) {
         b["previous"] = json!({"attemptId":p.id,"local":p.base,"actual":p.total});
     }
+    // The transport reports token fields but has no pre-send proof of
+    // the upstream behind a proxy. Keep the original conservative projection
+    // as a shadow comparison only, never as an authorization to reject a send.
     let decision = match result {
         Err(reason) => reason,
-        Ok(_) if !verified_route(cfg) => "unverified_route",
-        Ok(_) if retry || purpose != "tool" || b["imageCount"] != 0 || b["videoReserveTokens"].is_number() => "unverified_class",
-        Ok(_) if !prev.is_some_and(|p| p.approved) => "unverified_source",
-        Ok(_) => "messages.tool.v1",
+        Ok(candidate) => {
+            let mut shadow = b.clone();
+            apply(&mut shadow, cfg.window, Some(candidate), true);
+            cfg.resolve_output(&mut shadow, false);
+            b["shadow"] = json!({"reservedOutputTokens":shadow["reservedOutputTokens"],"inputTokens":shadow["inputTokens"],"fits":shadow["fits"],"excessTokens":shadow["excessTokens"]});
+            "unverified_upstream"
+        }
     };
-    let enabled = decision == "messages.tool.v1";
     b["decision"] = json!(decision);
-    apply(b, cfg.window, result.ok(), enabled);
+    b["calibrationVersion"] = json!("messages.prefix.shadow.v2");
+    apply(b, cfg.window, result.ok(), false);
 }
 #[cfg(test)]
 mod tests {
@@ -134,7 +155,7 @@ mod tests {
         let mut p = Previous {
             id: "first".into(),
             total: Some(2200),
-            approved: true,
+            comparable: true,
             base: 1800,
             scope: "a".into(),
             length: 1,

@@ -173,8 +173,7 @@ pub(super) fn effective(cfg: &Value, t: &Value, o: &Value) -> RpcResult {
 pub(super) fn public(name: &str, t: &Value) -> Value {
     let mut out = json!({
         "name":name,"provider":t["provider"],"model":t["model"],"system_prompt":field(t,"system_prompt"),
-        "tools":[],"input_modalities":["text"],"compaction_threshold_percent":25,
-        "compaction_wait_threshold_percent":75,
+        "tools":[],"input_modalities":["text"],
     });
     for key in [
         "tools",
@@ -197,17 +196,10 @@ pub(super) fn public(name: &str, t: &Value) -> Value {
             out[column] = value.clone();
         }
     }
-    for k in [
-        "compaction_threshold_percent",
-        "compaction_wait_threshold_percent",
-    ] {
-        if let Some(n) = t[k]
-            .as_i64()
-            .filter(|n| *n > 0 && *n <= 100)
-        {
-            out[k] = json!(n);
-        }
+    for (key,_) in crate::compaction_plan::PERCENT_FIELDS{
+        if let Some(raw)=t.get(key){out[key]=raw.clone()}
     }
+    crate::compaction_plan::resolve_percentages(&mut out,|_,_|{});
     out
 }
 
@@ -460,6 +452,7 @@ pub(super) fn modify(core: &Core, cfg: &mut Value, method: &str, p: &Value) -> R
             return Err(invalid("上下文窗口必须是正整数"));
         }
     }
+    let stored = base;
     let base = public(name, base);
     if external && w.is_null() && !base["max_context_tokens"].is_null() { t["max_context_tokens"]=base["max_context_tokens"].clone(); }
     for key in [
@@ -476,7 +469,14 @@ pub(super) fn modify(core: &Core, cfg: &mut Value, method: &str, p: &Value) -> R
             "compaction_wait_threshold_percent",
         ),
     ] {
-        t[column] = base[column].clone();
+        // A patch to another field must not overwrite a legacy value
+        // or turn an absent setting into an explicit null.
+        if !created && selection.get(key).is_none() {
+            if let Some(raw)=stored.get(column){t[column]=raw.clone()}
+        }else{t[column]=base[column].clone()}
+        if selection.get(key).is_some_and(Value::is_null) && !external{
+            return Err(invalid(format!("{key} 必须是整数")));
+        }
         if !draft[key].is_null() {
             let n = draft[key]
                 .as_i64()

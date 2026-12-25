@@ -618,6 +618,7 @@ mod tests {
             std::fs::write(&core.config,json!({"version":1,"providers":{"P":{"api_key":"test","base_url":"https://example.invalid/v1",
                 "models":[{"id":"m","context_window":128000}]}},"agent_types":{"general":{"provider":"P","model":"m","tools":["run_command"]}}}).to_string()).unwrap();
             let mut cfg = model::Config {
+                percentage_defaults: vec![],
                 compaction: Ok(None),
                 template_name: "general".into(),
                 template: json!({}),

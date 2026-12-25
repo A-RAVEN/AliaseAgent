@@ -14,7 +14,7 @@
 4. **统一[MCP 与模板工具选择](../openspec/changes/fix-mcp-and-template-tool-selection/proposal.md)**。保留[原接入实测](../openspec/changes/fix-member-mcp-registration/execution.md)。核对启动身份、真实读取效果、全局超时变更和模板保存后的工具目录，避免错误来源或权限变化影响后续派工和媒体使用。 12 月 26 日[进度](../openspec/changes/fix-mcp-and-template-tool-selection/execution.md)中音频模板已核实，两个单人群均未执行到服务接入，保留未通过。
    - **同阶段收尾[群主派工与失败恢复](../openspec/changes/reliable-group-work-dispatch/tasks.md)**。纠正批次必须对应原项，自领后发布失败仍要如实处理。[实测 1971](../openspec/changes/reliable-group-work-dispatch/execution.md)中派错验收服务的问题保留未通过状态，沿用原题和原判据。 [E 组 2991](../openspec/changes/reliable-group-work-dispatch/execution.md)已派出并通过新服务读到原文，正式目标与实读服务不符，未交付，尚未放行。
 5. **修复[音视频和音乐分析](../openspec/changes/archive/2026-12-25-preserve-media-analysis-ranges-and-channels/proposal.md)**。按实际轨道、声道和采样时间核实分析与回听，覆盖长段、跨页、不同起点和首帧前无画面的情况。先让参考素材的范围可信，再推进创作。 已验证 28 秒完整回听、跨段对位、起音尾差、延迟轨与首帧缺失，目录和按拍翻页补丁另经回归。
-6. **修复[上下文计量与阈值回退](../openspec/changes/correct-context-calibration-and-threshold-fallback/proposal.md)**。用可证实的计量语义替代本地别名判断，修复旧配置读取。保持按模型窗口百分比触发，未知用量不参与校准。
+6. **修复[上下文计量与阈值回退](../openspec/changes/correct-context-calibration-and-threshold-fallback/proposal.md)**。用可证实的计量语义替代本地别名判断，修复旧配置读取。保持按模型窗口百分比触发，未知用量不参与校准。 [12 月 26 日实测](../openspec/changes/correct-context-calibration-and-threshold-fallback/execution.md)验证阈值与实际出站。两次网关回报均未确认总量，上游身份未绑定，预测只作对照，本项未放行。
 7. **[原声片段参考创作](../openspec/changes/generate-music-from-references/tasks.md)**。保留独立探索。尚未确认能接收原声片段并区分风格、节奏控制与改编的服务，不作为本轮修复的验收条件。
 
 ## 近期归档

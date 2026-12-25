@@ -1075,3 +1075,35 @@ fn video_generation_target_round_trips_and_keeps_image_and_video_analysis_unchan
     assert!(!clean.to_string().contains("do-not-share"));
     assert_eq!(clean["video_generation"]["default"]["available"], true);
 }
+
+#[test]
+fn usage_thresholds_patch_preserves_raw_legacy_values() {
+    let root = Temp::new();
+    let core = super::super::fixture::core(&root.0);
+    let cfg = json!({"providers":{"p":{"provider_id":"id","api_key":"example","base_url":"https://example.invalid","models":[{"id":"m","context_window":9000}]}},
+        "agent_types":{"general":{"model":"m","provider":"p","tools":[],"compaction_wait_threshold_percent":"old"}}});
+    config::write(&core.config, &cfg).unwrap();
+    let patch = |changes: Value| {
+        config::handle(
+            &core,
+            "template.patch",
+            &json!({"name":"general","changes":changes}),
+        )
+    };
+    let result = patch(json!({"systemPrompt":"updated"})).unwrap();
+    assert_eq!(result["template"]["compaction_wait_threshold_percent"], 75);
+    assert_eq!(result["template"]["compaction_threshold_percent"], 25);
+    let saved = load_config(&core).unwrap();
+    let stored = &saved["agent_types"]["general"];
+    assert_eq!(stored["compaction_wait_threshold_percent"], "old");
+    assert!(stored.get("compaction_threshold_percent").is_none());
+    for field in [
+        "compactionThresholdPercent",
+        "compactionWaitThresholdPercent",
+    ] {
+        for input in [json!(0), json!(101), json!("5"), json!(4.3), json!(null)] {
+            assert!(patch(json!({field:input})).is_err());
+            assert_eq!(load_config(&core).unwrap(), saved);
+        }
+    }
+}

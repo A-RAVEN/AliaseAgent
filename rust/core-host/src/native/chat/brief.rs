@@ -432,7 +432,18 @@ impl Job<'_> {
                     ..
                 } => {
                     let fields = usage::counts(&usage);
-                    match usage::normalize(&fields) {
+                    let completed = code == 0
+                        && !tool
+                        && !out.trim().is_empty()
+                        && matches!(stop_reason.as_str(), "stop" | "end_turn" | "completed");
+                    let total = if !completed {
+                        Err("failed")
+                    } else if !meter["upload"].is_object() {
+                        Err("upload_unconfirmed")
+                    } else {
+                        usage::confirmed(&fields)
+                    };
+                    match total {
                         Ok((n, method)) => {
                             meter["inputTokens"] = json!(n);
                             meter["method"] = json!(method);
@@ -447,11 +458,7 @@ impl Job<'_> {
                     );
                     meter["counts"] = fields;
                     meter["code"] = json!(code);
-                    if code == 0
-                        && !tool
-                        && !out.trim().is_empty()
-                        && matches!(stop_reason.as_str(), "stop" | "end_turn" | "completed")
-                    {
+                    if completed {
                         return Ok(out);
                     }
                     break;
