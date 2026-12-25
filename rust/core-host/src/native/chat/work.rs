@@ -111,7 +111,7 @@ fn notice(
         record["automatic"] = json!(true);
         if job["deliverySeq"].is_i64() {record["deliverySeq"] = job["deliverySeq"].clone();}
     }
-    if action == "publish" && job["invited"].is_string() {
+    if matches!(action,"publish"|"reopen") && job["invited"].is_string() {
         record["invited"] = job["invited"].clone();
     }
     if action == "reopen" && job["previousRunner"].is_string() {
@@ -270,7 +270,12 @@ fn transition_for(c:&Connection, a:Actor<'_>, input:&Value, turn:Option<&Turn>) 
         }
         create(c, sid, actor, input, None)?
     } else {
-        update(c, &a, actor, host.as_deref(), action, input)?
+        let invite=if action=="reopen" {dispatch::recipient(c,turn,input,0)?} else {None};
+        let mut checked=input.clone();
+        checked["inviteMember"]=json!(invite);
+        let mut job=update(c, &a, actor, host.as_deref(), action, &checked)?;
+        if let Some(id)=invite{job["invited"]=json!(id);}
+        job
     };
     let message = if action == "claim" && a.foreground {
         opt(input, "message")?
@@ -296,6 +301,7 @@ fn transition_for(c:&Connection, a:Actor<'_>, input:&Value, turn:Option<&Turn>) 
     if let Some(jobs) = result.as_array_mut() {
         for job in jobs { job.as_object_mut().unwrap().remove("invited"); }
     }
+    if action=="reopen" && let Some(job)=result.as_object_mut(){job.remove("invited");}
     if let Some(text) = message.filter(|text| !text.trim().is_empty()) {
         let note = claim_note(c, &a, text,input)?;
         result["messageDelivery"] = json!({"status":"published","seq":note["seq"]});
@@ -385,6 +391,9 @@ fn update(
         }
         "claim" if state == "open" => {
             handoff::check_opening(c, a, id)?;
+            if a.member.is_some() && c.query_row("SELECT EXISTS(SELECT 1 FROM work_retry_evidence WHERE work=? AND scope=? AND runner=? AND redirect=1)",params![id,a.scope,actor],|r|r.get::<_,bool>(0))?{
+                return Err(invalid("本次工作已改派，请由其他成员接手。"))
+            }
             if c.query_row("SELECT EXISTS(SELECT 1 FROM group_work WHERE sid=? AND runner=? AND state IN ('active','stopping'))",
                 params![sid,actor],|r|r.get::<_,bool>(0))?{return Err(invalid("member_busy"))}
             c.execute(
@@ -408,6 +417,7 @@ fn update(
         "submit" if state == "active" && runner => "submitted",
         "confirm" if state == "submitted" && manager => "done",
         "reopen" if manager && matches!(state, "submitted" | "failed" | "cancelled" | "done") => {
+            proof::guard_reopen(c,&old,a.member.and(a.scope),input["inviteMember"].as_str().filter(|who| *who!=actor))?;
             c.execute(
                 "UPDATE group_work SET runner=NULL,execution=NULL,reason=NULL WHERE id=?",
                 [&id],
@@ -916,6 +926,7 @@ fn manage_one(turn: &Turn, call: &Value) -> RpcResult {
         },
         input, Some(turn),
     )?;
+    if input["action"]=="publish" && !msg.is_empty() {dispatch::correction(turn,input)?;}
     if input["action"]=="publish" && msg.is_empty() && dispatch::pending(turn) {
         return Err(invalid("此前已发布的工作不能代替这次纠正"));
     }

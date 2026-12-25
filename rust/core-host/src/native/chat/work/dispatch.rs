@@ -5,11 +5,14 @@ use super::*;
 #[derive(Default)]
 pub(in crate::native::chat) struct State {
     roster: Option<Vec<group::Member>>,
-    pending: Option<Rejected>,
+    pending: Vec<Rejected>,
+    pub(super) automated: bool,
+    pub(super) active: Option<String>,
+    resumed: BTreeSet<String>,
     choose_claim: bool,
     stopped: bool,
     pub(super) invited: bool,
-    pub(super) publish_disabled: bool,
+    pub(in crate::native::chat) publish_disabled: bool,
 }
 
 fn normalize(name: &str) -> String {
@@ -76,38 +79,151 @@ pub(in crate::native::chat) const BLOCKED: &str =
     "工作尚未派出。请单独修正 publish，或用 group_work 的 end_dispatch 结束这次未成功的派工。";
 
 struct Rejected {
-    titles: Option<Vec<String>>,
+    independent: bool,
+    tasks: Vec<Value>,
     correction: String,
     seen: BTreeSet<String>,
     issue: &'static str,
 }
 
-fn titles(input: &Value) -> Option<Vec<String>> {
-    if !input["tasks"].is_array() {
-        return input.get("task").unwrap_or(input)["title"]
-            .as_str()
-            .map(str::trim)
-            .filter(|v| !v.is_empty())
-            .map(|v| vec![v.into()]);
+fn tasks(input: &Value) -> Vec<Value> {
+    if let Some(items) = input["tasks"].as_array() {
+        return items.clone();
     }
-    let mut titles = input["tasks"]
-        .as_array()?
-        .iter()
-        .map(|t| {
-            t["title"]
-                .as_str()
-                .map(str::trim)
-                .filter(|s| !s.is_empty())
-                .map(str::to_owned)
-        })
-        .collect::<Option<Vec<_>>>()?;
-    titles.sort();
-    (!titles.is_empty()).then_some(titles)
+    vec![input.get("task").unwrap_or(input).clone()]
+}
+
+// Structural correspondence only. Never match the same replacement twice,
+// including when two items have the same title or acceptance text.
+fn covers<T>(old: &[T], new: &[T], compatible: impl Fn(&T, &T) -> bool) -> bool {
+    if old.len() > new.len() {
+        return false;
+    }
+    let mut taken = vec![None; new.len()];
+    for first in 0..old.len() {
+        let mut queue = std::collections::VecDeque::from([first]);
+        let mut parent = vec![None; old.len()];
+        let mut visited = vec![false; new.len()];
+        let mut found = false;
+        'search: while let Some(i) = queue.pop_front() {
+            for (j, v) in new.iter().enumerate() {
+                if visited[j] || !compatible(&old[i], v) {
+                    continue;
+                }
+                visited[j] = true;
+                if let Some(other) = taken[j] {
+                    parent[other] = Some((i, j));
+                    queue.push_back(other);
+                } else {
+                    let (mut a, mut b) = (i, j);
+                    loop {
+                        taken[b] = Some(a);
+                        let Some((x, y)) = parent[a] else { break };
+                        (a, b) = (x, y);
+                    }
+                    found = true;
+                    break 'search;
+                }
+            }
+        }
+        if !found {
+            return false;
+        }
+    }
+    true
+}
+
+fn canonical(g: &Value) -> Option<Value> {
+    proof::declared(&json!({"requiredResults":[g]})).ok()?.pop()
+}
+
+fn same_goal(old: &Value, new: &Value) -> bool {
+    if old == new {
+        return true;
+    }
+    if let Some(original) = canonical(old) {
+        return canonical(new).is_some_and(|v| v == original);
+    }
+    // For malformed entries retain the usable resource or service identity.
+    if old.get("serviceName").is_some() {
+        let keep_name = old["serviceName"]
+            .as_str()
+            .filter(|s| crate::native::mcp::valid_server_name(s));
+        let keep_path = old["path"].as_str().filter(|s| !s.trim().is_empty());
+        return keep_name.is_none_or(|s| new["serviceName"] == s)
+            && keep_path.is_none_or(|s| new["path"] == s)
+            && old.get("path").is_some() == new.get("path").is_some();
+    }
+    let tool = old["tool"].as_str().unwrap_or_default();
+    let target = old["target"].as_str().filter(|s| !s.trim().is_empty());
+    if proof::known_goal(tool) && tool != "group_work" {
+        if new["tool"] != tool {
+            return false;
+        }
+        if !proof::binds_target(tool) {
+            return true;
+        }
+        if tool.starts_with("mcp_register")
+            && !target.is_some_and(crate::native::mcp::valid_server_name)
+        {
+            return true;
+        }
+    }
+    target.is_none()
+        || old["target"] == new["target"]
+        || old["target"] == new["serviceName"]
+        || old["target"] == new["path"]
+}
+
+impl Rejected {
+    fn matches(&self, input: &Value, roster: Option<&[group::Member]>) -> bool {
+        if input["independent"] == true {
+            return false;
+        }
+        let keyed = match input.get("correction") {
+            Some(key) if key == &self.correction => true,
+            Some(_) => return false,
+            None => false,
+        };
+        let replacement = tasks(input);
+        let string = |v: &Value| v.as_str().map(str::trim).unwrap_or_default().to_owned();
+        !self.tasks.is_empty()
+            && self.tasks.len() == replacement.len()
+            && covers(&self.tasks, &replacement, |a, b| {
+                let title = string(&a["title"]);
+                let same_title = !title.is_empty() && title == string(&b["title"]);
+                let check = string(&a["acceptance"]);
+                let old = a["requiredResults"]
+                    .as_array()
+                    .map(Vec::as_slice)
+                    .unwrap_or_default();
+                let new = b["requiredResults"]
+                    .as_array()
+                    .map(Vec::as_slice)
+                    .unwrap_or_default();
+                let same_check = !check.is_empty() && check == string(&b["acceptance"]);
+                let known_recipient = a["inviteMember"].as_str().and_then(|s| unique(roster?, s));
+                if known_recipient.is_some()
+                    && known_recipient
+                        != b["inviteMember"].as_str().and_then(|s| unique(roster?, s))
+                {
+                    return false;
+                }
+                let goal_anchor = old.iter().any(|g| canonical(g).is_some());
+                (same_title || keyed && (same_check || goal_anchor))
+                    && (check.is_empty() || same_check)
+                    && (same_check
+                        || goal_anchor
+                        || known_recipient.is_some()
+                        || (same_title && keyed))
+                    && covers(old, new, same_goal)
+            })
+    }
 }
 
 pub(in crate::native::chat) fn pending(turn: &Turn) -> bool {
     let state = turn.dispatch.lock().unwrap();
-    state.pending.is_some() || state.choose_claim
+    !state.pending.is_empty() || state.choose_claim
 }
 
 pub(in crate::native::chat) fn issue(turn: &Turn) -> Option<&'static str> {
@@ -115,8 +231,23 @@ pub(in crate::native::chat) fn issue(turn: &Turn) -> Option<&'static str> {
         .lock()
         .unwrap()
         .pending
-        .as_ref()
+        .first()
         .map(|p| p.issue)
+}
+
+// A refused dispatch cannot terminate a different active execution.
+// Restore its normal surface once, without erasing unrelated failures.
+pub(in crate::native::chat) fn resume_active(turn: &Turn, closing: &mut bool) {
+    if !*closing {
+        return;
+    }
+    let mut state = turn.dispatch.lock().unwrap();
+    if let Some(id) = state.active.clone()
+        && !state.pending.is_empty()
+        && state.resumed.insert(id)
+    {
+        *closing = false;
+    }
 }
 
 pub(in crate::native::chat) fn stopped(turn: &Turn) -> bool {
@@ -142,11 +273,19 @@ pub(in crate::native::chat) fn is_publish(call: &Value) -> bool {
 // Count repetitions of a rejected operation, never call IDs or successful
 // list queries. The existing recovery loop also observes tool errors.
 pub(in crate::native::chat) fn reject(turn: &Turn, input: &Value, reason: &str) {
+    reject_at(turn, input, reason, &mut Default::default())
+}
+pub(in crate::native::chat) fn reject_at(
+    turn: &Turn,
+    input: &Value,
+    reason: &str,
+    occurrences: &mut std::collections::HashMap<String, usize>,
+) {
     if turn.mode() != "owner" {
         return;
     }
     let mut state = turn.dispatch.lock().unwrap();
-    if state.publish_disabled {
+    if state.automated {
         return;
     }
     let issue = if reason == MIXED {
@@ -158,21 +297,88 @@ pub(in crate::native::chat) fn reject(turn: &Turn, input: &Value, reason: &str) 
     } else {
         "invalid"
     };
-    let p = state.pending.get_or_insert_with(|| Rejected {
-        titles: titles(input),
-        correction: new_id(),
-        seen: BTreeSet::new(),
-        issue,
-    });
+    let mut items = tasks(input);
+    for item in &mut items {
+        if item["inviteMember"].as_str().is_some_and(|name| {
+            state.roster.as_deref().and_then(|r| unique(r, name)) == turn.member()
+        }) {
+            item.as_object_mut().unwrap().remove("inviteMember");
+        }
+    }
+    let independent = input["independent"] == true;
+    let count = occurrences
+        .entry(digest(&json!([independent, items])))
+        .or_default();
+    let occurrence = *count;
+    *count += 1;
+    let exact = state
+        .pending
+        .iter()
+        .enumerate()
+        .filter(|(_, p)| p.independent == independent && p.tasks == items)
+        .nth(occurrence)
+        .map(|(i, _)| i);
+    let idx = if let Some(i) = exact {
+        i
+    } else if state.pending.is_empty() || input["independent"] == true || reason == MIXED {
+        state.pending.push(Rejected {
+            independent,
+            tasks: items,
+            correction: new_id(),
+            seen: BTreeSet::new(),
+            issue,
+        });
+        state.pending.len() - 1
+    } else {
+        state
+            .pending
+            .iter()
+            .position(|p| p.matches(input, state.roster.as_deref()))
+            .unwrap_or(0)
+    };
+    let p = &mut state.pending[idx];
     if issue != "invalid" {
         p.issue = issue;
     }
-    if !p.seen.insert(digest(&json!([input, reason]))) {
+    if !p.seen.insert(digest(&json!([input, reason]))) && state.active.is_none() {
         state.stopped = true;
     }
 }
 
-pub(super) fn constrain(turn: &Turn, tools: &mut Vec<Value>) {
+fn submitted(c: &Connection, turn: &Turn, id: Option<&str>) -> bool {
+    c.query_row("SELECT EXISTS(SELECT 1 FROM group_work w JOIN work_audit a ON a.work=w.id AND a.execution=w.execution AND a.member=w.runner
+        JOIN work_proofs p ON p.audit=a.seq WHERE w.sid=?1 AND w.request_id=?2 AND w.runner=?3 AND w.state='submitted'
+        AND p.outcome='ok' AND p.artifact IS NOT NULL AND (?4 IS NULL OR p.artifact=?4)
+        AND NOT EXISTS(SELECT 1 FROM messages m JOIN json_each(m.attachments) j WHERE m.session_id=w.sid AND m.author=w.runner
+        AND m.visibility='public' AND json_extract(j.value,'$.id')=p.artifact))",
+        params![turn.sid,turn.lease["requestId"].as_str(),turn.member(),id],|r|r.get(0)).unwrap_or(false)
+}
+
+pub(in crate::native::chat) fn delivery(turn: &Turn, input: &Value) -> bool {
+    if input["pass"] != false
+        || input["message"] != ""
+        || !input["members"].as_array().is_none_or(Vec::is_empty)
+        || input.as_object().is_none_or(|o| {
+            o.keys().any(|k| {
+                !matches!(
+                    k.as_str(),
+                    "pass" | "message" | "members" | "attachment_ids"
+                )
+            })
+        })
+    {
+        return false;
+    }
+    let Ok(c) = db(&turn.core) else { return false };
+    input["attachment_ids"].as_array().is_some_and(|ids| {
+        !ids.is_empty()
+            && ids
+                .iter()
+                .all(|id| id.as_str().is_some_and(|id| submitted(&c, turn, Some(id))))
+    })
+}
+
+pub(super) fn constrain(c: &Connection, turn: &Turn, tools: &mut Vec<Value>) {
     let state = turn.dispatch.lock().unwrap();
     if state.choose_claim {
         tools.retain_mut(|item| {
@@ -195,7 +401,9 @@ pub(super) fn constrain(turn: &Turn, tools: &mut Vec<Value>) {
         });
         return;
     }
-    let Some(p) = &state.pending else { return };
+    if state.pending.is_empty() {
+        return;
+    }
     tools.retain_mut(|item| match item["name"].as_str() {
         Some("group_work") => {
             let field = if item["inputSchema"].is_object() {
@@ -211,6 +419,7 @@ pub(super) fn constrain(turn: &Turn, tools: &mut Vec<Value>) {
                         Some(
                             "publish"
                                 | "list"
+                                | "submit"
                                 | "confirm"
                                 | "reopen"
                                 | "reject"
@@ -220,21 +429,26 @@ pub(super) fn constrain(turn: &Turn, tools: &mut Vec<Value>) {
                         )
                     )
                 });
-                actions.push(json!("end_dispatch"));
+                if turn.work_execution.is_none(){actions.push(json!("end_dispatch"));}
             }
-            props["correction"] = json!({"type":"string","enum":[p.correction],
-                    "description":"纠正时保留原任务标题。标题缺失或需修改时填此关联值。"});
-            item["description"] = json!(BLOCKED);
+            if !state.publish_disabled {
+                let keys=state.pending.iter().map(|p|p.correction.as_str()).collect::<Vec<_>>();
+                props["independent"]=json!({"type":"boolean","description":"另发独立工作时选用，不解除未派出的工作。"});
+                props["correction"]=json!({"type":"string","enum":keys,"description":"改名或补缺失字段时选择原批次，保留各项验收条件和有效目标。"});
+            }
+            item["description"]=json!(if state.publish_disabled {OWNED}else{BLOCKED});
             true
         }
-        Some("group_read") => true,
-        _ => false,
+        Some("group_read"|"read_tool_result")=>true,
+        Some("group_send")=>false,
+        Some("group_route"|"group_react")=>submitted(c,turn,None),
+        _=>turn.work_execution.is_some(),
     });
 }
 
 pub(super) fn check(turn: &Turn, input: &Value) -> Result<bool, RpcError> {
     let mut state = turn.dispatch.lock().unwrap();
-    if state.stopped {
+    if state.stopped && !matches!(input["action"].as_str(), Some("submit" | "cancel" | "fail")) {
         return Err(invalid("派工已结束"));
     }
     if state.choose_claim {
@@ -247,37 +461,60 @@ pub(super) fn check(turn: &Turn, input: &Value) -> Result<bool, RpcError> {
             _ => Err(invalid(ONE_CLAIM)),
         };
     }
-    let Some(p) = state.pending.as_ref() else {
-        if input["action"] == "end_dispatch" || input.get("correction").is_some() {
+    if state.pending.is_empty() {
+        if input["action"] == "end_dispatch" {
             return Err(invalid("没有待纠正的发布"));
         }
         return Ok(false);
     };
     match input["action"].as_str() {
+        Some("end_dispatch") if state.active.is_some() => Err(invalid(OWNED)),
         Some("end_dispatch") => {
             state.stopped = true;
             Ok(true)
         }
-        Some("publish") => {
-            if let Some(key) = input.get("correction") {
-                if key != &p.correction {
-                    return Err(invalid("发布纠正标识已失效"));
-                }
-            } else if p.titles.is_none() || p.titles != titles(input) {
-                return Err(invalid(
-                    "请保留原批次各项标题，改名或补标题须使用当前 correction。",
-                ));
-            }
-            Ok(false)
-        }
+        Some("publish") if !state.publish_disabled => Ok(false),
+        Some("submit") if input.get("attention").is_none_or(Value::is_null) => Ok(false),
         Some("list" | "confirm" | "reopen" | "reject" | "fail" | "cancel" | "delete") => Ok(false),
         _ => Err(invalid(BLOCKED)),
     }
 }
 
+// Validate after the ordinary transaction checks, but before commit, so a
+// malformed correction still reports its original field error.
+pub(super) fn correction(turn: &Turn, input: &Value) -> Result<(), RpcError> {
+    let state = turn.dispatch.lock().unwrap();
+    if input["independent"] == true {
+        if input.get("correction").is_some() {
+            return Err(invalid("独立发布不能同时纠正"));
+        }
+        return Ok(());
+    }
+    if state.pending.is_empty() && input.get("correction").is_some() {
+        return Err(invalid("没有待纠正的发布"));
+    }
+    if !state.pending.is_empty()
+        && !state
+            .pending
+            .iter()
+            .any(|p| p.matches(input, state.roster.as_deref()))
+    {
+        return Err(invalid(
+            "请逐项保留原批次的验收条件与有效目标，补齐缺项或改名需用对应 correction。无法对应时先结束本次派工。",
+        ));
+    }
+    Ok(())
+}
+
 pub(super) fn committed(turn: &Turn, input: &Value) {
     let mut state = turn.dispatch.lock().unwrap();
-    state.pending = None;
+    if let Some(index) = state
+        .pending
+        .iter()
+        .position(|p| p.matches(input, state.roster.as_deref()))
+    {
+        state.pending.remove(index);
+    }
     state.invited |= input["tasks"]
         .as_array()
         .is_some_and(|tasks| tasks.iter().any(|t| t.get("inviteMember").is_some()));
@@ -286,7 +523,7 @@ pub(super) fn committed(turn: &Turn, input: &Value) {
 pub(super) fn unknown(turn: &Turn, input: &Value) {
     reject(turn, input, "unknown");
     let mut state = turn.dispatch.lock().unwrap();
-    if let Some(p) = state.pending.as_mut() {
+    if let Some(p) = state.pending.first_mut() {
         p.issue = "unknown";
     }
     state.stopped = true;
@@ -294,9 +531,13 @@ pub(super) fn unknown(turn: &Turn, input: &Value) {
 
 pub(in crate::native::chat) const ONE_CLAIM: &str = "本批没有认领任何工作。一人同时只能接一项。请单独调用一次 group_work claim，选择一个工作 id；不接手用 decline。";
 
+const OWNED: &str = "本轮已认领，不能再发布。请继续原工作并提交或如实报告失败。";
 pub(in crate::native::chat) fn hint(turn: &Turn) -> &'static str {
-    if turn.dispatch.lock().unwrap().choose_claim {
+    let state = turn.dispatch.lock().unwrap();
+    if state.choose_claim {
         ONE_CLAIM
+    } else if state.publish_disabled {
+        OWNED
     } else {
         BLOCKED
     }
@@ -377,6 +618,92 @@ pub(super) fn receipt(turn: &Turn, call: &Value) -> Result<Option<String>, RpcEr
 mod tests {
     use super::*;
     use crate::native::chat::tests::{Scratch, publish_input, tracked_group, work_call, work_turn};
+
+    #[test]
+    fn dispatch_requires_complete_original_batch() {
+        let first = json!({"title":"same","acceptance":"proof","requiredResults":[{"tool":"read_file","target":"a"}]});
+        let mut second = first.clone();
+        second["requiredResults"][0]["target"] = json!("b");
+        let r = Rejected {
+            independent: false,
+            tasks: vec![first.clone(), second.clone()],
+            issue: "invalid",
+            seen: BTreeSet::new(),
+            correction: "now".into(),
+        };
+        let mut input = json!({"action":"publish","correction":"now","tasks":[second,first]});
+        assert!(r.matches(&input, None));
+        input["tasks"][1]["title"] = json!("renamed");
+        assert!(r.matches(&input, None));
+        input["correction"] = json!("stale");
+        assert!(!r.matches(&input, None));
+        input["correction"] = json!("now");
+        input["tasks"][1] = second;
+        assert!(!r.matches(&input, None));
+        input["tasks"].as_array_mut().unwrap().pop();
+        assert!(!r.matches(&input, None));
+        assert!(!same_goal(
+            &json!({"serviceName":"A"}),
+            &json!({"serviceName":"A","path":"x"})
+        ));
+        assert!(!same_goal(
+            &json!({"tool":"group_work","target":"text"}),
+            &json!({"tool":"read_file","target":"text"})
+        ));
+        assert!(same_goal(
+            &json!({"tool":"mcp_register","target":"A"}),
+            &json!({"serviceName":"A"})
+        ));
+        assert!(!proof::known_goal("fiction-service"));
+        assert!(!proof::known_goal("mcp__abc"));
+        assert!(proof::known_goal("mcp__alias__future"));
+        assert!(proof::known_goal("mcp__a__b__future"));
+    }
+
+    #[tokio::test]
+    async fn dispatch_two_publications_cannot_clear_each_other() {
+        let scratch = Scratch::new();
+        let core = crate::native::fixture::core(&scratch.0);
+        let sid = tracked_group(&core);
+        let mut t = work_turn(&core, &sid, "A");
+        t.lease["mode"] = json!("owner");
+        t.lease["stepId"] = json!("step");
+        let a = publish_input("first");
+        let b = publish_input("second");
+        reject(&t, &b, MIXED);
+        let mut seen = Default::default();
+        reject_at(
+            &t,
+            &json!({"action":"publish","task":a["tasks"][0]}),
+            MIXED,
+            &mut seen,
+        );
+        reject_at(&t, &a, MIXED, &mut seen);
+        assert_eq!(t.dispatch.lock().unwrap().pending.len(), 3);
+        // Exercise the second identical item in a fresh response, without
+        // confusing an earlier rejection with a duplicate in this batch.
+        let mut separate = publish_input("third");
+        separate["independent"] = json!(true);
+        work_call(&t, "separate", separate).unwrap();
+        assert!(pending(&t));
+        let mut bad = publish_input("fourth");
+        bad["independent"] = json!(true);
+        bad["tasks"][0]["requiredResults"] = json!([{"tool":"not-found"}]);
+        assert!(work_call(&t, "failed-extra", bad.clone()).is_err());
+        work_call(&t, "one", a.clone()).unwrap();
+        work_call(&t, "again", a).unwrap();
+        assert!(pending(&t));
+        work_call(&t, "two", b).unwrap();
+        assert!(pending(&t));
+        bad["independent"] = json!(false);
+        bad["tasks"][0]["requiredResults"] = json!([{"tool":"text"}]);
+        work_call(&t, "repair-extra", bad).unwrap();
+        assert!(!pending(&t));
+        let mut bad = publish_input("bad");
+        bad["tasks"][0]["requiredResults"] = json!([{"tool":"unknown-operation"}]);
+        assert!(work_call(&t, "unknown", bad).is_err());
+        assert!(pending(&t));
+    }
 
     #[tokio::test]
     async fn dispatch_receipt_is_scoped_and_unknown_cannot_retry() {

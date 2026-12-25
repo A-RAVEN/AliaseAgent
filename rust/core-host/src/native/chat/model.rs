@@ -362,8 +362,9 @@ impl Attempt {
         let publish=calls.iter().find(|v|work::dispatch::is_publish(v));
         let mixed_claim=work::dispatch::mixed_claim(turn,calls);
         let mixed_publish=publish.is_some() && calls.len()>1 && turn.mode()=="owner";
-        if let Some(p)=publish {
-            work::dispatch::reject(turn,&p["input"],if mixed_publish { work::dispatch::MIXED } else {"preflight"});
+        let mut occurrences=std::collections::HashMap::new();
+        for p in calls.iter().filter(|p|work::dispatch::is_publish(p)) {
+            work::dispatch::reject_at(turn,&p["input"],if mixed_publish { work::dispatch::MIXED } else {"preflight"},&mut occurrences);
         }
         let errors: Vec<_> = calls.iter().map(|call| {
             let offered = defs.as_array().is_some_and(|items| {
@@ -378,7 +379,7 @@ impl Attempt {
                 if mixed_claim {work::dispatch::ONE_CLAIM}
                 else {"本批未认领。一次只能单独调用一次 group_work claim，选择一项待领工作。"}
             } else if mixed_publish && work::dispatch::is_publish(call) {
-                work::dispatch::MIXED
+                if turn.dispatch.lock().unwrap().publish_disabled {work::dispatch::hint(turn)} else {work::dispatch::MIXED}
             } else if mixed_publish && matches!(name,"group_send"|"group_route") {
                 "同批发布被拒，消息未发送，未安排接手。"
             } else if work::dispatch::pending(turn) && matches!(name,"group_send"|"group_route"|"group_react") {
@@ -405,6 +406,10 @@ impl Attempt {
             let input = if listed { &raw["input"] } else { &Value::Null };
             Some((name, input, &error["result"], true))
         }));
+        if publish.is_some() && calls.iter().all(|v|work::dispatch::is_publish(v) ||
+            matches!(v["name"].as_str(),Some("group_send"|"group_route"|"group_react"))) {
+            work::dispatch::resume_active(turn,&mut self.recovery.closing);
+        }
         let row = ledger::assistant(turn, reply, true, &errors)?;
         self.messages.extend(render_row(turn, cfg, &row)?);
         turn.event("assistant.message", row);
@@ -833,7 +838,9 @@ pub(super) fn control(
     self_id: &str,
     turn: &Turn,
 ) -> Result<Reply, String> {
-    if work::dispatch::pending(turn) {return Err(work::dispatch::hint(turn).into());}
+    if work::dispatch::pending(turn) && !work::dispatch::delivery(turn,&call["input"]) {
+        return Err(work::dispatch::hint(turn).into());
+    }
     if turn.member().is_some() && work::command_pending(turn).map_err(|e|e.message)? {
         return Ok(Reply{pass:true,natural:true,..Default::default()});
     }
@@ -1894,6 +1901,9 @@ pub(super) async fn execute(
                 (name, input, outcome, record["status"] == "error")
             }));
         }
+        if !saved.is_empty() && saved.iter().all(work::dispatch::is_publish){
+            work::dispatch::resume_active(turn,&mut attempt.recovery.closing);
+        }
         if saved.is_empty() {
             correction = Some(format!("missing_{ctl}"));
             let hint=if work::dispatch::pending(turn) {work::dispatch::hint(turn).into()}
@@ -2672,6 +2682,7 @@ mod dispatch_tests {
                     .all(|v| v["state"] == "open")
             );
             assert!(work::dispatch::pending(&b));
+            assert_eq!(work::dispatch::hint(&b),work::dispatch::ONE_CLAIM);
             assert!(
                 !catalog(&mut b, &cfg)
                     .as_array()
@@ -2745,7 +2756,10 @@ mod dispatch_tests {
                 .message
                 .contains("同一次接入")
         );
-        let single = json!({"action":"publish","task":batch["tasks"][0]});
+        let retry=catalog(&mut a,&Config::load(&core,&sid,Some("A")).unwrap());
+        let work=retry.as_array().unwrap().iter().find(|t|t["name"]=="group_work").unwrap();
+        let key=&work.get("input_schema").unwrap_or(&work["inputSchema"])["properties"]["correction"]["enum"][0];
+        let single = json!({"action":"publish","task":batch["tasks"][0],"correction":key});
         let mut ambiguous = single.clone();
         ambiguous["title"] = json!("额外");
         assert!(
@@ -2754,6 +2768,9 @@ mod dispatch_tests {
                 .message
                 .contains("混填")
         );
+        let mut batch=batch;
+        batch["correction"]=key.clone();
+        input["correction"]=key.clone();
         let created = work_call(&a, "same", single).unwrap();
         assert_eq!(work_call(&a, "same", input).unwrap(), created);
         assert_eq!(created.as_array().unwrap().len(), 1);
@@ -2828,8 +2845,20 @@ mod dispatch_tests {
         let cfg = Config::load(&core, &sid, Some("A")).unwrap();
         catalog(&mut a, &cfg);
         assert!(work_call(&a, "bad", publish_input("意外发布")).is_err());
-        assert!(!work::dispatch::pending(&a));
-        assert!(catalog(&mut a, &cfg).to_string().contains("submit"));
+        assert!(work::dispatch::pending(&a));
+        let surface=catalog(&mut a,&cfg);
+        let mut attempt=Attempt::default();
+        for _ in 0..2{
+            let mut calls=vec![json!({"name":"group_work","id":new_id(),"input":publish_input("新工作")}),
+                json!({"name":"group_send","id":new_id(),"input":{"message":"done"}})];
+            let refused=refused_catalog(&a,&cfg,&attempt,&surface,&mut calls).unwrap().unwrap();
+            attempt.refuse_batch(&a,&cfg,&Reply::default(),&calls,&refused).unwrap();
+        }
+        assert!(!attempt.recovery.closing);
+        assert!(!work::dispatch::stopped(&a));
+        assert!(surface.to_string().contains("submit"));
+        assert!(!surface.as_array().unwrap().iter().any(|t| t["name"]=="group_send"));
+        assert!(control(&json!({"input":{"message":"done","members":[],"pass":false}}),true,&cfg.members,"A",&a).is_err());
         work_call(&a, "submit", json!({"action":"submit","id":id})).unwrap();
     }
 

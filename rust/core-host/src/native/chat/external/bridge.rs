@@ -309,7 +309,8 @@ impl Binding {
             return Ok(text("本轮已结束。", true));
         }
         if work::dispatch::stopped(&self.turn) { return Ok(text("本次派工已结束。",true)); }
-        if work::dispatch::pending(&self.turn) && matches!(name,"group_send"|"group_route"|"group_react") {
+        if work::dispatch::pending(&self.turn) && (name=="group_send" ||
+            (matches!(name,"group_route"|"group_react") && !work::dispatch::delivery(&self.turn,&input))) {
             return Ok(text(work::dispatch::hint(&self.turn),true));
         }
         if closing && !(name=="group_work" && input["action"]=="end_dispatch" && work::dispatch::pending(&self.turn)) {
@@ -341,6 +342,9 @@ impl Binding {
             let outcome = result["content"][0]["text"].as_str()
                 .and_then(|s| serde_json::from_str::<Value>(s).ok());
             recovery.observe(name, normalized, &grant, outcome.as_ref().unwrap_or(&result), result["isError"]==true);
+            if work::dispatch::is_publish(&call) {
+                work::dispatch::resume_active(&self.turn,&mut recovery.closing);
+            }
             self.followup.store(recovery.pending, Ordering::Release);
             if closing && result["isError"] == true {
                 self.stop_blocked();

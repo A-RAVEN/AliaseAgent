@@ -23,3 +23,8 @@ CREATE TABLE IF NOT EXISTS work_read_receipts(
   audit INTEGER PRIMARY KEY REFERENCES work_proofs(audit) ON DELETE CASCADE,
   requested INTEGER NOT NULL, targets TEXT NOT NULL
 );
+
+CREATE TABLE IF NOT EXISTS work_retry_evidence(
+  work TEXT PRIMARY KEY REFERENCES group_work(id) ON DELETE CASCADE, scope TEXT NOT NULL,
+  runner TEXT NOT NULL, evidence TEXT NOT NULL, redirect INTEGER NOT NULL
+);

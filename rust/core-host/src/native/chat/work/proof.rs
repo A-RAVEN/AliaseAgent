@@ -208,7 +208,34 @@ fn sources(c: &Connection, t: &Turn, name: &str, input: &Value) -> Result<String
         .join(","))
 }
 
+pub(super) fn binds_target(name: &str) -> bool {
+    !resource_fields(kind(name)).is_empty()
+}
+
+pub(super) fn known_goal(name: &str) -> bool {
+    matches!(
+        name,
+        "text"
+            | "group_work"
+            | "mcp_save_disabled"
+            | "mcp_register"
+            | "mcp_register_stdio"
+            | "mcp_register_http"
+            | "mcp_unregister"
+    ) || crate::native::tools::available(name)
+        || crate::native::mcp::possible_public(name)
+}
+
 pub(super) fn publish(c: &Connection, id: &str, task: &Value) -> Result<(), RpcError> {
+    let goals = declared(task)?;
+    c.execute(
+        "INSERT INTO work_goals(work,goals) VALUES(?,?)",
+        params![id, json!(goals).to_string()],
+    )?;
+    Ok(())
+}
+
+pub(super) fn declared(task: &Value) -> Result<Vec<Value>, RpcError> {
     let mut goals = Vec::new();
     if let Some(raw) = task.get("requiredResults") {
         let mut raw = raw.clone();
@@ -280,6 +307,11 @@ pub(super) fn publish(c: &Connection, id: &str, task: &Value) -> Result<(), RpcE
                     "请用服务公开名 mcp__服务名__工具名，不能只写服务内部名称。",
                 ));
             }
+            if !known_goal(name) {
+                return Err(bad(
+                    "未识别此操作。接入服务请用 serviceName，读取另列 serviceName 和 path，或填写有效的公开工具名。",
+                ));
+            }
             if name.trim().is_empty()
                 || name == "service_read"
                 || (control(name) && !(name == "group_work" && g["target"] == "text"))
@@ -341,11 +373,7 @@ pub(super) fn publish(c: &Connection, id: &str, task: &Value) -> Result<(), RpcE
             goals.push(goal);
         }
     }
-    c.execute(
-        "INSERT INTO work_goals(work,goals) VALUES(?,?)",
-        params![id, json!(goals).to_string()],
-    )?;
-    Ok(())
+    Ok(goals)
 }
 
 pub(super) fn start(
@@ -711,6 +739,100 @@ fn fulfilled(rows: &[Proof], current: &BTreeSet<i64>, required: &[Value], goal: 
         }
         true
     })
+}
+
+// Detect an unchanged, verifiable cross-service mismatch, not general
+// lack of progress. Do not treat a new execution ID as changed evidence.
+fn mismatch(required: &[Value], rows: &[Proof]) -> Option<String> {
+    let successful = rows
+        .iter()
+        .filter(|p| {
+            p.state == "ok"
+                && !p.skipped
+                && (!auxiliary(&p.tool) || required.iter().any(|g| matches_goal(p, g)))
+        })
+        .collect::<Vec<_>>();
+    let reads = successful
+        .iter()
+        .filter(|p| p.tool.starts_with("mcp__") && !p.reads.is_empty())
+        .collect::<Vec<_>>();
+    if reads.is_empty() || reads.iter().any(|p| !p.service["server"].is_string()) {
+        return None;
+    }
+    let conflict = required.iter().any(|g| {
+        let expected = if g["tool"] == "service_read" {
+            g["server"].as_str().map(str::to_owned)
+        } else {
+            g["tool"]
+                .as_str()
+                .and_then(crate::native::mcp::expected_reader)
+                .map(|s| key("mcp_register", &s))
+        };
+        expected.is_some_and(|server| reads.iter().all(|p| p.service["server"] != server))
+    });
+    if !conflict {
+        return None;
+    }
+    let evidence = successful
+        .iter()
+        .map(|p| {
+            digest(&json!([
+                p.tool,
+                p.operation,
+                p.target,
+                p.service,
+                p.source,
+                p.artifact
+            ]))
+        })
+        .collect::<BTreeSet<_>>();
+    Some(digest(&json!([required, evidence])))
+}
+
+pub(super) fn guard_reopen(
+    c: &Connection,
+    job: &Value,
+    scope: Option<&str>,
+    invited: Option<&str>,
+) -> Result<(), RpcError> {
+    let id = required(job, "id")?;
+    let Some((scope, runner)) = scope
+        .zip(job["runner"].as_str())
+        .filter(|_| job["state"] == "failed")
+    else {
+        c.execute("DELETE FROM work_retry_evidence WHERE work=?", [id])?;
+        return Ok(());
+    };
+    let mut rows = receipts(c, job)?;
+    rows.retain(|p| {
+        !(p.tool.starts_with("mcp__") || p.tool == "mcp_register")
+            || crate::native::mcp::proof_live(&p.tool, &p.source, p.generation.as_deref(), false)
+    });
+    let Some(hash) = mismatch(&goals(c, job)?.unwrap_or_default(), &rows) else {
+        c.execute("DELETE FROM work_retry_evidence WHERE work=?", [id])?;
+        return Ok(());
+    };
+    record_failure(c, id, scope, runner, &hash, invited)
+}
+
+fn record_failure(
+    c: &Connection,
+    id: &str,
+    scope: &str,
+    runner: &str,
+    hash: &str,
+    invited: Option<&str>,
+) -> Result<(), RpcError> {
+    let repeated=c.query_row("SELECT EXISTS(SELECT 1 FROM work_retry_evidence WHERE work=? AND scope=? AND runner=? AND evidence=?)",
+        params![id,scope,runner,hash],|r|r.get::<_,bool>(0))?;
+    if repeated && invited.is_none_or(|who| who == runner) {
+        return Err(invalid(
+            "此前重试仍从其他服务读取。请核对目标，改派其他人或保留失败结论。",
+        ));
+    }
+    c.execute("INSERT OR REPLACE INTO work_retry_evidence(work,scope,runner,evidence,redirect) VALUES(?,?,?,?,?)",
+        params![id,scope,runner,hash,repeated])?;
+    Ok(())
 }
 
 fn project(
@@ -1202,6 +1324,45 @@ mod dispatch_diagnostics {
             p.service = read_targets(&p.tool, &json!({"server":server,"paths":["x"]}));
             p
         };
+        let by_service = |server: &str, path: &str| json!({"tool":"service_read","server":key("mcp_register",server),"target":key("service_read",path)});
+        let target = vec![by_service("A", "x")];
+        let legacy = json!({"tool":"mcp__filesystem__read_text_file"});
+        assert!(mismatch(&[legacy], &[read("B", 2, 2)]).is_some());
+        db.execute_batch("CREATE TABLE work_retry_evidence(work TEXT PRIMARY KEY,scope TEXT,runner TEXT,evidence TEXT,redirect INTEGER)").unwrap();
+        let tx = db.unchecked_transaction().unwrap();
+        record_failure(&tx, "w", "q", "a", "first", None).unwrap();
+        assert!(record_failure(&tx, "w", "q", "a", "first", None).is_err());
+        record_failure(&tx, "w", "q", "a", "first", Some("b")).unwrap();
+        assert!(
+            tx.query_row(
+                "SELECT redirect FROM work_retry_evidence WHERE work='w'",
+                [],
+                |r| r.get::<_, bool>(0)
+            )
+            .unwrap()
+        );
+        record_failure(&tx, "w", "q", "a", "new", None).unwrap();
+        record_failure(&tx, "w", "q", "b", "new", None).unwrap();
+        tx.commit().unwrap();
+        let first = mismatch(&target, &[read("B", 2, 2)]).unwrap();
+        let mut multi = target.clone();
+        multi.push(json!({"tool":"grep_file","target":key("grep_file","y")}));
+        let added = receipt("grep_file", "y");
+        assert_eq!(
+            mismatch(&target, &[read("B", 2, 2), added.clone()]),
+            Some(first.clone())
+        );
+        assert_ne!(
+            mismatch(&multi, &[read("B", 2, 2)]),
+            mismatch(&multi, &[read("B", 2, 2), added])
+        );
+        assert_eq!(mismatch(&target, &[read("B", 8, 8)]), Some(first.clone()));
+        assert_ne!(mismatch(&target, &[read("C", 8, 8)]), Some(first.clone()));
+        assert_ne!(
+            mismatch(&target, &[read("B", 8, 8), read("C", 9, 9)]),
+            Some(first)
+        );
+        assert!(mismatch(&target, &[read("A", 2, 2)]).is_none());
         let mut rows = vec![
             registration("A", 1),
             read("B", 2, 2),
@@ -1235,7 +1396,7 @@ mod dispatch_diagnostics {
         assert_eq!(fingerprints(&None, &[plain]).0, original);
         let mut typed = receipt("mcp__A__B__read_multiple_files", "x");
         typed.service = read_targets(&typed.tool, &json!({"server":"A__B","paths":["x","y"]}));
-        let by_service = |server: &str, path: &str| json!({"tool":"service_read","server":key("mcp_register",server),"target":key("service_read",path)});
+
         assert!(matches_goal(&typed, &by_service("A__B", "y")));
         assert!(!matches_goal(&typed, &by_service("A", "y")));
         assert!(!matches_goal(&typed, &by_service("A__B", "z")));

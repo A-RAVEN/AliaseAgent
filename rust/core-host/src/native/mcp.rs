@@ -194,6 +194,12 @@ pub(super) fn target_supported(name:&str, registrations:&[&Value])->bool {
         valid_server_name(s) && name.strip_prefix(&format!("mcp__{s}__")).and_then(effects::standard_key).is_some()))
 }
 
+pub(super) fn possible_public(name:&str)->bool {
+    let Some(rest)=name.strip_prefix("mcp__") else {return false;};
+    name.len()<=128 && rest.bytes().all(tools::safe)
+        && (1..=32.min(rest.len())).any(|i|rest[i..].strip_prefix("__").is_some_and(|raw|!raw.is_empty()) && valid_server_name(&rest[..i]))
+}
+
 pub(super) fn raw_only(name:&str)->bool {
     !matches!(name,"text"|"mcp_save_disabled"|"mcp_register"|"mcp_register_stdio"|"mcp_register_http"|"mcp_unregister")
         && !name.starts_with("mcp__") && !super::tools::available(name) &&
@@ -203,6 +209,13 @@ pub(super) fn raw_only(name:&str)->bool {
 // Hints for pending goals are not evidence. Prefer the actual, unique route.
 // Before registration only canonical reference names have a known owner.
 pub(super) fn read_source(name:&str)->Option<String> {
+    lookup_source(name,true)
+}
+pub(super) fn expected_reader(name:&str)->Option<String> {
+    // An undiscovered name with several potential service boundaries is ambiguous.
+    lookup_source(name,name.matches("__").count()==2 && !name.contains("___"))
+}
+fn lookup_source(name:&str,allow_hint:bool)->Option<String>{
     let mgr=MANAGER.lock().unwrap();
     let owners:Vec<_>=mgr.active.iter().filter_map(|(server,s)| {
         let snap=s.view.lock().unwrap();
@@ -211,6 +224,7 @@ pub(super) fn read_source(name:&str)->Option<String> {
     if !owners.is_empty(){
         return match owners.as_slice(){[(server,true)]=>Some((*server).clone()),_=>None}
     }
+    if !allow_hint{return None}
     let (server,raw)=name.strip_prefix("mcp__")?.rsplit_once("__")?;
     (valid_server_name(server) && effects::standard_key(raw).is_some()).then(||server.to_owned())
 }

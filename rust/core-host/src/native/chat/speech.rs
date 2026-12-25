@@ -177,7 +177,7 @@ pub(super) fn call(turn: &Turn, call: &Value) -> RpcResult {
 }
 
 pub(super) fn call_with_source(turn: &Turn, call: &Value, source: &str) -> RpcResult {
-    if call["name"]=="group_send" && work::dispatch::pending(turn) {
+    if call["name"]=="group_send" && source!="submit" && work::dispatch::pending(turn) {
         return Err(invalid(work::dispatch::hint(turn)));
     }
     let speech = turn

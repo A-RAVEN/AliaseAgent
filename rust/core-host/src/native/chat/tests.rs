@@ -3267,6 +3267,13 @@ async fn work_proof_media_receipts_require_public_delivery_before_confirmation()
         let output=work::manage(&t,&send);
         let receipt=model::deliver(&t,send,output).unwrap();
         assert_eq!(receipt["status"],"done");
+        let media=json!({"pass":false,"message":"","attachment_ids":[key]});
+        assert!(work::dispatch::delivery(&t,&media));
+        for wrong in [json!({"message":"done"}),json!({"members":["A"]}),json!({"attachment_ids":["other"]})]{
+            let mut item=media.clone();
+            item.as_object_mut().unwrap().extend(wrong.as_object().unwrap().clone());
+            assert!(!work::dispatch::delivery(&t,&item));
+        }
         assert_ne!(receipt["submittedNote"],true);
         assert!(work_call(&host,"no",act("confirm")).unwrap_err().message.contains("成品尚未交付"));
         let cfg=model::Config::load(&core,&sid,Some("B")).unwrap();

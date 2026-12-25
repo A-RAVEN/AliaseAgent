@@ -481,6 +481,8 @@ impl Chain {
                 // passing unverified model text to the next member. Already
                 // committed invitations still travel via offers on completion.
                 if work::dispatch::pending(&turn) && !turn.cancelled()
+                    && !result.as_ref().is_ok_and(|r| !r.pass && r.text.is_empty() && r.routes.is_empty() && !r.attachments.is_empty()
+                        && work::dispatch::delivery(&turn,&json!({"pass":false,"message":"","attachment_ids":r.attachments})))
                     && (result.is_ok() || context.exhausted || result.as_ref().is_err_and(|e|
                         e.message==model::recovery::BLOCKED || e.message.starts_with("protocol_corrections_exhausted"))) {
                     context.exhausted=false;
@@ -707,7 +709,7 @@ impl Chain {
         let offers = if turn.mode() == "owner" && matches!(status, "replied" | "passed") {
             work::offers(turn)?
         } else { Vec::new() };
-        if let Some(issue)=work::dispatch::issue(turn) && status=="passed" {
+        if let Some(issue)=work::dispatch::issue(turn) && matches!(status,"passed"|"replied") {
             step["dispatchIssue"]=json!(issue);
             step["hadToolError"]=json!(true);
         }

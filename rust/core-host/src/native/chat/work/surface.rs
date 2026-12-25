@@ -36,7 +36,12 @@ pub(in crate::native::chat) fn surface(
         false
     };
     let can_publish = owner && !automated && !did("claim")?;
-    turn.dispatch.lock().unwrap().publish_disabled = !can_publish;
+    {
+        let mut dispatch=turn.dispatch.lock().unwrap();
+        dispatch.publish_disabled=!can_publish;
+        dispatch.automated=automated;
+        dispatch.active=turn.work_execution.clone();
+    }
     let can_claim = !busy && (!owner || !did("publish")?);
     let mut actions = vec!["list"];
     if can_publish {
@@ -128,6 +133,9 @@ pub(in crate::native::chat) fn surface(
             });
         }
         let mut detail = String::from("单独调用，按 id 操作。");
+        if !recipients.is_empty() && actions.contains(&"reopen"){
+            props["inviteMember"]=json!({"type":"string","enum":recipients,"description":"退回时改派的接手人"});
+        }
         if !recipients.is_empty() {
             props["tasks"]["items"]["properties"]["inviteMember"] = json!({
                 "type":"string","enum":recipients,"description":"接手人显示名，发布成功后自动通知，成员仍需认领。"
@@ -232,7 +240,7 @@ pub(in crate::native::chat) fn surface(
             work["description"] = json!(format!("{detail} 认领后按工作权限开放其他操作。"));
         }
     }
-    dispatch::constrain(turn,tools);
+    dispatch::constrain(&c,turn,tools);
     if running {
         system.push_str("\n后台作业仍在运行，完成后会通知你。");
     }
