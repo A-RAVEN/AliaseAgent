@@ -52,9 +52,8 @@ import type { AvatarData } from './components/Avatar';
 import { GroupView, type GroupComposerDraft } from './group/GroupView';
 import { mergeMemberToolEvent, removePersistedMemberTools, type MemberLiveTool } from './group/memberPrivate';
 import { currentJobs, mergeGroupActivities, mergeWorkEvents, type GroupActivity, type WorkRecord } from './group/activity';
+import { RefreshLane, SnapshotQueue, invalidateRunning } from './group/refresh';
 import {
-  loadingMemberSnapshot,
-  snapshotStateFromView,
   splitGroupMessages,
   type MemberSnapshotState,
 } from './group/model';
@@ -308,6 +307,24 @@ export default function App() {
   const currentSessionIdRef = useRef<string | null>(null);
   // 群加载请求代次（D2）：每次 `loadGroup` 自增，过期响应在每个 await 后丢弃。
   const loadGenerationRef = useRef(0);
+  const lane = useRef(new RefreshLane());
+  const snapshotQueue = useRef<SnapshotQueue | null>(null);
+  const roster = useRef<GroupSummary | null>(null);
+  const chainLoaded = useRef(false);
+  const [runningUnknown, setRunningUnknown] = useState(false);
+  const resetGroupReads = useCallback(() => {
+    loadGenerationRef.current++;
+    lane.current = new RefreshLane();
+    snapshotQueue.current?.close();
+    snapshotQueue.current = null;
+    roster.current = null;
+    chainLoaded.current = false;
+    setGroupSnapshots({});
+    setGroupSummary(invalidateRunning);
+    setGroupChain(null);
+    setGroupStreamingMembers([]);
+    setRunningUnknown(true);
+  }, []);
   const requestedAttachments = useRef<Set<string>>(new Set());
   // 单聊发送与停止（change `improve-chat-tool-experience` 4.1）：
   //   - 在途发送按会话各一份；回执按提交快照与会话核对，跨会话不串；
@@ -590,173 +607,122 @@ export default function App() {
     [groupMessages, groupSummary],
   );
 
-  /**
-   * 拉一个组的全部视图数据（成员 / 尾锚一页原始消息 / 每成员快照 / 链状态）。
-   *
-   * change `group-chat-layout` D2：请求代次 + `currentSessionIdRef` 双重守卫，
-   * 每个 await 之后核对，过期结果直接丢弃；`group.list` 与首屏 `message.query`
-   * 成功后一次性提交摘要/消息/游标 + 全部成员的 `loading` 快照，随后逐成员提交。
-   */
   const loadGroup = useCallback(
-    async (
-      sessionId: string,
-      options: { preserveLoadedContent?: boolean } = {},
-    ): Promise<boolean> => {
-      // R.2：入口先判归属，再自增代次。旧群 `onReload` 的续体（以及
-      // `refreshAfterReconnect` 用旧 sessionId 发起的加载）在切走后进入这里时
-      // 必须直接返回 —— 否则它会把新群在途加载的代次顶掉，新群永久占位。
-      if (currentSessionIdRef.current !== sessionId) return false;
-      const preserveLoadedContent = options.preserveLoadedContent === true;
-      const lastSeenSeq = highWater.current.sessionId === sessionId ? highWater.current.seq : undefined;
-      const generation = ++loadGenerationRef.current;
-      const isCurrent = () =>
-        generation === loadGenerationRef.current &&
-        currentSessionIdRef.current === sessionId;
-      try {
-        // 成功拉到组数据前先清掉上一次的错误横幅（组模式下它是唯一错误出口）。
-        setError(null);
-        const list = await client.request<GroupListResult>('group.list');
-        if (!isCurrent()) return false;
-        const summary = list.groups.find((entry) => entry.id === sessionId) ?? null;
-        const pending = liveMessages.current.flatMap(m =>
-          m.sessionId === sessionId && m.presentation && (m.presentation.pending || m.presentation.delivery || m.presentation.reason==="unverified" || m.presentation.reason==="preserve_result") ? [m.presentation.clientSendId] : []);
-        const page = await loadInitialPage(
-          historyReader(client,true),
-          sessionId,
-          HISTORY_PAGE_SIZE, [...new Set(pending)],
-        );
-        if (!isCurrent()) return false;
-        const pages = await bridgeLatestPage(page,
-          preserveLoadedContent ? lastSeenSeq : readingSequences.get(sessionId),
-          (before) => loadEarlierPage(historyReader(client,true),
-            sessionId, HISTORY_PAGE_SIZE, before), isCurrent);
-        if (!isCurrent()) return false;
-        // 分段提交（D2）：摘要只在首屏消息成功后提交，占位以 firstPageReady 为准。
-        setGroupSummary(summary);
-        setWorkEvents((previous) => pages.reduce(
-          (events, part) => mergeWorkEvents(events, part.groupWorkEvents), previous));
-        setGroupActivities((previous) => pages.reduce(
-          (activities, part) => mergeGroupActivities(activities, part.groupActivities), previous));
-        // change `fix-history-tool-card-attribution` D5：事件重载的成功路径是**合并**
-        // （保留已上翻加载的更早消息、按 id 更新/追加），不是用最新一页整体替换 ——
-        // 否则用户已加载的历史会被收回「加载更早的消息」后面。切群首屏仍是替换：
-        // `activateSession` 已先清空消息，空列表合并结果恰好就是最新一页。
-        setGroupMessages(
-          (previous) => pages.reduce(
-            (messages, part) => mergeGroupLatest(messages, part) as Message[], previous).map(m => {
-              const update = page.presentationUpdates?.[String(m.seq)];
-              return update && update.clientSendId === m.presentation?.clientSendId ? {...m, presentation:update} : m;
-            }),
-        );
-        // 游标只向前（更早）移动，不因重拉最新页后退。
-        setGroupEarlierCursor((current) =>
-          preserveLoadedContent && lastSeenSeq !== undefined
-            ? current : mergeGroupEarlierCursor(current, pages[0].earlierCursor),
-        );
-        const snapshots: Record<string, MemberSnapshotState> = {};
-        for (const member of summary?.members ?? []) {
-          snapshots[member.id] = loadingMemberSnapshot();
-        }
-        setGroupSnapshots(snapshots);
-        setGroupFirstPageReady(true);
-        // 逐成员快照：成功/失败各自守卫提交该成员的状态，不阻断首屏。
-        for (const member of summary?.members ?? []) {
+    (sessionId: string, options: { preserveLoadedContent?: boolean } = {}): Promise<boolean> => {
+      if (currentSessionIdRef.current !== sessionId) return Promise.resolve(false);
+      const scope = lane.current;
+      return scope.request(async () => {
+        if (currentSessionIdRef.current !== sessionId || lane.current !== scope) return false;
+        const preserveLoadedContent = options.preserveLoadedContent === true;
+        const lastSeenSeq = highWater.current.sessionId === sessionId ? highWater.current.seq : undefined;
+        const generation = ++loadGenerationRef.current;
+        const isCurrent = () =>
+          generation === loadGenerationRef.current &&
+          currentSessionIdRef.current === sessionId;
+        let listed = false;
+        try {
+          // 成功拉到组数据前先清掉上一次的错误横幅（组模式下它是唯一错误出口）。
+          setError(null);
+          const list = await client.request<GroupListResult>('group.list');
+          if (!isCurrent()) return false;
+          listed = true;
+          const summary = list.groups.find((entry) => entry.id === sessionId) ?? null;
+          const queue = snapshotQueue.current ??= new SnapshotQueue(sessionId,
+            memberId => client.request<GroupViewResult>('group.view', { groupId: sessionId, memberId }),
+            setGroupSnapshots);
+          // Invalidate revoked or replaced entries even if history subsequently fails.
+          queue.reconcile(summary?.members ?? [], true);
+          if (preserveLoadedContent && summary) {
+            // A failed history request must not undo an authoritative removal.
+            roster.current = summary;
+            setGroupSummary(previous => previous?.id === sessionId ? summary : previous);
+          }
+          if (!summary) {
+            roster.current = null;
+            setGroupSummary(null);
+            throw new Error('当前群已不可见');
+          }
+          const pending = liveMessages.current.flatMap(m =>
+            m.sessionId === sessionId && m.presentation && (m.presentation.pending || m.presentation.delivery || m.presentation.reason==="unverified" || m.presentation.reason==="preserve_result") ? [m.presentation.clientSendId] : []);
+          const page = await loadInitialPage(
+            historyReader(client,true),
+            sessionId,
+            HISTORY_PAGE_SIZE, [...new Set(pending)],
+          );
+          if (!isCurrent()) return false;
+          const pages = await bridgeLatestPage(page,
+            preserveLoadedContent ? lastSeenSeq : readingSequences.get(sessionId),
+            (before) => loadEarlierPage(historyReader(client,true),
+              sessionId, HISTORY_PAGE_SIZE, before), isCurrent);
+          if (!isCurrent()) return false;
+          // 分段提交（D2）：摘要只在首屏消息成功后提交，占位以 firstPageReady 为准。
+          roster.current = summary;
+          setGroupSummary(summary);
+          setRunningUnknown(false);
+          setWorkEvents((previous) => pages.reduce(
+            (events, part) => mergeWorkEvents(events, part.groupWorkEvents), previous));
+          setGroupActivities((previous) => pages.reduce(
+            (activities, part) => mergeGroupActivities(activities, part.groupActivities), previous));
+          // change `fix-history-tool-card-attribution` D5：事件重载的成功路径是**合并**
+          // （保留已上翻加载的更早消息、按 id 更新/追加），不是用最新一页整体替换 ——
+          // 否则用户已加载的历史会被收回「加载更早的消息」后面。切群首屏仍是替换：
+          // `activateSession` 已先清空消息，空列表合并结果恰好就是最新一页。
+          setGroupMessages(
+            (previous) => pages.reduce(
+              (messages, part) => mergeGroupLatest(messages, part) as Message[], previous).map(m => {
+                const update = page.presentationUpdates?.[String(m.seq)];
+                return update && update.clientSendId === m.presentation?.clientSendId ? {...m, presentation:update} : m;
+              }),
+          );
+          // 游标只向前（更早）移动，不因重拉最新页后退。
+          setGroupEarlierCursor((current) =>
+            preserveLoadedContent && lastSeenSeq !== undefined
+              ? current : mergeGroupEarlierCursor(current, pages[0].earlierCursor),
+          );
+          setGroupFirstPageReady(true);
+          // 链状态（R.4 / D10）：重连后本地 `sending` 已丢，靠 `group.chain` 恢复
+          // 「链在跑」与取消按钮；核心重启后它是 `idle`（既定语义）。
           try {
-            const memberView = await client.request<GroupViewResult>('group.view', {
+            const chain = await client.request<GroupChainResult>('group.chain', {
               groupId: sessionId,
-              memberId: member.id,
             });
             if (!isCurrent()) return false;
-            setGroupSnapshots((previous) => ({
-              ...previous,
-              [member.id]: snapshotStateFromView(memberView),
-            }));
-          } catch (viewError: unknown) {
+            setGroupChain(chain);
+            chainLoaded.current = true;
+          } catch (error) {
             if (!isCurrent()) return false;
-            setGroupSnapshots((previous) => ({
-              ...previous,
-              [member.id]: {
-                status: 'error',
-                snapshot: null,
-                error: errorText(viewError),
-              },
-            }));
+            setGroupChain(null);
+            chainLoaded.current = false;
+            setError('未能刷新群协作状态：' + errorText(error));
           }
-        }
-        // 链状态（R.4 / D10）：重连后本地 `sending` 已丢，靠 `group.chain` 恢复
-        // 「链在跑」与取消按钮；核心重启后它是 `idle`（既定语义）。
-        try {
-          const chain = await client.request<GroupChainResult>('group.chain', {
-            groupId: sessionId,
-          });
+          return true;
+        } catch (groupError: unknown) {
           if (!isCurrent()) return false;
-          setGroupChain(chain);
-        } catch {
-          if (!isCurrent()) return false;
+          if (!listed) roster.current = null;
+          setGroupSummary(invalidateRunning);
+          setRunningUnknown(true);
+          setError(`加载组视图失败：${errorText(groupError)}`);
+          // R.4 / R.8：重载失败（以及首屏失败）都清链与流式状态，防止旧链让取消按钮
+          // 误启用、成员卡片显示假的「正在反应…」。
           setGroupChain(null);
+          setGroupStreamingMembers([]);
+          if (!preserveLoadedContent) {
+            // 首屏首次失败：清空并保留 GroupLoading 占位（不得用空时间线冒充完成）。
+            setGroupSummary(null);
+            setGroupLiveTools({});
+            setWorkEvents([]);
+            setGroupActivities([]);
+            setGroupMessages([]);
+            setGroupEarlierCursor(null);
+            setGroupSnapshots({});
+            setGroupFirstPageReady(false);
+          }
+          // 重载失败：时间线 / 成员 / 游标 / 快照原样保留，只显示错误。
+          return false;
         }
-        return true;
-      } catch (groupError: unknown) {
-        if (!isCurrent()) return false;
-        setError(`加载组视图失败：${errorText(groupError)}`);
-        // R.4 / R.8：重载失败（以及首屏失败）都清链与流式状态，防止旧链让取消按钮
-        // 误启用、成员卡片显示假的「正在反应…」。
-        setGroupChain(null);
-        setGroupStreamingMembers([]);
-        if (!preserveLoadedContent) {
-          // 首屏首次失败：清空并保留 GroupLoading 占位（不得用空时间线冒充完成）。
-          setGroupSummary(null);
-          setGroupLiveTools({});
-          setWorkEvents([]);
-          setGroupActivities([]);
-          setGroupMessages([]);
-          setGroupEarlierCursor(null);
-          setGroupSnapshots({});
-          setGroupFirstPageReady(false);
-        }
-        // 重载失败：时间线 / 成员 / 游标 / 快照原样保留，只显示错误。
-        return false;
-      }
+      });
     },
     [client, readingSequences],
-  );
-
-  /** 只重拉一个成员的快照（成员视图的「重试」，不重载整条时间线）。 */
-  const reloadMemberSnapshot = useCallback(
-    async (memberId: string) => {
-      const sessionId = currentSessionIdRef.current;
-      if (!sessionId) return;
-      const generation = loadGenerationRef.current;
-      const isCurrent = () =>
-        generation === loadGenerationRef.current &&
-        currentSessionIdRef.current === sessionId;
-      setGroupSnapshots((previous) => ({
-        ...previous,
-        [memberId]: loadingMemberSnapshot(),
-      }));
-      try {
-        const memberView = await client.request<GroupViewResult>('group.view', {
-          groupId: sessionId,
-          memberId,
-        });
-        if (!isCurrent()) return;
-        setGroupSnapshots((previous) => ({
-          ...previous,
-          [memberId]: snapshotStateFromView(memberView),
-        }));
-      } catch (viewError: unknown) {
-        if (!isCurrent()) return;
-        setGroupSnapshots((previous) => ({
-          ...previous,
-          [memberId]: {
-            status: 'error',
-            snapshot: null,
-            error: errorText(viewError),
-          },
-        }));
-      }
-    },
-    [client],
   );
 
   /** 组视图上翻：复用聊天屏同一套 `before`/`prevCursor` 分页，补更早一页。 */
@@ -796,7 +762,7 @@ export default function App() {
       // 先同步写 ref，再写 state：守卫读的是 ref，不能读到旧 id。
       currentSessionIdRef.current = session?.id ?? null;
       setCurrentSessionId(session?.id ?? null);
-      loadGenerationRef.current += 1; // 让在途的单聊/群聊加载全部过期
+      resetGroupReads();
       // 聊天侧
       setView(emptyChatView);
       setEarlierCursor(null);
@@ -834,7 +800,7 @@ export default function App() {
         }
       }
     },
-    [loadGroup, loadLatestPage],
+    [loadGroup, loadLatestPage, resetGroupReads],
   );
 
   const loadSessions = useCallback(async () => {
@@ -971,7 +937,7 @@ export default function App() {
           const loaded = await loadGroup(groupId, { preserveLoadedContent: true });
           // R.8：只有「这次重拉成功」且「用户还停在这个群」才 bump 提示游标；
           // 过期/失败的重载不得让别的群或重挂后的视图误触发一次性提示。
-          if (loaded && currentSessionIdRef.current === groupId) {
+          if (loaded && chainLoaded.current && currentSessionIdRef.current === groupId) {
             setGroupChainCompletedTick((tick) => tick + 1);
           }
         })();
@@ -1142,6 +1108,7 @@ export default function App() {
     const offStatus = client.onStatus((nextStatus) => {
       window.clearTimeout(retryInit);
       connectionEpoch.current++;
+      resetGroupReads();
       const generation = ++connectionGeneration;
       workspaceReady = false;
       latestWorkspaceRequest = null;
@@ -1203,6 +1170,9 @@ export default function App() {
     client.connect(coreWsUrl).catch((error: unknown) => setError(errorText(error)));
     return () => {
       connectionGeneration++;
+      snapshotQueue.current?.close();
+      lane.current = new RefreshLane();
+      loadGenerationRef.current++;
       window.clearTimeout(retryInit);
       verifiedStorage.current = null;
       document.removeEventListener('visibilitychange', onForeground);
@@ -1836,6 +1806,7 @@ export default function App() {
             sendBlocked={status !== 'open'}
             sendProgress={sendProgress}
             sendProgressForMessage={sendProgressForMessage}
+            runningUnknown={runningUnknown}
             group={groupSummary}
             members={groupSummary.members}
             timeline={groupSplit.timeline}
@@ -1863,16 +1834,14 @@ export default function App() {
             onReload={() => loadGroup(groupSummary.id, { preserveLoadedContent: true })}
             onReadMember={async (memberId) => {
               const groupId = groupSummary.id;
-              const generation = loadGenerationRef.current;
-              const { groups } = await client.request<GroupListResult>('group.list');
-              if (currentSessionIdRef.current !== groupId) return null;
-              const latest = groups.find(group => group.id === groupId);
-              if (latest && generation === loadGenerationRef.current) {
-                setGroupSummary(previous => previous?.id === groupId ? latest : previous);
-              }
-              return latest?.members?.find(member => member.id === memberId) ?? null;
+              const scope = lane.current;
+              await loadGroup(groupId, {preserveLoadedContent:true});
+              if (lane.current !== scope || roster.current?.id !== groupId) return null;
+              return roster.current?.members.find(member => member.id === memberId) ?? null;
             }}
-            onReloadMemberSnapshot={(memberId) => void reloadMemberSnapshot(memberId)}
+            onReloadMemberSnapshot={(memberId) => {
+              if (snapshotQueue.current?.groupId === groupSummary.id) snapshotQueue.current.retry(memberId);
+            }}
             onError={(message) => {
               if (currentSessionIdRef.current === groupSummary.id) setError(message);
             }}

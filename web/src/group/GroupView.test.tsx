@@ -6,6 +6,7 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
+import { invalidateRunning } from './refresh';
 import { GroupView, type GroupViewProps } from './GroupView';
 import { mp4, bindClip } from "./videoDraft";
 import { parseVideoDraft, applyVideoDraft, inspectEditor, canShowEditor } from '../workspaceEditor';
@@ -1138,12 +1139,14 @@ it('窄屏长名移除成员有独立标记，且仍可打开其历史', () => {
   const name = '需要被截断但不能盖住移除标记的成员'.repeat(6);
   const removed = { ...member('a', name), removedAt: 123 };
   const open = vi.fn((route: { enter?: () => void }) => route.enter?.());
-  renderGroup({
+  const {update}=renderGroup({
     members: [removed],
     navigation: { phone: true, open, readingStates: { current: new Map() } } as unknown as
       React.ContextType<typeof PhoneNavigation>,
   });
   fireEvent.click(screen.getByTestId('phone-group-details'));
+  update({error:'未能加载当前状态'});
+  expect(screen.getByTestId('group-members').contains(screen.getByTestId('group-view-error'))).toBe(true);
   const link = screen.getByRole('button', { name: `查看成员 ${name}` });
   const badge = screen.getByTestId('member-removed-a');
   expect(link.classList.contains('truncate')).toBe(true);
@@ -2085,4 +2088,61 @@ it('does not assume the other operation in a rejected batch was a notification',
     {role:'user',seq:1,content:'请安排',author:null,authorName:null,clientSendId:'mixed',hasProcess:true,dispatchIssue:'mixed'},
   ]});
   expect(screen.getByText(/同时尝试了其他操作/).textContent).not.toContain('通知');
+});
+
+it('群级重载失败时不凭旧并行标记取消，后续运行可恢复',()=>{
+  const members=[member('a','甲'),member('b','乙')];
+  const {update}=renderGroup({members});
+  for (const ids of [[],['a'],['a','b']]) {
+    const group={...groupOf(members),busy:!!ids.length,runningMemberId:ids[0]??null,runningMemberIds:ids};
+    update({group});
+    expect(!!screen.queryByTestId('group-cancel')).toBe(!!ids.length);
+    const invalid=invalidateRunning(group)!;
+    update({group:invalid,runningUnknown:true,error:'群历史读取失败'});
+    expect(screen.getByTestId('group-view-error').closest('[data-group-conversation]')).toBeTruthy();
+    expect(screen.queryByTestId('group-cancel')).toBeNull();
+    expect(screen.getByTestId('member-status-a').dataset.state).toBe('unknown');
+    update({group:invalid,runningUnknown:true,streamingMembers:['b']});
+    expect(screen.getByTestId('member-status-b').dataset.state).toBe('running');
+    expect(screen.queryByTestId('group-cancel')).not.toBeNull();
+  }
+});
+
+it('不同名单宽度和占用状态复用外框、滚动锚点和设置焦点',()=>{
+  const members=['a','b','c'].map(id=>member(id,'长名称'.repeat(15)));
+  const {update}=renderGroup({members});
+  const ring=screen.getByTestId('member-ring-b');
+  const list=screen.getByTestId('group-members');
+  const settings=screen.getByTestId('member-edit-c');
+  const shape=ring.parentElement!.style.cssText;
+  const ready:MemberSnapshotState={status:'ok',error:null,snapshot:{
+    sessionId:'g-1',model:'m',thinkingMode:'disabled',thinkingEffort:'',capturedAt:'now',agentType:'general',
+    windowTokens:1000,messages:[],skillFailures:[],skillFailureNotice:null,
+    breakdown:{rawTokens:5,usedTokens:5,conversationTokens:5,windowTokens:1000,level1Tokens:0,level2Tokens:0,fixedOverheadTokens:0},
+  }};
+  const variants:MemberSnapshotState[]=[{status:'loading',snapshot:null,error:null},ready,
+    {status:'error',snapshot:null,error:'读取失败'},readySnapshot,ready];
+  for (const width of ['183px','410px']) {
+    list.style.width=width;
+    list.scrollTop=45;
+    settings.focus();
+    for (const state of variants) {
+      const busy=state.status==='ok';
+      update({snapshots:{b:state},streamingMembers:busy?['a','b']:[],group:{...groupOf(members),busy}});
+      if (busy) expect(screen.getByTestId('reaction-active').title).toContain(members[0].name);
+      expect((screen.getByTestId('group-workspace-edit') as HTMLButtonElement).disabled).toBe(busy);
+      expect(screen.getByTestId('group-workspace').children.length).toBe(2);
+      expect(screen.getByTestId('member-ring-b')).toBe(ring);
+      expect(ring.parentElement!.style.cssText).toBe(shape);
+      expect(ring.dataset.ringState).toBe(state.status);
+      expect(document.activeElement).toBe(settings);
+      expect(list.scrollTop).toBe(45);
+    }
+  }
+  act(()=>ring.focus());
+  expect(screen.getByTestId('member-ring-detail-b').textContent).toContain('5 / 窗口 1000');
+  update({snapshots:{b:readySnapshot}});
+  expect(screen.queryByTestId('member-ring-detail-b')).toBeNull();
+  fireEvent.click(settings);
+  expect(screen.getByTestId('override-editor-c')).toBeTruthy();
 });

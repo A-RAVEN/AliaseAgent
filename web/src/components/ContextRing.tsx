@@ -213,33 +213,22 @@ export function MemberRing({
   const breakdown =
     snapshot !== undefined && snapshot.status === 'ok' ? snapshot.snapshot.breakdown : null;
 
-  if (state.kind !== 'ok' || breakdown === null) {
-    const label =
-      state.kind === 'loading' ? '读取中' : state.kind === 'error' ? '读取失败' : '没有快照';
-    return (
-      <span
-        data-testid={testId}
-        data-ring-state={state.kind}
-        title={`上下文占用：${label}`}
-        aria-label={`上下文占用：${label}`}
-        className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full border border-line text-xs text-muted"
-      >
-        {state.kind === 'loading' ? '…' : '—'}
-      </span>
-    );
-  }
-
-  const segments = ringSegments(breakdown);
+  const label = state.kind === 'loading' ? '读取中' : state.kind === 'error' ? '读取失败' : '没有快照';
   const size = avatarSizes.member;
+  const available = state.kind === 'ok' && breakdown !== null;
+  const accessible = available
+    ? `上下文占用：对话估算 ${breakdown.conversationTokens} / 窗口 ${breakdown.windowTokens} tokens`
+    : `上下文占用：${label}`;
   return (
-    <div className="relative shrink-0">
+    <div className="relative flex shrink-0 items-center justify-center" style={{width:size, height:size}}>
       <div
         data-testid={testId}
-        data-ring-state="ok"
+        data-ring-state={state.kind}
         role="img"
-        tabIndex={0}
-        aria-label={`上下文占用：对话估算 ${breakdown.conversationTokens} / 窗口 ${breakdown.windowTokens} tokens`}
-        aria-describedby={open ? detailId : undefined}
+        tabIndex={available ? 0 : -1}
+        title={available ? undefined : accessible}
+        aria-label={accessible}
+        aria-describedby={open && available ? detailId : undefined}
         onMouseEnter={() => setOpen(true)}
         onMouseLeave={() => setOpen(false)}
         onFocus={() => setOpen(true)}
@@ -247,11 +236,12 @@ export function MemberRing({
         onKeyDown={(event) => {
           if (event.key === 'Escape') setOpen(false);
         }}
-        className="inline-flex items-center justify-center rounded-full outline-none"
+        className={'flex h-full w-full items-center justify-center rounded-full outline-none ' +
+          (available ? '' : 'border border-line text-xs text-muted')}
       >
-        <DonutRing breakdown={breakdown} size={size} />
+        {available ? <DonutRing breakdown={breakdown} size={size} /> : (state.kind === 'loading' ? '…' : '—')}
       </div>
-      {open && (
+      {open && available && (
         <div
           id={detailId}
           data-testid={detailId}
@@ -262,7 +252,7 @@ export function MemberRing({
             对话估算 {breakdown.conversationTokens} / 窗口 {breakdown.windowTokens} tokens
           </p>
           <ul className="mt-1 space-y-1">
-            {segments.map((segment, index) => (
+            {ringSegments(breakdown).map((segment, index) => (
               <li key={index} data-testid={`${detailId}-segment`} data-tokens={segment.tokens}>
                 {SEGMENT_LABELS[index]}（估算） {segment.tokens}
               </li>

@@ -142,6 +142,7 @@ export interface GroupViewProps {
   draftStore?: DraftStore<GroupComposerDraft>;
   templateSummaries?: import('../protocol').TemplateSummary[];
   client: CoreClient;
+  runningUnknown?: boolean;
   group: GroupSummary;
   members: GroupMemberSummary[];
   timeline: GroupTimelineItem[];
@@ -194,7 +195,7 @@ export function GroupView({
   contextTarget, onContextLocated,
   sessions, remote, onNavigate,
   client,
-  group,
+  group, runningUnknown = false,
   members,
   timeline,
   activities,
@@ -1416,6 +1417,19 @@ export function GroupView({
     );
   }
 
+  const notices = <>
+      {error !== null && error !== undefined && (
+        <div
+          data-testid="group-view-error"
+          className="border-b border-danger/40 bg-danger/10 px-4 py-2 text-sm text-danger"
+        >
+          {error}
+        </div>
+      )}
+
+      {!remote && /Codex.*(登录|授权|unauthorized|401)/i.test([error, chainError, ...chain?.steps.filter(s => s.status === 'failed').map(s => s.error) ?? []].join(' ')) &&
+        <CodexAccount client={client} />}
+  </>;
   return (
     <GroupVideoHistory.Provider value={remote ? null : openVideoHistory}>
     <ReferencePreview sessionId={group.id} view={JSON.stringify([tab,selectedMemberId])}><div
@@ -1425,9 +1439,9 @@ export function GroupView({
       data-active-tab={tab}
     >
       <header className="group-header relative z-30 border-b border-line px-4 py-2">
-        {/* 第一行：身份与全局动作（窄屏可换行，不为宽屏再写一套） */}
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <div className="min-w-0">
+        {/* 第一行：临时运行提示不挤走群标题或操作 */}
+        <div className="flex min-h-8 items-center justify-between gap-2 max-sm:grid max-sm:grid-cols-[minmax(0,1fr)_auto] max-sm:grid-rows-[2rem_1.25rem]">
+          <div className="min-w-0 flex-1">
             <h1 className="truncate text-xl font-semibold">{phone ? (
               tab === 'chat' && !membersOpen
                 ? <button type="button" ref={membersToggleRef} data-testid="phone-group-details"
@@ -1440,18 +1454,19 @@ export function GroupView({
               } else setMembersOpen(true);
             }}>{group.title} ›</button>}</h1>
           </div>
-          <div className="flex min-w-0 flex-wrap items-center gap-2">
+          <div className="flex min-w-0 max-w-[64%] items-center gap-2 max-sm:contents">
             {chainRunning && (
-              <span className="text-xs text-accent" data-testid="reaction-active">
+              <span className="min-w-0 overflow-x-auto whitespace-nowrap text-xs text-accent [scrollbar-width:none] max-sm:col-span-2 max-sm:row-start-2" title={reactionText} data-testid="reaction-active">
                 {reactionText}
               </span>
             )}
+            <div className="flex shrink-0 items-center gap-2">
             {cancelEnabled && <button
               type="button"
               data-testid="group-cancel"
               disabled={!cancelEnabled}
               onClick={() => void cancelChain()}
-              className="min-h-6 rounded-card border border-danger/40 px-2 py-1 text-xs text-danger/80 hover:text-danger disabled:opacity-40"
+              className="min-h-6 shrink-0 rounded-card border border-danger/40 px-2 py-1 text-xs text-danger/80 hover:text-danger disabled:opacity-40"
             >
               停止本轮
             </button>}
@@ -1468,11 +1483,12 @@ export function GroupView({
                 aria-expanded={membersOpen}
                 aria-controls="group-members"
                 onClick={() => setMembersOpen((previous) => !previous)}
-                className="min-h-6 rounded-card border border-line px-2 py-1 text-xs text-muted hover:text-fg xl:hidden"
+                className="min-h-6 shrink-0 rounded-card border border-line px-2 py-1 text-xs text-muted hover:text-fg xl:hidden"
               >
                 成员
               </button>
             )}
+            </div>
           </div>
         </div>
         {/* 第二行：标签 + 组设置 */}
@@ -1521,16 +1537,16 @@ export function GroupView({
               成员视图
             </button>
           </div>
-          <div className="flex min-w-0 flex-wrap items-center gap-3">
+          <div className="flex min-w-0 flex-1 items-center justify-end gap-3">
             {tab === 'chat' && display.menu}
             {/* 群主（change `group-smart-routing` 4.1）：当前群主 + 一句含义。
                 指定即开启发言路由——没有独立的 routing 开关（D1：一个概念一个控制点）。 */}
-            <span className="text-xs text-muted" data-testid="group-owner">
+            <span className="truncate text-xs text-muted" title={externalOwner ? externalOwner.name : ownerLabel(group.ownerMemberId, members)} data-testid="group-owner">
               {externalOwner ? '外部群主 · ' + externalOwner.name : ownerLabel(group.ownerMemberId, members)}
             </span>
             {/* 链活动指示里的最近一次群主路由（D7）；无群主 / 本链无决策时不显示。 */}
             {chainRunning && ownerRoutingText !== null && (
-              <span className="text-xs text-accent" data-testid="group-owner-routing">
+              <span className="truncate text-xs text-accent" title={ownerRoutingText} data-testid="group-owner-routing">
                 {ownerRoutingText}
               </span>
             )}
@@ -1539,17 +1555,7 @@ export function GroupView({
       </header>
       {sessions && onNavigate && <GroupLinks editorRequest={editorRequest} key={group.id} {...{sessions, remote, onNavigate, group, client, templates, onError, onReload}} />}
 
-      {error !== null && error !== undefined && (
-        <div
-          data-testid="group-view-error"
-          className="border-b border-danger/40 bg-danger/10 px-4 py-2 text-sm text-danger"
-        >
-          {error}
-        </div>
-      )}
-
-      {!remote && /Codex.*(登录|授权|unauthorized|401)/i.test([error, chainError, ...chain?.steps.filter(s => s.status === 'failed').map(s => s.error) ?? []].join(' ')) &&
-        <CodexAccount client={client} />}
+      {tab !== 'chat' && notices}
       {!owner && <p role="status" className="border-b border-warn/40 px-4 py-2 text-sm text-warn">
         {activeMembers.length ? '请在群设置中指定群主后再发送。' : '请添加第一位成员作为群主。'}
       </p>}
@@ -1568,6 +1574,7 @@ export function GroupView({
       >
         {/* R.6：主地标由 `ChatShell` 提供，这里用 section（时间线列不写 main）。 */}
         <section data-group-conversation data-display={display.mode} className="group-conversation flex min-w-0 flex-1 flex-col" inert={phone && membersOpen}>
+          {tab === 'chat' && !membersOpen && notices}
           {display.panel}
           <section
             ref={timelineRef}
@@ -1873,7 +1880,10 @@ export function GroupView({
                 onClick={openWorkspace}
                 className="min-h-6 shrink-0 rounded-card border border-line px-2 py-1 text-xs text-muted hover:text-fg disabled:opacity-40"
               >
-                切换
+                <span className="grid">
+                  <span className={chainRunning ? 'invisible' : ''} style={{gridArea:'1/1'}} aria-hidden={chainRunning}>切换</span>
+                  <span className={chainRunning ? '' : 'invisible'} style={{gridArea:'1/1'}} aria-hidden={!chainRunning}>结束后切换</span>
+                </span>
               </button>
             </div>
             <details key={group.workspace} className="mt-1 min-w-0 text-xs text-muted">
@@ -1883,7 +1893,6 @@ export function GroupView({
               </summary>
               <p className="mt-1 whitespace-pre-wrap [overflow-wrap:anywhere]">{workspaceLabel(group.workspace)}</p>
             </details>
-            {chainRunning && <p className="mt-1 text-xs text-muted">链运行中，结束后可切换目录</p>}
           </div>
           <section className="mb-3 rounded-card border border-line bg-bg/40 p-2">
             <h2 className="text-xs font-semibold text-muted">群公告</h2>
@@ -1909,7 +1918,7 @@ export function GroupView({
           </div>
           <ul className="space-y-2" data-testid="group-members-list">
             {members.map((member) => {
-              const runState = memberRunState({
+              const signal = memberRunState({
                 memberId: member.id,
                 streamingMembers,
                 runningMemberId: group.runningMemberId,
@@ -1918,6 +1927,8 @@ export function GroupView({
                 runningMemberIds:
                   group.parallelEnabled ? group.runningMemberIds : undefined,
               });
+              const runState = runningUnknown && signal === 'idle' ? 'unknown' : signal;
+              const statusLabel = runState === 'running' ? '运行中' : runState === 'unknown' ? '状态待更新' : '空闲';
               const controls = memberPanelControls({ removed: member.removedAt !== null });
               const selectedTemplate = templateDraft[member.id] ?? member.template;
               const target = templateSummaries?.find(t => t.name === selectedTemplate);
@@ -1983,8 +1994,8 @@ export function GroupView({
                         <span
                           data-testid={`member-status-${member.id}`}
                           data-state={runState}
-                          title={runState === 'running' ? '运行中' : '空闲'}
-                          aria-label={runState === 'running' ? '运行中' : '空闲'}
+                          title={statusLabel}
+                          aria-label={statusLabel}
                           className={
                             runState === 'running'
                               ? 'status-dot-running inline-block h-2 w-2 shrink-0 rounded-full bg-ok animate-pulse'
@@ -1998,7 +2009,7 @@ export function GroupView({
                         )}
                       </div>
                     </div>
-                    {!memberIsExternal(member) && (
+                    {!memberIsExternal(member) && snapshots[member.id]?.status !== "external" && (
                       <MemberRing memberId={member.id} snapshot={snapshots[member.id]} />
                     )}
                     <button
@@ -2134,6 +2145,10 @@ export function GroupView({
             })}
           </ul>
           <Participants memberAvatars={memberAvatars} key={group.id} {...{group,sessions,client,onReload,onError,onNavigate,remote,editorRequest}} />
+          {tab === 'chat' && membersOpen &&
+            <div className="sticky bottom-0 z-10 max-h-[45%] shrink-0 overflow-y-auto bg-surface empty:hidden" role="status">
+              {notices}
+            </div>}
         </aside>
       </div>
 
