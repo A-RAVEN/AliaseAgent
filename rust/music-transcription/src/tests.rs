@@ -145,3 +145,12 @@ fn supplied_beats() {
     assert_eq!(d.tempo[1].micros, 400000);
     assert!(with_beats(&c, s, Some(&[1100., 1050.])).is_err())
 }
+
+#[test]
+fn first_tempo_uses_sample_position() {
+    let mut c = sound(&[&[69.], &[69.]]);
+    c.first += 1;
+    let d = with_beats(&c, &AtomicBool::new(false), Some(&[1000.01, 1400.01])).unwrap();
+    assert_eq!(d.tempo[0].micros, 400000);
+    assert_eq!(d.tempo[0].ms, c.time(0));
+}

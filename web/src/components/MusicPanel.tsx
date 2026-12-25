@@ -1,3 +1,4 @@
+import {loadSelection} from './audioSelection';
 import { useEffect, useRef, useState } from 'react';
 import type { CoreClient } from '../protocol';
 import type { VideoTarget } from './Video';
@@ -5,7 +6,7 @@ import type { VideoTarget } from './Video';
 type Music={combined?:{repeatedCandidates:Music["repeatedCandidates"]};beatsMs?:number[];intervalMs:number|null;onsetsMs:number[];accentsMs:number[];levels:{rmsDb:number;stereo?:{rightMinusLeftDb:number}};
   regions:{startMs:number;endMs:number;intervalMs?:number}[];repeatedCandidates:{aMs:number;bMs:number;lengthMs:number}[];
   loop:{waveJump:number;tailPeak:number;offPulse?:boolean}};
-type Reading={audioId:string;startMs:number;endMs:number;durationMs:number;nextMs?:number;music:Music;other?:Reading;comparison?:{aligned:{matchGainDb:number[]};original:{pitchDistance:number}}};
+type Reading={selection?:{startMs:number;endMs:number};audioId:string;startMs:number;endMs:number;requestedEndMs?:number;durationMs:number;nextMs?:number;music:Music;other?:Reading;comparison?:{aligned:{matchGainDb:number[]};original:{pitchDistance:number}}};
 const sec=(t:number)=>(t/1000).toFixed(2);
 export const phase=(t:number,a:number,b:number)=>a>0?Math.min(1,Math.max(0,t/a))*b:0;
 export function musicState(id:string){
@@ -40,7 +41,7 @@ export function MusicPanel({client,id,command,inline=false}:{client:CoreClient;i
    setError('');setSources([]);setSide(0);setLoops(0);setMatch(false);looping.current=false;
    switchTime.current={from:0,to:selection.timeMs??0,resume:inline||selection.action==='clip'};
    async function load(){
-     const {otherId,track=0,otherTrack=0,startMs,endMs,otherStartMs,otherEndMs}=selection;
+     const {otherId,track=0,otherTrack=track,startMs,endMs,otherStartMs,otherEndMs}=selection;
      const range={audioId:id,requestId,track,startMs,endMs,otherId,otherTrack,otherStartMs,otherEndMs};
      type Segment={audioId:string;startMs:number;endMs:number;music?:Music};
      let rows:Segment[];
@@ -52,23 +53,22 @@ export function MusicPanel({client,id,command,inline=false}:{client:CoreClient;i
        const report=await client.request<Reading>(otherId?'music.compare':endMs?'music.section':'music.overview',range);
        pending=false;
        if(!live)return;
-       rows=[report,...(report.other?[report.other]:[])];
+       rows=[report,...(report.other?[report.other]:[])].map((r,i)=>({...r,
+          startMs:r.selection?.startMs??(i?otherStartMs??startMs:startMs)??r.startMs,
+          endMs:r.selection?.endMs??(i?otherEndMs??endMs:endMs)??r.requestedEndMs??r.endMs}));
        if(report.audioId!==id||report.other?.audioId!==otherId)throw Error('原片已变化');
      }
      const clips=await Promise.all(rows.map(async (row,i)=>{
        const at=i?otherTrack:track;
-       const data=await client.request<{wav:string;startMs:number;endMs:number;samplePrecisionMs?:number;rmsDb?:number;track?:{track:number}}>('audio.preview',
-         {audioId:row.audioId,startMs:row.startMs,endMs:row.endMs,track:at});
-       if(!live)throw Error();
-       if((data.track&&data.track.track!==at)||Math.abs(data.startMs-row.startMs)>(data.samplePrecisionMs??1)
-         ||Math.abs(data.endMs-row.endMs)>(data.samplePrecisionMs??1))throw Error('选段不在此音轨内');
-       const src=URL.createObjectURL(new Blob([Uint8Array.from(atob(data.wav),s=>s.charCodeAt(0))],{type:'audio/wav'}));
+       const data=await loadSelection(client,{audioId:row.audioId,startMs:row.startMs,endMs:row.endMs,track:at},()=>live);
+       if(!live)throw Error('已取消');
+       const src=URL.createObjectURL(data.blob);
        urls.push(src);
-       return {src,id:row.audioId,start:data.startMs,end:data.endMs,rms:data.rmsDb??row.music?.levels.rmsDb??0};
+       return {src,id:row.audioId,start:data.start,end:data.end,rms:data.rms??row.music?.levels.rmsDb??0};
      }));
      if(live)setSources(clips);
    }
-   void load().catch(e=>{if(live)setError('无法回听此片段，请检查音轨和原件。'+String(e))});
+   void load().catch(e=>{if(live){live=false;setError('无法回听此片段，请检查音轨和原件。'+String(e))}});
    return ()=>{live=false;for(const url of urls)URL.revokeObjectURL(url);
      if(pending)void client.request('music.cancel',{audioId:id,requestId}).catch(()=>{})};
  },[client,id,selection,retry,inline]);

@@ -66,10 +66,7 @@ pub fn extract(c: &Chunk, cancel: &AtomicBool) -> Result<Analysis, String> {
         .collect();
     let mut prev = vec![0.; output.len()];
     let mut windows = vec![];
-    let mut mono = c.mono();
-    if mono.iter().all(|s| s.abs() < 1e-6) {
-        mono = c.frames().map(|row| row[0]).collect()
-    }
+    let mono=c.mono();
     for i in (0..mono.len()).step_by(stride) {
         if cancel.load(Ordering::Relaxed) {
             return Err("已取消".into());
@@ -252,7 +249,7 @@ pub fn report(c: &Chunk, a: &Analysis, opts: &Value) -> Result<Value, String> {
         for b in markers {
             let ms = b
                 .as_f64()
-                .filter(|v| *v >= from && *v < end)
+                .filter(|v| *v >= 0. && c.format.frame(*v)>=c.first && c.format.frame(*v)<c.first+c.len() as u64)
                 .ok_or("拍点超出选段")?;
             if corrected.last().is_some_and(|h: &Hit| ms <= h.ms) {
                 return Err("拍点须递增".into());
@@ -340,6 +337,14 @@ pub fn report(c: &Chunk, a: &Analysis, opts: &Value) -> Result<Value, String> {
         json!({"version":VERSION,"method":"spectral flux / local interval candidates","resolutionMs":a.hop,"levels":channels(c),"intervalMs":interval,"onsetsMs":page,"onsetCount":a.hits.len(),"beatsMs":beats,"nextCursor":(a.hits.len().max(hits.len())>cursor.saturating_add(128)).then(||cursor+128),"accentsMs":accents,"pitchClass":pitch,"bands":bands,"regions":regions,"changeCandidates":change_candidates,"formCandidates":structure,"repeatedCandidates":repeats,"loop":{"waveJump":jump,"tailPeak":tail,"offPulse":interval.map(|s|{let q=(end-from)/s;(q-q.round()).abs()>0.12}),"candidateMs":[from,end]},"certainty":if interval.is_some(){"候选拍级，不能推断拍号"}else{"按秒定位，未确定稳定拍级"}}),
     )
 }
+/// Full event series for comparison only. Never truncate analysis to the
+/// display page. Overall level remains an explicitly page-local measurement.
+pub fn series(report:&Value,hits:&[Hit],windows:&[Window])->Value{
+    let(pitch,bands)=sums(windows);
+    json!({"onsetsMs":hits.iter().map(|h|h.ms).collect::<Vec<_>>(),"intervalMs":pulse(hits),
+        "levels":report["levels"],"pitchClass":pitch,"bands":bands})
+}
+
 pub fn compare(a: &Value, b: &Value) -> Value {
     let arr = |x: &Value, k: &str| {
         x[k].as_array()
@@ -362,7 +367,22 @@ pub fn compare(a: &Value, b: &Value) -> Value {
         .map(|(x, y)| x / y);
     let db_a = a["levels"]["rmsDb"].as_f64().unwrap_or_default();
     let db_b = b["levels"]["rmsDb"].as_f64().unwrap_or_default();
-    json!({"original":{"aRmsDb":db_a,"bRmsDb":db_b,"onsetDifferencesMs":diff(1.),"pitchDistance":dist(&arr(a,"pitchClass"),&arr(b,"pitchClass")),"bandDistance":dist(&arr(a,"bands"),&arr(b,"bands"))},"aligned":{"timeScale":ratio,"onsetDifferencesMs":ratio.map(diff),"gainForA_Db":(db_b-db_a).min(0.),"gainForB_Db":(db_a-db_b).min(0.),"matchGainDb":[(db_b-db_a).min(0.),(db_a-db_b).min(0.)]}})
+    let count=x.len().min(y.len());
+    let mut result=json!({"original":{"aRmsDb":db_a,"bRmsDb":db_b,"onsetDifferencesMs":diff(1.),"pitchDistance":dist(&arr(a,"pitchClass"),&arr(b,"pitchClass")),"bandDistance":dist(&arr(a,"bands"),&arr(b,"bands"))},"aligned":{"timeScale":ratio,"onsetDifferencesMs":ratio.map(diff),"gainForA_Db":(db_b-db_a).min(0.),"gainForB_Db":(db_a-db_b).min(0.),"matchGainDb":[(db_b-db_a).min(0.),(db_a-db_b).min(0.)]}});
+    result["events"]=json!({"left":x.len(),"right":y.len(),"paired":count,"unpairedLeft":x.len()-count,
+        "unpairedRight":y.len()-count,"alignment":"first_onset","scope":"cumulative"});
+    for mode in ["original","aligned"]{
+        let row=&mut result[mode];
+        if let Some(values)=row["onsetDifferencesMs"].as_array_mut(){
+            let max=values.iter().filter_map(Value::as_f64).reduce(f64::max);
+            let mean=(count>0).then(||values.iter().filter_map(Value::as_f64).sum::<f64>()/count as f64);
+            values.truncate(128);
+            row["displayTruncated"]=json!(count>128);
+            row["maxDifferenceMs"]=json!(max);
+            row["meanDifferenceMs"]=json!(mean);
+        }
+    }
+    result
 }
 
 #[cfg(test)]
@@ -423,4 +443,18 @@ mod tests {
         assert_eq!(corrected["intervalMs"], 500.);
         assert_eq!(corrected["onsetsMs"], json!([]));
     }
+}
+
+#[test]
+fn differences_past_page_and_unpaired_hits(){
+    let hits=(0..161).map(|i|Hit{ms:i as f64*500.,energy:1.}).collect::<Vec<_>>();
+    let mut later=hits.clone();
+    later[154].ms+=97.;
+    later.pop();
+    let a=series(&json!({}),&hits,&[]);
+    let b=series(&json!({}),&later,&[]);
+    let value=compare(&a,&b);
+    assert_eq!(value["original"]["maxDifferenceMs"],97.);
+    assert_eq!(value["events"]["unpairedLeft"],1);
+    assert_eq!(value["events"]["paired"],160);
 }

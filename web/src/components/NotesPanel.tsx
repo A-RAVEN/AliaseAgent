@@ -1,4 +1,5 @@
-import {useEffect,useState} from 'react';
+import {loadSelection} from './audioSelection';
+import {useRef,useEffect,useState} from 'react';
 import type {CoreClient} from '../protocol';
 import type {VideoTarget} from './Video';
 type Note={startMs:number;endMs:number;midi:number;original:number};
@@ -14,27 +15,32 @@ export function NotesPanel({client,id,command}:{client:CoreClient;id:string;comm
  const [data,show]=useState<Draft>();
  const [error,fail]=useState('');
  const [wav,play]=useState('');
+ const epoch=useRef(0);
+ useEffect(()=>()=>{if(wav)URL.revokeObjectURL(wav)},[wav]);
  const [retry,refresh]=useState(0);
- const {otherId,track=0,otherTrack=0,startMs,endMs,otherStartMs,otherEndMs}=command;
+ const {otherId,track=0,otherTrack=track,startMs,endMs,otherStartMs,otherEndMs}=command;
  useEffect(()=>{
    let live=true,done=false;
    fail('');show(undefined);play('');
    const requestId=crypto.randomUUID();
    void client.request<Draft>('music.notes',{audioId:id,track,startMs,endMs,otherId,otherTrack,otherStartMs,otherEndMs,requestId})
      .then(r=>{if(live)show(r)}).catch(e=>{if(live)fail(String(e))}).finally(()=>{done=true});
-   return ()=>{live=false;if(!done)void client.request('music.cancel',{audioId:id,requestId}).catch(()=>{})};
+   return ()=>{epoch.current++;live=false;if(!done)void client.request('music.cancel',{audioId:id,requestId}).catch(()=>{})};
  },[command,retry,client,id]);
  async function listen(n:Note,b=false){
    fail('');play('');
+   const token=++epoch.current;
    try{
-     const result=await client.request<{wav:string}>('audio.preview',{audioId:b?otherId:id,track:b?otherTrack:track,startMs:n.startMs,endMs:n.endMs});
-     play(result.wav);
-   }catch(e){fail(String(e))}
+     const audioId=b?otherId:id;
+     if(!audioId)throw Error('未找到原件');
+     const r=await loadSelection(client,{audioId,track:b?otherTrack:track,startMs:n.startMs,endMs:n.endMs},()=>token===epoch.current);
+     if(token===epoch.current)play(URL.createObjectURL(r.blob));
+   }catch(e){if(token===epoch.current)fail(String(e))}
  }
  const match=data?.comparison?.match;
  return <section className="max-h-[75vh] max-w-full overflow-auto p-3 text-sm">
    {error&&<p role="alert">{error} <button type="button" onClick={()=>refresh(x=>x+1)}>重试</button></p>}
-   {wav&&<audio controls src={'data:audio/wav;base64,'+wav}/>}
+   {wav&&<audio controls src={wav}/>}
    {data&&<>
     <p>旋律估计 · {sec(data.startMs)}–{sec(data.endMs)} 秒</p>
     {data.score.notes.map((n,i)=><button key={i} className="mr-3 text-sky-300" type="button" onClick={()=>void listen(n)}>{pitch(n.midi)} · {sec(n.startMs)} 秒</button>)}

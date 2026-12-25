@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import {previewPart} from '../components/preview.fixture';
 import {it,expect,vi,afterEach} from 'vitest';
 import {cleanup,render,fireEvent,waitFor} from '@testing-library/react';
 import {MusicPanel,phase,musicState} from './MusicPanel';
@@ -12,7 +13,7 @@ it('切换保留乐句位置，匹配仅衰减试听，循环按实际结束事�
   vi.spyOn(URL,'revokeObjectURL').mockImplementation(()=>{});
   const music={intervalMs:500,levels:{rmsDb:-12},regions:[],repeatedCandidates:[],onsetsMs:[],loop:{waveJump:0,tailPeak:0}};
   const report={startMs:0,endMs:4000,music,audioId:'vid_a',other:{startMs:4000,endMs:12000,music:{...music,levels:{rmsDb:-18}},audioId:'vid_b'},comparison:{original:{pitchDistance:.2},aligned:{matchGainDb:[-6,0]}}};
-  const request=vi.fn(async(m:string,p:{startMs:number;endMs:number})=>m==='music.compare'?report:{wav:'YQ==',startMs:p.startMs,endMs:p.endMs});
+  const request=vi.fn(async(m:string,p:{startMs:number;endMs:number})=>m==='music.compare'?report:previewPart(p.startMs,p.endMs,false,(p as {track?:number}).track??0));
   const view=render(<MusicPanel id="vid_a" client={{request} as unknown as CoreClient} command={{target:'video',id:'vid_a',otherId:'vid_b',action:'music'}}/>);
   await view.findByText('切到 B');
   const a=view.container.querySelector('video')!;

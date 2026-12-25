@@ -76,10 +76,14 @@ pub fn with_beats(c: &Chunk, stop: &AtomicBool, markers: Option<&[f64]>) -> Resu
     }
     let mut a = music_analysis::extract(c, stop)?;
     if let Some(ms) = markers {
-        if ms
-            .iter()
-            .any(|&t| !t.is_finite() || t < c.time(0) || t >= c.time(c.len()))
-            || ms.windows(2).any(|w| w[1] <= w[0])
+        if ms.iter().any(|&t| {
+            !t.is_finite()
+                || t < 0.
+                || c.format.frame(t) < c.first
+                || c.format.frame(t) >= c.first + c.len() as u64
+        }) || ms
+            .windows(2)
+            .any(|w| c.format.frame(w[1]) <= c.format.frame(w[0]))
         {
             return Err("拍点必须在选段内依次递增".into());
         }
@@ -113,7 +117,7 @@ pub fn with_beats(c: &Chunk, stop: &AtomicBool, markers: Option<&[f64]>) -> Resu
                 return Err("拍点间隔超过 MIDI 速度范围".into());
             }
             tempo.retain(|v| v.ms < pair[0] || v.ms == start);
-            if pair[0] == start {
+            if c.format.frame(pair[0]) == c.first {
                 tempo[0].micros = micros;
             } else if tempo.last().unwrap().micros != micros {
                 tempo.push(Tempo {

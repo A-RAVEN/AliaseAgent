@@ -3,6 +3,7 @@
 //   - Enter 发送、Shift+Enter 换行、输入法组词确认不发送；
 //   - 空群「添加第一位成员」默认聚焦模板；
 //   - 成员私有工具详情复用 ToolCard，且只出现在被选中成员的分栏（公开区 / 其他成员不串）。
+import {previewPart} from '../components/preview.fixture';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
@@ -2051,7 +2052,7 @@ it('公开成员回答可以直接对照未挂载的历史音频',async()=>{
   try{
     const request=vi.fn(async(m:string,p:Record<string,unknown>)=>{
       if(m==='video.inspect')return {videoId:p.videoId,messageSeq:1,hasAudio:true,durationMs:12000};
-      if(m==='audio.preview')return {startMs:p.startMs,endMs:p.endMs,wav:'YQ=='};
+      if(m==='audio.preview')return previewPart(Number(p.startMs),Number(p.endMs),false,Number(p.track));
       return {};
     });
     renderGroup({members:[member('a','甲')],client:{request} as unknown as CoreClient,timeline:[

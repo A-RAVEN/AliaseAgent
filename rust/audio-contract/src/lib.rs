@@ -14,7 +14,9 @@ pub struct Format {
 }
 impl Format {
     pub fn frame(&self, ms: f64) -> u64 {
-        ((ms * self.rate as f64 / 1000.).ceil().max(0.)) as u64
+        let pos=ms*self.rate as f64/1000.;
+        let snap=pos.round();
+        if (pos-snap).abs()<=4.*f64::EPSILON*pos.abs(){snap as u64}else{pos.ceil() as u64}
     }
     pub fn ms(&self, sample: u64) -> f64 {
         sample as f64 * 1000. / self.rate as f64
@@ -38,9 +40,22 @@ impl Chunk {
             .chunks_exact(self.format.channels.max(1) as usize)
     }
     pub fn mono(&self) -> Vec<f32> {
-        self.frames()
-            .map(|row| row.iter().sum::<f32>() / row.len() as f32)
-            .collect()
+        // Analysis only. Select a coherent channel per short window, not
+        // an inter-channel average which can cancel a real melody.
+        let width=self.format.channels as usize;
+        let hop=(self.format.rate as usize/50).max(1);
+        let mut out=Vec::with_capacity(self.len());
+        let mut energy=vec![0f64;width];
+        for block in self.samples.chunks(hop*width){
+            energy.fill(0.);
+            for row in block.chunks_exact(width){
+                for (sum,&v) in energy.iter_mut().zip(row){*sum+=f64::from(v).powi(2)}
+            }
+            let mut best=0;
+            for i in 1..width{if energy[i]>energy[best]{best=i}}
+            out.extend(block.chunks_exact(width).map(|row|row[best]));
+        }
+        out
     }
     pub fn time(&self, i: usize) -> f64 {
         self.format.ms(self.first + i as u64)
@@ -243,4 +258,17 @@ mod tests {
             )
         }
     }
+}
+
+#[test]
+fn analysis_preserves_local_phase_and_solo_channel() {
+    let mut c=Chunk{format:Format{rate:44100,channels:3,track:1,offset_us:0,layout:"3.0".into()},first:0,samples:vec![]};
+    for frame in [[0.25,0.25,0.25],[0.5,-0.5,0.],[0.,0.,0.75],[0.,0.,0.]] {
+        for _ in 0..882{c.samples.extend(frame)}
+    }
+    let signal=c.mono();
+    for (part,expected) in signal.chunks(882).zip([0.25,0.5,0.75,0.]) {
+        assert!(part.iter().all(|s|s.abs()==expected))
+    }
+    for i in 0..220500 {assert_eq!(c.format.frame(c.format.ms(i)),i)}
 }

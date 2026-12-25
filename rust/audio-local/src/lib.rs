@@ -155,47 +155,28 @@ mod tests {
     }
 }
 
-/// Parse the stream table only, never interpret output streams as additional tracks.
-pub fn formats(log: &str) -> Result<Vec<Format>, String> {
-    let mut rows = vec![];
-    for line in log.lines().take_while(|l| !l.contains("Stream mapping:")) {
-        let Some((_, tail)) = line.split_once("Audio: ") else {
-            continue;
-        };
-        if !line.trim_start().starts_with("Stream #0:") {
-            continue;
-        }
-        let mut fields = tail.split(',').map(str::trim);
-        let rate = fields
-            .find_map(|x| x.strip_suffix(" Hz")?.parse::<u32>().ok())
-            .filter(|x| *x > 0)
-            .ok_or_else(|| String::from("音轨采样率未知"))?;
-        let layout = fields.next().unwrap_or_default();
-        let channels = match layout {
-            "mono" => 1,
-            "stereo" => 2,
-            _ => {
-                let mut it = layout.split(['.', ' ', '(']);
-                let n = it.next().unwrap_or("").parse::<u16>().unwrap_or_default();
-                n.saturating_add(it.next().unwrap_or("").parse().unwrap_or(0))
-            }
-        };
-        if channels == 0 || channels > 64 {
-            return Err(String::from("无法辨认声道布局"));
-        }
-        rows.push(Format {
-            track: rows.len() as u32,
-            rate,
-            channels,
-            layout: layout.into(),
-            offset_us: 0,
-        });
-    }
-    if rows.is_empty() {
-        return Err(String::from("没有可读取的音轨"));
-    }
-    Ok(rows)
+/// Use the selected decoder frame rather than guessing from a display name
+/// such as quad, 5.1(side) or 7.1.4. Keep the original stream index.
+pub fn decoded_format(log:&str,track:u32)->Result<Format,String>{
+    let row=log.lines().find(|l|l.contains("ashowinfo") && l.contains(" channels:")).ok_or("未读取到音轨参数")?;
+    let value=|key:&str|row.split_once(key).and_then(|(_,v)|v.split_whitespace().next()).ok_or("音轨信息不完整");
+    let rate=value(" rate:")?.parse::<u32>().ok().filter(|v|*v>0).ok_or("音轨采样率未知")?;
+    let channels=value(" channels:")?.parse::<u16>().ok().filter(|v|(1..=64).contains(v)).ok_or("无法辨认声道数")?;
+    let layout=row.split_once(" chlayout:").and_then(|(_,v)|v.split_once(" rate:")).map(|p|p.0.trim().to_owned()).ok_or("无法确认声道布局")?;
+    let pts=value(" pts:")?.parse::<i64>().map_err(|_|"音轨起点未知")?;
+    let offset_us=(pts as f64*1e6/rate as f64).round() as i64;
+    Ok(Format{track,rate,channels,layout,offset_us})
 }
 pub fn selection(first: u64, through: u64) -> String {
     format!("aresample=first_pts=0,atrim=start_sample={first}:end_sample={through}")
+}
+
+#[test]
+fn decoded_layout_and_source_index_come_from_the_selected_frame(){
+    for (channels,layout) in [(4,"quad"),(12,"7.1.4"),(3,"3 channels (FL+FR+LFE)")]{
+        let item=format!("[Parsed_ashowinfo_0] n:0 pts:24000 fmt:s16 channels:{channels} chlayout:{layout} rate:48000 nb_samples:512");
+        let f=decoded_format(&item,2).unwrap();
+        assert_eq!((f.track,f.channels,f.layout.as_str(),f.offset_us),(2,channels,layout,500000));
+    }
+    assert!(decoded_format("invalid first stream",0).is_err());
 }

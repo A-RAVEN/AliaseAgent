@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import {previewPart} from '../components/preview.fixture';
 import { cleanup, fireEvent, render, waitFor } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
 import type { CoreClient } from '../protocol';
@@ -64,7 +65,7 @@ it('回听未挂载的历史消息，按原群、时间和轨道校验，拒绝�
  vi.spyOn(URL,'revokeObjectURL').mockImplementation(()=>{});
  vi.spyOn(HTMLMediaElement.prototype,'play').mockResolvedValue();
  const request=vi.fn(async(m:string)=>m==='video.inspect'?{videoId:'vid_a',hasAudio:true,messageSeq:15,durationMs:1600}:
-   {wav:'YQ==',startMs:550,endMs:1600,track:{track:1}});
+   previewPart(550,1600));
  const view=render(<AudioReply client={{request} as unknown as CoreClient} groupId="g">
     <ChatMarkdown text="[回听](#audio=vid_a&t=550&track=1) [越界](#audio=vid_a&t=1600)"/>
  </AudioReply>);
@@ -116,7 +117,7 @@ it('同名双侧引用只在本条试听，第二轨有偏移时拒绝错位',as
  let shifted=false;
  const request=vi.fn(async(m:string,p:{videoId:string;audioId:string;track:number;startMs:number;endMs:number})=>
    m==='video.inspect'?{messageSeq:34,videoId:p.videoId,hasAudio:true,filename:'same.wav',durationMs:5000}:
-   {track:{track:p.track},startMs:p.startMs+(shifted?125:0),endMs:p.endMs,wav:'YQ==',rmsDb:-14});
+   {...previewPart(p.startMs,p.endMs,false,p.track),startMs:p.startMs+(shifted?125:0),rmsDb:-14});
  const client={request} as unknown as CoreClient;
  const pair=<AudioReply groupId="g" client={client}><ChatMarkdown text="[第一段](#audio=vid_one&t=500&track=1&end=1500) [第二段](#audio=vid_two&t=1000&track=0&end=3000)"/></AudioReply>;
  const v=render(<>{pair}{pair}</>);

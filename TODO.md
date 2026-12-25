@@ -14,7 +14,7 @@
 - [x] [发布和验收检查](openspec/changes/archive/2026-12-25-repair-release-and-acceptance-checks/tasks.md)（28–34）。核对解码器库存、实际测试范围与退出结果、CLI 兼容和证据来源。
 - [ ] [MCP 与模板工具选择](openspec/changes/fix-mcp-and-template-tool-selection/tasks.md)（14–17）。沿用[原接入记录](openspec/changes/fix-member-mcp-registration/execution.md)，补齐身份、效果、超时更新和工具保存语义。
 - [ ] [群主派工与失败恢复](openspec/changes/reliable-group-work-dispatch/tasks.md)（8–9）。按原项纠正，保护自领后的交付和未派出事实，保留[实测 1971](openspec/changes/reliable-group-work-dispatch/execution.md)的未完成项。
-- [ ] [音视频和音乐分析](openspec/changes/preserve-media-analysis-ranges-and-channels/tasks.md)（18–25）。核对两侧选区、拍点、声道、音轨起止、长段回听与无画面区间。
+- [x] [音视频和音乐分析](openspec/changes/archive/2026-12-25-preserve-media-analysis-ranges-and-channels/tasks.md)（18–25）。核对两侧选区、拍点、声道、音轨起止、长段回听与无画面区间。
 - [ ] [上下文计量与阈值回退](openspec/changes/correct-context-calibration-and-threshold-fallback/tasks.md)（26–27）。核对准入、回退和存量异常配置，不改变本文件锁定的比例规则。
 - [ ] 逐项核对[项目审计报告](Docs/audit-2026-12-25.md)和各项复审。前两项分别覆盖 1–7 和 10–13，编号按用户收到的 34 项清单。保留未解决的阻断及历史样本原结论范围。
 

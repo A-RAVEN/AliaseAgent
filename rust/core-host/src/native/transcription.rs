@@ -186,19 +186,17 @@ mod local {
             .get("startMs")
             .map_or(Some(0.), Value::as_f64)
             .ok_or_else(|| invalid("开始时间无效"))?;
+        let duration = audio::end_ms(core, v, p).await?;
         let end = q
             .get("endMs")
-            .map_or(Some(v.index.end as f64 / 1000.), Value::as_f64)
+            .map_or(Some(duration), Value::as_f64)
             .ok_or_else(|| invalid("结束时间无效"))?;
-        if end > v.index.end as f64 / 1000. + 0.001 {
+        if end > duration + 0.001 {
             return Err(invalid("选段超过原片"));
         }
-        q["endMs"] = json!(end.min(start + 60000.));
+        q["endMs"] = json!(audio::segment_end(core, v, p, start, end).await?);
         let c = audio::decode(core, v, &q).await?;
-        let mut view = audio::coverage(v, &c, p);
-        if c.time(c.len()) + 0.1 < end {
-            view["nextMs"] = json!(c.time(c.len()));
-        }
+        let mut view = audio::coverage(v, &c, p, duration);
         view["sha256"] = json!(v.sha);
         view["engine"] = json!(format!("dominant/{}", mt::VERSION));
         Ok((c, view))

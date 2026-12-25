@@ -21,8 +21,14 @@ export function AudioReply({client,groupId,memberId,children}:{client:CoreClient
      const startMs=Number(ms);
      if(!id||!Number.isFinite(startMs)||!Number.isSafeInteger(Number(track)))throw Error();
      const info=await client.request<Info>('video.inspect',{videoId:id,groupId,...(memberId?{memberId}:{})});
-     const endMs=end?Number(end):Math.min(startMs+3000,info.durationMs);
-     if(!info.messageSeq||info.videoId!==id||!info.hasAudio||!(startMs>=0&&startMs<endMs&&endMs<=info.durationMs))throw Error();
+     if(!info.messageSeq||info.videoId!==id||!info.hasAudio)throw Error();
+     let duration=info.durationMs;
+     if(!end||Number(end)>duration){
+       const audio=await client.request<{tracks?:{track:number;endMs?:number}[]}>('audio.inspect',{audioId:id});
+       duration=audio?.tracks?.find(t=>t.track===Number(track))?.endMs??duration;
+     }
+     const endMs=end?Number(end):Math.min(startMs+3000,duration);
+     if(!info.messageSeq||info.videoId!==id||!info.hasAudio||!(startMs>=0&&startMs<endMs&&endMs<=duration+0.001))throw Error();
      return {id,startMs,endMs,track:Number(track)};
    }
    try{

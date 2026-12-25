@@ -104,6 +104,15 @@ async fn run(
 
 pub(crate) async fn transcode(core:&Core,bytes:&[u8],args:&[&str],max:usize,audio:Option<(&str,u32)>)
  -> Result<(Vec<u8>, String, SemaphorePermit<'static>),RpcError>{
+    transcode_map(core,bytes,args,max,audio,None).await
+}
+pub(crate) async fn audio_count(core:&Core,bytes:&[u8],fmt:&str)->Result<usize,RpcError>{
+    let (_,log,_permit)=transcode_map(core,bytes,&["-c:a","copy","-frames:a","1","-f","null","-"],1024,Some((fmt,0)),Some("0:a")).await?;
+    Ok(log.lines().take_while(|l|!l.contains("Stream mapping:")).filter(|l|l.trim_start().starts_with("Stream #0:") && l.contains("Audio: ")).count())
+}
+
+async fn transcode_map(core:&Core,bytes:&[u8],args:&[&str],max:usize,audio:Option<(&str,u32)>,mapping:Option<&str>)
+ -> Result<(Vec<u8>, String, SemaphorePermit<'static>),RpcError>{
     let permit = acquire(&SLOTS).await?;
     let dir = core.root.join("video-tmp");
     fs::create_dir_all(&dir)?;
@@ -151,7 +160,7 @@ pub(crate) async fn transcode(core:&Core,bytes:&[u8],args:&[&str],max:usize,audi
             "-i",
         ])
         .arg(&temp.0)
-        .args(["-map", &stream, "-sn", "-dn", "-map_metadata", "-1"])
+        .args(["-map", mapping.unwrap_or(&stream), "-sn", "-dn", "-map_metadata", "-1"])
         .args(args)
         .spawn()
         .map_err(|_| bad("本机视频解码组件不可用"))?;

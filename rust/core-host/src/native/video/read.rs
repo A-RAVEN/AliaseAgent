@@ -57,12 +57,12 @@ fn plan(
     overview: bool,
     n: usize,
     fps: Option<f64>,
-) -> Result<Vec<(usize, i64)>, RpcError> {
+) -> Result<Vec<(Option<usize>, i64)>, RpcError> {
     if overview {
         return Ok((0..n)
             .map(|k| {
                 let t = a + (b - a) * (2 * k + 1) as i64 / (2 * n) as i64;
-                (idx.pts.partition_point(|&x| x <= t).saturating_sub(1), t)
+                (idx.pts.partition_point(|&x| x <= t).checked_sub(1), t)
             })
             .collect());
     }
@@ -72,7 +72,7 @@ fn plan(
         if t < next || t >= b {
             continue;
         }
-        selected.push((i, next));
+        selected.push((Some(i), next));
         if let Some(rate) = fps {
             let step = 1e6 / rate;
             next = (a + ((((t - a) as f64 / step).floor() + 1.) * step).round() as i64).max(t + 1);
@@ -215,13 +215,23 @@ pub async fn page(
             return Err(bad("游标越界"));
         }
         let samples = &plan[pos..plan.len().min(pos + n)];
-        let mut ids = samples.iter().map(|s| s.0).collect::<Vec<_>>();
+        let mut ids = samples.iter().filter_map(|s| s.0).collect::<Vec<_>>();
         ids.dedup();
-        let (data,_permit) = decoder::frames(core, &v.bytes, idx, &ids).await?;
+        let (data,_permit)=if ids.is_empty(){(Vec::new(),None)}else{
+            let (data,permit)=decoder::frames(core,&v.bytes,idx,&ids).await?;
+            (data,Some(permit))
+        };
+        let mut missing=vec![];
         let (mut mapping, mut images, mut thumbs) = (vec![], Vec::<String>::new(), vec![]);
         let mut used = 0usize;
         let mut last = None;
         for &(id, t) in samples {
+            let Some(id)=id else {
+                let entry=json!({"sampleMs":t as f64/1000.,"frame":null,"cell":null,"reason":"首帧之前，没有画面"});
+                missing.push(entry.clone());
+                mapping.push(entry);
+                continue;
+            };
             let j = ids.binary_search(&id).unwrap();
             let rgb = &data[raw * j..raw * (j + 1)];
             let duplicate = overview
@@ -266,7 +276,7 @@ pub async fn page(
             mapping.push(json!({"frame":id,"timeMs":idx.pts[id] as f64/1000.,"untilMs":idx.pts.get(id+1).copied().unwrap_or(idx.end) as f64/1000.,
             "sampleMs":if overview||fps.is_some(){Some(t as f64/1000.)}else{None},"cell":if overview{thumbs.len()}else{images.len()},"merged":duplicate}));
         }
-        if overview {
+        if overview && !thumbs.is_empty() {
             let encoded = sheet(&thumbs)?;
             used = encoded.len();
             if used > byte_limit && n > 1 {
@@ -278,14 +288,14 @@ pub async fn page(
                 images.push(encoded)
             }
         }
-        if images.is_empty() {
+        if images.is_empty() && !ids.is_empty() {
             return Err(bad("图片预算不足，无法交付一张画面"));
         }
         let next = pos + mapping.len();
         return Ok(
             json!({"videoId":v.id,"mode":if overview{"overview"}else if fps.is_some(){"sample"}else{"continuous"},
         "startMs":a as f64/1000.,"endMs":b as f64/1000.,"fps":fps,"width":idx.width,"height":idx.height,"pixelRect":[x,y,w,h],
-        "samples":mapping,"missing":[],"imageCount":images.len(),"imageBytesBase64":used,"decodedSelections":ids.len()+spent,
+        "samples":mapping,"missing":missing,"imageCount":images.len(),"imageBytesBase64":used,"decodedSelections":ids.len()+spent,
         "reduced":if n<requested || next<plan.len(){Some("帧数、像素或图片预算限制")}else{None},
         "cursor":(next<plan.len()).then(||cursor(&binding,next)),"hasAudio":idx.audio,"audio":"not_read","transcript":"not_provided",
         "images":images}),
@@ -312,12 +322,14 @@ mod tests {
                 .iter()
                 .map(|v| v.0)
                 .collect::<Vec<_>>(),
-            [1, 2, 3]
+            [Some(1),Some(2),Some(3)]
         );
         assert_eq!(
             plan(&i, 0, i.end, false, 4, Some(5.)).unwrap(),
-            [(0, 0), (4, 200000)]
+            [(Some(0), 0), (Some(4), 200000)]
         );
+        let delayed=Index{pts:vec![150000,300000],..i.clone()};
+        assert_eq!(plan(&delayed,0,300000,true,3,None).unwrap(),[(None,50000),(Some(0),150000),(Some(0),250000)]);
         assert!(rect(&i, &json!({"crop":{"x":0.9,"width":0.5,"height":1,"y":0}})).is_err());
         assert!(range(&i, &json!({"start_ms":4,"end_ms":4}), true).is_err());
     }

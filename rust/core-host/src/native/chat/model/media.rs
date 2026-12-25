@@ -854,7 +854,7 @@ pub async fn tool(turn: &Turn, cfg: &Config, call: &Value) -> RpcResult {
         let mut result=if name=="read_audio"{
             if !direct(cfg,name){return Err(invalid("未声明可用的音频通道"))}
             let c=tokio::select!{_=stop.changed()=>return Err(failed("cancelled")),v=audio::decode(&turn.core,&v,p)=>v?};
-            let range=audio::coverage(&v,&c,p);
+            let range=audio::coverage(&v,&c,p,audio::end_ms(&turn.core,&v,p).await?);
             let reserve=((c.len() as u64*1024).div_ceil(c.format.rate as u64)) as usize;
             if reserve>tokens as usize || (44+c.samples.len()*2).div_ceil(3)*4>available{return Err(invalid("音频超过可用预算，请缩短选段"))}
             let bytes=audio::wave(&c);
@@ -955,6 +955,11 @@ pub async fn tool(turn: &Turn, cfg: &Config, call: &Value) -> RpcResult {
     if hit {page["decodedSelections"]=json!(0);}
     page["callId"] = json!(key);
     let images = page.as_object_mut().unwrap().remove("images").unwrap();
+    if images.as_array().is_some_and(Vec::is_empty){
+        work::recheck(turn,name)?;
+        page["delivery"]=json!("no_picture");
+        return Ok(json!({"ok":true,"content":page.to_string(),"videoRead":page}))
+    }
     let blocks:Vec<_>=images.as_array().unwrap().iter().enumerate().map(|(i,image)|json!({
         "type":"image","source":{"type":"base64","media_type":"image/jpeg","data":image},
         "_grant":turn.work_execution,"_video":{"videoId":id,"tool":name,"callId":key,"mode":page["mode"],"audio":"not_read","transcript":"not_provided","pixelRect":page["pixelRect"],"samples":if overview{page["samples"].clone()}else{json!([page["samples"][i]])}}

@@ -31,85 +31,138 @@ pub fn info(v: &Video) -> Value {
     json!({"editAvailable":editing::enabled(),"notesAvailable":transcription::enabled(),"musicAvailable":music::enabled(),"audioId":v.id,"videoId":v.id,"filename":v.index.filename,"bytes":v.bytes.len(),"sha256":v.sha,"hasAudio":true,"durationMs":v.index.end as f64/1000.,"mimeType":kind(&v.bytes).map(|t|t.1).unwrap_or("")})
 }
 
-async fn tracks(core: &Core, b: &[u8]) -> Result<Vec<Format>, RpcError> {
+#[derive(Clone)]
+struct Span {
+    format: Format,
+    first: u64,
+    end: u64,
+}
+impl Span {
+    fn end_ms(&self) -> f64 {
+        self.format.ms(self.end)
+    }
+    fn describe(&self) -> Value {
+        let mut value = json!(self.format);
+        value["startMs"] = json!(self.format.ms(self.first));
+        value["endMs"] = json!(self.end_ms());
+        value["frames"] = json!(self.end - self.first);
+        value
+    }
+}
+
+async fn span(core: &Core, b: &[u8], track: u32) -> Result<Span, RpcError> {
     let (fmt, _) = kind(b)?;
-    let (_, log, _permit) = transcode(
+    let (_, first, permit) = transcode(
         core,
         b,
         &["-frames:a", "1", "-af", "ashowinfo", "-f", "null", "-"],
         1024,
-        Some((fmt, 0)),
+        Some((fmt, track)),
     )
     .await?;
-    drop(_permit);
-    let mut tracks = audio_local::formats(&log).map_err(|s| bad(&s))?;
-    for f in &mut tracks {
-        let next;
-        let current = if f.track == 0 {
-            &log
-        } else {
-            next = transcode(
-                core,
-                b,
-                &["-af", "ashowinfo", "-frames:a", "1", "-f", "null", "-"],
-                1024,
-                Some((fmt, f.track)),
-            )
-            .await?
-            .1;
-            &next
-        };
-        f.offset_us = current
-            .lines()
-            .find_map(|l| {
-                l.split_once("pts_time:")?
-                    .1
-                    .split_whitespace()
-                    .next()?
-                    .parse::<f64>()
-                    .ok()
-            })
-            .map(|t| (t * 1e6).round() as i64)
-            .ok_or_else(|| bad("无法确定音轨起点"))?;
-    }
-    Ok(tracks)
-}
-pub async fn probe(core: &Core, b: &[u8]) -> Result<video::Index, RpcError> {
-    let (fmt, _) = kind(b)?;
-    if fmt == "mov" {
-        return Err(bad("请用原始 MP4 文件名附加视频"));
-    }
-    let f = tracks(core, b).await?.remove(0);
-    let (_, log, _permit) = transcode(
-        core,
-        b,
-        &[
-            "-af",
-            "astats=measure_perchannel=none:measure_overall=Number_of_samples",
-            "-f",
-            "null",
-            "-",
-        ],
-        1024,
-        Some((fmt, 0)),
-    )
-    .await?;
+    drop(permit);
+    let f = audio_local::decoded_format(&first, track).map_err(|e| bad(&e))?;
+    // Measure in the same sample domain as selection(). The resampler
+    // accounts for a positive PTS gap, so never add the offset twice.
+    let (_,log,_permit)=transcode(core,b,&["-af","aresample=first_pts=0,astats=measure_perchannel=none:measure_overall=Number_of_samples","-f","null","-"],1024,Some((fmt,track))).await?;
     let end = log
         .lines()
         .filter_map(|l| {
             l.split_once("Number of samples: ")?
                 .1
                 .trim()
-                .parse::<i64>()
+                .parse::<u64>()
                 .ok()
         })
         .max()
-        .filter(|n| *n > 0)
-        .map(|samples| (samples as f64 * 1e6 / f.rate as f64).round() as i64)
-        .ok_or_else(|| bad("音频为空或格式损坏"))?;
-    if f.rate == 0 {
-        return Err(bad("采样率无效"));
+        .ok_or_else(|| bad("无法确定音轨长度"))?;
+    let first = (f.offset_us.max(0) as f64 * f.rate as f64 / 1e6).round() as u64;
+    if end <= first {
+        return Err(bad("该音轨没有可用采样"));
     }
+    Ok(Span {
+        format: f,
+        first,
+        end,
+    })
+}
+type Spans = std::collections::BTreeMap<(String, u32), Span>;
+async fn selected(core: &Core, v: &Video, p: &Value) -> Result<Span, RpcError> {
+    if !v.index.audio {
+        return Err(bad("该媒体没有音轨"));
+    }
+    let track = p
+        .get("track")
+        .map_or(Some(0), Value::as_u64)
+        .and_then(|i| u32::try_from(i).ok())
+        .ok_or_else(|| bad("请指定有效音轨"))?;
+    static CACHE: OnceLock<Mutex<Spans>> = OnceLock::new();
+    let cache = CACHE.get_or_init(Default::default);
+    let key = (v.sha.clone(), track);
+    if let Some(s) = cache.lock().unwrap().get(&key).cloned() {
+        return Ok(s);
+    }
+    let s = span(core, &v.bytes, track).await?;
+    let mut entries = cache.lock().unwrap();
+    if entries.len() >= 128 {
+        entries.pop_first();
+    }
+    entries.insert(key, s.clone());
+    Ok(s)
+}
+const PCM_BYTES: usize = 96 * 1024 * 1024;
+fn capacity(f: &Format) -> u64 {
+    PCM_BYTES as u64 / 4 / f.channels as u64
+}
+pub(super) fn context_frames(f: &Format) -> u64 {
+    f.frame(300.).min(capacity(f) / 4)
+}
+fn segment_limit(span: &Span, start: f64, end: f64) -> f64 {
+    let f = &span.format;
+    let first = f.frame(start).max(span.first);
+    let length = (capacity(f) - 2 * context_frames(f)).min(60 * f.rate as u64);
+    end.min(f.ms(first.saturating_add(length)))
+}
+pub(super) async fn segment_end(
+    core: &Core,
+    v: &Video,
+    p: &Value,
+    start: f64,
+    end: f64,
+) -> Result<f64, RpcError> {
+    Ok(segment_limit(&selected(core, v, p).await?, start, end))
+}
+#[test]
+fn music_delayed_start_and_context_fit_pcm_budget() {
+    let mut span = Span {
+        format: Format {
+            rate: 96000,
+            channels: 8,
+            track: 1,
+            offset_us: 65000000,
+            layout: "7.1".into(),
+        },
+        first: 65 * 96000,
+        end: 180 * 96000,
+    };
+    assert_eq!(segment_limit(&span, 0., 80000.), 80000.);
+    let stop = span.format.frame(segment_limit(&span, 0., 180000.));
+    assert_eq!(
+        stop - span.first + 2 * context_frames(&span.format),
+        capacity(&span.format)
+    );
+    span.format.channels = 1;
+    assert_eq!(segment_limit(&span, 0., 180000.), 125000.);
+}
+pub(super) async fn end_ms(core: &Core, v: &Video, p: &Value) -> Result<f64, RpcError> {
+    Ok(selected(core, v, p).await?.end_ms())
+}
+
+pub async fn probe(core: &Core, b: &[u8]) -> Result<video::Index, RpcError> {
+    if kind(b)?.0 == "mov" {
+        return Err(bad("请用原始 MP4 文件名附加视频"));
+    }
+    let end = (span(core, b, 0).await?.end_ms() * 1000.).round() as i64;
     Ok(video::Index {
         filename: None,
         width: 0,
@@ -122,40 +175,41 @@ pub async fn probe(core: &Core, b: &[u8]) -> Result<video::Index, RpcError> {
 type Cached = Option<((String, u32, u64, u64), Arc<Chunk>)>;
 static LAST: OnceLock<Mutex<Cached>> = OnceLock::new();
 pub async fn decode(core: &Core, v: &Video, p: &Value) -> Result<Arc<Chunk>, RpcError> {
-    decode_at(core,v,p,None).await
+    decode_at(core, v, p, None).await
 }
-pub async fn decode_at(core:&Core,v:&Video,p:&Value,bounds:Option<(u64,u64)>)->Result<Arc<Chunk>,RpcError>{
+pub async fn decode_at(
+    core: &Core,
+    v: &Video,
+    p: &Value,
+    bounds: Option<(u64, u64)>,
+) -> Result<Arc<Chunk>, RpcError> {
     if !v.index.audio {
         return Err(bad("该媒体没有音轨"));
     }
-    let track = p
-        .get("track")
-        .map_or(Some(0), Value::as_u64)
-        .ok_or_else(|| bad("请指定有效音轨"))?;
-    let f = tracks(core, &v.bytes)
-        .await?
-        .into_iter()
-        .nth(track as usize)
-        .ok_or_else(|| bad("未找到所选音轨"))?;
+    let span = selected(core, v, p).await?;
+    let f = span.format.clone();
     let start = p
         .get("startMs")
         .map_or(Some(0.), Value::as_f64)
         .ok_or_else(|| bad("开始时间无效"))?;
     let end = p
         .get("endMs")
-        .map_or(Some(v.index.end as f64 / 1000.), Value::as_f64)
+        .map_or(Some(span.end_ms()), Value::as_f64)
         .ok_or_else(|| bad("结束时间无效"))?;
-    if !(start >= 0. && end > start && end <= v.index.end as f64 / 1000. + 0.001) {
+    if !(start >= 0. && end > start && end <= span.end_ms() + 0.001) {
         return Err(bad("请指定原片内的有效起止时间"));
     }
-    let origin = (f.offset_us.max(0) as f64 * f.rate as f64 / 1e6).round() as u64;
-    let (a,limit)=bounds.unwrap_or_else(||(f.frame(start).max(origin),f.frame(end)));
-    if a<origin||a>=limit||limit>f.frame(end){return Err(bad("采样范围不在音轨内"))}
+    let origin = span.first;
+    let (a, limit) =
+        bounds.unwrap_or_else(|| (f.frame(start).max(origin), f.frame(end).min(span.end)));
+    if a < origin || a >= limit || limit > f.frame(end) {
+        return Err(bad("采样范围不在音轨内"));
+    }
 
     if f.frame(end) <= origin {
         return Err(bad("所选时间在音轨开始前，没有音频覆盖"));
     }
-    let max = 96 * 1024 * 1024;
+    let max = PCM_BYTES;
     let b = limit.min(a.saturating_add(max as u64 / 4 / f.channels as u64));
     if b <= a {
         return Err(bad("选段短于一个采样点"));
@@ -211,25 +265,41 @@ pub fn wave(c: &Chunk) -> Vec<u8> {
     }
     out
 }
-// Preserve exact comparison windows. A longer analysis than the preview
-// transport supports still supplies a point cue, as in historical replies.
-pub fn listen(v:&Video,start:f64,end:f64,track:u32,samples:usize)->Value {
-    let tail=if samples<=2*1024*1024 {format!("&end={}",end.min(v.index.end as f64/1000.))}else{String::new()};
-    json!(format!("[回听](#audio={}&t={start}&track={track}{tail})",v.id))
+// Transport pages never change the selected interval.
+pub fn listen(v: &Video, start: f64, end: f64, track: u32, _samples: usize) -> Value {
+    json!(format!(
+        "[回听](#audio={}&t={start}&track={track}&end={end})",
+        v.id
+    ))
 }
-pub fn coverage(v: &Video, c: &Chunk, p: &Value) -> Value {
+pub fn coverage(v: &Video, c: &Chunk, p: &Value, duration: f64) -> Value {
     let frames = |ms: f64| {
         let time = (ms * 1000.).round() as i64;
         let i = v.index.pts.partition_point(|&t| t < time);
         json!({"beforeUs":i.checked_sub(1).and_then(|k|v.index.pts.get(k)),"afterUs":v.index.pts.get(i)})
     };
-    let end = p["endMs"].as_f64().unwrap_or(v.index.end as f64 / 1000.);
+    let end = p["endMs"].as_f64().unwrap_or(duration);
+    let requested = p["continueFromMs"]
+        .as_f64()
+        .or_else(|| p["startMs"].as_f64())
+        .unwrap_or_default();
+    let origin = (c.format.offset_us.max(0) as f64 * c.format.rate as f64 / 1e6).round() as u64;
+    let first = c.format.frame(requested).max(origin);
+    let last = c.format.frame(end.min(duration));
     let through = c.first + c.len() as u64;
-    let mut value = json!({"requestedStartMs":p["startMs"].as_f64().unwrap_or_default(),"requestedEndMs":end,"audioId":v.id,"track":c.format,"durationMs":v.index.end as f64/1000.,"firstSample":c.first,"frames":c.len(),"startMs":c.time(0),"endMs":c.time(c.len()),"engine":"audio-local/1","samplePrecisionMs":1000./c.format.rate as f64});
-    value["listen"] = listen(v,c.time(0),c.time(c.len()),c.format.track,c.samples.len());
-    if c.format.frame(end) > through + 1
-        && c.len() + 1 >= 96 * 1024 * 1024 / 4 / c.format.channels as usize
-    {
+    let mut value = json!({"requestedStartMs":requested,"requestedEndMs":end,"audioId":v.id,"track":c.format,"durationMs":duration,"firstSample":c.first,"frames":c.len(),"startMs":c.time(0),"endMs":c.time(c.len()),"engine":"audio-local/1","samplePrecisionMs":1000./c.format.rate as f64});
+    value["listen"] = listen(
+        v,
+        c.format.ms(first),
+        c.format.ms(last),
+        c.format.track,
+        c.samples.len(),
+    );
+    value["selection"] = json!({"startMs":c.format.ms(first),"endMs":c.format.ms(last),"throughMs":c.time(c.len()),"complete":through>=last});
+    if c.format.frame(requested) < origin {
+        value["selection"]["missingBefore"] = json!({"startMs":requested,"endMs":c.format.ms(origin),"reason":"这段时间音轨尚未开始"});
+    }
+    if last > through {
         value["nextMs"] = json!(c.time(c.len()))
     }
     if !v.index.pts.is_empty() {
@@ -258,7 +328,8 @@ pub async fn analyze(core: &Core, v: &Video, p: &Value) -> RpcResult {
     let stop = Stop(Arc::new(AtomicBool::new(false)));
     let flag = stop.0.clone();
     let c = decode(core, v, p).await?;
-    let mut result = coverage(v, &c, p);
+    let end = end_ms(core, v, p).await?;
+    let mut result = coverage(v, &c, p, end);
     let options =
         json!({"cursor":p["cursor"],"matchStartMs":p["matchStartMs"],"matchEndMs":p["matchEndMs"]});
     result["measurements"] = tokio::task::spawn_blocking(move || {
@@ -312,7 +383,9 @@ pub async fn analyze(core: &Core, v: &Video, p: &Value) -> RpcResult {
 pub async fn rpc(core: &Core, method: &str, p: &Value, device: Option<&str>) -> RpcResult {
     if method == "audio.capabilities" {
         let (cap, _) = meter(core);
-        return Ok(json!({"status":cap.status(true),"module":cap,"music":music::enabled(),"musicModule":music::capability(),"musicStatus":music::capability().status(true)}));
+        return Ok(
+            json!({"status":cap.status(true),"module":cap,"music":music::enabled(),"musicModule":music::capability(),"musicStatus":music::capability().status(true)}),
+        );
     }
     let id = p["audioId"]
         .as_str()
@@ -324,17 +397,37 @@ pub async fn rpc(core: &Core, method: &str, p: &Value, device: Option<&str>) -> 
         let mut value = v.info();
         value["audioId"] = json!(id);
         if v.index.audio {
-            value["tracks"] = json!(tracks(core, &v.bytes).await?)
+            let count = video::decoder::audio_count(core, &v.bytes, kind(&v.bytes)?.0).await?;
+            let mut tracks = vec![];
+            for track in 0..count {
+                tracks.push(match selected(core, &v, &json!({"track":track})).await {
+                    Ok(span) => span.describe(),
+                    Err(_) => json!({"track":track,"unavailable":true,"reason":"该音轨无法解码"}),
+                });
+            }
+            value["tracks"] = json!(tracks);
         }
         value
-    } else if method=="audio.preview" {
-        let c=decode(core,&v,p).await?;
-        if c.samples.len()>2*1024*1024{return Err(bad("试听片段过长，请缩短范围"))}
-        let mut value=coverage(&v,&c,p);
+    } else if method == "audio.preview" {
+        let span = selected(core, &v, p).await?;
+        let start = p
+            .get("startMs")
+            .map_or(Some(0.), Value::as_f64)
+            .ok_or_else(|| bad("开始时间无效"))?;
+        let end = p
+            .get("endMs")
+            .map_or(Some(span.end_ms()), Value::as_f64)
+            .ok_or_else(|| bad("结束时间无效"))?;
+        let first = span.first.max(span.format.frame(start));
+        let stop = span.format.frame(end).min(span.end);
+        let limit = stop.min(first.saturating_add(2 * 1024 * 1024 / span.format.channels as u64));
+        let c = decode_at(core, &v, p, Some((first, limit))).await?;
+        let mut value = coverage(&v, &c, p, span.end_ms());
         use base64::Engine;
-        let mean_square=c.samples.iter().map(|s|f64::from(*s).powi(2)).sum::<f64>()/c.samples.len().max(1) as f64;
-        value["rmsDb"]=json!(10.*mean_square.max(1e-12).log10());
-        value["wav"]=json!(base64::engine::general_purpose::STANDARD.encode(wave(&c)));
+        let mean_square = c.samples.iter().map(|s| f64::from(*s).powi(2)).sum::<f64>()
+            / c.samples.len().max(1) as f64;
+        value["rmsDb"] = json!(10. * mean_square.max(1e-12).log10());
+        value["wav"] = json!(base64::engine::general_purpose::STANDARD.encode(wave(&c)));
         value
     } else {
         analyze(core, &v, p).await?
@@ -345,16 +438,17 @@ pub async fn rpc(core: &Core, method: &str, p: &Value, device: Option<&str>) -> 
 
 #[cfg(test)]
 #[test]
-fn audio_missing_dependency_and_cancel(){
-    let root=std::env::temp_dir().join(new_id());
-    let mut core=fixture::core(&root);
-    core.program=root.clone();
-    let (mut cap,_)=meter(&core);
+fn audio_missing_dependency_and_cancel() {
+    let root = std::env::temp_dir().join(new_id());
+    let mut core = fixture::core(&root);
+    core.program = root.clone();
+    let (mut cap, _) = meter(&core);
     assert!(!cap.ready);
-    cap.enabled=false;
-    assert_eq!(cap.status(true),"disabled");
-    let token=Arc::new(AtomicBool::new(false));
+    cap.enabled = false;
+    assert_eq!(cap.status(true), "disabled");
+    let token = Arc::new(AtomicBool::new(false));
     drop(Stop(token.clone()));
     assert!(token.load(std::sync::atomic::Ordering::Acquire));
-    drop(core);std::fs::remove_dir_all(root).unwrap();
+    drop(core);
+    std::fs::remove_dir_all(root).unwrap();
 }
