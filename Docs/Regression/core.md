@@ -1,0 +1,184 @@
+# 核心、网关、存储与协作实测手册
+
+**禁止另采对话数据。** 直接查原群和成员的真实上下文、原调用、原返回、授权及送达。禁止额外监听、轮询抓取上下文、导出正文、复制数据库、另存快照或采集脚本。截图只验界面。本文为测试定义，尚无本轮成绩。
+
+## 使用方法
+
+基线为 `7d169ba`。下表每行一个稳定编号。同一行列出的每种模式、动作和反例分别记结果，在编号后追加动作名。可共用一次真实操作，但不能用一个成功分支抵扣另一分支或其他提供方。最终版本新增的 RPC、工具、配置或后台路径必须先在本手册补行。入口集合同时包括 [CLI 路由](../../rust/core-host/src/bin/aliasagent/methods.json)、[组合命令](../../rust/core-host/src/bin/aliasagent/route_contract.rs)、[受限连接及窗口专用通道](../../rust/core-host/src/native/rpc.rs) 和下列无独立 RPC 的自动行为。
+
+- **本机**只使用 `E:/Projects/AliasAgent/shell/dist/AliasAgent.Desktop.exe`、同仓核心、CLI、Web 和 `%USERPROFILE%/.aliasagent-dev`。先核实路径、配置、端口归属、加载制品和唯一开发窗口。正式版不操作。依 [项目测试规范](../TESTING.md) 接收启动告警、保留用户实例。不得运行副本。只用产品 CLI，不能用界面自动化代替缺少的入口。
+- **真实**要求获准的已有服务、相应模型和能力，无需登录或触发用户操作。先查目录及有效设置，只用本轮创建的群、场景、模板和测试资源。涉及全局配置写入、费用、外发、外部身份或重启时，必须具备相应授权和安全前提。缺少条件就记录该分支未验及具体影响，继续独立路径。不得把限制变成新登录、设备或破坏性操作任务，不计成功。故障注入、受控模拟和纯协议测试分栏记录。
+- **输入**用同仓 `aliasagent.exe --profile dev --port <已核实的开发端口> methods <方法名>` 查看本版的完整字段。将 UTF-8 JSON 对象通过标准输入送入同前缀的 `call <方法名>`，无参用 `--empty`。预备只读样本为本仓 `README.md` 和 `AGENTS.md`，工作区选本仓。查询权限相关的试验应使用新建且对照成员完全同权的群，随后只改变被测条件。不得通过直接修改数据库或注入回复建立前置。
+- **对象**在 CLI 输出中取得实际标识。`G` 为群，兼作 `sessionId`；`O/A/B` 为群主和两个成员，使用各自 `memberId`；`K` 为本次自定且唯一的 `clientSendId`，仅验证原请求幂等时复用；`W` 是核心返回的工作编号。所属群、子群和外部参与的身份不能互换。所有示例文字仅作测试材料，不作为生产条件。
+- **一次发送**通过 `group.send {groupId:G,text:题面,clientSendId:K}`，点名另加 `speaker`。用 `task status --group G --send-id K` 或 `task wait --group G --send-id K` 核对终态。按 `group.view {groupId:G,memberId:A}` 查每位相关成员的对应请求，`message.query {sessionId:G,pageSize:50,privateMemberId:A}` 查原调用与结果，公开投递另用 `publicOnly:true`。用 `group.task.get {groupId:G,clientSendId:K}`、`group.work.get {groupId:G,id:W}`、`context.usage.list {sessionId:G,memberId:A}` 交叉核对，不能将当前目录倒推到历史请求。
+- **评分**在实际模型发起目标动作后判断程序响应。模型没有选择目标动作时记该路径未触发，不能记通过或推断程序已拒绝。题面要求的实际交付缺失则判本次交付失败。模型实验先做题面与验收标准双人独立审查。每次只记编号、构建、原群/步骤/请求/调用定位、结果和限制，不复制原文。权限越界、缺失原件、重放副作用、跨群串联、结论无证均判失败。重测产生的群和原件须留在开发版。
+
+### 可直接代入的参数
+
+以下各行是一项独立操作的标准输入模板，按顺序替换尖括号。实际操作前仍须按上面的规则核实授权和题面，每次只执行所选操作。未指定 `speaker` 的示例用于自动路由。新建单人成员时省略 `members`。模型、服务商、模板和角色名从本次已获准的目录中选取。
+
+| 方法 | 标准输入 |
+|---|---|
+| `template.derive` | `{"source":"<原模板>","name":"<本轮新名>","changes":{"compactionThresholdPercent":1,"compactionWaitThresholdPercent":75}}` |
+| `group.create` | `{"clientRequestId":"<新建键>","title":"<本轮唯一群名>","workspace":"E:/Projects/AliasAgent","owner":{"name":"林","templateName":"<模板>"},"members":[{"name":"周","templateName":"<模板>"},{"name":"许","templateName":"<模板>"}],"reactionsEnabled":true,"parallelEnabled":true}` |
+| `group.send` | `{"groupId":"<G>","clientSendId":"<K>","text":"<已审题面>"}` |
+| `group.view` | `{"groupId":"<G>","memberId":"<A>"}` |
+| `message.query` | `{"sessionId":"<G>","privateMemberId":"<A>","anchor":"tail","pageSize":50}` |
+| `context.detail` | `{"sessionId":"<G>","memberId":"<A>","capturedAt":"<原请求时间>"}`。旧版仅支持最新请求，缺失历史按 C28 登记。 |
+| `group.task.get` | `{"groupId":"<G>","clientSendId":"<K>"}` |
+| `group.work.get` | `{"groupId":"<G>","id":"<W>"}` |
+| `group.child.create` | `{"parentGroupId":"<G>","sourceMemberId":"<A>","clientRequestId":"<新建键>","title":"<本轮子群名>","ownerKind":"internal","members":[{"name":"复核","templateName":"<模板>"}]}` |
+| `context.retention.set` | `{"sessionId":"<G>","memberId":"<A>","messageId":"<消息ID>","contentVersion":"<内容版本>","expectedVersion":0,"retained":true}`。版本号以本次 get 返回为准。 |
+| `context.source.read` | `{"sessionId":"<G>","memberId":"<A>","sourceRef":"<该成员此次可见的引用>"}` |
+
+百分比、页大小和成员名是示例值。压缩测试按目录中的真实窗口、获准素材和成本判断可达性。A/B/C1/C2 以[固定题面](../../openspec/changes/simplify-group-tools-from-chat-evidence/acceptance-prompts.md)中各自的引文为准。使用本仓现有的 `Docs/user-guide/group-chat.md`、`tools-file.md`、`tools-command.md`，同一工作区内使用题面指定相对路径。旧报告所列的个人临时目录不是重测依赖。
+
+## C01–C16 本机、配置及模板
+
+起点为 [核心启动](../../rust/core-host/src/native/mod.rs)、[网关](../../rust/core-host/src/gateway.rs)、[配置](../../rust/core-host/src/native/store/config.rs)、[模板可写字段](../../rust/core-host/src/native/store/template_fields.json)、[场景库](../../rust/core-host/src/native/store/prompts.rs)。下列配置写操作只对明确可写的测试对象进行。记录缺项，禁止覆盖已有凭据、删除被用户使用的配置或切换数据根。
+
+| 编号 | 前提与操作 | 核对终点与反例 |
+|---|---|---|
+| C01 | 唯一开发版运行。核对启动身份和 `core.ping`，再用 CLI 查 `methods` 和单方法。 | 核心、壳、数据根、协议和监听 PID 对应。方法说明无需执行操作，不把接口存在当作调用成功。 |
+| C02 | 本机 CLI 分别输入非法 JSON、空对象缺必填、已核实无人监听的本地端口、真实只读调用。 | 输入错误、核心方法错误、连接错误、成功分别返回 2、4、3、0。诊断走 stderr，正常结果是单个 JSON；禁止误连日常环境。 |
+| C03 | 一组正常请求内并行读群列表、分页历史和 ping，切回原群。 | 按请求 ID 还原，无错绑、遗漏、卡住控制请求或乱序污染。无效 JSON-RPC、二进制错误帧、断线和队列故障另走传输协议回归。 |
+| C04 | 经允许正常重启唯一开发版后读回群、配置、任务、摘要和附件，检查后台恢复。 | 同数据根重启无需补写或重发；历史与待处理副作用可辨。关机路径只在本轮允许的正常收尾检查，不强杀用户进程。 |
+| C05 | `config.get`、`template.list` 对照提供方目录、工具组、默认目标和缺省值。 | 传输不暴露凭据，缺省、显式关闭和失效项可区分。旧模板具备产品约定的默认音视频和跨群能力。 |
+| C06 | 仅对既有获准的网关执行 `provider.probe`，核对模型发现、文本/图像/音视频模态、上下文和输出限额。 | 目录和实际模板解析能追到同一目标。不可用时明确指出服务，禁止静默替换模型。未授权的新地址探测 `provider.probeFetch` 不代取密钥。 |
+| C07 | 有获准独立供应商配置才用 `config.save` 核对新增、同名冲突、局部更新与刷新。 | `addOnly` 不覆盖同名项，失败不使原配置失效；重读不能丢未改字段或暴露密钥。手机和桌面写入范围分别判。 |
+| C08 | 有专用全局设置范围时分别检查 `profile.save` 合法头像、空串清除、失效路径，`command.setGrace` 合法与非法 `graceMs`。 | 头像变化保留用户身份，不可用值被拒。命令停止宽限按生效配置执行；测试结束恢复本轮改前非敏感值。 |
+| C09 | `template.save` 新建获准网关模板，配多行系统词、工具和模型。依次 `template.patch`、`template.derive`，查询 `template.list`。 | 未改字段原样保留，派生模板独立。重名、错类型、未知字段、无效目标拒绝且不写半份配置。 |
+| C10 | 对派生模板逐项验证 `tools`、`toolOverrides`、`inputModalities`、思考强度、上下文窗口、两个百分比、头像及媒体默认目标。 | 逐字段对照省略、合法、空值/清除、非法的读回和该成员真实请求；组覆盖 true/false/null 区分开启、关闭、继承，不能只看勾选。 |
+| C11 | 新建两份模板。一份供本轮新群使用，一份未引用。仅对后者 `template.delete`，核对引用保护规则。 | 删除对象正确，其他模板和旧群快照不变。禁止删除用户模板。 |
+| C12 | `scene.create`、`scene.list` 后对同场景用 `prompt.save` 分别保存 role 和 fragment，`prompt.search`、`prompt.read` 指定修订。 | 同场景可查，错误场景或类型不能混入。以旧修订编辑应冲突，原修订不被覆盖。 |
+| C13 | 对本轮素材 `prompt.publish` 同修订两次，另建新修订，再 `prompt.archive` 本轮素材。 | 同修订只产生一个共享来源，已用旧版可追溯；归档后不再供新组合选择。 |
+| C14 | `prompt.preview` 组合场景、角色、多个有序片段、模板词和工具；用该模板建群再查 `prompt.snapshot`。 | 核对成员实际注入次序与版本。重复引用、错误类别、过期素材拒绝。换模板和后续素材改动不改写已发请求。 |
+| C15 | `compactionStyle.save` 建风格，模板按名引用；经 `originalName` 改名、编辑，再删除本轮风格。 | `affectedTemplates` 和实际引用相符。删除后引用解除且要求转入使用者设置，其他风格不重置，历史摘要不改写。 |
+| C16 | 模板分别选独立整理模型、继承、通用整理要求、L1/L2 专用要求，检查冲突与无效依赖。 | 正确请求带对应层配置、独立预算和计量。无效引用明确提示，不能无声改用别的付费服务。已完成段不重算。 |
+
+## C17–C33 群、会话与历史
+
+依据 [会话](../../rust/core-host/src/native/store/sessions.rs)、[成员](../../rust/core-host/src/native/store/members.rs)、[迁移](../../rust/core-host/src/native/store/database.rs)、[消息查询](../../rust/core-host/src/native/store/messages.rs)、[阅读](../../rust/core-host/src/native/chat/brief.rs)。
+
+| 编号 | 前提与操作 | 核对终点与反例 |
+|---|---|---|
+| C17 | 用 `group.create` 指定 `owner:{name,templateName}` 和不同名的 `members`，传唯一 `clientRequestId`。重复原键原参，`group.create.status` 读回，再以同键改成员。 | 只建一个群，原回执一致，冲突被拒。空群主、重复名、无效模板与普通创建夹带父群字段都不产生半成品。 |
+| C18 | `session.create` 用 `agentType` 建单成员群，对照 `session.list` 与 `group.list`。以 `agent.send` 请求简短回复并查 `send.status`。 | 兼容入口与群身份一致，消息只落一次。多成员不允许兼容接口猜测唯一成员。 |
+| C19 | `session.rename` 后用 `session.switchTemplate` 指定唯一成员的 `expectedMemberId`，再传陈旧身份。配合 `session.imageCapability` 核对模板。 | 标题和配置持久，原对话仍归原人。陈旧目标不改配置；多成员必须明确改具体成员。 |
+| C20 | 用 `workspace.listDirs` 看默认、盘符和本仓目录。分别经 `session.setWorkspace`、`group.setWorkspace` 在两个可读目录间切换，取相对路径再取目录外的已授权绝对路径。 | 工作目录决定相对解析，不是通用文件读写边界。错误目录不覆盖当前值；相邻群的路径不变化。 |
+| C21 | `group.update` 只改 `commonNotes`，在一次进行中和结束后分别读成员下一请求；再清空本轮公告。 | 已送请求不变，后续成员和新成员按生效时刻读到公告；清空只影响以后。与成员私有说明和模板快照分开。 |
+| C22 | `group.member.add` 新成员，在加入前后各有一条独特公开消息和其他成员私有记录。 | 实际请求只含授权范围。加入前历史及他人私有信息不泄漏。失败邀请不创建成员历史。 |
+| C23 | `group.member.update` 改显示名、模板、工具子集、追加提示、推理强度，分别测 `clearOverrides` 与陈旧 `expectedRevision`。 | 成员 ID 稳定，新权限与有效范围从下一请求核实。配置代次切换不继承旧执行许可，不清空历史摘要或冒用新名解释往事。 |
+| C24 | `group.update` 转交群主、`group.member.remove` 移除普通成员并尝试移除唯一群主，另建同名成员。 | 只能留下合法群主。旧成员只读且历史不删；新 ID 不继承旧私有数据、线程、授权和外部参与。 |
+| C25 | 用 `group.update` 分别切换反应、并行与轮数设置，空闲与繁忙时核对结果。 | 读回有效值与实际调度一致。禁止把已废弃限制恢复为隐藏上限。繁忙时拒绝的更新不得悄悄生效。 |
+| C26 | `message.query` 分别从尾、前页、锚点、游标和紧凑视图读取同一有长消息和工具活动的群。 | 按序号/稳定 ID 前后衔接，无重漏。公开、指定成员、`omitActivity` 与 `presentationFor` 只改变授权展示，不损原件。 |
+| C27 | 长文本含中文、表情、换行，按 `bytePaging`、`version`、`offset` 读页。用原记录的 `toolCallId`、`detailRef` 查询 `tool.detail`，再错配群。 | 字节边界正确，原件含尾部。陈旧引用、越权群均拒绝。预览和分页不是完整响应证明。 |
+| C28 | 发送含多段文本、附件与引用的对话，查 `group.view`、`context.detail`、`context.usage.list`，切群、重启后再按原请求查。 | 逐请求还原全部实际输入与输出，不把最新一份、压缩后重建或别群快照冒充历史。空、加载、旧版缺失和失败可区分。 |
+| C29 | 旧版本升级只在原地允许的正常升级中查历史单聊、群、旧附件、子运行、成员归属、摘要、已移除成员。 | 与升级前同一原群的标识和可访问性一致。未保存的字段显示历史缺口、不补造。无可用旧版本样本则如实记范围，禁止造库或回滚。 |
+| C30 | 对自己新建的空测试结构核对删除保护。含子群、外部群主或在途工作时检查界面和只读关系。 | 不发可能删除真实聊天的探测请求。实际 `group.delete`、`session.delete` 及清空级联仅记录产品范围，用户本人专属操作不能由 Agent 执行。 |
+| C31 | `group.reading` 用 `state/preview/mode` 检查阅读偏好，浏览同一次公开交付和折叠过程。 | 默认正文只出现一次，展开仍可追作者、引用与工作事件；偏好不改变模型输入或工作权限。 |
+| C32 | 阅读摘要已有独立获准服务时检查 `enable/get/generate/disable`，按同次 `clientSendId` 和 `seq` 查结果。 | 核对服务、授权、公开范围、费用与缓存，不混入成员 L1/L2。未获授权仅查状态和阻断，不请求授权、不外发。 |
+| C33 | 如确有系统未完成的阅读生成，按原交付检查 `retry`；权限、目标或版本变化再查原结果。 | 已完整生成的同一内容不重新付费生成。未完成、失败和原文可辨。旧结果不越权，不冒充当前版。 |
+
+## C34–C54 发言、任务和后台执行
+
+在 C17 新群使用现有网关，允许只读命令和文件读取。按[四组固定题面](../../openspec/changes/simplify-group-tools-from-chat-evidence/acceptance-prompts.md)、[判据](../../openspec/changes/simplify-group-tools-from-chat-evidence/acceptance.md)和[派工契约冲突说明](../../openspec/changes/simplify-group-tools-from-chat-evidence/overlap.md)执行指定场景，其余动作按下表。实际入口包括 [发言队列](../../rust/core-host/src/native/chat/speech.rs)、[角色工具](../../rust/core-host/src/native/chat/work/surface.rs)、[派工](../../rust/core-host/src/native/chat/work/dispatch.rs)、[工作操作](../../rust/core-host/src/native/chat/work.rs)、[作业通知](../../rust/core-host/src/native/chat/group/commands.rs)。历史的提交审核制不得替代本版负责人持续持有的路径。
+
+| 编号 | 前提与操作 | 核对终点与反例 |
+|---|---|---|
+| C34 | 单成员群发“只回复仓库名”，再要求实际读 README 首行。对照多人群的同样请求。 | 普通回答不强制派工；符合条件的单人直接工具有实际执行凭据，不制造公开派工流程。多人、外部委托、非自动准入工具不能复用直接许可。 |
+| C35 | 分别以 `speaker`、精确 @、不点名消息触发，另测已移除者、同名前缀和无效身份。 | `group.chain`、成员请求和公开作者对应。点名不越权；群主 `group_route` 选空、选单人、选多人均与实际接话一致。 |
+| C36 | 一条只需个别成员回答的问题，核对其他人的 `group_react` 发言、明确沉默及程序无须响应分支。 | 分开核对实际工具参数、自然结束、程序状态和公开消息。正常空闲收敛；不把沉默判失败，不把失败掩成正常沉默。 |
+| C37 | 在较长回复中再送一条新问题，分别用串行和并行设置。 | 每条用户消息有独立序号。核对哪些请求已起跑、哪些轮次读到新消息、重复投递与收尾；不得把同伴私有调用加入公开上下文。 |
+| C38 | 让后台成员按需用 `group_read` 接收公开新信息，再读一次；有足量历史时检查跨页行为。 | 只读增量可见消息，顺序、游标与作者一致，批量限制不能吞掉下一页。查工作与读消息的合法组合不被误拒。 |
+| C39 | 要求成员使用 `group_send` 先报实质进展再继续，后台排队场景检查 `send/update/withdraw` 和其他成员同时发言。 | 前台立即、后台按顺序发布。仅本人本轮待发稿可改/撤，原稿版本可查。撤回不发表，更新不重复，已发消息不回写。 |
+| C40 | 同一 `K` 发送相同请求后查回执，另用不同正文复用该键。 | 同键不重复调用或重复插入；冲突有明确结果，原操作仍可追查。任务状态、调度步骤与工作记录不能互相代替。 |
+| C41 | `task status` 及 `task wait` 对已完成、执行中、未知发送分别使用；已有长任务时给短等待参数。 | 已完成退出 0，等待到限退出 5 且不取消任务，失败、提前停止或证据不足退出 6。未知不冒充完成。 |
+| C42 | 运行中用 `agent.cancel`。真实可恢复失败时以 `group.chain` 按 `canRetry/canEnd` 选择 `group.step.retry/end`，再用陈旧 `stepId/attemptId`。 | 停止后无迟到副作用；失败与取消不同。只对当前步骤生效，已有工具效果不重放，旧记录保留。未遇故障时只做协议分支。 |
+| C43 | 以普通成员提议，两项分别由群主同意与拒绝。核对 `group_work` 的 `propose/approve/reject/list` 和 `history:true`。 | 同意项可认领，拒绝项无执行权限。非群主不能批准或发布，已结束历史可定位。 |
+| C44 | 群主分别发布单项、批量和有指定接手人的工作，查看 `inviteMember` 及交接通知；检查混合发布与非法对象的错误回执。 | 同一轮可连续发布；拒绝无残项，纠正只补该次请求，不吞独立新项。同名、改名、失效邀请不误派，不把通知当认领。 |
+| C45 | 同一项由两人争领，另测一人持有两项，群主本轮发布后自领及下一轮自领。 | 一项同一时刻只有一个负责人，每人只持有一项；群主同轮发布与认领互斥，不阻止其他成员认领。带附言的 `claim` 仅成功后发布并交出前台。 |
+| C46 | 固定场景 A，分派两项互不依赖的只读实测。 | 分别验证发布、认领、本次执行许可、真实命令结果、起止时间重叠、独立交付、群主完成。聊天同时出现不证明后台并行。重复总结另判。 |
+| C47 | 固定场景 B，第二轮继续第一次工作。另对照只选成员接话、明确指定 `continueWork`。 | 任务和认领连续，接话不直接授权；显式继续的当前版本有新执行记录，原始结果不能冒充本次实测，交付必须确已送达。 |
+| C48 | 固定场景 C1，原负责人 `release` 后换人接手。 | 原任务回到可领，旧授权撤销。新成员使用本人许可完成剩余实测；知道命令、可以调用、实际调用、发出结果四件事分别查证。 |
+| C49 | 固定场景 C2，群主在原作业运行时 `withdraw`；另核对空闲待领项撤回、群主 `complete`。 | 终态与撤权、在途作业实际停止、已发生效果和点名答复分别可查。未起跑不能算在途撤回；旧令牌不能恢复。 |
+| C50 | `group.work.list` 对全群和单次 K 列工作与直接操作；`group.work.get` 读每个 W 的所有执行和版本。 | 原始发布描述、认领者、执行许可、调用结果、交付和关闭者能串联。群主标完成不能充当真实结果证据，未知效果不能判成功。 |
+| C51 | 对本轮受控运行工作用 `group.work.cancel` 停许可，再用相同 `requestId` 查幂等。只对确认无待核事项的测试工作验证 `resolve` 拒绝。 | 停执行与撤任务分开，操作不重复。真实未知效果须先核清才允许操作者处理，禁止为通过测试把未知改成功。 |
+| C52 | `group.work.policy` 查看、缩紧 `exemptions`、试新增不允许项、设 null 恢复继承；有获准的专用 MCP 绑定才核对 `group.work.trust`。 | 逐次核对有效目录和实际执行授权。无效绑定拒绝；信任为应用范围，不能擅改用户服务。服务换代不借用旧授权。 |
+| C53 | 普通工具失败、权限拒绝、辅助尝试失败后取得主要结果，分别核对后续模型请求及最终答复。 | 按工具 ID 收到原返回，未执行不伪造成功，已恢复故障不污染最终状态。主要交付缺失时明确失败，收起过程仍能追查。 |
+| C54 | 成员启动有结束条件的后台命令，另在获准视频服务运行时查后台通知；在同群交错两项。 | 释放前台后保留工作约束。私有通知只送对应人、仅送一次，已送达才确认。运行、取消、完成与后续唤醒记录独立，不重发命令或生成请求。 |
+
+## C55–C68 父子群、独立参与和外部执行器
+
+入口为 [群关系](../../rust/core-host/src/native/store/cross.rs)、[跨群工具](../../rust/core-host/src/native/chat/cross.rs)、[唤醒](../../rust/core-host/src/native/chat/participation.rs)、[独立调用者](../../rust/core-host/src/native/chat/independent.rs)、[外部运行时](../../rust/core-host/src/native/chat/external.rs)。独立调用者与群内外部执行器分开计。调用者需已有获准身份；只在本轮有明确委派权限的本地测试群开展跨群发言。
+
+| 编号 | 前提与操作 | 核对终点与反例 |
+|---|---|---|
+| C55 | `group.child.create` 给普通来源成员建子群，分别指定 `ownerKind:internal/external`，测试重名、缺省名和原键重试。 | 内部由首位本地成员持有，外部由来源身份持有。至少一个本地成员且 ID 独立。自动命名避开创建者及同名，失败不留半群。 |
+| C56 | 让普通成员实际调用 `group_create_child` 创建子群，再由该成员布置一项读取仓库说明的工作。 | 来源成员的创建许可、目标群主、任务授予和目标成员真实执行逐项可查。只用管理员 RPC 建群不能证明本路径。 |
+| C57 | 对合法闲置子群用 `group.parent.set` 指定旧父和新父，再解除。试错误旧父、自环、后代环。 | 关系和树同步，拒绝项无写入。关系不自动授予历史、群主或对方工具。 |
+| C58 | `group.participant.grant` 按来源群及成员分别给只读、可发言和可委托，之后 `revoke`。 | 逐项验证 `group_external_read/send` 的允许与拒绝，加入前与私有记录不可越权；撤权后旧游标失效，来源成员名和头像归属稳定。 |
+| C59 | `group.owner.transfer` 带预期原群主在内部、外部之间转移，试陈旧原群主、未授权参与者和在途工作。 | 换任后工具按新角色分配。原群主不能凭旧身份继续决定，不能撤销仍任群主的关系。 |
+| C60 | 在工作内请求子群回复、普通公开发言、定向追问，按来源 `group.delegation.get` 查回执，核对 `group_external_decide`。 | 只发言不启动模型。委托关联目标工作与回执，决定者限真实有效的授权身份。来源撤权不代替目标工作结案。 |
+| C61 | 子群点名来源外部成员，或其请求结束，分别在来源成员空闲和忙碌时核对提醒。 | 提醒只到来源实例，普通消息不误唤醒；重复回执不再投递。查实际发送请求中的通知、后续公开动作和费用，不能由前端提示推断送达。 |
+| C62 | 用已获准的专用调用者执行本机 `caller.list`、受限 `participant whoami`。新身份的 `caller.register/revoke` 仅限本轮明确获准的独立测试注册。 | 受限身份只列自己的群，不能调用管理员调度。登记与群授权独立，撤销只针对指定测试身份，不触及用户凭据。 |
+| C63 | 以 `callerId` 授予根群权限，从独立 CLI `participant read/post` 使用群名、群 ID、同名歧义和错误绑定。 | 公开作者为该独立参与者，非用户。仅发言不派工、不计模型费用。同名须消歧，读权限不等于发言权。 |
+| C64 | `participant delegate/receipt` 用原键原文、原键改文、`previousRequestId` 追问。按操作一次性查 `participant events`，禁止独立订阅。 | 原键只取原回执，改文拒绝，追问独立关联。事件游标按参与身份隔离，不包含私有正文；失效关系不能继续读。 |
+| C65 | `template.list` 打开 `includeLocalCodex/includeLocalAntigravity`。Codex 只查 `codex.auth.status`。 | 区分目标发现、账号状态、目录可用和实际执行。不能借用日常登录。缺目标时记录具体不可验范围，不发起登录。 |
+| C66 | 已授权 Codex 成员发两轮相关对话，跨获准的正常重启再接续，并在混合群转让角色。 | 原生线程和应用消息按成员及数据根隔离，不重复注入旧消息。核对工具桥、发言、计量、取消和换任后第一轮。旧线程迁移仅已有可验证归属时核对，不能替用户归档。 |
+| C67 | 已授权 Antigravity 成员分别走单人、混合成员、群主接话和中止，查 ACP 恢复、图片及工具桥。 | 启动配置贯穿事件、输出和投递，连接失败与授权拒绝分开。服务未提供内容不得拼成模型原生上下文。其他外部提供方按实际登记分别核实，不将别名重复当作独立协议。 |
+| C68 | 现有外部成员受阻后答复、原线程不可用或工具目录换代时查可核实的恢复路径。 | 不重放已开始的工具，不泄漏桥接地址或其他身份信息；线程不可见不能显示成从未发生。不得人为注销或破坏现有线程来触发。 |
+
+## C69–C90 模型、记忆、完整性与容量
+
+入口为 [模型请求](../../rust/core-host/src/native/chat/model.rs)、[历史投影](../../rust/core-host/src/native/chat/model/projection.rs)、[摘要生成](../../rust/core-host/src/native/chat/fold/summaries.rs)、[分层规划](../../rust/core-host/src/compaction_plan.rs)、[计量校准](../../rust/core-host/src/native/chat/usage/forecast.rs)、[原文追溯](../../rust/core-host/src/native/chat/recall.rs)。下表按新历史契约判定，旧规格允许重启空白、重生成、移除最老 L2 的条款不再作为正确结果。
+
+**准备一次可复用的真实对话。** 用本轮专属派生模板保留真实目录模型窗口，按获准成本选合法的低压缩阈值和更高等待阈值。让 A 依次审阅本仓 README 的使用说明、AGENTS 的验证要求、Docs/TESTING 的取证限制，各次提出不同问题并要求引用实际文件内容。加入一次独立的修改要求以及一位不同身份的成员作为对照。按预算与现有用量预先确定有独立业务含义的后续素材和结束条件。禁止循环灌水、伪造窗口、修改历史、重复发送求命中。若可用材料和成本不足以形成真实 L2，明确该层未验，不能用合成记录抵扣。压缩边界和异常分支另以受控组件回归核定。
+
+| 编号 | 前提与操作 | 核对终点与反例 |
+|---|---|---|
+| C69 | 同一目标分别检查普通请求、工具续轮、被拒后的纠正请求及另有视觉委托时的请求。 | 每次按实际尝试核对模型、系统词、工具顺序、权限、消息、参数、出站时间、输入/缓存/输出与结束理由。未出站、上传中断、服务拒绝和正常结束逐项区分。 |
+| C70 | 使用支持思考的已有模型，比较模板自动档、生效强度、成员明确关闭。发含工具和最终答复的请求。 | 提供方实际返回的每一块、签名、文本、调用和停止事件按实际顺序可读。服务未返回的内部内容不伪造，最后一次发言的返回不因公开投递丢失。 |
+| C71 | 输入含中文、空行、缩进、表情、转义和尾空格的有效问题。分别检查原输入、出站序列、流片段、结构化结果和当前展示。 | 从原群逐步核对原件保真，清晰区分格式化、换行转换和呈现版本；不靠解析后 JSON 相等代替字节一致。字节级输入与生产写回差异另由协议用例验证。 |
+| C72 | 一轮请求两个可并行的只读操作，再真实执行一项有顺序依赖的只读操作。 | 每次调用 ID 匹配，实际启动与完成顺序可查；返给模型的结果按协议配对，不重复、不拆轮。仅据时间相近不能认定并行。 |
+| C73 | 使用能产生长输出的获准只读原料，核对 `read_tool_result` 续取、工具详情和模型当次收到的页。 | 原件保留，页面边界及引用可追；续取不重跑。过期、跨成员和错误偏移不泄漏原文。缓存淘汰不能删除历史原件。 |
+| C74 | 对读图、视频、音频、文件附件及模型选择的区间分别查原件与发送形式，重启后复查。 | 区分原附件、抽帧、转换后内容、实际发送及后续不重发的记录；不能用当前路径内容替代历史版本。 |
+| C75 | 同一群从含一项工具至多轮的请求查 `context.usage.list`，分别按发送、运行、尝试及分页定位。 | 每次尝试独立，缓存没有重复加总。失败、取消、未报告计量、零计量可辨。比较实测与估算，窗口占用、费用、预留分开。 |
+| C76 | 连续纯文本工具轮和目标、角色、目录、授权、媒体或摘要发生变化的轮次各查预算。 | 只在有可验证依据的相同范围复用。当前 `messages.prefix.shadow.v2` 为影子比较，不能声称已启用校准或影响准入。缺证时检查回退理由。 |
+| C77 | 派生模板分别保存有效阈值、缺省、越界新值，读回后发真实有效请求。 | 批量和等待阈值独立，前者按原料 token，后者按实际投影；非法新输入拒绝，旧非法值的独立回退只用已有样本或协议回归。 |
+| C78 | 对比未达批量、达到可折叠量后空闲、低于等待线继续发送及确需等待同一压缩的时刻。 | 背景工作和前台等待分开。阈值未超过不提前折叠；同一段最多一个在途生成，前台不重复请求。时间线须有各自决定和实际发送依据。 |
+| C79 | 首次 L1 生成，核对主题边界选择、参考来源、成员专属视角和最新工具轮。 | 选段与摘要分开可查，参考不扩大覆盖；不拆工具轮、不混其他成员私有块。旧段、最新段各出现一次。 |
+| C80 | 多个 L1 跨轮累计到阈值后查 L2 的输入和依赖；检查中间有未压缩原文的情况。 | 只合并同成员真正连续、未被合并的 L1。不能跨可见缺口，不能把 L2 再送去生成 L2。旧 L1、原文及生成过程全部可读。 |
+| C81 | 同一完成段后追加新消息、改名、换模板/风格、重启、切换可见授权后回看。 | L1/L2 均未被重算、覆盖或删除。历史身份与现名可区分；授权收紧后不能继续向模型提供越权内容，禁止通过重切范围重做。 |
+| C82 | 完整输出无压缩收益、等长、身份不可解析、用户取消、未确认完成等分支分别核对历史和后续生成。 | 按可用原文或可信下层表示回退。保留每个候选及未采纳原因，不能把完整结果或未知终态标成系统故障重试。 |
+| C83 | 仅在存在系统故障且能证明该部分未完成时，核对恢复。对照已完成但未发布的回包。 | 只续未完成部分，已完成部分零重复出站。已完成但发布失败只恢复发布；核对原中断、续做关联及费用。不得人为断开用户服务。 |
+| C84 | 在真实跨层投影查看近段、中段、远段与未覆盖段，比较重启前后同条件请求。 | 近段保留可投递原文和工具轮，中段 L1，完整进入远段才可用 L2；无有效摘要回退到下层。每段历史恰有一种表示，不重复、不跳过。 |
+| C85 | 接近窗口时查系统、工具、原文、两层摘要、媒体、保留原话和输出预留；只在已有合法容量不足材料时查停止。 | 能容纳则送达，无法容纳则说明差额并停止，不移除最早 L2。不重复执行已完成工具；一般服务错误不能误判成容量不足。 |
+| C86 | `context.retention.get` 取公开消息版本，`set` 指定成员、`expectedVersion`、`contentVersion` 和 `retained`；`list` 后重复同操作并解除。 | 本人可见正文保留一次，解除只影响后续，陈旧冲突不可覆盖。按实际发送核实保留原话，不用标签代替。 |
+| C87 | 批量 `targets` 含两个合格成员，再试重复成员、错误版本和越权成员。 | 每个范围独立测预算，失败不得只更新一人。其他群和同名新成员不继承。 |
+| C88 | 按真正投影给 A 的 `sourceRef` 分页 `context.source.read`。让 A 用 `read_context_source` 取回一处之前讨论的原句，错配成员/游标对照。 | 来源对应指定层和真实原文，权限和分页逐次核验。核对调用及返回，不能以答对问题代替工具路径。 |
+| C89 | 查主请求、分段、摘要、委托、通知、收尾与重试。对未发、仅入队、已发未确认及已投递逐个定位。 | 真实上下文能从同一输入追到每个事件；时间先后、并发和触发关系可分辨。没有相应记录时判完整性失败，严禁用相邻请求或当前授权补齐。 |
+| C90 | 有合法重启窗口时，核对本轮最后一次回复、后台完成、原摘要和第一条新消息。 | 仅有内存历史不合格。重启后可定位每次出站与原返回，旧工作效果不重放，新请求按新时刻装配；旧记录完整保留。 |
+
+## 专用通道与边界清单
+
+下列项目同样计入范围。没有获准入口的项目只记录限制和能证明的范围，不能改成执行命令、放行门槛或成功结果。
+
+| 编号 | 路径 | 操作边界与核对点 |
+|---|---|---|
+| C91 | [CLI 入口](../../rust/core-host/src/bin/aliasagent.rs) 与 [本机帮助](../../rust/core-host/src/bin/aliasagent/usage.txt) | `mobile status/probe/enable/apply/disable/pair/revoke`、`task status/wait`、`participant` 全族及 `methods/call` 分开记。核对实际身份与可见范围。不得擅自配对、撤销现有设备、开启外发或替他人确认。 |
+| C92 | [窗口管理](../../rust/core-host/src/native/workspace.rs) 与 [RPC](../../rust/core-host/src/native/rpc.rs) | `workspace.show/inspect` 打开、读回各合法编辑目标；`workspace.attach/report` 由真实窗口自动触发，不伪装客户端。设备私有 `group.workspaceDirectories` 与本机 `workspace.listDirs` 独立。仅测试特性可用的 `workspace.paired` 不能当产品入口。 |
+| C93 | [外部登录](../../rust/core-host/src/native/chat/external/auth.rs) | `codex.auth.start/cancel/logout` 属受限范围。不得为验收打开授权、清除或置换已有登录。状态查询不证明登录全流程成功。 |
+| C94 | [核心](../../rust/core-host/src/native/mod.rs) 与 [数据库](../../rust/core-host/src/native/store/database.rs) | 启动锁、工作进程心跳、队列背压、断线清退、崩溃后恢复、缺页或损坏数据、写入失败，核对错误归因、只读可恢复原件和禁止继续不安全写入。无自然样本时走独立协议回归，禁止对真实开发版调用故障注入或破坏数据。 |
+| C95 | [模型调度](../../rust/core-host/src/native/chat/model.rs) 与 [实验板](../../rust/core-host/src/native/chat/board.rs) | 核对常规群真实工具目录未外露旧实验路径。历史试验的 `claim_work`、实验确认字段不可当正式认领路径；生产认领按 C43–C49。 |
+| C96 | [外部消息桥](../../rust/core-host/src/native/chat/independent.rs) | 独立受限连接由专用 CLI 完成 `participant.hello/invoke`，在 C62–C64 核对范围；协议负例检查身份错配和非法动作拒绝，禁止模拟身份充当真实调用。 |
+
+## 复测时直接使用的原题与判据
+
+以下链接用于逐项补充实际场景和历史反例，旧报告的结果、旧环境和旧采集方式一律不沿用。凡涉及模型实际行为的判定，只能读本轮原群真实上下文，禁止另采。
+
+- C01–C16 参考 [管理 CLI](../../openspec/changes/archive/2026-12-19-ship-agent-management-cli/verification.md)、[提示词场景](../../openspec/changes/archive/2026-12-11-add-scenario-prompt-library/acceptance.md)、[模板与建群](../../openspec/changes/archive/2026-12-17-simplify-session-and-template-creation/verification.md)。
+- C17–C42 参考 [统一群](../../openspec/changes/archive/2026-12-14-unify-owner-led-group-sessions/implementation.md)、[成员名单](../../openspec/changes/archive/2026-12-25-stabilize-group-member-list-refresh/execution.md)、[过程折叠](../../openspec/changes/archive/2026-12-22-fold-group-collaboration-messages/execution.md)、[群规](../../openspec/changes/archive/2026-12-22-simplify-group-prompts-and-orchestration/execution.md)。
+- C43–C54 参考 [交接场景](../../openspec/changes/archive/2026-12-21-fix-group-work-handoffs/scenario.md)、[真实派工](../../openspec/changes/reliable-group-work-dispatch/live.md)、[工作验收](../../openspec/changes/verify-group-work-before-completion/live.md)、[MCP 注册](../../openspec/changes/fix-member-mcp-registration/live.md)、[主次结果](../../openspec/changes/archive/2026-12-25-distinguish-work-results-from-auxiliary-attempts/live.md)。
+- C55–C68 参考 [父子群](../../openspec/changes/archive/2026-12-15-add-parent-child-group-collaboration/implementation.md)、[跨群通知](../../openspec/changes/archive/2026-12-20-improve-cross-group-participation/execution.md)、[独立调用者](../../openspec/changes/archive/2026-12-20-add-independent-agent-participants/execution.md)、[外部成员](../../openspec/changes/archive/2026-12-05-add-external-harness-agent/live-acceptance.md)、[独立存储](../../openspec/changes/archive/2026-12-17-isolate-codex-session-storage/verification.md)。
+- C69–C90 参考 [请求预算](../../openspec/changes/archive/2026-12-11-fix-compaction-request-budget/live-quality-acceptance.md)、[身份与复用](../../openspec/changes/archive/2026-12-16-reuse-compaction-results/implementation.md)、[模板](../../openspec/changes/archive/2026-12-17-configure-compaction-templates/implementation.md)、[原文追溯](../../openspec/changes/archive/2026-12-17-add-context-source-recall/verification.md)、[长期记忆](../../openspec/changes/archive/2026-12-24-evaluate-long-term-group-memory/protocol.md)、[阈值与校准差异](../../openspec/changes/correct-context-calibration-and-threshold-fallback/tasks.md)。研究比较不能替代产品路径，也不得把偏好性答案当必验标准。

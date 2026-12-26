@@ -1,0 +1,117 @@
+# 全产品回归来源索引
+
+基线 7d169ba。以下只按仓库原件列出入口和定位，数字是文档标题计数，不是功能数、用例数或已通过数。展开每个需求和场景，逐条与运行入口、曾执行的真实用例交叉映射。无规格的功能、无任务表的研究、旧版失败和主规格未同步的实现同样纳入。验收与调查禁止额外采集对话数据，只在原群按权限读取。
+
+## 主规格
+
+| 源规格 | 需求 | 场景 |
+| --- | ---: | ---: |
+| [agent-config](../../specs/agent-config/spec.md) | 11 | 48 |
+| [agent-group-chat](../../specs/agent-group-chat/spec.md) | 69 | 401 |
+| [agent-image-generation](../../specs/agent-image-generation/spec.md) | 5 | 12 |
+| [agent-instance-overrides](../../specs/agent-instance-overrides/spec.md) | 5 | 22 |
+| [agent-management-cli](../../specs/agent-management-cli/spec.md) | 18 | 45 |
+| [agent-runtime](../../specs/agent-runtime/spec.md) | 14 | 68 |
+| [agent-template-management](../../specs/agent-template-management/spec.md) | 19 | 78 |
+| [agent-video-generation](../../specs/agent-video-generation/spec.md) | 6 | 18 |
+| [android-mobile-client](../../specs/android-mobile-client/spec.md) | 4 | 10 |
+| [app-shell-tests](../../specs/app-shell-tests/spec.md) | 4 | 4 |
+| [asan-build](../../specs/asan-build/spec.md) | 5 | 6 |
+| [audio-editing](../../specs/audio-editing/spec.md) | 3 | 4 |
+| [audio-module-contract](../../specs/audio-module-contract/spec.md) | 4 | 6 |
+| [auto-scroll-tests](../../specs/auto-scroll-tests/spec.md) | 3 | 3 |
+| [autonomous-group-development-evaluation](../../specs/autonomous-group-development-evaluation/spec.md) | 3 | 8 |
+| [background-jobs](../../specs/background-jobs/spec.md) | 3 | 9 |
+| [basic-tools](../../specs/basic-tools/spec.md) | 6 | 14 |
+| [browser-tool](../../specs/browser-tool/spec.md) | 7 | 31 |
+| [chat-panel-layout](../../specs/chat-panel-layout/spec.md) | 2 | 3 |
+| [chat-reference-preview](../../specs/chat-reference-preview/spec.md) | 8 | 20 |
+| [chat-ui](../../specs/chat-ui/spec.md) | 13 | 48 |
+| [command-tool](../../specs/command-tool/spec.md) | 9 | 34 |
+| [command-tool-tests](../../specs/command-tool-tests/spec.md) | 5 | 18 |
+| [compaction-templates](../../specs/compaction-templates/spec.md) | 3 | 6 |
+| [config-service-tests](../../specs/config-service-tests/spec.md) | 4 | 6 |
+| [context-compaction](../../specs/context-compaction/spec.md) | 32 | 140 |
+| [context-handle](../../specs/context-handle/spec.md) | 9 | 28 |
+| [context-occupancy-ring](../../specs/context-occupancy-ring/spec.md) | 9 | 28 |
+| [context-source-recall](../../specs/context-source-recall/spec.md) | 2 | 5 |
+| [core-health-monitoring](../../specs/core-health-monitoring/spec.md) | 10 | 22 |
+| [core-migration-compatibility](../../specs/core-migration-compatibility/spec.md) | 4 | 12 |
+| [crash-diagnostics](../../specs/crash-diagnostics/spec.md) | 6 | 10 |
+| [cross-group-collaboration](../../specs/cross-group-collaboration/spec.md) | 6 | 21 |
+| [debug-logging](../../specs/debug-logging/spec.md) | 5 | 12 |
+| [deepseek-search-provider](../../specs/deepseek-search-provider/spec.md) | 6 | 20 |
+| [deepseek-search-provider-tests](../../specs/deepseek-search-provider-tests/spec.md) | 3 | 9 |
+| [desktop-build](../../specs/desktop-build/spec.md) | 7 | 12 |
+| [desktop-shell](../../specs/desktop-shell/spec.md) | 14 | 45 |
+| [extended-thinking](../../specs/extended-thinking/spec.md) | 10 | 22 |
+| [external-harness-agent](../../specs/external-harness-agent/spec.md) | 25 | 90 |
+| [fake-sidecar](../../specs/fake-sidecar/spec.md) | 4 | 8 |
+| [ffi-bridge](../../specs/ffi-bridge/spec.md) | 16 | 47 |
+| [ffi-tracing](../../specs/ffi-tracing/spec.md) | 4 | 12 |
+| [file-edit-tools](../../specs/file-edit-tools/spec.md) | 11 | 50 |
+| [file-search](../../specs/file-search/spec.md) | 3 | 24 |
+| [gateway-context-usage](../../specs/gateway-context-usage/spec.md) | 3 | 6 |
+| [get-current-time-tool](../../specs/get-current-time-tool/spec.md) | 1 | 2 |
+| [group-audio-timeline](../../specs/group-audio-timeline/spec.md) | 7 | 14 |
+| [group-hierarchy](../../specs/group-hierarchy/spec.md) | 3 | 6 |
+| [group-memory-evaluation](../../specs/group-memory-evaluation/spec.md) | 2 | 4 |
+| [group-task-authorization](../../specs/group-task-authorization/spec.md) | 11 | 33 |
+| [group-video-attachments](../../specs/group-video-attachments/spec.md) | 4 | 10 |
+| [http-client-tests](../../specs/http-client-tests/spec.md) | 6 | 11 |
+| [image-budget](../../specs/image-budget/spec.md) | 3 | 11 |
+| [image-input](../../specs/image-input/spec.md) | 6 | 13 |
+| [image-read-tool](../../specs/image-read-tool/spec.md) | 5 | 8 |
+| [independent-agent-access](../../specs/independent-agent-access/spec.md) | 3 | 9 |
+| [integration-tests](../../specs/integration-tests/spec.md) | 5 | 6 |
+| [keyboard-input-tests](../../specs/keyboard-input-tests/spec.md) | 2 | 4 |
+| [live-test-visual-acceptance](../../specs/live-test-visual-acceptance/spec.md) | 4 | 14 |
+| [live-ui-tests](../../specs/live-ui-tests/spec.md) | 6 | 20 |
+| [markdown-render-tests](../../specs/markdown-render-tests/spec.md) | 2 | 7 |
+| [mcp-client](../../specs/mcp-client/spec.md) | 12 | 52 |
+| [mobile-connection-guidance](../../specs/mobile-connection-guidance/spec.md) | 3 | 10 |
+| [mobile-remote-access](../../specs/mobile-remote-access/spec.md) | 9 | 24 |
+| [mobile-web-chat](../../specs/mobile-web-chat/spec.md) | 7 | 17 |
+| [model-gateway](../../specs/model-gateway/spec.md) | 17 | 44 |
+| [music-analysis](../../specs/music-analysis/spec.md) | 5 | 9 |
+| [music-transcription](../../specs/music-transcription/spec.md) | 4 | 5 |
+| [provider-model-discovery](../../specs/provider-model-discovery/spec.md) | 11 | 37 |
+| [real-context-view](../../specs/real-context-view/spec.md) | 7 | 20 |
+| [real-sidecar-tests](../../specs/real-sidecar-tests/spec.md) | 13 | 25 |
+| [runtime-capacity](../../specs/runtime-capacity/spec.md) | 1 | 6 |
+| [runtime-environments](../../specs/runtime-environments/spec.md) | 2 | 7 |
+| [rust-core-transport](../../specs/rust-core-transport/spec.md) | 11 | 30 |
+| [scenario-prompt-library](../../specs/scenario-prompt-library/spec.md) | 3 | 6 |
+| [session-persistence](../../specs/session-persistence/spec.md) | 21 | 96 |
+| [setup-dialog-tests](../../specs/setup-dialog-tests/spec.md) | 4 | 8 |
+| [sidecar-interface](../../specs/sidecar-interface/spec.md) | 2 | 4 |
+| [skills](../../specs/skills/spec.md) | 6 | 17 |
+| [slash-commands](../../specs/slash-commands/spec.md) | 2 | 12 |
+| [smoke-test-runner](../../specs/smoke-test-runner/spec.md) | 10 | 19 |
+| [sse-parser-tests](../../specs/sse-parser-tests/spec.md) | 10 | 22 |
+| [startup-tool-readiness](../../specs/startup-tool-readiness/spec.md) | 1 | 5 |
+| [subagent-tool](../../specs/subagent-tool/spec.md) | 6 | 21 |
+| [thinking-streaming](../../specs/thinking-streaming/spec.md) | 4 | 11 |
+| [tool-call-guidance](../../specs/tool-call-guidance/spec.md) | 2 | 9 |
+| [tool-call-result-display](../../specs/tool-call-result-display/spec.md) | 15 | 52 |
+| [tool-execution-tests](../../specs/tool-execution-tests/spec.md) | 13 | 26 |
+| [tool-output-spill](../../specs/tool-output-spill/spec.md) | 7 | 27 |
+| [tool-result-continuation](../../specs/tool-result-continuation/spec.md) | 2 | 4 |
+| [truncation-visibility](../../specs/truncation-visibility/spec.md) | 3 | 7 |
+| [unified-group-sessions](../../specs/unified-group-sessions/spec.md) | 7 | 19 |
+| [user-documentation](../../specs/user-documentation/spec.md) | 9 | 32 |
+| [video-understanding](../../specs/video-understanding/spec.md) | 10 | 26 |
+| [visual-assertions](../../specs/visual-assertions/spec.md) | 6 | 10 |
+| [visual-regression](../../specs/visual-regression/spec.md) | 4 | 8 |
+| [web-chat-screen](../../specs/web-chat-screen/spec.md) | 26 | 110 |
+| [web-core-shim](../../specs/web-core-shim/spec.md) | 18 | 96 |
+| [web-fetch](../../specs/web-fetch/spec.md) | 13 | 42 |
+| [web-management-ui](../../specs/web-management-ui/spec.md) | 22 | 82 |
+| [web-search](../../specs/web-search/spec.md) | 3 | 6 |
+| [widget-interaction-tests](../../specs/widget-interaction-tests/spec.md) | 6 | 7 |
+| [widget-ui-tests](../../specs/widget-ui-tests/spec.md) | 6 | 8 |
+| [windows-release-directory](../../specs/windows-release-directory/spec.md) | 9 | 17 |
+
+共 105 个主规格，844 个需求标题和 2812 个场景标题。
+
+[157 个变更来源、验收段落与历史材料索引](../../../Docs/Regression/history.md)。全量测试从[常设手册](../../../Docs/Regression/README.md)进入，禁止重搜项目。

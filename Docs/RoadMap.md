@@ -4,6 +4,10 @@
 > **可以勾选的待办条目只有一份，在根目录 `TODO.md`** —— 这里不复制清单，避免两处真相打架。
 > 每个阶段做完，回来改本节的状态行，并在 `TODO.md` 里勾掉对应条目。
 
+## 对话无损保存、禁止重复摘要与全量重测（提案）
+
+[同一 change](../openspec/changes/preserve-lossless-agent-history/proposal.md) 先完成逐事件原件、摘要永久保留、禁止重复生成和跨重启回看。只有确证系统故障导致摘要未完成才可续缺段。验证升级和冻结范围后，由用户本人一次性清理开发版全部旧群和对话，再按[常设全量手册](Regression/README.md)重测全产品。新增规格用例随变更同步，后续全测不再重搜项目。此次清理不作为日常全测步骤。
+
 ## 2026-12-26 群聊工作简化
 
 [简化群聊工具与任务](../openspec/changes/simplify-group-tools-from-chat-evidence/proposal.md)已做开发版实测。复验并行采样、换人和在途撤回成立，续做已修复投递，但复测、换人后的交付及重复通报仍有问题，[原群复核](../openspec/changes/simplify-group-tools-from-chat-evidence/execution.md)未通过。新派工用一句话说明工作，认领跨轮保留，负责人可放弃，群主决定完成或撤回。执行授权按本次安排核发。旧验收记录继续可查。与下方旧派工、验收及 MCP 增量的衔接见[冲突表](../openspec/changes/simplify-group-tools-from-chat-evidence/overlap.md)。
