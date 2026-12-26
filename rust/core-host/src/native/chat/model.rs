@@ -336,6 +336,7 @@ pub(super) struct Attempt {
     pub(super) recovery: recovery::Recovery,
     pub experiment: String,
     pub next_board: Option<board::Board>,
+    pub resumed_work: Option<String>,
     pub ticket: Option<String>,
     pub front: Option<tokio::sync::OwnedMutexGuard<()>>,
     pub cursor: i64,
@@ -502,6 +503,15 @@ impl Attempt {
             self.messages.push(json!({"role":"user","content":format!("上条候选尚未公开。根据最新群消息复核，避免重复或过时，保留独有证据。仅调用 group_react，必要时修改或沉默，点名仍须答。未发送草稿：{text}")}));
         }
         Ok(true)
+    }
+
+    // The scheduler verifies the original lease verbatim at publication and completion.
+    pub fn resume_work(&mut self, turn: &Turn, mut link: Value) -> Result<(), RpcError> {
+        let id = required(&link, "id")?.to_owned();
+        link.as_object_mut().ok_or_else(|| invalid("work_unavailable"))?.remove("from");
+        work::resume(turn, &link)?;
+        self.resumed_work = Some(id);
+        Ok(())
     }
 
     pub fn new(resume: Option<Vec<Value>>) -> Self {
@@ -2598,6 +2608,52 @@ mod dispatch_tests {
         work::configure(t, &mut system, &mut defs).unwrap();
         work::surface(t, cfg, &mut system, &mut defs).unwrap();
         defs
+    }
+
+    #[tokio::test]
+    async fn route_options_and_command_labels_follow_live_grants() {
+        let scratch = Scratch::new();
+        let core = crate::native::fixture::core(&scratch.0);
+        let sid = tracked_group(&core);
+        let mut settings = store::load_config(&core).unwrap();
+        settings["agent_types"]["general"]["tools"] = json!(["read_file","run_command"]);
+        std::fs::write(&core.config, settings.to_string()).unwrap();
+        let mut owner = work_turn(&core, &sid, "A");
+        owner.lease["mode"] = json!("owner");
+        let mut member = work_turn(&core, &sid, "B");
+        member.lease["mode"] = json!("member");
+        let cfg = Config::load(&core, &sid, Some("A")).unwrap();
+        let other = Config::load(&core, &sid, Some("B")).unwrap();
+        let options = |turn: &mut Turn| {
+            let defs = catalog(turn, &cfg);
+            let route = defs.as_array().unwrap().iter().find(|t| t["name"]=="group_route").unwrap();
+            route["input_schema"]["properties"]["continueWork"]["enum"].clone()
+        };
+        let member_tools = |turn: &mut Turn| {
+            let (mut system, mut defs) = other.surface(turn);
+            work::configure(turn, &mut system, &mut defs).unwrap();
+            work::describe_access(turn, &other, &mut defs).unwrap();
+            work::surface(turn, &other, &mut system, &mut defs).unwrap();
+            defs
+        };
+        let jobs = work_call(&owner, "post", publish_input("核对文件")).unwrap();
+        let id = &jobs[0]["id"];
+        assert!(options(&mut owner).is_null());
+        let locked = member_tools(&mut member);
+        assert!(locked.as_array().unwrap().iter().all(|d| d["name"] != "run_command"));
+        assert!(other.names.iter().any(|n| n == "run_command"), "{:?}", other.names);
+        assert!(locked.to_string().contains("认领后可执行命令"), "{:?}",
+            locked.as_array().unwrap().iter().find(|d| d["name"] == "group_work"));
+        work_call(&member, "take", json!({"action":"claim","id":id})).unwrap();
+        let active = member_tools(&mut member);
+        assert!(active.as_array().unwrap().iter().any(|d| d["name"]=="run_command"
+            && d["description"].as_str().unwrap().starts_with("【本次工作已授权】")));
+        assert!(options(&mut owner).is_null());
+        work::close_request(&db(&core).unwrap(), &sid, "request", "all_passed").unwrap();
+        assert_eq!(options(&mut owner), json!([id]));
+        let talk = json!({"name":"group_route","input":{"message":"问一下","members":["B"]}});
+        assert!(control(&talk, true, &cfg.members, "A", &owner).unwrap().continuation.is_none());
+        assert!(work::snapshot(&member).unwrap().is_none());
     }
 
     #[tokio::test]

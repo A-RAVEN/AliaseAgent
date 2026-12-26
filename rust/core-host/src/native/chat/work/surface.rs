@@ -78,9 +78,11 @@ pub(in crate::native::chat) fn surface(
             actions.extend(["complete", "withdraw"]);
         }
     }
+    let unknown = outcome_unknown(&c, turn.work_execution.as_deref())?;
     let allowed = policy(&c, sid)?;
     let local = model::media::local_turn(turn, &c)?;
     let mut needs_work = false;
+    let mut locked_command = false;
     let mut direct = false;
     let tools = defs
         .as_array_mut()
@@ -90,6 +92,34 @@ pub(in crate::native::chat) fn surface(
     } else {
         vec![]
     };
+    for route in tools.iter_mut().filter(|item| item["name"] == "group_route") {
+        let schema = if route["inputSchema"].is_object() { "inputSchema" } else { "input_schema" };
+        let Some(props) = route.get_mut(schema).and_then(|s| s.get_mut("properties")) else {
+            continue;
+        };
+        let mut choices = Vec::new();
+        if owner && turn.delegated_by.is_none() {
+            for job in held {
+                if job["state"] == "active" && job["restricted"] != true {
+                    let id = required(job, "id")?;
+                    if link(&c, sid, &member, id).is_ok() {
+                        choices.push(id);
+                    }
+                }
+            }
+        }
+        if choices.is_empty() {
+            if let Some(fields) = props.as_object_mut() {
+                fields.remove("continueWork");
+            }
+        } else {
+            props["continueWork"] = json!({
+                "type":"string", "enum":choices,
+                "description":"安排原负责人继续执行的工作编号。只选接话成员不授予执行权限。"
+            });
+            route["description"] = json!("结束本轮，公开答复或沉默。members 选接话人，continueWork 选要继续执行的工作。");
+        }
+    }
     for item in tools.iter_mut().filter(|v| v["name"] == "group_work") {
         let schema = if item["inputSchema"].is_object() {
             &mut item["inputSchema"]
@@ -167,9 +197,19 @@ pub(in crate::native::chat) fn surface(
             }
             Some(name)
         };
-        if (has_work && (!automated || automatic::permits(name)))
-            || (name != "generate_video" && key.is_some_and(|k| allowed.contains(k)))
-        {
+        if has_work && unknown && !permits_while_unknown(name)
+            && (name == "generate_video" || !key.is_some_and(|k| allowed.contains(k))) {
+            return false;
+        }
+        if has_work && (!automated || automatic::permits(name)) {
+            if let Some(text) = item["description"].as_str()
+                .and_then(|d| d.strip_prefix("【需当前任务授权】"))
+            {
+                item["description"] = json!(format!("【本次工作已授权】{text}"));
+            }
+            return true;
+        }
+        if name != "generate_video" && key.is_some_and(|k| allowed.contains(k)) {
             return true;
         }
         let media = allowed.contains(ATTACHMENT) && local && model::media::direct(cfg, name);
@@ -190,6 +230,7 @@ pub(in crate::native::chat) fn surface(
         // presence alone says nothing about the skills this member can use.
         if !automated && name != "load_skill" {
             needs_work = true;
+            locked_command |= name == "run_command";
         }
         false
     });
@@ -199,7 +240,12 @@ pub(in crate::native::chat) fn surface(
     if needs_work {
         if let Some(work) = tools.iter_mut().find(|d| d["name"] == "group_work") {
             let detail = work["description"].as_str().unwrap_or_default();
-            work["description"] = json!(format!("{detail} 认领后按工作权限开放其他操作。"));
+            let access = if locked_command && can_claim {
+                "认领后可执行命令。"
+            } else {
+                "认领后按工作权限开放其他操作。"
+            };
+            work["description"] = json!(format!("{detail} {access}"));
         }
     }
     dispatch::constrain(&c, turn, tools);

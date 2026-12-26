@@ -829,7 +829,18 @@ fn continuation_routes_back_to_last_author_only_on_explicit_owner_step() {
         assert_eq!(assigned["memberId"],"reader");
         assert_eq!(assigned["resumeFrom"],owner["stepId"]);
         assert_ne!(assigned["stepId"],worker["stepId"]);
-        complete(&mut g,&assigned,"passed",None);
+        let mut changed = assigned.clone();
+        changed["continueWork"] = json!("changed");
+        assert_eq!(g.prepare(json!({"lease":changed})), Err("stale_group_lease"));
+        if parallel {
+            publish(&mut g, &assigned, 9);
+            complete(&mut g, &assigned, "replied", None);
+            let final_owner = leases(&g.next())[0].clone();
+            assert_eq!(final_owner["memberId"], "owner");
+            complete(&mut g, &final_owner, "passed", Some(&[]));
+        } else {
+            complete(&mut g, &assigned, "passed", None);
+        }
         assert_eq!(g.next()["idle"],true);
     }
 }

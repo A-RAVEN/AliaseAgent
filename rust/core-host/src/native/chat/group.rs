@@ -445,10 +445,8 @@ impl Chain {
                 })
             } else { Ok(()) };
             let config = activation.and_then(|_| {
-                if let Some(mut link)=continuation {
-                    link.as_object_mut().unwrap().remove("from");
-                    work::resume(&turn,&link)?;
-                    turn.lease["continueWork"]=link["id"].clone();
+                if let Some(link) = continuation {
+                    context.resume_work(&turn, link)?;
                 }
                 Ok(())
             }).and_then(|_| model::Config::load(&turn.core, &turn.sid, turn.member()));
@@ -592,7 +590,10 @@ impl Chain {
         let attempt = required(lease, "attemptId")?;
         let mut step = json!({"requestId":req,"clientSendId":lease["clientSendId"],"stepId":step_id,"attemptId":attempt,"triggerSeq":lease["triggerSeq"],"source":lease["source"],"memberId":turn.member(),
             "error":null,"publicSeq":null,"finalText":null});
-        for key in work::FOLLOWUP_KEYS.into_iter().chain(["continueWork","resumeFrom","assignmentSeq", "assignmentSeqs", "ownerStepId", "offeredWork", "handoffResults"]) {
+        if let Some(id) = &context.resumed_work {
+            step["continueWork"] = json!(id);
+        }
+        for key in work::FOLLOWUP_KEYS.into_iter().chain(["resumeFrom","assignmentSeq", "assignmentSeqs", "ownerStepId", "offeredWork", "handoffResults"]) {
             if let Some(ids) = lease.get(key) {
                 step[key] = ids.clone();
             }

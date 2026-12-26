@@ -1,6 +1,14 @@
 //! Assignment survives the lifetime of a single request. The grant does not.
 use super::*;
 
+pub(super) fn check_available(c: &Connection, id: &str, member: &str) -> Result<(), RpcError> {
+    if c.query_row("SELECT EXISTS(SELECT 1 FROM work_grants g JOIN group_work w ON w.id=g.work
+        WHERE w.sid=(SELECT sid FROM group_work WHERE id=?1) AND (g.work=?1 OR g.member=?2)
+        AND (g.live=1 OR EXISTS(SELECT 1 FROM work_audit a WHERE a.execution=g.execution AND a.decision IN ('started','unknown'))))",
+        params![id,member],|r|r.get::<_,bool>(0))? {return Err(invalid("work_still_running"))}
+    Ok(())
+}
+
 pub(super) fn issue(
     c: &Connection,
     scope: &str,
@@ -12,10 +20,7 @@ pub(super) fn issue(
     if scope.is_empty() {
         return Err(invalid("work_scope_required"));
     }
-    if c.query_row("SELECT EXISTS(SELECT 1 FROM work_grants g JOIN group_work w ON w.id=g.work
-        WHERE w.sid=(SELECT sid FROM group_work WHERE id=?1) AND (g.work=?1 OR g.member=?2)
-        AND (g.live=1 OR EXISTS(SELECT 1 FROM work_audit a WHERE a.execution=g.execution AND a.decision IN ('started','unknown'))))",
-        params![id,member],|r|r.get::<_,bool>(0))? {return Err(invalid("work_still_running"))}
+    check_available(c, id, member)?;
     let exec = new_id();
     c.execute("INSERT INTO work_grants(execution,work,member,scope,step,claim_seq,started_at) VALUES(?,?,?,?,?,?,?)",
         params![exec,id,member,scope,step,claim,now_ms()])?;

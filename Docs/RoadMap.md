@@ -6,7 +6,7 @@
 
 ## 2026-12-26 群聊工作简化
 
-[简化群聊工具与任务](../openspec/changes/simplify-group-tools-from-chat-evidence/proposal.md)已做开发版实测。并行采样未交付，续做命令被拒，换人和在途撤回未触发，[原群复核](../openspec/changes/simplify-group-tools-from-chat-evidence/execution.md)未通过。新派工用一句话说明工作，认领跨轮保留，负责人可放弃，群主决定完成或撤回。执行授权按本次安排核发。旧验收记录继续可查。与下方旧派工、验收及 MCP 增量的衔接见[冲突表](../openspec/changes/simplify-group-tools-from-chat-evidence/overlap.md)。
+[简化群聊工具与任务](../openspec/changes/simplify-group-tools-from-chat-evidence/proposal.md)已做开发版实测。复验并行采样、换人和在途撤回成立，续做已修复投递，但复测、换人后的交付及重复通报仍有问题，[原群复核](../openspec/changes/simplify-group-tools-from-chat-evidence/execution.md)未通过。新派工用一句话说明工作，认领跨轮保留，负责人可放弃，群主决定完成或撤回。执行授权按本次安排核发。旧验收记录继续可查。与下方旧派工、验收及 MCP 增量的衔接见[冲突表](../openspec/changes/simplify-group-tools-from-chat-evidence/overlap.md)。
 
 ## 2026-12-25 活跃变更
 

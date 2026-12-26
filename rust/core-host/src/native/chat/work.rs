@@ -864,7 +864,8 @@ pub(super) fn describe_access(
         let text = description
             .trim_start_matches(MEDIA)
             .trim_start_matches(FREE)
-            .trim_start_matches(WORK);
+            .trim_start_matches(WORK)
+            .trim_start_matches("【本次工作已授权】");
         item["description"] = json!(format!("{prefix}{text}"));
     }
     Ok(())
@@ -1220,15 +1221,8 @@ pub(super) fn admit_scoped(
     let decision = if expected.is_some() && current.as_ref().map(|v| v.1.as_str()) != expected {
         "execution_grant_expired"
     } else if !exempt
-        && !matches!(
-            name,
-            "job_status" | "job_output" | "job_cancel" | "video_status" | "video_cancel"
-        )
-        && c.query_row(
-            "SELECT EXISTS(SELECT 1 FROM work_audit WHERE execution=? AND decision='unknown')",
-            [expected],
-            |r| r.get::<_, bool>(0),
-        )?
+        && !permits_while_unknown(name)
+        && outcome_unknown(&c, expected)?
     {
         "work_outcome_unknown"
     } else if exempt {
@@ -1416,6 +1410,7 @@ pub(super) fn link(c: &Connection, sid: &str, actor: &str, id: &str) -> RpcResul
         return Err(invalid("work_unavailable"));
     }
     list_for(c, sid, Some(id), true, Some(member))?;
+    grants::check_available(c, id, member)?;
     let claim:i64=c.query_row("SELECT claim_seq FROM work_grants WHERE execution=? AND live=0 AND same_instance=1 AND claim_seq IS NOT NULL",
         [job["executionId"].as_str()],|r|r.get(0)).optional()?.ok_or_else(||invalid("work_unavailable"))?;
     Ok(
@@ -1445,7 +1440,22 @@ pub(super) fn resume(turn: &Turn, route: &Value) -> Result<(), RpcError> {
         params![now_ms(), id],
     )?;
     tx.commit()?;
+    if let Some(speech) = &turn.speech {
+        speech.handoff();
+    }
     Ok(())
+}
+
+fn permits_while_unknown(name: &str) -> bool {
+    matches!(name, "job_status" | "job_output" | "job_cancel" | "video_status" | "video_cancel")
+}
+
+fn outcome_unknown(c: &Connection, execution: Option<&str>) -> Result<bool, RpcError> {
+    let Some(exec) = execution else { return Ok(false) };
+    Ok(c.query_row(
+        "SELECT EXISTS(SELECT 1 FROM work_audit WHERE execution=? AND decision='unknown')",
+        [exec], |r| r.get(0),
+    )?)
 }
 
 pub(super) fn closing_ids(t: &Turn) -> Result<BTreeSet<String>, RpcError> {
