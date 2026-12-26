@@ -60,6 +60,42 @@ pub(super) fn apply(
         }
     }
     h.assign(rows);
+    // New reports are anchored to the actual public message, not a later
+    // decision about the task. The legacy path above only reads old events.
+    let mut reports=db.prepare_cached("SELECT g.work,r.seq,g.member,
+            t.status='completed' AND g.live=0 AND g.claim_seq IS NOT NULL AND NOT EXISTS(
+                SELECT 1 FROM work_audit a WHERE a.execution=g.execution AND a.decision IN ('started','unknown'))
+        FROM work_reports r
+        JOIN work_grants g ON g.execution=r.execution JOIN group_work w ON w.id=g.work
+        JOIN group_tasks t ON t.group_id=w.sid AND t.client_send_id=?2
+        JOIN group_task_evidence e ON e.group_id=t.group_id AND e.client_send_id=t.client_send_id
+          AND e.kind='publicMessages' AND e.ref=CAST(r.seq AS TEXT)
+        WHERE w.sid=?1")?;
+    let mut matches = reports.query(params![sid, send])?;
+    while let Some(record) = matches.next()? {
+        let seq = record.get::<_, i64>(1)?;
+        let Some(v) = rows.iter_mut().find(|v| v["seq"] == seq) else {
+            continue;
+        };
+        if v["source"] != "reply" || v["actor"] != record.get::<_, String>(2)? {
+            continue;
+        }
+        // The claim may have been folded with its step. Restore the actual
+        // delivered answer, independently of the model's audience hint.
+        v["position"] = json!("main");
+        if !record.get::<_, bool>(3)?
+            || protected(v)
+            || v["notice"].is_string()
+            || v["audience"] == "group"
+            || !h
+                .step(v)
+                .is_some_and(|s| s["publicSeq"] == seq && s["status"] == "replied")
+        {
+            continue;
+        }
+        v["delivery"] = json!([{"workId":record.get::<_,String>(0)?,"report":seq}]);
+        v["reason"] = json!("delivery");
+    }
     Ok(())
 }
 
@@ -164,12 +200,23 @@ impl History {
             }
             if v["source"] == "reply"
                 && v["attention"].is_null()
-                && related.iter().any(|e| e["action"] == "confirm")
+                && related.iter().any(|e| {
+                    matches!(
+                        e["action"].as_str(),
+                        Some("confirm" | "complete" | "withdraw")
+                    )
+                })
             {
                 // Mixed-purpose answers are readable, but cannot cover another delivery.
-                let confirmed_elsewhere=self.step(v).is_some_and(|s|s["routed"]==true)
-                    && related.iter().all(|e|self.valid_confirmation(e) && order(e)<order(v));
-                v["reason"] = if confirmed_elsewhere {json!("reply")} else {json!("unverified")};
+                let confirmed_elsewhere = self.step(v).is_some_and(|s| s["routed"] == true)
+                    && related
+                        .iter()
+                        .all(|e| self.valid_confirmation(e) && order(e) < order(v));
+                v["reason"] = if confirmed_elsewhere {
+                    json!("reply")
+                } else {
+                    json!("unverified")
+                };
                 continue;
             }
             v["position"] = json!("process");
@@ -188,7 +235,9 @@ impl History {
                 .filter(|_| {
                     self.events.iter().filter(|e| same(e, c)).all(|e| {
                         (matches!(e["action"].as_str(), Some("confirm" | "claim" | "submit"))
-                            || (e["automatic"] == true && e["action"] == "publish" && e["workId"]==c["workId"]))
+                            || (e["automatic"] == true
+                                && e["action"] == "publish"
+                                && e["workId"] == c["workId"]))
                             && self.events.iter().any(|other| {
                                 same(other, c)
                                     && other["workId"] == e["workId"]
@@ -207,9 +256,11 @@ impl History {
                                     && v["answeredSeq"].is_null()
                                     && v["attention"].is_null()
                                     && self.closing(s, order(v))
-                                    && (order(c) < order(v) || (c["automatic"]==true
-                                        && c["deliverySeq"].is_i64() && c["deliverySeq"]==v["seq"]
-                                        && order(c)<order(s)))
+                                    && (order(c) < order(v)
+                                        || (c["automatic"] == true
+                                            && c["deliverySeq"].is_i64()
+                                            && c["deliverySeq"] == v["seq"]
+                                            && order(c) < order(s)))
                                     && order(v) < order(s)
                             })
                             .map(|(k, _)| k),
@@ -441,7 +492,9 @@ mod tests {
             }
             h.assign(&mut rows);
             assert!(rows[5]["delivery"].is_null());
-            if case==0 {assert_eq!(rows[5]["reason"],"reply");}
+            if case == 0 {
+                assert_eq!(rows[5]["reason"], "reply");
+            }
             assert_eq!(mains(&rows), [945, 959, 971]);
         }
     }

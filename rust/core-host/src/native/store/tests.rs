@@ -654,7 +654,9 @@ fn work_restart_never_resurrects_grants() {
             "INSERT INTO sessions(id,kind,created_at,updated_at) VALUES('g','group',0,0);
           INSERT INTO group_work(id,sid,title,publisher,state,runner,execution,updated) VALUES
           ('w1','g','one','a','active','a','e1',0),('w2','g','two','b','active','b','e2',0),('w3','g','video','c','active','c','e3',0);
-          INSERT INTO work_audit(sid,member,run,call_id,tool,work,execution,policy,decision,at)
+            INSERT INTO work_grants(execution,work,member,scope,started_at)
+             SELECT execution,id,runner,'request',updated FROM group_work;
+            INSERT INTO work_audit(sid,member,run,call_id,tool,work,execution,policy,decision,at)
           VALUES('g','a','run','call','write_file','w1','e1','policy','started',0),
                 ('g','c','run','video','generate_video','w3','e3','policy','started',0)",
         )
@@ -663,16 +665,14 @@ fn work_restart_never_resurrects_grants() {
     let c = root.db();
     let state = |id: &str| {
         c.query_row(
-            "SELECT state FROM group_work WHERE id=? AND reason='core_restarted'",
+            "SELECT state FROM group_work w JOIN work_grants g ON w.execution=g.execution WHERE w.id=? AND g.live=0 AND g.ended='core_restarted'",
             [id],
             |r| r.get::<_, String>(0),
         )
         .unwrap()
     };
-    assert_eq!(state("w1"), "stopping");
-    assert_eq!(state("w2"), "failed");
-    assert_eq!(state("w3"),"failed");
-    assert_eq!(c.query_row("SELECT decision FROM work_audit WHERE execution='e3'",[],|r|r.get::<_,String>(0)).unwrap(),"interrupted");
+    for id in ["w1","w2","w3"]{assert_eq!(state(id),"active");}
+    assert_eq!(c.query_row("SELECT decision FROM work_audit WHERE execution='e3'",[],|r|r.get::<_,String>(0)).unwrap(),"unknown");
     assert_eq!(
         c.query_row(
             "SELECT call_id FROM work_audit WHERE execution='e1'",
@@ -751,7 +751,7 @@ fn closure_v24_upgrade_closes_orphans_and_keeps_verified_backup() {
         ('a','g','check','p','open',1),('b','g','check','p','submitted',1),('c','g','check','p','done',1);").unwrap();
     drop(old);
     let db = root.db();
-    assert_eq!(db.query_row("SELECT count(*) FROM group_work WHERE state='failed' AND reason='core_restarted' AND request_id IS NULL",[],|r|r.get::<_,i64>(0)).unwrap(),2);
+    assert_eq!(db.query_row("SELECT count(*) FROM group_work WHERE state='open' AND runner IS NULL AND request_id IS NULL",[],|r|r.get::<_,i64>(0)).unwrap(),2);
     assert_eq!(
         root.snapshot()
             .query_row(

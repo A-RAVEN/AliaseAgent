@@ -64,7 +64,8 @@ pub(super) fn round(system: &mut String, owner: bool, forced: bool, solo: bool) 
     let (name, description) = if owner {
         schema["properties"]["members"] = json!({"type":"array","items":{"type":"string"},
             "description":if solo { "可省略。" } else { "接话成员显示名，按顺序。无需接话时填空数组。" }});
-        if !solo {schema["required"] = json!(["pass", "message", "members"]);}
+        schema["properties"]["continueWork"]=json!({"type":"string","description":"继续已认领的原工作时填其 id，仍由原负责人执行。"});
+        schema["required"]=if solo {json!(["message"])} else {json!(["message","members"])};
         ("group_route", ROUTE_TOOL)
     } else {
         ("group_react", REACT_TOOL)
@@ -184,7 +185,7 @@ mod tests {
                     let mut prompt = String::new();
                     let tool = round(&mut prompt, owner, forced, solo);
                     assert_eq!(tool["name"], if owner { "group_route" } else { "group_react" });
-                    let required = if owner && !solo { json!(["pass","message","members"]) } else { json!(["pass","message"]) };
+                    let required=if !owner{json!(["pass","message"])}else if solo{json!(["message"])}else{json!(["message","members"])};
                     assert_eq!(tool["input_schema"]["required"], required);
                     assert_eq!(tool["input_schema"]["properties"]["members"].is_object(), owner);
                     assert_eq!(prompt.contains(FORCED), forced);

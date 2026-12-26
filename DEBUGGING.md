@@ -290,4 +290,6 @@ Set `ALIASAGENT_LOG_LEVEL=trace` to see search-related logs:
 
 ## Running Live Tests
 
-Use the [CLI](Docs/user-guide/agent-management-cli.md) against an isolated profile. Use a temporary workspace for file operations. Keep the actual model, tool name, arguments with credentials omitted, result, final file contents and failure evidence. Record missing credentials as untested. Live models may incur costs. See [testing](Docs/TESTING.md).
+> **禁止额外采集对话数据。** 涉及真实对话时，只用现有 CLI 逐一核对原群相关成员的「真实上下文」与已有记录。禁止另开监听、轮询抓取、埋点、另存快照、导出正文或复制数据库。截图只验界面，禁止只凭前端消息或截图判断对话过程。
+
+Use the [CLI](Docs/user-guide/agent-management-cli.md) with the existing development profile. Use a dedicated workspace for file operations. Verify the model, tool arguments and results against the original group records and check the files in place. Report only record references, conclusions and limitations. Diagnostic logging and tracing above do not authorize collecting conversation data. Record missing credentials as untested. Live models may incur costs. See [testing](Docs/TESTING.md).

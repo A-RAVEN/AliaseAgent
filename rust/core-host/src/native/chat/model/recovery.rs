@@ -93,14 +93,14 @@ pub(in crate::native::chat) fn restrict(defs: &mut Value, control: &str, active:
             let Some(actions) = d[schema]["properties"]["action"]["enum"].as_array_mut() else {
                 return false;
             };
-            actions.retain(|v| v == "fail" || v == "cancel");
+            actions.retain(|v| v == "release");
             !actions.is_empty()
         });
     }
 }
 
 pub(in crate::native::chat) fn closing_action(name: &str, input: &Value, control: &str, active: bool) -> bool {
-    name == control || (active && name == "group_work" && matches!(input["action"].as_str(), Some("fail" | "cancel")))
+    name == control || (active && name == "group_work" && matches!(input["action"].as_str(), Some("release")))
 }
 
 #[cfg(test)]
@@ -167,10 +167,10 @@ mod tests {
         assert!(next.uncertain("generate_video",&a));
         assert!(!next.uncertain("video_status",&a));
         assert!(!next.closing);
-        let mut defs = json!([{"name":"group_route"},{"name":"group_react"},{"name":"group_work","input_schema":{"properties":{"action":{"enum":["fail","publish"]}}}},{"name":"generate_video"}]);
+        let mut defs = json!([{"name":"group_route"},{"name":"group_react"},{"name":"group_work","input_schema":{"properties":{"action":{"enum":["release","publish"]}}}},{"name":"generate_video"}]);
         restrict(&mut defs,"group_route",true);
         assert_eq!(defs.as_array().unwrap().len(),2);
-        assert_eq!(defs[1]["input_schema"]["properties"]["action"]["enum"],json!(["fail"]));
+        assert_eq!(defs[1]["input_schema"]["properties"]["action"]["enum"],json!(["release"]));
         assert!(!closing_action("group_work",&json!({"action":"publish"}),"group_route",true));
     }
 }

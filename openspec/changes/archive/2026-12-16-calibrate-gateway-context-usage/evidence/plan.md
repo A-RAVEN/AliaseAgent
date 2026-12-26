@@ -1,5 +1,7 @@
 # 对照前冻结
 
+> **禁止额外采集对话数据。** 仅通过现有 CLI 查原群相关成员的真实上下文和已有记录，不监听、抓取、另存、导出或复制。截图只验界面，不能单凭前端消息判定对话过程。 下文为历史记录，旧取证方法不得复用。
+
 基线见 baseline.json。2026-12-15，测试根 %TEMP%/aliasagent-calibration/aliasagent-test-usage，桌面 38080、host 45392、worker 8780、Magpie 34804。读回 CLI test 49174 的 group.view 与 context.usage.list，以 attemptId 对齐。group.send 返回的 clientSendId 分别为 usage-base-manifest、usage-base-file、usage-duo。基线组清理后进程及 49174、3425 已释放。
 
 同一份摘要请求载荷指纹 e27b894b… 在两次独立尝试中均为 5525，第二次 = 149 + 5376 + 0。标量 149 不代表完整输入。这为 field 的 deepseek/deepseek-flash 经本机 Magpie /messages 的缓存读取互斥口径提供依据，写入非零和其他上游未经真实验证。两次均返回正常网关终态，但后续身份校验未通过，禁止算成成功发布。原路径未区分 JSON 解析、结构和人称证据错误，先补脱敏诊断。若再次失败按具体校验点处理，若正常则仅说明新回复合法，不能反推旧回复原因。

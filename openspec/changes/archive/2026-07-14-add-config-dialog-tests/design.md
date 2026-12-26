@@ -1,5 +1,7 @@
 ## Context
 
+> **禁止额外采集对话数据。** 只查原群相关成员的真实上下文和已有记录。禁止另设监听、另存、导出或复制。截图只验界面。下文为历史记录，旧取证方式不得复用。
+
 `agent-config/spec.md` specifies config loading, setup dialog, provider resolution, and agent type registry behavior. Current tests register agent types manually (`registry.register(...)`) and use `const AppConfig(version: 1)` — they bypass the actual config loading and validation path entirely. Testing the real `ConfigService.load()`, `AppShell` boot flow, and `SetupDialog` requires careful test isolation from the real filesystem.
 
 ## Goals / Non-Goals

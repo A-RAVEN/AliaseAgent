@@ -1,6 +1,9 @@
 # live-test-visual-acceptance Specification
 
 ## Purpose
+
+> **禁止额外采集对话数据。** 涉及真实对话时，只用现有 CLI 逐一核对原群相关成员的「真实上下文」与已有记录。禁止另开监听、轮询抓取、埋点、另存快照、导出正文或复制数据库。截图只验界面，禁止只凭前端消息或截图判断对话过程。
+
 Make a windowed live test run (real model, real desktop package, `-d windows`) leave visual evidence behind: every case captures its 旧界面框架 scene as a PNG under `test/live_visual/` — on the passing path and on the failure path — so that "All tests passed" is never the only evidence that a run worked, and a human can look at what the window actually showed. Capture is an observability aid, not an assertion: a capture that fails is logged but never turns a passing case red.
 ## Requirements
 ### Requirement: Live test end-of-case screenshot capture

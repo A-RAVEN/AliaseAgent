@@ -1,5 +1,7 @@
 ## 1. Real Sidecar FFI Tests — `test/unit/sidecar_bridge_test`
 
+> **禁止额外采集对话数据。** 只查原群相关成员的真实上下文和已有记录。禁止另设监听、另存、导出或复制。截图只验界面。下文为历史记录，旧取证方式不得复用。
+
 - [x] 1.1 DLL load test: verify `DynamicLibrary.open('sidecar.dll')` succeeds（已有，需补 symbol resolve 断言）
 - [x] 1.2 `ping` test: call ping(), verify returns "pong"
 - [x] 1.3 `set_workspace` test: call with project root path, verify returns non-null string without crash

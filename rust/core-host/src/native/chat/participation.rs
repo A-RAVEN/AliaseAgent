@@ -70,6 +70,8 @@ pub(super) fn read_back(
         }
     }
     for m in messages {
+        c.execute("UPDATE participation_events SET consumed='read' WHERE participant=? AND kind='delivery' AND version=? AND consumed IS NULL",
+            params![p,m["seq"].as_i64()])?;
         c.execute("UPDATE participation_events SET consumed='read' WHERE participant=? AND kind='mention' AND ref=? AND consumed IS NULL",params![p,m["seq"].to_string()])?;
     }
     Ok(())
@@ -81,6 +83,11 @@ const PENDING: &str =
  WHERE n.consumed IS NULL AND n.failure IS NULL AND e.revoked IS NULL AND
  ((n.kind='mention' AND e.can_read AND CAST(n.ref AS INTEGER)>e.after_seq)
  OR (n.kind='result' AND e.can_send)
+ OR (n.kind='delivery' AND e.can_read AND e.can_delegate AND n.version>e.after_seq AND EXISTS(
+ SELECT 1 FROM group_work w JOIN sessions s ON s.id=w.sid JOIN work_grants g ON g.work=w.id
+ JOIN work_reports r ON r.execution=g.execution JOIN messages m ON m.session_id=w.sid AND m.seq=r.seq
+ WHERE w.id=n.ref AND w.sid=e.target AND s.owner_member_id=e.id AND r.seq=n.version AND m.visibility='public'
+ AND g.scope=n.request AND w.published_seq>e.after_seq))
  OR (n.kind='review' AND e.can_read AND e.can_delegate AND EXISTS(
  SELECT 1 FROM group_work w JOIN sessions s ON s.id=w.sid JOIN delegations d ON d.id=w.request_id
  WHERE w.id=n.ref AND w.sid=e.target AND w.updated=n.version AND w.state='submitted'

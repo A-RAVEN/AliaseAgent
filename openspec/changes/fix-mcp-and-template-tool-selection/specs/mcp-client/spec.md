@@ -1,3 +1,5 @@
+> 2026-12-26 与 [群任务简化](../../../simplify-group-tools-from-chat-evidence/overlap.md) 对齐。依 E5、E8、E11 保留真实读取及服务证据，取消发布目标。 原条款见 Git 54ca393，保留历史验收及未验结论。
+
 ## ADDED Requirements
 
 ### Requirement: 按启动事实与实际效果确认服务能力
@@ -26,5 +28,5 @@
 
 #### Scenario: 连接和服务资源分别表达
 
-- **WHEN** 指定新服务和读取资源但尚未发现具体工具
-- **THEN** 可用 serviceName 指定连接，用 serviceName 与 path 指定该服务的目标读取，必须按实际成功对象与有效服务核对。不能替换已有精确工具条件或把路径解释为服务名
+- **WHEN** 存量工作含 serviceName 和 path，新任务只用文字说明连接和读取要求
+- **THEN** 原约束按旧证据保留。新派工不接收这些目标字段，实际接入与读取工具继续核对自身参数、对应服务及真实执行回执

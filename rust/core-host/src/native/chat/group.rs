@@ -27,6 +27,7 @@ pub(super) fn roster(conn: &Connection, sid: &str) -> Result<Vec<Member>, RpcErr
 }
 
 struct Request {
+    continuation: Option<Value>,
     direct_owner: bool,
     board: board::Board,
     experiment: String,
@@ -199,35 +200,14 @@ impl Chain {
         let mut conn = db(core)?;
         let tx = conn.transaction()?;
         let client = request.client.as_deref();
-        let (work_failed, messages) = work::close_request(&tx, sid, id, client, reason)?;
-        // A replacement runner may finish a failed member's work. Only a
-        // failure tied to a claim can be discharged by that recovery.
-        let mut unrecovered = None;
-        let mut notice_only = !work_failed;
-        for (step, error) in &request.failures {
-            let key = json!([client, step]).to_string();
-            let claimed: bool = tx.query_row(
-                "SELECT EXISTS(SELECT 1 FROM work_events WHERE sid=? AND turn_key=? AND action='claim')",
-                params![sid,key], |r|r.get(0)
-            )?;
-            if !claimed || work_failed {
-                unrecovered.get_or_insert_with(|| error.clone());
-                notice_only &= self.steps.iter().any(|s| {
-                    s["requestId"] == id && s["stepId"] == *step && s["source"] == "job-settled"
-                });
-            }
-        }
-        let (task_status, task_reason) = match status {
-            "completed" if work_failed => (
-                "failed",
-                if reason == "all_passed" {
-                    "work_failed"
-                } else {
-                    reason
-                },
-            ),
-            "completed" if unrecovered.is_some() => ("failed", "member_failed"),
-            "superseded" if work_failed => ("failed", "superseded"),
+        work::close_request(&tx,sid,id,reason)?;
+        // Closing a task is not evidence that an interrupted response succeeded.
+        let unrecovered=request.failures.values().next().cloned();
+        let mut notice_only=request.failures.keys().all(|step|self.steps.iter().any(|s|{
+            s["requestId"]==id && s["stepId"]==*step && s["source"]=="job-settled"
+        }));
+        let (task_status,task_reason)=match status {
+            "completed" if unrecovered.is_some()=>("failed","member_failed"),
             _ => (status, reason),
         };
         notice_only &= unrecovered.is_some();
@@ -246,7 +226,7 @@ impl Chain {
                     && request.failures.keys().all(|s| self.pauses.contains_key(s))
                 {
                     "protocol_corrections_exhausted"
-                } else if !work_failed && !request.failures.is_empty()
+                } else if !request.failures.is_empty()
                     && request.failures.values().all(|e| e == model::recovery::BLOCKED) {
                     model::recovery::BLOCKED
                 } else if notice_only {
@@ -278,7 +258,6 @@ impl Chain {
                 json!({}),
             );
         }
-        work::notify(core, sid, None, None, messages);
         if latest {
             self.latest_outcome = Some((task_status.into(), task_reason.into(), error));
         }
@@ -405,7 +384,7 @@ impl Chain {
     }
 
     fn launch(
-        &self,
+        &mut self,
         core: &Core,
         sid: &str,
         lease: Value,
@@ -430,6 +409,12 @@ impl Chain {
             && self.already_answered(&lease);
         let mut turn = Turn::begin(core, sid, lease)?;
         turn.direct_owner = request.direct_owner && resume.is_none() && turn.lease["source"] != "job-settled";
+        let continuation=if !skip && resume.is_none() && matches!(turn.lease["source"].as_str(), Some("reaction"|"mention"))
+            && request.continuation.as_ref().is_some_and(|r|r["runner"]==turn.lease["memberId"]
+                && (r["from"].is_string() && r["from"]==turn.lease["resumeFrom"] ||
+                    r.get("from").is_none() && turn.lease["source"]=="mention")) {
+            self.requests.get_mut(required(&turn.lease,"requestId")?).unwrap().continuation.take()
+        } else {None};
         let ticket = experiment
             .is_empty()
             .then(|| speech::reserve(floor.clone()));
@@ -459,7 +444,14 @@ impl Chain {
                     turn.lease = result["lease"].take();
                 })
             } else { Ok(()) };
-            let config = activation.and_then(|_| model::Config::load(&turn.core, &turn.sid, turn.member()));
+            let config = activation.and_then(|_| {
+                if let Some(mut link)=continuation {
+                    link.as_object_mut().unwrap().remove("from");
+                    work::resume(&turn,&link)?;
+                    turn.lease["continueWork"]=link["id"].clone();
+                }
+                Ok(())
+            }).and_then(|_| model::Config::load(&turn.core, &turn.sid, turn.member()));
             let (result, mut chain) = loop {
                 let mut result = if turn.cancelled() {
                     Err(failed("cancelled"))
@@ -600,12 +592,13 @@ impl Chain {
         let attempt = required(lease, "attemptId")?;
         let mut step = json!({"requestId":req,"clientSendId":lease["clientSendId"],"stepId":step_id,"attemptId":attempt,"triggerSeq":lease["triggerSeq"],"source":lease["source"],"memberId":turn.member(),
             "error":null,"publicSeq":null,"finalText":null});
-        for key in work::FOLLOWUP_KEYS.into_iter().chain(["assignmentSeq", "assignmentSeqs", "ownerStepId", "offeredWork", "handoffResults"]) {
+        for key in work::FOLLOWUP_KEYS.into_iter().chain(["continueWork","resumeFrom","assignmentSeq", "assignmentSeqs", "ownerStepId", "offeredWork", "handoffResults"]) {
             if let Some(ids) = lease.get(key) {
                 step[key] = ids.clone();
             }
         }
         let mut routes = None;
+        let mut resume_member=None;
         let forced = lease["forced"] == true;
         let mut retryable = false;
         let status = if turn.cancelled() {
@@ -667,6 +660,13 @@ impl Chain {
                             Some(&route),
                         )?;
                         self.routes.push(route);
+                        if let Some(link)=reply.continuation {
+                            resume_member=Some(link["runner"].clone());
+                            let mut link=link;
+                            link["from"]=json!(step_id);
+                            step["resumeWork"]=link["id"].clone();
+                            self.requests.get_mut(req).unwrap().continuation=Some(link);
+                        }
                         routes = Some(reply.routes);
                     }
                     turn.event("turn.completed", json!({}));
@@ -756,10 +756,12 @@ impl Chain {
             "group.step.changed",
             json!({}),
         );
-        let work_active = lease["source"] == "job-settled" && work::snapshot(turn)?.is_some();
+        let waiting=self.job_stops.values().any(|(r,m,_)|r==req && Some(m.as_str())==turn.member())
+            || self.job_ready.get(req).is_some_and(|ms|ms.contains_key(turn.member().unwrap_or_default()));
+        if !waiting {work::abort(turn,"step_ended")?;}
         self.call(
             "complete",
-            json!({"lease":lease,"status":status,"retryable":retryable,"routeIds":routes,"offers":offers,"rejectedClaims":rejected,"assignmentSeqs":published,"workActive":work_active}),
+            json!({"lease":lease,"status":status,"retryable":retryable,"routeIds":routes,"offers":offers,"rejectedClaims":rejected,"assignmentSeqs":published,"resumeMember":resume_member}),
         )
         .await?;
         Ok(())
@@ -1041,6 +1043,7 @@ async fn send(
     chain.requests.insert(
         request_id.clone(),
         Request {
+            continuation: external.and_then(|(source,d)|source.and_then(|_|d.get("_resume").cloned())),
             direct_owner: external.is_none() && user_seq.is_some() && !external_owner
                 && members.len() == 1 && owner.as_deref() == Some(members[0].id.as_str())
                 && experiment.is_empty(),
@@ -1092,6 +1095,7 @@ mod tests {
         chain.requests.insert(
             "request".into(),
             Request {
+                continuation: None,
                 direct_owner: false,
                 board: Default::default(),
                 experiment: String::new(),
@@ -1145,7 +1149,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn closure_fails_unclaimed_and_unconfirmed_but_preserves_other_sends() {
+    async fn closure_keeps_assignee_and_open_items_but_revokes_only_this_send() {
         for (status, reason) in [
             ("completed", "all_passed"),
             ("completed", "round_cap"),
@@ -1161,14 +1165,14 @@ mod tests {
                 &a,
                 "publish",
                 json!({"action":"publish","tasks":[
-                    {"title":"one","acceptance":"check"},{"title":"two","acceptance":"check"}
+                {"title":"one"},{"title":"two"}
                 ]}),
             )
             .unwrap();
             let id = &tasks[0]["id"];
             a.lease["stepId"] = json!("claim");
             work_call(&a, "claim", json!({"action":"claim","id":id})).unwrap();
-            work_call(&a, "submit", json!({"action":"submit","id":id})).unwrap();
+        assert!(work::snapshot(&a).unwrap().is_some());
             a.finish();
             // Another request is also published by the current owner.
             let mut b = work_turn(core, &sid, "A");
@@ -1182,43 +1186,16 @@ mod tests {
                 .settle(core, &sid, "request", status, reason, true)
                 .unwrap();
             let task = ledger::task(core, &json!({"groupId":sid,"clientSendId":"task"})).unwrap();
-            assert_eq!(
-                task["status"],
-                if status == "cancelled" {
-                    "cancelled"
-                } else {
-                    "failed"
-                }
-            );
+            assert_eq!(task["status"],status);
             assert_eq!(task["receipt"]["status"], task["status"]);
-            assert_eq!(
-                task["stopReason"],
-                if reason == "all_passed" {
-                    "work_failed"
-                } else {
-                    reason
-                }
-            );
+            assert_eq!(task["stopReason"],reason);
             let get = |id: &Value| {
                 work::rpc(core, "group.work.get", &json!({"groupId":sid,"id":id})).unwrap()
             };
-            assert_eq!(get(id)["state"], "failed");
-            assert_eq!(
-                get(id)["reason"],
-                if reason == "all_passed" {
-                    "unconfirmed"
-                } else {
-                    reason
-                }
-            );
-            assert_eq!(
-                get(&tasks[1]["id"])["reason"],
-                if reason == "all_passed" {
-                    "unclaimed"
-                } else {
-                    reason
-                }
-            );
+            assert_eq!(get(id)["state"],"active");
+            assert_eq!(get(id)["runner"],"A");
+            assert_eq!(get(id)["executions"][0]["live"],false);
+            assert_eq!(get(&tasks[1]["id"])["state"],"open");
             assert_eq!(get(&other[0]["id"])["state"], "open");
             forget(&sid);
             fixture.turn.finish();
@@ -1276,7 +1253,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn closure_recovery_preserves_failed_step_but_reports_success() {
+    async fn owner_completion_cannot_mask_a_failed_reply() {
         let fixture = SingleDisplay::new().await;
         let core = &fixture.turn.core;
         let sid = tracked_group(core);
@@ -1309,24 +1286,19 @@ mod tests {
             Some(&json!({"stepId":"lost","status":"failed","error":"invalid_sse"})),
         )
         .unwrap();
-        assert_eq!(
-            chain.pending_work(core, &sid).unwrap()["pendingWork"]["request"][id.as_str().unwrap()],
-            "failed"
-        );
-        let back = work_turn(core, &sid, "A");
-        for action in ["reopen", "claim", "submit", "confirm"] {
-            work_call(&back, action, json!({"action":action,"id":id})).unwrap();
-        }
+        assert!(chain.pending_work(core,&sid).unwrap()["pendingWork"]["request"][id.as_str().unwrap()].is_null());
+        let back=work_turn(core,&sid,"A");
+        work_call(&back,"close",json!({"action":"complete","id":id})).unwrap();
         back.finish();
         chain
             .settle(core, &sid, "request", "completed", "all_passed", true)
             .unwrap();
         let task = ledger::task(core, &json!({"groupId":sid,"clientSendId":"task"})).unwrap();
-        assert_eq!(task["status"], "completed");
-        assert_eq!(task["receipt"]["status"], "completed");
-        assert!(task["receipt"]["result"]["error"].is_null());
+        assert_eq!(task["status"], "failed");
+        assert_eq!(task["receipt"]["status"], "failed");
+        assert_eq!(task["receipt"]["result"]["error"],"invalid_sse");
         assert_eq!(task["steps"][0]["error"], "invalid_sse");
-        assert_eq!(chain.latest_outcome.unwrap().0, "completed");
+        assert_eq!(chain.latest_outcome.unwrap().0, "failed");
         fixture.turn.finish();
         forget(&sid);
     }
@@ -1341,6 +1313,7 @@ mod tests {
         chain.requests.insert(
             "r".into(),
             Request {
+                continuation: None,
                 direct_owner: false,
                 board: Default::default(),
                 experiment: "C".into(),
@@ -1527,7 +1500,7 @@ pub(super) async fn wake_member(core:&Core,sid:&str,member:&str,seq:i64)->Result
     if !chain.pauses.is_empty(){return Err(invalid("已有暂停的工作，请先处理"))}
     let request_id=new_id();
     *chain=Chain{epoch:new_id(),floor:chain.floor.clone(),revision:revision(&members,Some(&owner)),..Default::default()};
-    chain.requests.insert(request_id.clone(),Request{direct_owner:false,board:Default::default(),experiment:String::new(),
+    chain.requests.insert(request_id.clone(),Request{continuation:None,direct_owner:false,board:Default::default(),experiment:String::new(),
         claims:HashMap::new(),client:None,failures:HashMap::new(),settled:false,meter:Meter::default(),final_text:None});
     chain.start(core,sid,false)?;
     let outside=!members.iter().any(|m|m.id==owner);
@@ -1595,20 +1568,20 @@ pub(super) async fn decision(turn: &Turn, p: &Value) -> RpcResult {
     let sid = required(p, "groupId")?;
     let state = slot(sid);
     let mut chain = state.chain.lock().await;
-    let request = required(p, "requestId")?;
+    let request = opt(p,"requestId")?.unwrap_or_default();
     cross::verify_decision(&*db(&turn.core)?, turn, p, p["action"] == "cancel")?;
-    if !chain.requests.get(request).is_some_and(|r| !r.settled) {
+    if p["action"]=="cancel" && !chain.requests.get(request).is_some_and(|r| !r.settled) {
         return Err(invalid("request_closed"));
     }
     if p["action"] == "cancel" {
         chain.stop_one(&turn.core, sid, request).await?;
     } else {
         let msgs = cross::decide(turn, p)?;
+        let changed=!msgs.is_empty();
         work::notify(&turn.core, sid, None, None, msgs);
+        if !changed || !chain.requests.get(request).is_some_and(|r|!r.settled) {return Ok(json!({"requestId":request,"accepted":true}))}
         if p["action"] == "approve" {
-            chain
-                .call("resumeApproved", json!({"requestId":request}))
-                .await?;
+            chain.call("resumeApproved",json!({"requestId":request})).await?;
         }
         chain.advance(&turn.core, sid).await?;
     }

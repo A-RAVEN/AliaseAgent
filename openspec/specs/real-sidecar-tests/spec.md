@@ -1,5 +1,7 @@
 ## Purpose
 
+> **禁止额外采集对话数据。** 涉及真实对话时，只用现有 CLI 逐一核对原群相关成员的「真实上下文」与已有记录。禁止另开监听、轮询抓取、埋点、另存快照、导出正文或复制数据库。截图只验界面，禁止只凭前端消息或截图判断对话过程。
+
 约束真实动态库的 FFI 调用：符号解析、ping、错误形状都符合约定。测试使用上下文夹具验证工作区与文件接口，并通过单独启用的真实窗口测试观察文件搜索和编辑工具的端到端行为。
 
 ## Requirements
@@ -132,20 +134,17 @@ The system SHALL create or ensure a context and call `set_workspace` **on that s
 - **THEN** a `glob_file` `ToolCallCard` appears and reaches `done`, and its returned paths are workspace-relative and include the expected fixture files
 
 ### Requirement: Live test output observability
-窗口版 live 测试（真实模型驱动）SHALL 在**断言前及所有失败路径（等待超时 / 错误状态检测）**输出该轮**实际工具调用**（toolName / 完整 input / status / result）与涉及文件的**最终状态**（如有工具调用/文件修改；无工具调用的用例如实报告"无工具调用"），使失败可归因；不输出测试内容即规范违规。同一要求约束 `live_file_tools_test`（本 change 的窗口版 live 套件，其窗口版形态与端到端覆盖需求已在本 spec 中）。
 
-#### Scenario: Tool calls are dumped before assertions
-- **WHEN** a live test reaches its assertion phase with tool calls having occurred this turn
-- **THEN** the test SHALL print each `ToolCallCard`'s `toolName`, `status`, complete `input`, and a result preview BEFORE the file-state assertions run
+真实对话测试 SHALL 直接在原群核对每位相关成员的真实上下文、同次工具调用、输入、返回和投递。无论成功、失败或中断，报告只记原群和相关记录定位、结论与限制。
 
-#### Scenario: Failure paths dump before fail/skip
-- **WHEN** a live test fails (wait timeout / error-status detection) before or during its assertions
-- **THEN** the test SHALL print the tool-call and file-state evidence BEFORE calling `fail(...)` or `markTestSkipped(...)`, so the failure is attributable
+#### Scenario: 核对调用
+- **WHEN** 测试涉及工具调用
+- **THEN** 先按群和成员用 `group.view` 查真实上下文，再用 `message.query` 指定 `privateMemberId` 核对调用与返回。工具卡仅用于验证显示
 
-#### Scenario: Conversation-never-completes timeout still dumps
-- **WHEN** the wait-for-turn-complete helper throws its bare `TimeoutException`
-- **THEN** the dump SHALL run before the exception propagates (call-site try/on with dump, then fail/rethrow)
+#### Scenario: 失败或超时
+- **WHEN** 测试超时、出错或提前结束
+- **THEN** 保留原群中的首次失败，按原记录核对最后成功步骤及首个失败步骤。无法归因时说明限制，不改变原有失败或受阻判定
 
-#### Scenario: File state is dumped for file-modifying tests
-- **WHEN** a live test involves `edit_file` / `write_file` and reaches its assertions
-- **THEN** the test SHALL dump the affected files' final content, attributable per-file
+#### Scenario: 文件变更
+- **WHEN** 成员使用文件工具写入或修改文件
+- **THEN** 将实际调用与各目标文件的最终内容逐一核对，在原处检查结果，禁止抄录工具输入或输出

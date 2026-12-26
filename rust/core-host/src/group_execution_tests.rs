@@ -47,7 +47,7 @@ fn publish(group: &mut Group, lease: &Value, seq: u64) {
 }
 
 #[test]
-fn unclaimed_after_pass_returns_to_owner_once_and_allows_rerouting() {
+fn unclaimed_after_pass_does_not_wake_or_bill_owner() {
     for parallel in [true, false] {
         let mut g = group();
         admit(
@@ -78,23 +78,13 @@ fn unclaimed_after_pass_returns_to_owner_once_and_allows_rerouting() {
         assert_eq!(other["memberId"], "reviewer");
         complete(&mut g, other, "passed", None);
         let reminder = g.handle("next", pending.clone()).unwrap();
-        let back = &leases(&reminder)[0];
-        assert_eq!(back["mode"], "owner");
-        assert_eq!(back["unclaimedWorkIds"], json!(["A", "B"]));
-        assert_eq!(back["triggerSeq"], 10);
-        assert_ne!(owner["stepId"], back["stepId"]);
-        complete(&mut g, back, "passed", Some(&["reader"]));
-        let retried = g.handle("next", pending.clone()).unwrap();
-        assert_eq!(leases(&retried)[0]["memberId"], "reader");
-        complete(&mut g, &leases(&retried)[0], "passed", None);
-        let end = g.handle("next", pending).unwrap();
-        assert_eq!(end["idle"], true);
-        assert!(leases(&end).is_empty());
+        assert!(leases(&reminder).is_empty());
+        assert_eq!(reminder["idle"],true);
     }
 }
 
 #[test]
-fn unclaimed_merges_with_normal_owner_turn_and_only_repeats_for_a_changed_set() {
+fn open_work_does_not_inject_an_extra_turn_on_set_changes() {
     let mut g = group();
     admit(&mut g, "send", Some(10), Some("owner"), &[], true, true, 10);
     let start = g.next();
@@ -108,39 +98,26 @@ fn unclaimed_merges_with_normal_owner_turn_and_only_repeats_for_a_changed_set() 
     assert_eq!(leases(&normal).len(), 1);
     let back = &leases(&normal)[0];
     assert_eq!(back["triggerSeq"], 20);
-    assert_eq!(back["unclaimedWorkIds"], json!(["B", "C"]));
+    assert!(back["unclaimedWorkIds"].is_null());
     complete(&mut g, back, "passed", Some(&[]));
     let reduced = g
         .handle("next", json!({"pendingWork":{"send":{"C":"open"}}}))
         .unwrap();
-    let last = &leases(&reduced)[0];
-    assert_eq!(last["unclaimedWorkIds"], json!(["C"]));
-    complete(&mut g, last, "passed", Some(&[]));
+    assert!(leases(&reduced).is_empty());
     assert_eq!(g.next()["idle"], true);
 }
 
 #[test]
-fn closure_same_id_can_move_from_unclaimed_to_review_and_recovery() {
-    let mut g = group();
-    admit(&mut g, "send", Some(10), Some("owner"), &[], true, true, 8);
-    let start = g.next();
-    complete(&mut g, &leases(&start)[0], "passed", Some(&[]));
-    for (state, field) in [
-        ("open", "unclaimedWorkIds"),
-        ("failed", "failedWorkIds"),
-        ("submitted", "reviewWorkIds"),
-    ] {
-        let next = g
-            .handle("next", json!({"pendingWork":{"send":{"A":state}}}))
-            .unwrap();
-        let owner = &leases(&next)[0];
-        assert_eq!(owner[field], json!(["A"]));
-        complete(&mut g, owner, "passed", Some(&[]));
+fn old_and_current_work_states_do_not_become_triggers() {
+    for state in ["open","active","failed","submitted","proposed","withdrawn"] {
+        let mut g=group();
+        admit(&mut g,"send",Some(10),Some("owner"),&[],true,true,8);
+        let step=leases(&g.next())[0].clone();
+        complete(&mut g,&step,"passed",Some(&[]));
+        let next=g.handle("next",json!({"pendingWork":{"send":{"A":state}}})).unwrap();
+        assert!(leases(&next).is_empty());
+        assert_eq!(next["idle"],true);
     }
-    let unchanged = g
-        .handle("next", json!({"pendingWork":{"send":{"A":"submitted"}}}))
-        .unwrap();
-    assert_eq!(unchanged["idle"], true);
 }
 
 #[test]
@@ -183,7 +160,7 @@ fn unclaimed_respects_stop_limits_failures_and_request_scope() {
         assert!(leases(&end).is_empty(), "{case}");
         assert_eq!(end["idle"], true, "{case}");
         if case.ends_with("limit") {
-            assert_eq!(end["settled"][0]["reason"], "round_cap", "{case}");
+            assert_ne!(end["settled"][0]["reason"], "round_cap", "{case}");
         }
     }
 }
@@ -664,7 +641,7 @@ fn declaration_preserves_final_publication_and_respects_invalidation() {
 }
 
 #[test]
-fn cross_group_cancel_only_one_and_wait_for_review() {
+fn cross_group_cancel_only_one_and_preserve_ordinary_close() {
     let mut g = group();
     for (id, recipients) in [("one", vec!["reader", "reviewer"]), ("two", vec!["owner"])] {
         admit(&mut g, id, Some(3), None, &recipients, true, false, 4);
@@ -693,11 +670,11 @@ fn cross_group_cancel_only_one_and_wait_for_review() {
         BTreeMap::from([("work".to_owned(), "submitted".to_owned())]),
     )]);
     let next = g.next_with_work(&pending, &HashMap::new(), &HashSet::new());
-    assert_eq!(next["idle"], false);
-    assert_eq!(next["settled"][0]["status"], "cancelled");
-    let end = g.next();
-    assert_eq!(end["settled"][0]["requestId"], "one");
-    assert_eq!(end["settled"][0]["reason"], "all_passed");
+    assert_eq!(next["idle"],true);
+    let closed=next["settled"].as_array().unwrap();
+    assert_eq!(closed.len(),2);
+    assert!(closed.iter().any(|v|v["requestId"]=="two" && v["status"]=="cancelled"));
+    assert!(closed.iter().any(|v|v["requestId"]=="one" && v["reason"]=="all_passed"));
 }
 
 #[test]
@@ -789,15 +766,7 @@ fn solo_owner_job_delivery_does_not_trigger_itself() {
             if state != "done" {
                 let pending = if state == "active" { json!({}) } else { json!({"pendingWork":{"req":{"w":state}}}) };
                 let next = g.handle("next", pending).unwrap();
-                assert_eq!(leases(&next).len(), 1);
-                let review = &leases(&next)[0];
-                match state {
-                    "active" => assert_eq!(review["triggerSeq"], 7),
-                    "submitted" => assert_eq!(review["reviewWorkIds"], json!(["w"])),
-                    "open" => assert_eq!(review["unclaimedWorkIds"], json!(["w"])),
-                    _ => unreachable!(),
-                }
-                complete(&mut g, review, "passed", Some(&[]));
+                assert!(leases(&next).is_empty());
             }
             let end = g.next();
             assert!(leases(&end).is_empty(), "{end}");
@@ -823,7 +792,7 @@ fn member_job_delivery_still_reaches_group_owner() {
 }
 
 #[test]
-fn solo_owner_can_publish_claim_and_review_without_fabricating_progress_speech() {
+fn explicit_self_route_gets_one_fresh_step_without_fabricated_speech() {
     let mut g = group();
     g.admit(json!({
         "groupId":"test", "requestId":"req", "clientSendId":"send", "userSeq":5,
@@ -834,20 +803,35 @@ fn solo_owner_can_publish_claim_and_review_without_fabricating_progress_speech()
     let start = g.next();
     let first = &leases(&start)[0];
     assert_eq!(first["mode"], "owner");
-    complete(&mut g, first, "passed", Some(&[]));
+    g.complete(json!({"lease":first,"status":"passed","routeIds":["owner"],"resumeMember":"owner"})).unwrap();
     let next = g.handle("next", json!({"pendingWork":{"req":{"w":"open"}}})).unwrap();
     let second = &leases(&next)[0];
     assert_eq!(second["memberId"], "owner");
-    assert_eq!(second["unclaimedWorkIds"], json!(["w"]));
+    assert!(second["unclaimedWorkIds"].is_null());
     assert_ne!(first["stepId"],second["stepId"]);
     complete(&mut g, second, "passed", Some(&[]));
-    let review = g.handle("next", json!({"pendingWork":{"req":{"w":"submitted"}}})).unwrap();
-    let third = &leases(&review)[0];
-    assert_eq!(third["triggerSeq"], 5);
-    assert_eq!(third["reviewWorkIds"], json!(["w"]));
-    publish(&mut g, third, 12);
-    complete(&mut g, third, "replied", Some(&[]));
     assert_eq!(g.next()["idle"], true);
+}
+
+#[test]
+fn continuation_routes_back_to_last_author_only_on_explicit_owner_step() {
+    for parallel in [true,false] {
+        let mut g=group();
+        admit(&mut g,"s",Some(1),Some("owner"),&[],parallel,true,16);
+        let first=leases(&g.next())[0].clone();
+        complete(&mut g,&first,"passed",Some(&["reader"]));
+        let worker=leases(&g.next())[0].clone();
+        publish(&mut g,&worker,8);
+        complete(&mut g,&worker,"replied",None);
+        let owner=leases(&g.next())[0].clone();
+        g.complete(json!({"lease":owner,"status":"passed","routeIds":["reader"],"resumeMember":"reader"})).unwrap();
+        let assigned=leases(&g.next())[0].clone();
+        assert_eq!(assigned["memberId"],"reader");
+        assert_eq!(assigned["resumeFrom"],owner["stepId"]);
+        assert_ne!(assigned["stepId"],worker["stepId"]);
+        complete(&mut g,&assigned,"passed",None);
+        assert_eq!(g.next()["idle"],true);
+    }
 }
 
 #[test]
@@ -908,45 +892,24 @@ fn return_to_last_author_without_premature_reminder() {
             assert_eq!(hand["assignmentSeq"], 1645);
             assert_eq!(hand["offeredWork"]["A"], 1643);
             complete(&mut g, &hand, "passed", None);
-            let follow = leases(&g.handle("next", pending.clone()).unwrap())[0].clone();
-            assert_eq!(follow["unclaimedWorkIds"], json!(["A"]));
-            assert_eq!(follow["handoffResults"][0]["outcome"], "passed");
-            complete(&mut g, &follow, "passed", Some(&[]));
             assert_eq!(g.handle("next", pending).unwrap()["idle"], true);
         }
     }
 }
 
 #[test]
-fn handoff_reassignment_has_one_result_per_distinct_offer() {
-    for cap in [2, 16] {
-        let mut g = group();
-        admit(&mut g, "s", Some(1), Some("owner"), &[], true, true, cap);
-        let pending = json!({"pendingWork":{"s":{"A":"open"}}});
-        let mut owner = leases(&g.next())[0].clone();
-        for id in ["reader", "reviewer", "reader"] {
-            g.complete(json!({"lease":owner,"status":"passed","routeIds":[id],"offers":[{"id":"A","seq":2}]})).unwrap();
-            let next = g.handle("next", pending.clone()).unwrap();
-            if next["idle"] == true {
-                assert_eq!(id, "reader");
-                assert_eq!(next["rounds"], 5);
-                break;
-            }
-            let assigned = &leases(&next)[0];
-            assert_eq!(assigned["memberId"], id);
-            g.complete(json!({"lease":assigned,"status":"passed","rejectedClaims":["A"]}))
-                .unwrap();
-            let next = g.handle("next", pending.clone()).unwrap();
-            if cap == 2 {
-                assert!(leases(&next).is_empty());
-                assert_eq!(next["reason"], "round_cap");
-                break;
-            }
-            owner = leases(&next)[0].clone();
-            assert_eq!(owner["handoffResults"][0]["outcome"], "claim_rejected");
-            assert_eq!(owner["handoffResults"][0]["memberId"], id);
-        }
-    }
+fn handoff_rejection_is_available_on_a_real_trigger_without_a_synthetic_turn() {
+    let mut g=group();
+    admit(&mut g,"s",Some(1),Some("owner"),&[],true,true,16);
+    let owner=leases(&g.next())[0].clone();
+    g.complete(json!({"lease":owner,"status":"passed","routeIds":["reader"],"offers":[{"id":"A","seq":2}]})).unwrap();
+    let pending=json!({"pendingWork":{"s":{"A":"open"}}});
+    let hand=leases(&g.handle("next",pending.clone()).unwrap())[0].clone();
+    publish(&mut g,&hand,5);
+    g.complete(json!({"lease":hand,"status":"replied","rejectedClaims":["A"]})).unwrap();
+    let back=leases(&g.handle("next",pending).unwrap())[0].clone();
+    assert_eq!(back["triggerSeq"],5);
+    assert_eq!(back["handoffResults"][0]["memberId"],"reader");
 }
 
 #[test]
@@ -984,13 +947,7 @@ fn handoff_waits_for_earlier_forced_turn_but_never_overwrites_it() {
         assert_eq!(hand["forced"], false);
         complete(&mut g, hand, "passed", None);
         let follow = g.handle("next", pending).unwrap();
-        assert_eq!(
-            leases(&follow)[0]["handoffResults"]
-                .as_array()
-                .unwrap()
-                .len(),
-            1
-        );
+        assert!(leases(&follow).is_empty());
     }
 }
 
@@ -1054,15 +1011,11 @@ fn handoff_queued_mention_merges_before_first_model_request() {
     assert_eq!(hand["workThroughSeq"], 4);
     complete(&mut g, hand, "forced_pass", None);
     let next = g.handle("next", pending).unwrap();
-    assert_eq!(leases(&next)[0]["mode"], "owner");
-    assert_eq!(
-        leases(&next)[0]["handoffResults"].as_array().unwrap().len(),
-        1
-    );
+    assert!(leases(&next).is_empty());
 }
 
 #[test]
-fn handoff_drops_superseded_offer_and_preserves_submitted_review() {
+fn handoff_drops_superseded_offer_without_synthetic_review() {
     let mut g = group();
     admit(
         &mut g,
@@ -1085,8 +1038,7 @@ fn handoff_drops_superseded_offer_and_preserves_submitted_review() {
     let next = g
         .handle("next", json!({"pendingWork":{"s":{"A":"submitted"}}}))
         .unwrap();
-    assert_eq!(leases(&next)[0]["reviewWorkIds"], json!(["A"]));
-    assert!(leases(&next)[0]["handoffResults"].is_null());
+    assert!(leases(&next).is_empty());
 }
 
 #[test]
@@ -1102,12 +1054,10 @@ fn handoff_no_candidate_reports_per_work_and_keeps_the_send_scoped() {
     )
     .unwrap();
     let pending = json!({"pendingWork":{"s":{"A":"open","B":"open","C":"open"},"x":{"D":"open"}}});
-    let owner = leases(&g.handle("next", pending.clone()).unwrap())[0].clone();
+    let owner=json!({"handoffResults":g.requests[0].handoffs.results});
     assert_eq!(owner["handoffResults"][0]["outcome"], "busy");
     assert_eq!(owner["handoffResults"][1]["outcome"], "unavailable");
     assert_eq!(owner["handoffResults"][2]["outcome"], "owner");
-    assert_eq!(owner["unclaimedWorkIds"], json!(["A", "B", "C"]));
-    complete(&mut g, &owner, "passed", Some(&[]));
     assert_eq!(g.handle("next", pending).unwrap()["idle"], true);
 }
 
@@ -1116,9 +1066,8 @@ fn handoff_parallel_claim_keeps_inflight_targets_in_the_owner_barrier() {
     let mut g = group();
     admit(&mut g, "s", Some(1), Some("owner"), &[], true, true, 16);
     let host = leases(&g.next())[0].clone();
-    complete(&mut g, &host, "passed", Some(&[]));
     let pending = json!({"pendingWork":{"s":{"A":"open"}}});
-    let back = leases(&g.handle("next", pending.clone()).unwrap())[0].clone();
+    let back=host;
     g.complete(json!({"lease":back,"status":"passed","routeIds":["reader","reviewer"],"offers":[{"id":"A","seq":2}]})).unwrap();
     let both = g.handle("next", pending).unwrap();
     assert_eq!(leases(&both).len(), 2);
@@ -1132,7 +1081,7 @@ fn handoff_parallel_claim_keeps_inflight_targets_in_the_owner_barrier() {
     let next = g
         .handle("next", json!({"pendingWork":{"s":{"A":"submitted"}}}))
         .unwrap();
-    assert_eq!(leases(&next)[0]["reviewWorkIds"], json!(["A"]));
+    assert!(leases(&next)[0]["reviewWorkIds"].is_null());
     assert_eq!(leases(&next)[0]["triggerSeq"], 5);
 }
 
@@ -1152,7 +1101,7 @@ fn handoff_sixteen_round_budget_stops_after_the_last_recipient() {
     let end = g.handle("next", pending).unwrap();
     assert!(leases(&end).is_empty());
     assert_eq!(end["rounds"], 16);
-    assert_eq!(end["reason"], "round_cap");
+    assert_eq!(end["idle"],true);
 }
 
 #[test]
@@ -1180,8 +1129,7 @@ fn dispatch_invites_follow_each_opening_and_merge_normal_reactions() {
                     complete(&mut g,&hand,"passed",None);
                 }
             }
-            let reminder=leases(&g.handle("next",pending).unwrap())[0].clone();
-            assert_eq!(reminder["memberId"],"owner");
+            assert!(leases(&g.handle("next",pending).unwrap()).is_empty());
         }
     }
 }

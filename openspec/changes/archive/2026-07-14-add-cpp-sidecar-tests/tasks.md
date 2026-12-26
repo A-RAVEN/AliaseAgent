@@ -1,5 +1,7 @@
 ## 1. Test Infrastructure
 
+> **禁止额外采集对话数据。** 只查原群相关成员的真实上下文和已有记录。禁止另设监听、另存、导出或复制。截图只验界面。下文为历史记录，旧取证方式不得复用。
+
 - [x] 1.1 创建 `sidecar/test/` 目录结构 + 更新 `sidecar/CMakeLists.txt`：
   - `enable_testing()` + `add_executable(sidecar_tests ...)` + `add_test(NAME ... COMMAND sidecar_tests)`
   - `FetchContent` 引入 Catch2 v3，链接 `Catch2::Catch2`（不使用 `Catch2WithMain`）

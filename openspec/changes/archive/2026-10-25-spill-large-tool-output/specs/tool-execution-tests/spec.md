@@ -1,5 +1,7 @@
 ## ADDED Requirements
 
+> **禁止额外采集对话数据。** 仅通过现有 CLI 查原群相关成员的真实上下文和已有记录，不监听、抓取、另存、导出或复制。截图只验界面，不能单凭前端消息判定对话过程。 下文为历史记录，旧取证方法不得复用。
+
 ### Requirement: run_command 的结果头尾都留，且引用可读
 
 `run_command` SHALL 按 `tool-output-spill` 的契约交付结果：stdout 与 stderr 的完整输出各先落盘（`<会话>/<6 位序号>-<流>.txt`），超限时内联头尾各 `preview_chars` 个字符（缺省 1000）并给出引用。

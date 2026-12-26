@@ -1,5 +1,7 @@
 ## Context
 
+> **禁止额外采集对话数据。** 只查原群相关成员的真实上下文和已有记录。禁止另设监听、另存、导出或复制。截图只验界面。下文为历史记录，旧取证方式不得复用。
+
 当前测试架构：
 - **Unit/Widget tests**: FakeSidecar，离线，快速回归
 - **Real sidecar tests**: 真实 DLL，FFI 级调用，无 UI

@@ -1,5 +1,7 @@
 ## ADDED Requirements
 
+> **禁止额外采集对话数据。** 仅通过现有 CLI 查原群相关成员的真实上下文和已有记录，不监听、抓取、另存、导出或复制。截图只验界面，不能单凭前端消息判定对话过程。 下文为历史记录，旧取证方法不得复用。
+
 ### Requirement: 真实动态库测试使用上下文夹具
 
 真实动态库测试 SHALL 在调用上下文接口前通过 `create_context` 取得有效句柄，并在返回 `created:true` 时设置工作区；`created:false` 表示 C++ 状态仍在，SHALL NOT 重复覆盖工作区。`ping`、`browser_available`、`ensure_search_infra`、`get_search_providers` SHALL 继续按机器级接口直接调用，不得为了测试伪造默认上下文。

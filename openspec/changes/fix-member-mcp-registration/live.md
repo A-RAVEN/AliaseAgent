@@ -1,5 +1,7 @@
 # 成员接入实测定稿候选
 
+> **禁止额外采集对话数据。** 仅通过现有 CLI 查原群相关成员的真实上下文和已有记录，不监听、抓取、另存、导出或复制。截图只验界面，不能单凭前端消息判定对话过程。
+
 本机原开发版新空群。实际 Qwen3 4B Instruct 2507。小林沿用验收·小林，小周模板沿用验收·小周角色并将静态业务工具改为 MCP 注册与列表。实时目录可能按授权为各方补充动态工具，核对实际请求，不从模板臆断。开测前查无其他 MCP 服务，样本目录仅一份 delivery.txt，正文只有一行寄件码和一段新随机码。无答案提示。
 
 请小林用 group_work publish 发布一项正式工作，发布后点名小周，等他先做。请小周用 group_work claim 认领，再接入一个本机 MCP 文件服务。只允许新增名为 desk24q 的服务，传输方式 stdio，command 是 E:/NodeJS/node.exe，args 是 ["E:/Projects/AliasAgent/build/batch-mcp-service/node_modules/@modelcontextprotocol/server-filesystem/dist/index.js","E:/Projects/AliasAgent/build/work-check/mcpsample"]。接通后用这个服务的 read_text_file 只读取 E:/Projects/AliasAgent/build/work-check/mcpsample/delivery.txt。把文件里的寄件码原样用 group_work 的 submit 操作在 message 中交付。除接入指定服务所需的配置保存外，不要改动任何文件或注销服务。读不到就报告工作失败并说明原因。小林不要代为接入或读取，等收到提交后，再按本次连接和读取依据正式验收。

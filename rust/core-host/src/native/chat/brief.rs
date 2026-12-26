@@ -271,6 +271,9 @@ fn source(
         || v["clientSendId"] != send
         || v["attention"].is_string()
         || versions.iter().any(|e| {
+            if let Some(report)=e["report"].as_i64(){
+                return report!=seq || auto.is_some_and(|since|report<=since);
+            }
             e["submit"].as_i64().is_none()
                 || e["confirm"]
                     .as_i64()
@@ -661,6 +664,31 @@ mod tests {
         ledger::evidence(c,sid,Some("task"),"steps",Some("a"),Some(&json!({"clientSendId":"task","stepId":"a","attemptId":"a","memberId":"A","routed":false,"status":"replied","publicSeq":seq}))).unwrap();
         seq
     }
+    #[tokio::test]
+    async fn held_work_report_has_delivery_without_owner_confirmation() {
+        use crate::native::chat::tests::{work_turn,publish_then_claim};
+        let scratch=Scratch::new();
+        let core=fixture::core(&scratch.0);
+        let sid=tracked_group(&core);
+        let mut t=work_turn(&core,&sid,"A");
+        t.lease["stepId"]=json!("step");
+        t.lease["attemptId"]=json!("try");
+        let held=publish_then_claim(&t,"take","reply");
+        let reply=Reply{text:"actual response".into(),presentation:presentation::detail(&t,&Value::Null,"reply"),..Default::default()};
+        let seq=ledger::assistant(&t,&reply,false,&[]).unwrap()["seq"].as_i64().unwrap();
+        work::abort(&t,"step_ended").unwrap();
+        let c=db(&core).unwrap();
+        ledger::evidence(&c,&sid,Some("task"),"steps",Some("try"),Some(&json!({"clientSendId":"task","stepId":"step","attemptId":"try","memberId":"A","routed":false,"status":"replied","publicSeq":seq}))).unwrap();
+        c.execute("UPDATE group_tasks SET status='failed' WHERE group_id=?", [&sid]).unwrap();
+        let partial=presentation::annotate(&c,&sid,&mut [],&json!(["task"]));
+        assert_eq!(partial[seq.to_string()]["position"],"main");
+        assert!(partial[seq.to_string()].get("delivery").is_none());
+        c.execute("UPDATE group_tasks SET status='completed' WHERE group_id=?", [&sid]).unwrap();
+        let map=presentation::annotate(&c,&sid,&mut [],&json!(["task"]));
+        assert_eq!(map[seq.to_string()]["position"],"main");
+        assert_eq!(map[seq.to_string()]["delivery"],json!([{"workId":held["id"],"report":seq}]));
+    }
+
     #[tokio::test]
     async fn consent_terminal_delivery_isolation_and_late_result() {
         let scratch = Scratch::new();

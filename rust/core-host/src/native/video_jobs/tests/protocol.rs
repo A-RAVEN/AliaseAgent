@@ -70,6 +70,7 @@ async fn counted_submits_and_recovery_from_corrupt_download() {
             [],
         )
         .unwrap();
+    conn(&core).unwrap().execute("INSERT INTO work_grants(execution,work,member,scope,started_at) VALUES('original-grant','work','m1','original',1)",[]).unwrap();
     let t = json!({"_requestId":"original","_videoExecution":"original-grant"});
     let input = json!({"prompt":"sea"});
     for bad in [

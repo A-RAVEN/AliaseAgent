@@ -1,5 +1,7 @@
 # 1D 发布清单与实例归属验收
 
+> **禁止额外采集对话数据。** 仅通过现有 CLI 查原群相关成员的真实上下文和已有记录，不监听、抓取、另存、导出或复制。截图只验界面，不能单凭前端消息判定对话过程。 下文为历史记录，旧取证方法不得复用。
+
 ## 发布清单
 
 调用 `scripts/test_windows_release.ps1 -ProgramRoot <隔离目录>` 检查九种损坏或不完整布局及两个有效布局。另用 `-ExpectedManifestSha256` 和 `-ExpectedCliSha256` 固定已接收制品的身份后改变清单字节，确认验收入口拒绝。样本只含合成文本及其 SHA-256，验证器未执行其中任何程序。实际结果共 12/12，原始逐项输出在 `build/1d-transport-discovery/manifest-negative-da8ad6cf/results.json`。

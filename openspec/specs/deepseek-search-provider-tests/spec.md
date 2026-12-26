@@ -1,6 +1,9 @@
 # deepseek-search-provider-tests Specification
 
 ## Purpose
+
+> **禁止额外采集对话数据。** 涉及真实对话时，只用现有 CLI 逐一核对原群相关成员的「真实上下文」与已有记录。禁止另开监听、轮询抓取、埋点、另存快照、导出正文或复制数据库。截图只验界面，禁止只凭前端消息或截图判断对话过程。
+
 TBD - created by archiving change add-deepseek-web-search. Update Purpose after archive.
 ## Requirements
 ### Requirement: 请求构造与返回映射由 C++ 单测覆盖

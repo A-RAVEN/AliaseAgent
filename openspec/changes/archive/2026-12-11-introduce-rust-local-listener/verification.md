@@ -1,5 +1,7 @@
 # Windows 本机监听验收
 
+> **禁止额外采集对话数据。** 仅通过现有 CLI 查原群相关成员的真实上下文和已有记录，不监听、抓取、另存、导出或复制。截图只验界面，不能单凭前端消息判定对话过程。 下文为历史记录，旧取证方法不得复用。
+
 2026-12-12 在 Windows x64 构建并验收 test profile 的本机 WebSocket 入口。最终 `aliasagent-core.exe` 的 SHA-256 为 `a5a333973178c2b0c003afcd9777eddb670b39dbb5bd71cccd36dc3638b63e00`，业务 kernel 为 `aa8b0606b2476a490e9bcf1a0e6707fe571fb4dc4b459dd8c7caed11f3e82df7`。Rust 1.100.1、MSVC x64、受版本管理的 Cargo.lock。构建及复测命令在 [Docs/TESTING.md](../../../../Docs/TESTING.md)。
 
 | 检查 | 实测 |

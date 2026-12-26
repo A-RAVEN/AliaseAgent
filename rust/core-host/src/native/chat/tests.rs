@@ -522,7 +522,7 @@ async fn attachments_reject_outside_paths_and_do_not_reveal_another_members_priv
     let mut turn = Turn::begin(
         &core,
         &sid,
-        json!({"memberId":"A","visibilitySeq":1,"configRevision":revision}),
+        json!({"memberId":"A","requestId":"image","visibilitySeq":1,"configRevision":revision}),
     )
     .unwrap();
     assert!(work::snapshot(&turn).unwrap().is_none());
@@ -563,7 +563,7 @@ async fn attachments_reject_outside_paths_and_do_not_reveal_another_members_priv
     let mut sent=model::render_row(&turn,&cfg,&json!({"role":"assistant","toolCalls":[saved]})).unwrap();
     assert!(model::media::outgoing(&turn,&sent).unwrap().0.contains("image/gif"));
     assert!(model::media::release(&mut sent));
-    work_call(&turn,"submit-image",json!({"action":"submit","id":job["id"]})).unwrap();
+    work_call(&turn,"finish-image",json!({"action":"complete","id":job["id"]})).unwrap();
     turn.work_execution=work::snapshot(&turn).unwrap();
     assert!(!model::media::outgoing(&turn,&sent).unwrap().0.contains("image/gif"));
     work::rpc(&core,"group.work.policy",&json!({"groupId":sid,"exemptions":null})).unwrap();
@@ -652,7 +652,7 @@ pub(super) fn work_turn(core: &Core, sid: &str, id: &str) -> Turn {
     .unwrap()
 }
 pub(super) fn publish_input(title: &str) -> Value {
-    json!({"action":"publish","tasks":[{"title":title,"acceptance":"checked"}]})
+    json!({"action":"publish","tasks":[{"title":title}]})
 }
 fn publish_step(t: &Turn, id: &str, title: &str) -> Value {
     let mut step = t.clone();
@@ -669,7 +669,7 @@ pub(super) fn work_call(t: &Turn, id: &str, args: Value) -> RpcResult {
 }
 
 #[tokio::test]
-async fn closure_explicit_failure_and_delete_preserve_history_and_replay() {
+async fn only_owner_can_end_work_without_deleting_history() {
     let scratch = Scratch::new();
     let (core, _frames) = with_events(&scratch);
     let sid = tracked_group(&core);
@@ -681,17 +681,16 @@ async fn closure_explicit_failure_and_delete_preserve_history_and_replay() {
     work_call(&b, "take", json!({"action":"claim","id":job["id"]})).unwrap();
     assert!(work_call(&a, "busy", delete.clone()).is_err());
     assert!(work_call(&b, "missing", json!({"action":"fail","id":job["id"]})).is_err());
-    let result = work_call(
-        &b,
-        "fail",
-        json!({"action":"fail","id":job["id"],"reason":"missing input"}),
-    )
-    .unwrap();
-    assert_eq!(result["state"], "failed");
-    assert_eq!(result["reason"], "missing input");
-    let removed = work_call(&a, "delete", delete.clone()).unwrap();
-    assert_eq!(removed["state"], "deleted");
-    assert_eq!(work_call(&a, "delete", delete).unwrap(), removed);
+    for action in ["fail","cancel","reopen","delete","confirm","submit","withdraw","complete"] {
+        assert!(work_call(&b,action,json!({"action":action,"id":job["id"]})).is_err());
+    }
+    work_call(&a,"refresh",json!({"action":"list"})).unwrap();
+    let decision=json!({"action":"withdraw","id":job["id"]});
+    let removed=work_call(&a,"end",decision.clone()).unwrap();
+    assert_eq!(removed["state"],"withdrawn");
+    assert_eq!(work_call(&a,"end",decision).unwrap(),removed);
+    assert!(work_call(&a,"delete",delete).is_err());
+    assert_eq!(work_call(&a,"history",json!({"action":"list","history":true})).unwrap()[0]["state"],"withdrawn");
     assert_eq!(
         work_call(&a, "list", json!({"action":"list"})).unwrap(),
         json!([])
@@ -705,7 +704,7 @@ async fn closure_explicit_failure_and_delete_preserve_history_and_replay() {
                 |row| row.get::<_, i64>(0)
             )
             .unwrap(),
-        4
+        3
     );
     a.finish();
     b.finish();
@@ -726,8 +725,7 @@ async fn unclaimed_prompt_uses_committed_open_work_and_a_fresh_owner_step() {
         &owner,
         "publish",
         json!({"action":"publish","tasks":[
-            {"title":"orders","acceptance":"tested"},
-            {"title":"stock","acceptance":"tested"}
+                {"title":"orders"},{"title":"stock"}
         ]}),
     )
     .unwrap();
@@ -751,13 +749,9 @@ async fn unclaimed_prompt_uses_committed_open_work_and_a_fresh_owner_step() {
     let mut tools = json!([]);
     work::configure(&back, &mut system, &mut tools).unwrap();
     speech::configure(&mut system, &mut tools);
-    let reminder = system
-        .lines()
-        .find(|line| line.contains("本次待认领工作"))
-        .unwrap();
-    assert!(reminder.contains("stock") && !reminder.contains("orders"));
-    assert!(work::owner_followup(&back).unwrap().contains("fail"));
-    assert!(work::owner_followup(&reader).is_none());
+    assert!(system.contains("stock") && system.contains("orders"));
+    assert!(!system.contains("本次待认领工作"));
+    assert!(work::closing_ids(&back).unwrap().is_empty());
     let cfg = model::Config::load(&core,&sid,Some("A")).unwrap();
     work::surface(&mut back.clone(), &cfg, &mut system,&mut tools).unwrap();
     let actions=&tools[0]["input_schema"]["properties"]["action"]["enum"];
@@ -889,24 +883,28 @@ async fn work_authorization_owner_and_stale_calls() {
             .len(),
         2
     );
+    work_call(&b,"refresh",json!({"action":"list"})).unwrap();
     let second = work_call(&b, "claim", json!({"action":"claim","id":approved["id"]})).unwrap();
     assert_ne!(first["executionId"], second["executionId"]);
     a.work_execution = work::snapshot(&a).unwrap();
     let running = work::admit(&a, &cmd).unwrap();
     assert!(work::command_pending(&a).unwrap());
-    assert_eq!(work_call(&a,"early",json!({"action":"submit","id":first["id"]})).unwrap_err().message,"work_still_running");
-    let cancelled = work_call(&a, "cancel", json!({"action":"cancel","id":first["id"]})).unwrap();
-    assert_eq!(cancelled["state"], "stopping");
+    assert!(work_call(&a,"early",json!({"action":"submit","id":first["id"]})).is_err());
+    let released=work_call(&a,"release",json!({"action":"release","id":first["id"]})).unwrap();
+    assert_eq!(released["state"],"open");
+    assert!(work_call(&a,"still",json!({"action":"claim","id":first["id"]})).is_err());
     assert!(work::admit(&a, &cmd).is_err());
     assert!(work_call(&a, "reopen", json!({"action":"reopen","id":first["id"]})).is_err());
     running.finish(true).unwrap();
-    work_call(&a, "reopen", json!({"action":"reopen","id":first["id"]})).unwrap();
     let again = work_call(&a, "new", json!({"action":"claim","id":first["id"]})).unwrap();
     assert_ne!(first["executionId"], again["executionId"]);
     assert!(work::admit(&a, &cmd).is_err());
-    work_call(&b, "submit", json!({"action":"submit","id":second["id"]})).unwrap();
+    work::abort(&b,"step_ended").unwrap();
     assert!(work::snapshot(&b).unwrap().is_none());
-    work_call(&a, "confirm", json!({"action":"confirm","id":second["id"]})).unwrap();
+    let close=json!({"action":"complete","id":second["id"]});
+    assert!(work_call(&a,"stale",close.clone()).is_err());
+    work_call(&a,"refresh",json!({"action":"list"})).unwrap();
+    work_call(&a,"complete",close).unwrap();
     work::abort(&a, "step_failed").unwrap();
     assert!(work::snapshot(&a).unwrap().is_none());
     let c = db(&core).unwrap();
@@ -1051,9 +1049,16 @@ async fn work_revocation_on_member_change_and_rollback() {
         &json!({"groupId":sid,"id":first["id"]}),
     )
     .unwrap();
-    assert_eq!(status["reason"], "member_changed");
+    assert_eq!(status["state"],"active");
+    assert_eq!(status["executions"][0]["endReason"],"member_changed");
     assert!(work::snapshot(&a).unwrap().is_none());
     a.finish();
+    db(&core).unwrap().execute("UPDATE group_members SET removed_at=NULL WHERE id='A'",[]).unwrap();
+    let replacement=work_turn(&core,&sid,"A");
+    assert!(work::link(&db(&core).unwrap(),&sid,"A",first["id"].as_str().unwrap()).is_err());
+    assert!(work_call(&replacement,"release",json!({"action":"release","id":first["id"]})).is_err());
+    work_call(&replacement,"list",json!({"action":"list"})).unwrap();
+    assert_eq!(work_call(&replacement,"withdraw",json!({"action":"withdraw","id":first["id"]})).unwrap()["state"],"withdrawn");
 }
 
 #[tokio::test]
@@ -1063,7 +1068,7 @@ async fn work_cancel_only_interrupts_the_matching_active_job() {
     let sid = tracked_group(&core);
     let a = work_turn(&core, &sid, "A");
     let first = publish_then_claim(&a, "c1", "completed");
-    work_call(&a, "sub", json!({"action":"submit","id":first["id"]})).unwrap();
+    work_call(&a,"end",json!({"action":"complete","id":first["id"]})).unwrap();
     let next = publish_then_claim(&a, "c2", "active");
     let cancel = |job: &Value, request: &str| {
         work::rpc(
@@ -1073,10 +1078,10 @@ async fn work_cancel_only_interrupts_the_matching_active_job() {
         )
         .unwrap()
     };
-    assert_eq!(cancel(&first, "cancel-old")["state"], "failed");
+    assert!(work::rpc(&core,"group.work.cancel",&json!({"groupId":sid,"id":first["id"],"requestId":"old"})).is_err());
     assert!(!a.cancelled());
     assert_eq!(work::snapshot(&a).unwrap().unwrap(), next["executionId"]);
-    assert_eq!(cancel(&next, "cancel-new")["state"], "failed");
+    assert_eq!(cancel(&next,"cancel-new")["state"],"active");
     assert!(a.cancelled());
     a.finish();
 }
@@ -1123,17 +1128,17 @@ async fn work_batch_publish_is_atomic_replayable_and_independently_claimable() {
     let before = counts();
     for bad in [
         batch.clone(),
-        json!({"action":"publish","title":"legacy"}),
+        json!({"action":"publish","title":"legacy","requiredResults":[]}),
         json!({"action":"publish","tasks":[]}),
     ] {
         assert!(work_call(&a, "batch", bad).is_err());
         assert_eq!(counts(), before);
     }
-    batch["tasks"][1]["acceptance"] = json!("stock checked");
+    batch["tasks"][1]=json!({"title":"stock"});
     let jobs = work_call(&a, "batch", batch.clone()).unwrap();
     assert_eq!(jobs, work_call(&a, "batch", batch).unwrap());
     assert_eq!(jobs[0]["title"], "orders");
-    assert_eq!(jobs[1]["acceptance"], "stock checked");
+    assert!(jobs[1].get("acceptance").is_none());
     assert_ne!(jobs[0]["id"], jobs[1]["id"]);
     assert!(work_call(&a, "batch", publish_input("changed")).is_err());
     assert_eq!(counts(), (before.0 + 2, before.1 + 1, before.2 + 2));
@@ -1145,10 +1150,7 @@ async fn work_batch_publish_is_atomic_replayable_and_independently_claimable() {
         work_call(&a, "busy", take(1)).unwrap_err().message,
         "member_busy"
     );
-    assert_eq!(
-        work_call(&b, "take", take(1)).unwrap()["acceptance"],
-        "stock checked"
-    );
+    assert_eq!(work_call(&b,"take",take(1)).unwrap()["title"],"stock");
     a.finish();
     b.finish();
 }
@@ -1227,6 +1229,50 @@ async fn work_records_are_not_speech_and_keep_their_send_step_and_history_bounda
 }
 
 #[tokio::test]
+async fn v35_keeps_old_goals_current_holder_and_original_receipts_without_restoring_execution() {
+    let scratch = Scratch::new();
+    let goals = json!([{"tool":"read_file","path":"archive.md"}]);
+    let (sid, held, pending) = {
+        let core = fixture::core(&scratch.0);
+        let sid = tracked_group(&core);
+        let owner = work_turn(&core, &sid, "A");
+        let jobs = work_call(&owner, "post", json!({"action":"publish","tasks":[{"title":"one"},{"title":"two"}]})).unwrap();
+        let member = work_turn(&core, &sid, "B");
+        let held = work_call(&member,"take",json!({"action":"claim","id":jobs[0]["id"]})).unwrap();
+        owner.finish();
+        member.finish();
+        let pending = jobs[1]["id"].as_str().unwrap().to_owned();
+        let c = db(&core).unwrap();
+        c.execute("UPDATE group_work SET state='submitted',runner='A',execution='prior' WHERE id=?", [&pending]).unwrap();
+        c.execute("UPDATE group_work SET acceptance='original' WHERE sid=?", [&sid]).unwrap();
+        c.execute("INSERT INTO work_goals SELECT id,? FROM group_work WHERE sid=?", params![goals.to_string(),sid]).unwrap();
+        c.execute_batch("DROP TRIGGER revoke_member_work; DROP TRIGGER revoke_workspace_work;
+            DROP TABLE work_reports; DROP TABLE work_grants; PRAGMA user_version=35;").unwrap();
+        (sid,held,pending)
+    };
+    let core = fixture::core(&scratch.0);
+    let owner = work_turn(&core,&sid,"A");
+    let member = work_turn(&core,&sid,"B");
+    let items = work_call(&owner,"list",json!({"action":"list"})).unwrap();
+    let held_id = held["id"].as_str().unwrap();
+    let previous = items.as_array().unwrap().iter().find(|v|v["id"]==pending).unwrap();
+    assert_eq!(previous["state"],"open");
+    assert!(previous["runner"].is_null());
+    for item in items.as_array().unwrap() {
+        assert_eq!(item["historicalTargets"],goals);
+        assert_eq!(item["acceptance"],"original");
+    }
+    let other = work_call(&member,"list",json!({"action":"list"})).unwrap();
+    assert!(other.as_array().unwrap().iter().find(|v|v["id"]==pending).unwrap().get("historicalTargets").is_none());
+    assert!(work::snapshot(&member).unwrap().is_none());
+    let route = work::link(&db(&core).unwrap(),&sid,"A",held_id).unwrap();
+    assert_eq!(route["runner"],"B");
+    let task = ledger::task(&core,&json!({"groupId":sid,"clientSendId":"task"})).unwrap();
+    assert_eq!(route["claim"],task["workEvents"][2]["seq"]);
+    assert_eq!(task["workEvents"].as_array().unwrap().len(),3);
+}
+
+#[tokio::test]
 async fn work_restart_projects_the_interruption_without_replaying_the_claim() {
     let scratch = Scratch::new();
     let sid = {
@@ -1243,8 +1289,8 @@ async fn work_restart_projects_the_interruption_without_replaying_the_claim() {
     assert_eq!(page["groupWorkEvents"], task["workEvents"]);
     assert_eq!(task["workEvents"].as_array().unwrap().len(), 2);
     assert_eq!(task["workEvents"][1]["state"], "active");
-    assert_eq!(task["workEvents"][1]["currentState"], "failed");
-    assert_eq!(task["workEvents"][1]["summary"], "应用重启，工作中断");
+    assert_eq!(task["workEvents"][1]["currentState"], "active");
+    assert_eq!(task["workEvents"][1]["currentRunner"], "A");
     assert_eq!(task["publicMessages"],json!([]));
 }
 
@@ -1298,16 +1344,16 @@ async fn speech_handoff_keeps_work_running_and_orders_the_outbox() {
     .unwrap();
     let second = send("3", json!({"message":"obsolete"})).unwrap();
     send("4", json!({"action":"withdraw","id":second["id"]})).unwrap();
-    assert!(model::control(&json!({"input":{"pass":true}}), false, &[], "A", &a).is_err());
+    assert!(model::control(&json!({"input":{"pass":true}}), false, &[], "A", &a).unwrap().pass);
     assert_eq!(
         speech_tool(&b, "f", "group_send", json!({"message":"foreground"})).unwrap()["status"],
         "published"
     );
-    let submit = json!({"action":"submit","id":job["id"],"message":"delivered"});
-    let receipt = work_call(&a,"done",submit.clone()).unwrap();
-    assert_eq!(receipt["messageDelivery"]["status"], "queued");
-    assert_eq!(work_call(&a,"done",submit).unwrap(),receipt);
-    assert!(work::snapshot(&a).unwrap().is_none());
+    let send=json!({"message":"delivered"});
+    let receipt=speech_tool(&a,"done","group_send",send.clone()).unwrap();
+    assert_eq!(receipt["status"],"queued");
+    assert_eq!(speech_tool(&a,"done","group_send",send).unwrap(),receipt);
+    assert!(work::snapshot(&a).unwrap().is_some());
     let before = speech_tool(&b, "read", "group_read", json!({}))
         .unwrap()
         .to_string();
@@ -1320,7 +1366,7 @@ async fn speech_handoff_keeps_work_running_and_orders_the_outbox() {
     assert_eq!(before.matches("on it").count(), 1);
     b.speech.as_ref().unwrap().handoff();
     a.speech.as_ref().unwrap().finish(&a, false).await.unwrap();
-    assert_eq!(a.speech.as_ref().unwrap().submitted().unwrap().1,"delivered");
+    assert!(a.speech.as_ref().unwrap().submitted().is_none());
     let after = speech_tool(&b, "again", "group_read", json!({})).unwrap();
     let rows = after["messages"].as_array().unwrap();
     assert_eq!(rows.len(), 2);
@@ -1333,10 +1379,10 @@ async fn speech_handoff_keeps_work_running_and_orders_the_outbox() {
     let updated:String=db(&core).unwrap().query_row("SELECT e.detail FROM group_task_evidence e JOIN messages m
       ON m.session_id=e.group_id AND m.seq=CAST(e.ref AS INTEGER) WHERE e.group_id=? AND e.kind='publicMessages' AND m.content='updated'",[&sid],|r|r.get(0)).unwrap();
     assert!(serde_json::from_str::<Value>(&updated).unwrap()["attention"].is_null());
-    assert_eq!(find("delivered")["workSeq"],task["workEvents"].as_array().unwrap().iter().find(|e|e["action"]=="submit").unwrap()["seq"]);
+    assert!(find("delivered")["workSeq"].is_null());
     assert_eq!(find("updated")["position"],"main");
     assert_eq!(find("on it")["source"],"claim");
-    assert_eq!(find("delivered")["source"],"submit");
+    assert_eq!(find("delivered")["source"],"progress");
     let safe=ledger::task(&core,&json!({"groupId":sid,"clientSendId":"task","publicOnly":true})).unwrap();
     assert!(safe["publicMessages"].as_array().unwrap().iter().all(|m|m.as_object().unwrap().len()==3 && m.get("presentation").is_none()));
 
@@ -1430,7 +1476,7 @@ async fn speech_later_claim_does_not_interrupt_another_speaker() {
     a.speech = Some(speech.clone());
     let first = publish_then_claim(&a, "one", "first");
     let other = speech::reserve(floor).await;
-    work_call(&a, "done", json!({"action":"submit","id":first["id"]})).unwrap();
+    work_call(&a, "done", json!({"action":"complete","id":first["id"]})).unwrap();
     let jobs = publish_step(&a, "two", "second");
     let second = work_call(
         &a,
@@ -1474,11 +1520,18 @@ async fn unified_repair_owner_and_history_are_checked_at_the_effect_boundary() {
         .unwrap();
     assert!(work_call(&a, "old", publish_input("old owner")).is_err());
     assert!(work_call(&a, "delete", json!({"action":"delete","id":job["id"]})).is_err());
-    assert_eq!(
-        work_call(&b, "list", json!({"action":"list"})).unwrap(),
-        json!([])
-    );
+    let hidden=work_call(&b,"list",json!({"action":"list"})).unwrap()[0].clone();
+    assert_eq!(hidden["restricted"],true);
+    assert!(hidden.get("title").is_none() && hidden.get("publisher").is_none());
     assert!(work_call(&b, "guess", json!({"action":"claim","id":job["id"]})).is_err());
+    let closed=work_call(&b,"withdraw",json!({"action":"withdraw","id":job["id"]})).unwrap();
+    assert!(!closed.to_string().contains("private before invite"));
+    let record:String=db(&core).unwrap().query_row("SELECT content FROM messages WHERE session_id=? AND visibility='work-event' ORDER BY seq DESC LIMIT 1",[&sid],|r|r.get(0)).unwrap();
+    let record:Value=serde_json::from_str(&record).unwrap();
+    assert_eq!(record["title"],"早期任务");
+    assert_eq!(record["state"],"withdrawn");
+    assert!(record["runner"].is_null());
+    assert_eq!(closed,work_call(&b,"withdraw",json!({"action":"withdraw","id":job["id"]})).unwrap());
     let new_job = work_call(&b, "new", publish_input("after")).unwrap();
     assert_eq!(
         work_call(&b, "listed", json!({"action":"list"})).unwrap(),
@@ -2024,7 +2077,7 @@ async fn cross_group_projection_and_decision() {
     assert_eq!(g["members"].as_array().unwrap().len(), members.len());
     let target = g["groupId"].as_str().unwrap();
     let text = "审阅资料".repeat(3000);
-    let p = json!({"groupId":target,"clientRequestId":"q","tasks":[{"title":"inspect","acceptance":"check"}],"text":text,"recipientIds":[g["members"][0]["id"]]});
+    let p = json!({"groupId":target,"clientRequestId":"q","tasks":[{"title":"inspect"}],"text":text,"recipientIds":[g["members"][0]["id"]]});
     let mut blank = p.clone();
     blank["text"] = json!("  ");
     assert!(cross::prepare(&db(&core).unwrap(), &a, &blank).is_err());
@@ -2102,12 +2155,30 @@ async fn cross_group_projection_and_decision() {
     let mut b = work_turn(&core, target, g["members"][0]["id"].as_str().unwrap());
     b.lease["requestId"] = d["requestId"].clone();
     b.lease["clientSendId"] = d["clientSendId"].clone();
-    work_call(&b, "claim", json!({"action":"claim","id":job["id"]})).unwrap();
-    let submitted = work_call(&b, "submit", json!({"action":"submit","id":job["id"]})).unwrap();
-    assert!(participation::pending(&db(&core).unwrap(),&sid,"A").unwrap());
-    let mut decision = json!({"action":"confirm","groupId":target,"id":job["id"],"requestId":d["requestId"],"updatedAt":job["updatedAt"]});
+    let held=work_call(&b, "claim", json!({"action":"claim","id":job["id"]})).unwrap();
+    assert!(!participation::pending(&db(&core).unwrap(),&sid,"A").unwrap());
+    let mut decision=json!({"action":"complete","groupId":target,"id":job["id"],"requestId":d["requestId"],"updatedAt":job["updatedAt"]});
     assert!(cross::decide(&a, &decision).is_err());
-    decision["updatedAt"] = submitted["updatedAt"].clone();
+    let answered=ledger::assistant(&b,&Reply{text:"target result".into(),..Default::default()},false,&[]).unwrap();
+    assert!(participation::pending(&db(&core).unwrap(),&sid,"A").unwrap());
+    let result:Value=serde_json::from_str(cross::tool(&a,&read).await.unwrap()["content"].as_str().unwrap()).unwrap();
+    assert_eq!(result["work"][0]["reports"][0]["seq"],answered["seq"]);
+    {
+        let c=db(&core).unwrap();
+        let owner=store::cross::owner(&c,target).unwrap().unwrap();
+        let original=d["requestId"].as_str().unwrap();
+        let tx=c.unchecked_transaction().unwrap();
+        tx.execute("UPDATE work_grants SET scope='later' WHERE scope=? AND work=?",params![original,job["id"].as_str()]).unwrap();
+        let first=work::external_list(&tx,target,&owner,Some(original)).unwrap();
+        assert_eq!(first[0]["id"],job["id"]);
+        assert!(first[0].get("reports").is_none());
+        assert_eq!(work::external_list(&tx,target,&owner,Some("later")).unwrap()[0]["reports"][0]["seq"],answered["seq"]);
+        assert_eq!(work::external_list(&tx,target,&owner,None).unwrap()[0]["reports"][0]["seq"],answered["seq"]);
+        tx.rollback().unwrap();
+    }
+    decision["updatedAt"]=held["updatedAt"].clone();
+    assert!(cross::decide(&a,&decision).is_err());
+    decision["updatedAt"]=result["work"][0]["updatedAt"].clone();
     cross::decide(&a, &decision).unwrap();
     assert!(!participation::pending(&db(&core).unwrap(),&sid,"A").unwrap());
     {
@@ -2225,7 +2296,7 @@ async fn cross_group_read_window_replay_and_restart() {
         .unwrap()
         .to_owned();
     let mut a = work_turn(&core, &sid, "A");
-    publish_then_claim(&a, "job", "text");
+    let held=publish_then_claim(&a, "job", "text");
     a.work_execution = work::snapshot(&a).unwrap();
     db(&core).unwrap().execute("INSERT INTO messages(id,session_id,seq,role,content,created_at) VALUES('earlier',?,1,'user','before invite',1)",[&target]).unwrap();
     let grant = json!({"sourceGroupId":sid,"groupId":target,"sourceMemberId":"A","read":true});
@@ -2300,7 +2371,9 @@ async fn cross_group_read_window_replay_and_restart() {
     drop(core);
     let core = fixture::core(&scratch.0);
     let mut a = work_turn(&core, &sid, "A");
-    publish_then_claim(&a, "later", "resume");
+    let route=work::link(&db(&core).unwrap(),&sid,"A",held["id"].as_str().unwrap()).unwrap();
+    a.lease["stepId"]=json!("restart");
+    work::resume(&a,&route).unwrap();
     a.work_execution = work::snapshot(&a).unwrap();
     let receipt = group::incoming(&a, &payload).await.unwrap();
     assert_eq!(receipt["requestId"], d["requestId"]);
@@ -2573,7 +2646,7 @@ async fn mcp_registration_catalog_scope_and_redaction() {
     ledger::record_tool(&a,&call,"executing").unwrap();
     let row=ledger::assistant(&a,&Reply::default(),true,&[call.clone()]).unwrap();
     assert!(!row.to_string().contains("dont-save"));
-    work_call(&a,"cancel",json!({"action":"cancel","id":work["id"]})).unwrap();
+    work_call(&a,"stop",json!({"action":"withdraw","id":work["id"]})).unwrap();
     assert!(model::tool(&a,&cfg,&call).await.is_err());
     let denied=crate::native::mcp::manage(&core,"mcp_register",&call["input"],|c|work::recheck_locked(&a,"mcp_register",c)).await.unwrap();
     assert_eq!(denied["ok"],false);
@@ -2605,11 +2678,7 @@ async fn mcp_authorized_member_uses_discovered_service() {
     let (_,mut defs)=cfg.surface(&a);
     let refresh=|cfg:&mut model::Config,defs:&mut Value|crate::native::mcp::refresh(&mut cfg.names,&mut cfg.template,defs);
     refresh(&mut cfg,&mut defs);
-    let mut publication=publish_input("read");
-    publication["tasks"][0]["requiredResults"]=json!([
-        {"tool":"mcp_register","target":"documents"},
-        {"tool":public,"target":sample.join("record.txt")}
-    ]);
+    let publication=publish_input("read");
     let job=work_call(&a,"publish",publication).unwrap()[0].clone();
     a.lease["stepId"]=json!("next");
     work_call(&a,"take",json!({"action":"claim","id":job["id"]})).unwrap();
@@ -2633,18 +2702,15 @@ async fn mcp_authorized_member_uses_discovered_service() {
     let content=model::tool(&a,&cfg,&read).await.unwrap();
     println!("target={marker} read_text_file={content}");
     assert!(content["content"].as_str().unwrap().contains(&marker));
-    let submitted=work_call(&a,"submit",submit).unwrap();
-    assert_eq!(submitted["verification"]["ready"],true);
-    assert_eq!(submitted["verification"]["recovered"],true);
+    assert!(work_call(&a,"submit",submit).is_err());
     let mut replaced=add.clone();
     replaced["env"]=json!({"REVISION":"2"});
     let v=crate::native::mcp::manage(&core,"mcp_register",&replaced,|_|Ok(())).await.unwrap();
     assert_ne!(v["generation"],registered["generation"]);
     assert!(work_call(&a,"stale",json!({"action":"confirm","id":job["id"]})).is_err());
-    work_call(&a,"report",json!({"action":"fail","id":job["id"],"reason":"来源已替换"})).unwrap();
+    work_call(&a,"withdraw",json!({"action":"withdraw","id":job["id"]})).unwrap();
     a.lease["stepId"]=json!("save");
-    let mut save=publish_input("disabled");
-    save["tasks"][0]["requiredResults"]=json!([{"tool":"mcp_save_disabled","target":"documents"}]);
+    let save=publish_input("disabled");
     let saved=work_call(&a,"save",save).unwrap()[0].clone();
     a.lease["stepId"]=json!("save-take");
     work_call(&a,"save_take",json!({"action":"claim","id":saved["id"]})).unwrap();
@@ -2660,10 +2726,7 @@ async fn mcp_authorized_member_uses_discovered_service() {
     let again=model::tool(&a,&cfg,&method("mcp_register_stdio","disable_again",json!({"name":"documents","command":"none","enabled":false}))).await.unwrap();
     assert_eq!(again["state"],"disabled");
     assert_ne!(again["generation"],disabled["generation"]);
-    let accepted=work_call(&a,"disabled_submit",json!({"action":"submit","id":saved["id"]})).unwrap();
-    assert_eq!(accepted["verification"]["recovered"],true);
-    assert!(!accepted["verification"]["summary"].as_str().unwrap().contains("服务连接"));
-    work_call(&a,"disabled_confirm",json!({"action":"confirm","id":saved["id"]})).unwrap();
+    work_call(&a,"disabled_finished",json!({"action":"complete","id":saved["id"]})).unwrap();
     a.lease["stepId"]=json!("cleanup");
     let job=publish_then_claim(&a,"cleanup","cleanup");
     a.work_execution=work::snapshot(&a).unwrap();
@@ -2672,7 +2735,7 @@ async fn mcp_authorized_member_uses_discovered_service() {
     assert!(model::tool(&a,&cfg,&read).await.is_err());
     refresh(&mut cfg,&mut defs);
     assert!(!cfg.names.iter().any(|v|v==public));
-    work_call(&a,"cleanup_submit",json!({"action":"submit","id":job["id"]})).unwrap();
+    work_call(&a,"cleanup_complete",json!({"action":"complete","id":job["id"]})).unwrap();
     a.finish();
     crate::native::mcp::stop(&core).await;
 }
@@ -2871,27 +2934,17 @@ async fn handoff_only_supplements_authorized_messages_and_revokes_stale_claims()
     a.lease["stepId"] = json!("publish");
     let id = work_call(&a, "publish", publish_input("rewrite")).unwrap()[0]["id"].clone();
     let first = work_call(&b, "take", json!({"action":"claim","id":id})).unwrap();
-    work_call(&b, "submit", json!({"action":"submit","id":id})).unwrap();
-    a.lease["stepId"] = json!("review");
-    a.lease["attemptId"] = json!("revision");
-    let reopened = work_call(
-        &a,
-        "revise",
-        json!({"action":"reopen","id":id,"reason":"extra requirements"}),
-    )
-    .unwrap();
-    assert_eq!(reopened["previousRunner"], "B");
+    let reopened=work_call(&b,"release",json!({"action":"release","id":id})).unwrap();
     assert!(reopened["executionId"].is_null() && reopened["runner"].is_null());
-    let offer = &work::offers(&a).unwrap()[0];
-    assert_eq!(offer["previous"], "B");
-    let seq = offer["seq"].as_i64().unwrap();
+    let seq:i64=db(&core).unwrap().query_row("SELECT max(seq) FROM messages WHERE session_id=?",[&sid],|r|r.get(0)).unwrap();
+    a.lease["stepId"]=json!("next");
     let public = ledger::task(
         &core,
         &json!({"groupId":sid,"clientSendId":"task","publicOnly":true}),
     )
     .unwrap();
     assert!(!public.to_string().contains("extra requirements"));
-    assert!(public.to_string().contains("previousRunner"));
+    assert!(public.to_string().contains("release"));
     let mut visible = Vec::new();
     {
         let c = db(&core).unwrap();
@@ -2923,7 +2976,7 @@ async fn handoff_only_supplements_authorized_messages_and_revokes_stale_claims()
     let sent = json!(view.messages).to_string();
     assert_eq!(sent.matches("second instruction").count(), 1);
     assert!(!sent.contains("interleaved"));
-    assert!(body.contains("extra requirements") && body.contains("first instruction"));
+    assert!(!body.contains("extra requirements") && body.contains("first instruction"));
     assert_eq!(body.matches("second instruction").count(), 1);
     assert!(!body.contains("interleaved") && !body.contains("private"));
     assert_eq!(b.lease["visibilitySeq"], seq);
@@ -2943,6 +2996,7 @@ async fn handoff_only_supplements_authorized_messages_and_revokes_stale_claims()
             [],
         )
         .unwrap();
+    b.lease["stepId"]=json!("later");
     b.lease["workThroughSeq"] = json!(seq - 1);
     let _ = work_call(&b, "list", json!({"action":"list"})).unwrap();
     assert!(work::dispatch_work(&b, &json!({"input":{"action":"claim","id":id}}), true).is_err());
@@ -2951,18 +3005,17 @@ async fn handoff_only_supplements_authorized_messages_and_revokes_stale_claims()
         work_call(&b, "late", json!({"action":"claim","id":id}))
             .unwrap_err()
             .message
-            .contains("work_opening_changed")
+        .contains("work_version_changed")
     );
     assert_eq!(work::snapshot(&b).unwrap(), None);
     b.lease["workThroughSeq"] = json!(seq);
     let second = work_call(&b, "resume", json!({"action":"claim","id":id})).unwrap();
     assert_ne!(first["executionId"], second["executionId"]);
-    work_call(&b, "second", json!({"action":"submit","id":id})).unwrap();
-    let again = work_call(&a, "again", json!({"action":"reopen","id":id})).unwrap();
-    assert_ne!(again["submissionSeq"], reopened["submissionSeq"]);
-    assert!(work_call(&b, "older", json!({"action":"claim","id":id})).is_err());
-    a.lease["workThroughSeq"] = json!(seq);
-    assert!(work_call(&a, "takeover", json!({"action":"claim","id":id})).is_ok());
+    let again=work_call(&b,"release",json!({"action":"release","id":id})).unwrap();
+    assert_eq!(again,reopened);
+    assert_eq!(work::snapshot(&b).unwrap().as_deref(),second["executionId"].as_str());
+    a.lease["workThroughSeq"]=json!(seq);
+    assert!(work_call(&a,"takeover",json!({"action":"claim","id":id})).is_err());
     a.finish();
     b.finish();
 }
@@ -2999,7 +3052,7 @@ async fn handoff_group_send_without_client_receipt_survives_pass() {
 
 #[tokio::test]
 async fn direct_solo_authorization_binds_one_response_and_a_real_delivery() {
-    for case in ["ok","error","private","group","review","attachment","locator_sibling","locator_later","locator_switch","read_audio","read_video","recovered_read","failed_write","unrelated","other_file","other_first","same_batch"] {
+    for case in ["unknown","ok","error","private","group","review","attachment","locator_sibling","locator_later","locator_switch","read_audio","read_video","recovered_read","failed_write","unrelated","other_file","other_first","same_batch"] {
         let succeeded=case!="error";
         let scratch=Scratch::new();
         let (core,_frames)=with_events(&scratch);
@@ -3059,19 +3112,25 @@ async fn direct_solo_authorization_binds_one_response_and_a_real_delivery() {
         if case == "other_first" {
             work::admit(&t,&next).unwrap().finish(true).unwrap();
         }
+        if case=="unknown" {
+            work::admit(&t,&call).unwrap().settle("unknown",None,None).unwrap();
+            work::abort(&t,"interrupted").unwrap();
+            let list=||work::rpc(&core,"group.work.list",&json!({"groupId":sid})).unwrap();
+            assert_eq!(list()["pendingDirectOperations"],json!([id]));
+            let result=work::rpc(&core,"group.work.resolve",&json!({"groupId":sid,"id":id,"requestId":"operator"})).unwrap();
+            assert_eq!(result["state"],"cancelled");
+            assert_eq!(list()["pendingDirectOperations"],json!([]));
+            let get=work::rpc(&core,"group.work.get",&json!({"groupId":sid,"id":id})).unwrap();
+            assert_eq!(get["executions"][0]["outcome"],"unknown");
+            continue
+        }
         work::admit(&t,&call).unwrap().finish(succeeded && !retry).unwrap();
         if retry && case != "other_first" {
             if !matches!(case,"same_batch"|"locator_sibling") { t.response_id = Some("second".into()); }
             work::admit(&t,&next).unwrap().finish(true).unwrap();
         }
         assert!(work::admit(&second,&call).is_err());
-        if case=="review" {
-            assert!(!work::automatic::active_auto(&t).unwrap());
-            assert!(ledger::assistant(&t,&Reply{text:"promise".into(),..Default::default()},false,&[]).is_err());
-            assert_eq!(work_call(&t,"manual",json!({"action":"submit","id":id})).unwrap()["state"],"submitted");
-            t.finish();
-            continue;
-        }
+        assert_eq!(work_call(&t,"list",json!({"action":"list","history":true})).unwrap(),json!([]));
         if case=="private" {
             db(&core).unwrap().execute("INSERT INTO automatic_artifacts VALUES(?,'img_private')",[t.work_execution.as_ref().unwrap()]).unwrap();
         }
@@ -3083,7 +3142,7 @@ async fn direct_solo_authorization_binds_one_response_and_a_real_delivery() {
         let (state,seq,count):(String,i64,i64)=db(&core).unwrap().query_row(
             "SELECT w.state,a.delivered,(SELECT count(*) FROM work_audit WHERE execution=a.execution) FROM automatic_work a JOIN group_work w ON a.work=w.id",[],
             |r|Ok((r.get(0)?,r.get(1)?,r.get(2)?))).unwrap();
-        assert_eq!(state,if matches!(case,"ok"|"attachment"|"recovered_read"|"read_video"|"read_audio"|"locator_later"|"locator_switch"){"done"}else{"failed"},"{case}");
+        assert_eq!(state,if matches!(case,"ok"|"attachment"|"review"|"recovered_read"|"read_video"|"read_audio"|"locator_later"|"locator_switch"){"done"}else{"cancelled"},"{case}");
         assert_eq!(row["seq"],seq);
         assert_eq!(count,if retry { 2 } else { 1 });
         assert!(work::admit(&second,&call).is_err());
@@ -3098,7 +3157,7 @@ async fn current_work_list_does_not_resurface_unrelated_closed_jobs() {
     let sid=tracked_group(&core);
     let a=work_turn(&core,&sid,"A");
     let past=publish_step(&a,"past","old delivery");
-    work_call(&a,"fail",json!({"action":"fail","reason":"past","id":past[0]["id"]})).unwrap();
+    work_call(&a,"end",json!({"action":"withdraw","id":past[0]["id"]})).unwrap();
     db(&core).unwrap().execute("UPDATE group_work SET request_id=NULL WHERE sid=?",[&sid]).unwrap();
     let new=publish_step(&a,"new","current delivery");
     assert_eq!(work_call(&a,"recent",json!({"action":"list"})).unwrap(),new);
@@ -3141,311 +3200,144 @@ async fn work_proof_blocks_all_failed_even_with_successful_noise() {
     work::admit(&t,&bad).unwrap().finish(false).unwrap();
     work::admit(&t,&json!({"id":"clock","name":"get_current_time"})).unwrap().finish(true).unwrap();
     work::admit(&t,&json!({"id":"other","name":"read_file","input":{"path":"other"}})).unwrap().finish(true).unwrap();
-    assert!(work_call(&t,"submit",submit).unwrap_err().message.contains("work_evidence_missing"));
+    assert!(work_call(&t,"submit",submit).is_err());
     assert!(work_call(&host,"confirm",json!({"action":"confirm","id":j["id"]})).is_err());
     let row=work_call(&host,"check",json!({"action":"list"})).unwrap()[0].clone();
     assert_eq!(row["state"],"active");
-    assert_eq!(row["verification"]["ready"],false);
+    assert!(row.get("verification").is_none());
     assert!(!row.to_string().contains("private"));
     assert_eq!(db(&core).unwrap().query_row("SELECT count(*) FROM work_events WHERE action IN ('submit','confirm')",[],|r|r.get::<_,i64>(0)).unwrap(),0);
-    work_call(&t,"report",json!({"action":"fail","id":j["id"],"reason":"未能连接"})).unwrap();
+    work_call(&host,"decide",json!({"action":"complete","id":j["id"]})).unwrap();
+    let audit=work::rpc(&core,"group.work.get",&json!({"groupId":sid,"id":j["id"]})).unwrap();
+    assert_eq!(audit["state"],"done");
+    assert!(audit["executions"].as_array().unwrap().iter().any(|v|v["callId"]=="registration" && v["decision"]=="tool_error"));
 }
 
 #[tokio::test]
-async fn work_proof_goals_exempt_recovery_and_stale_review() {
+async fn legacy_receipt_can_only_be_read_with_its_original_call() {
     let scratch=Scratch::new();
-    let (core,_frames)=with_events(&scratch);
+    let core=fixture::core(&scratch.0);
     let sid=tracked_group(&core);
-    let host=work_turn(&core,&sid,"A");
-    let mut t=work_turn(&core,&sid,"B");
-    let mut input=publish_input("read");
-    input["tasks"][0]["requiredResults"]=json!([{"tool":"read_file","target":"a"},{"tool":"read_file","target":"b"}]);
-    let id=work_call(&host,"post",input).unwrap()[0]["id"].clone();
-    let act=|action:&str|json!({"action":action,"id":id});
-    let read=|t:&Turn,name:&str,success|work::admit(t,&json!({"id":new_id(),"name":"read_file","input":{"path":name}})).unwrap().finish(success).unwrap();
-    for round in ["first","again"]{
-        work_call(&t,round,act("claim")).unwrap();
-        t.work_execution=work::snapshot(&t).unwrap();
-        assert!(work_call(&t,"empty",act("submit")).is_err());
-        t.response_id=Some(new_id());
-        read(&t,"a",false);
-        read(&t,"a",true);
-        read(&t,"unrelated",true);
-        assert!(work_call(&t,"partial",act("submit")).is_err());
-        read(&t,"b",true);
-        assert!(work_call(&t,"sibling",act("submit")).is_err());
-        t.response_id=Some(new_id());
-        read(&t,"a",true);
-        work_call(&t,&new_id(),act("submit")).unwrap();
-        if round=="first"{
-            let mut system=String::new();
-            work::configure(&host,&mut system,&mut json!([])).unwrap();
-            assert!(system.contains("文件读取") && system.contains("已恢复"));
-            let mut back=act("reopen");back["reason"]=json!("请核对新版");
-            work_call(&host,"back",back).unwrap();
-        }
-    }
-    assert!(work_call(&host,"late",act("confirm")).unwrap_err().message.contains("work_version_changed"));
-    work::configure(&host,&mut String::new(),&mut json!([])).unwrap();
-    let done=work_call(&host,"fresh",act("confirm")).unwrap();
-    assert_eq!(done["state"],"done");
-    assert_eq!(done["verification"]["recovered"],true);
-    assert_eq!(work_call(&host,"fresh",act("confirm")).unwrap(),done);
+    let a=work_turn(&core,&sid,"A");
+    let first=publish_then_claim(&a,"claim","delegate");
+    let input=json!({"action":"submit","id":first["id"],"message":"original"});
+    let old=json!({"id":first["id"],"state":"submitted"});
+    db(&core).unwrap().execute("INSERT INTO work_events(sid,actor,request,fingerprint,result,action) VALUES(?,'A',?,?,?,'submit')",
+        params![sid,format!("{}:old",a.run_id),digest(&input),old.to_string()]).unwrap();
+    assert_eq!(work_call(&a,"old",input.clone()).unwrap(),old);
+    assert!(work_call(&a,"different",input).is_err());
+    assert_eq!(work_call(&a,"list",json!({"action":"list"})).unwrap()[0]["state"],"active");
 }
 
 #[tokio::test]
-async fn work_proof_preserves_text_but_denies_unverified_operations() {
-    for status in ["text","unknown","postponed","private","preflight","legacy"]{
-        let scratch=Scratch::new();
-        let (core,_frames)=with_events(&scratch);
-        let sid=tracked_group(&core);
-        let mut t=work_turn(&core,&sid,"A");
-        let j=publish_then_claim(&t,"take","proof");
-        t.work_execution=work::snapshot(&t).unwrap();
-        let call=json!({"id":"c","name":"read_file","input":{"path":"file"}});
-        match status{
-            "text"=>{},
-            "legacy"=>{db(&core).unwrap().execute("DELETE FROM work_goals",[]).unwrap();},
-            "preflight"=>work::proof::refused(&t,&[call]).unwrap(),
-            "postponed"=>{let _a=work::admit(&t,&call).unwrap();},
-            "private"=>work::admit(&t,&call).unwrap().settle("ok",None,Some("hidden")).unwrap(),
-            _=>work::admit(&t,&call).unwrap().settle("unknown",None,None).unwrap()
-        }
-        let s=work_call(&t,"submit",json!({"action":"submit","id":j["id"]}));
-        assert_eq!(s.is_ok(),status=="text","{status} {s:?}");
-    }
-    for s in ["failed","superseded"]{
-        assert_eq!(work::proof::outcome("mcp_register",&Ok(json!({"ok":true,"state":s}))),
-            if s=="failed"{"connection_failed"}else{"failed"});
-    }
-    assert_eq!(work::proof::outcome("mcp__box__read",&Ok(json!({"isError":true}))),"failed");
-}
-
-#[tokio::test]
-async fn work_proof_only_offer_valid_completion_actions() {
+async fn work_rejects_legacy_forms_on_new_operations_without_creating_work() {
     let scratch=Scratch::new();
-    let (core,_frames)=with_events(&scratch);
+    let core=fixture::core(&scratch.0);
     let sid=tracked_group(&core);
-    let mut t=work_turn(&core,&sid,"A");
-    let j=publish_then_claim(&t,"claim","proof");
-    let floor=Arc::new(AsyncMutex::new(()));
-    t.speech=Some(Arc::new(speech::Speech::new(floor.clone(),speech::reserve(floor).await,0)));
-    let cfg=model::Config::load(&core,&sid,Some("A")).unwrap();
-    for active in [true,false]{
-        let mut system=String::new();
-        let mut defs=json!([{"name":"group_route"},{"name":"group_react"}]);
-        work::configure(&t,&mut system,&mut defs).unwrap();
-        speech::configure(&mut system,&mut defs);
-        work::surface(&mut t,&cfg,&mut system,&mut defs).unwrap();
-        let present=|name:&str|defs.as_array().unwrap().iter().any(|v|v["name"]==name);
-        assert_eq!(present("group_route"),!active);
-        assert_eq!(present("group_react"),!active);
-        assert!(present("group_send") && present("group_work"));
-        if active{work_call(&t,"submit",json!({"action":"submit","id":j["id"]})).unwrap();}
+    let a=work_turn(&core,&sid,"A");
+    let b=work_turn(&core,&sid,"B");
+    for (key,val) in [("acceptance",json!("check")),("requiredResults",json!([{"tool":"read_file","target":"x"}]))] {
+        let bad=json!({"title":"旧写法",key:val});
+        for mut input in [bad.clone(),json!({"task":bad}),json!({"tasks":[{"title":"new"},bad]})] {
+            input["action"]=json!("publish");
+            assert!(work_call(&a,&new_id(),input).is_err());
+        }
+        assert!(work_call(&b,&new_id(),json!({"action":"propose","title":"旧写法",key:val})).is_err());
     }
+    assert!(work_call(&a,"list",json!({"action":"list"})).unwrap().as_array().unwrap().is_empty());
+    let proposed=work_call(&b,"suggest",json!({"action":"propose","title":"check data"})).unwrap();
+    assert_eq!(proposed["state"],"proposed");
+    let id=&proposed["id"];
+    assert!(work_call(&a,"old",json!({"action":"approve","id":id,"requiredResults":[]})).is_err());
+    assert_eq!(work_call(&a,"adopt",json!({"action":"approve","id":id})).unwrap()["state"],"open");
+    a.finish();b.finish();
 }
 
 #[tokio::test]
-async fn work_proof_review_wake_cannot_end_with_only_a_verbal_confirmation() {
+async fn work_persists_across_sends_with_new_grant_without_reclaim_and_stale_release() {
     let scratch=Scratch::new();
-    let (core,_frames)=with_events(&scratch);
+    let (core,_events)=with_events(&scratch);
     let sid=tracked_group(&core);
-    let mut host=work_turn(&core,&sid,"A");
-    let mut t=work_turn(&core,&sid,"B");
-    let id=work_call(&host,"post",publish_input("notice")).unwrap()[0]["id"].clone();
-    let act=|action:&str|json!({"action":action,"id":id});
-    work_call(&t,"take",act("claim")).unwrap();
-    t.work_execution=work::snapshot(&t).unwrap();
-    work_call(&t,"send",act("submit")).unwrap();
-    let cfg=model::Config::load(&core,&sid,Some("A")).unwrap();
-    let call=json!({"name":"group_react","input":{"pass":false,"message":"已验收"}});
-    host.lease["reviewWorkIds"]=json!(["other"]);
-    assert!(!work::review_pending(&db(&core).unwrap(),&host).unwrap());
-    host.lease["reviewWorkIds"]=json!([id]);
-    for pending in [true,false] {
-        let mut system=String::new();
-        let mut tools=json!([{"name":"group_react"},{"name":"group_route"}]);
-        work::configure(&host,&mut system,&mut tools).unwrap();
-        work::surface(&mut host,&cfg,&mut system,&mut tools).unwrap();
-        for name in ["group_react","group_route"] {
-            assert_eq!(tools.as_array().unwrap().iter().any(|t|t["name"]==name),!pending);
-        }
-        assert_eq!(model::control(&call,false,&[],"A",&host).is_err(),pending);
-        let allowed=work::closing_ids(&host).unwrap();
-        assert_eq!(allowed.contains(id.as_str().unwrap()),pending);
-        if pending {
-            model::recovery::restrict(&mut tools,"group_react",!allowed.is_empty());
-            assert_eq!(tools.as_array().unwrap().len(),1);
-            assert_eq!(tools[0]["name"],"group_work");
-            assert_eq!(tools[0]["input_schema"]["properties"]["action"]["enum"],json!(["fail","cancel"]));
-            work_call(&host,"accept",act("confirm")).unwrap();
-        }
-    }
+    let mut a=work_turn(&core,&sid,"A");
+    let mut b=work_turn(&core,&sid,"B");
+    let jobs=work_call(&a,"post",json!({"action":"publish","tasks":[{"title":"measure"},{"title":"other"}]})).unwrap();
+    let id=jobs[0]["id"].as_str().unwrap();
+    let action=|name:&str|json!({"action":name,"id":id});
+    let claim=work_call(&b,"take",action("claim")).unwrap();
+    b.work_execution=work::snapshot(&b).unwrap();
+    work::admit(&b,&json!({"id":"one","name":"read_file","input":{"path":"sample"}})).unwrap().finish(true).unwrap();
+    ledger::progress(&b,"first result".into(),Value::Null).unwrap();
+    work::close_request(&db(&core).unwrap(),&sid,"request","all_passed").unwrap();
+    assert!(work::snapshot(&b).unwrap().is_none());
+    b.lease["requestId"]=json!("different");
+    b.lease["stepId"]=json!("next");
+    assert!(work::admit(&b,&json!({"id":"stale","name":"write_file"})).is_err());
+    assert!(work_call(&b,"other",json!({"action":"claim","id":jobs[1]["id"]})).is_err());
+    a.lease["stepId"]=json!("new-step");
+    assert!(work_call(&a,"steal",action("claim")).is_err());
+    let route=work::link(&db(&core).unwrap(),&sid,"A",id).unwrap();
+    assert!(work::resume(&a,&route).is_err());
+    work::resume(&b,&route).unwrap();
+    assert!(work::resume(&b,&route).is_err());
+    b.work_execution=work::snapshot(&b).unwrap();
+    assert_ne!(b.work_execution.as_deref(),claim["executionId"].as_str());
+    let second=work::admit(&b,&json!({"id":"two","name":"run_command"})).unwrap();
+    let get=||work::rpc(&core,"group.work.get",&json!({"groupId":sid,"id":id})).unwrap();
+    let history=get();
+    let audit=history["executions"].as_array().unwrap();
+    let calls=|k:&str|audit.iter().find(|v|v["callId"]==k).unwrap();
+    assert!(calls("one")["claimSeq"].is_number());
+    assert_eq!(calls("one")["claimSeq"],calls("two")["claimSeq"]);
+    assert_ne!(calls("one")["executionId"],calls("two")["executionId"]);
+    assert_eq!(calls("two")["requestId"],"different");
+    work_call(&b,"resumed",json!({"action":"list"})).unwrap();
+    let released=work_call(&b,"give",action("release")).unwrap();
+    work_call(&a,"refresh",json!({"action":"list"})).unwrap();
+    assert_eq!(released["state"],"open");
+    assert!(work_call(&a,"pending",action("claim")).is_err());
+    second.finish(true).unwrap();
+    let next=work_call(&a,"new",action("claim")).unwrap();
+    assert_eq!(work_call(&b,"give",action("release")).unwrap(),released);
+    assert_eq!(get()["runner"],"A");
+    assert_eq!(get()["executionId"],next["executionId"]);
+    assert!(work::resume(&b,&route).is_err());
+    work_call(&a,"end",action("complete")).unwrap();
+    assert_eq!(get()["state"],"done");
+    a.finish(); b.finish();
 }
 
 #[tokio::test]
-async fn work_proof_formal_text_target_needs_real_delivery() {
+async fn withdrawal_during_execution_preserves_real_error_and_disallows_late_effects(){
     let scratch=Scratch::new();
-    let (core,_frames)=with_events(&scratch);
+    let (core,_events)=with_events(&scratch);
     let sid=tracked_group(&core);
-    let host=work_turn(&core,&sid,"A");
-    let mut t=work_turn(&core,&sid,"B");
-    let mut input=publish_input("notice");
-    input["tasks"][0]["requiredResults"]=json!([{"tool":"group_work","target":"text"}]);
-    let id=work_call(&host,"post",input).unwrap()[0]["id"].clone();
-    let act=|a:&str|json!({"action":a,"id":id});
-    work_call(&t,"take",act("claim")).unwrap();
-    t.work_execution=work::snapshot(&t).unwrap();
-    assert!(work_call(&t,"empty",act("submit")).is_err());
-    let floor=Arc::new(AsyncMutex::new(()));
-    t.speech=Some(Arc::new(speech::Speech::new(floor.clone(),speech::reserve(floor).await,0)));
-    let mut submit=act("submit");
-    submit["message"]=json!("周日十点去花展");
-    work_call(&t,"deliver",submit).unwrap();
-    assert_eq!(work_call(&host,"accept",act("confirm")).unwrap()["state"],"done");
+    let a=work_turn(&core,&sid,"A");
+    let mut b=work_turn(&core,&sid,"B");
+    let item=work_call(&a,"publish",publish_input("compute")).unwrap()[0].clone();
+    let id=&item["id"];
+    work_call(&b,"claim",json!({"action":"claim","id":id})).unwrap();
+    b.work_execution=work::snapshot(&b).unwrap();
+    let running=work::admit(&b,&json!({"name":"run_command","id":"started"})).unwrap();
+    let close=json!({"action":"withdraw","id":id});
+    assert!(work_call(&a,"stale",close.clone()).is_err());
+    work_call(&a,"refresh",json!({"action":"list"})).unwrap();
+    let receipt=work_call(&a,"stop",close.clone()).unwrap();
+    assert_eq!(receipt["state"],"withdrawn");
+    assert!(work::recheck(&b,"run_command").is_err());
+    running.finish(false).unwrap();
+    assert_eq!(work_call(&a,"stop",close).unwrap(),receipt);
+    let job=work::rpc(&core,"group.work.get",&json!({"groupId":sid,"id":id})).unwrap();
+    assert_eq!(job["state"],"withdrawn");
+    assert_eq!(job["executions"][0]["decision"],"tool_error");
+    assert_eq!(job["executions"][0]["live"],false);
+    assert!(ledger::task(&core,&json!({"groupId":sid,"clientSendId":"task"})).unwrap()["publicMessages"].as_array().unwrap().is_empty());
+    a.finish();b.finish();
 }
 
 #[tokio::test]
-async fn work_proof_media_receipts_require_public_delivery_before_confirmation() {
-    for (name,raw) in [
-        ("audio_export",json!({"ok":true,"audioRead":{"attachmentId":"vid_wav"}})),
-        ("music_midi",json!({"ok":true,"audioRead":{"attachmentId":"vid_midi"}})),
-        ("generate_image",json!({"attachment_id":"img_result"})),
-        ("generate_video",json!({"ok":true,"video_id":"vid_ready","status":"ready"})),
-        ("generate_video",json!({"video":"vid_watched","status":"ready"}))
-    ] {
-        let result=Ok(raw);
-        let scratch=Scratch::new();
-        let (core,_frames)=with_events(&scratch);
-        let sid=tracked_group(&core);
-        let host=work_turn(&core,&sid,"A");
-        let mut t=work_turn(&core,&sid,"B");
-        let mut input=publish_input("media");
-        input["tasks"][0]["requiredResults"]=json!([{"tool":"text"},{"tool":name}]);
-        let id=work_call(&host,"post",input).unwrap()[0]["id"].clone();
-        let act=|a:&str|json!({"action":a,"id":id});
-        work_call(&t,"take",act("claim")).unwrap();
-        t.work_execution=work::snapshot(&t).unwrap();
-        let key=work::proof::artifact(name,&result).unwrap();
-        work::admit(&t,&json!({"id":"create","name":name,"input":{}})).unwrap()
-             .settle(work::proof::outcome(name,&result),None,Some(key)).unwrap();
-        let floor=Arc::new(AsyncMutex::new(()));
-        t.speech=Some(Arc::new(speech::Speech::new(floor.clone(),speech::reserve(floor).await,0)));
-        let mut submit=act("submit");
-        submit["message"]=json!("已完成剪辑");
-        let send=json!({"id":"deliver","name":"group_work","input":submit});
-        let output=work::manage(&t,&send);
-        let receipt=model::deliver(&t,send,output).unwrap();
-        assert_eq!(receipt["status"],"done");
-        let media=json!({"pass":false,"message":"","attachment_ids":[key]});
-        assert!(work::dispatch::delivery(&t,&media));
-        for wrong in [json!({"message":"done"}),json!({"members":["A"]}),json!({"attachment_ids":["other"]})]{
-            let mut item=media.clone();
-            item.as_object_mut().unwrap().extend(wrong.as_object().unwrap().clone());
-            assert!(!work::dispatch::delivery(&t,&item));
-        }
-        assert_ne!(receipt["submittedNote"],true);
-        assert!(work_call(&host,"no",act("confirm")).unwrap_err().message.contains("成品尚未交付"));
-        let cfg=model::Config::load(&core,&sid,Some("B")).unwrap();
-        let mut defs=json!([{"name":"group_react"}]);
-        work::surface(&mut t,&cfg,&mut String::new(),&mut defs).unwrap();
-        assert!(defs.as_array().unwrap().iter().any(|v|v["name"]=="group_react"));
-        if name=="generate_image" {
-            // Attachment authorization is checked at the publication boundary.
-            // This fixture supplies the public ledger row, not a generated image.
-            ledger::assistant(&t,&Reply{attachments:vec![key.to_owned()],text:"成果".into(),..Default::default()},false,&[]).unwrap();
-            assert_eq!(work_call(&host,"yes",act("confirm")).unwrap()["state"],"done");
-        }
-    }
-    for status in ["accepted","unknown","submitting","retrieving"] {
-        assert_eq!(work::proof::outcome("generate_video",&Ok(json!({"ok":true,"status":status}))),"unknown");
-    }
-}
-
-#[tokio::test]
-async fn work_proof_locator_failure_needs_evidence_and_delivery() {
-    for (locator,input,text) in [
-        ("grep_file",json!({"root":"notes.md","pattern":"part"}),false),
-        ("list_dir",json!({"path":"manual.txt"}),true),
-    ] {
-        let scratch=Scratch::new();
-        let (core,_frames)=with_events(&scratch);
-        let sid=tracked_group(&core);
-        let host=work_turn(&core,&sid,"A");
-        let mut t=work_turn(&core,&sid,"B");
-        let mut input_task=publish_input("查阅");
-        if text {input_task["tasks"][0]["requiredResults"]=json!([{"tool":"text"}]);}
-        let id=work_call(&host,"publish",input_task).unwrap()[0]["id"].clone();
-        let act=|a:&str|json!({"action":a,"id":id});
-        work_call(&t,"take",act("claim")).unwrap();
-        t.work_execution=work::snapshot(&t).unwrap();
-        let floor=Arc::new(AsyncMutex::new(()));
-        t.speech=Some(Arc::new(speech::Speech::new(floor.clone(),speech::reserve(floor).await,0)));
-        let mut report=act("submit");
-        report["message"]=json!("正文中有修订说明");
-        work::admit(&t,&json!({"id":"find","name":locator,"input":input})).unwrap().finish(false).unwrap();
-        for key in ["empty","retry"] {
-            assert!(work_call(&t,key,report.clone()).unwrap_err().message.contains("尚未取得所需资料"));
-        }
-        work::admit(&t,&json!({"id":"elsewhere","name":"read_file","input":{"path":"other/b"}})).unwrap().finish(true).unwrap();
-        assert!(work_call(&t,"unrelated",report.clone()).is_err());
-        let path=input.get("root").unwrap_or(&input["path"]);
-        let sibling=format!("{}/../sibling.md",path.as_str().unwrap());
-        work::admit(&t,&json!({"id":"sibling","name":"read_file","input":{"path":sibling}})).unwrap().finish(true).unwrap();
-        assert!(work_call(&t,"still_missing",report.clone()).is_err());
-        work::admit(&t,&json!({"id":"read","name":"read_file","input":{"path":path}})).unwrap().finish(true).unwrap();
-        assert!(work_call(&t,"no_body",act("submit")).is_err());
-        work_call(&t,"delivered",report).unwrap();
-        let done=work_call(&host,"accept",act("confirm")).unwrap();
-        assert_eq!(done["state"],"done");
-        assert_eq!(done["verification"]["ready"],true);
-        let c=db(&core).unwrap();
-        assert_eq!(c.query_row("SELECT count(*) FROM work_proofs WHERE outcome='failed'",[],|r|r.get::<_,i64>(0)).unwrap(),1);
-        assert_eq!(c.query_row("SELECT count(*) FROM work_events WHERE action='submit'",[],|r|r.get::<_,i64>(0)).unwrap(),1);
-    }
-}
-
-#[tokio::test]
-async fn work_proof_explicit_missing_items_and_unexecuted_siblings() {
-    for first in [0,1] {
-        let scratch=Scratch::new();
-        let (core,_frames)=with_events(&scratch);
-        let sid=tracked_group(&core);
-        let host=work_turn(&core,&sid,"A");
-        let mut t=work_turn(&core,&sid,"B");
-        let paths=["internal-a","internal-b"];
-        let mut input=publish_input("双检索");
-        input["tasks"][0]["requiredResults"]=json!([paths[0],paths[0],paths[1]].map(|p|json!({"tool":"grep_file","target":p})));
-        let id=work_call(&host,"publish",input).unwrap()[0]["id"].clone();
-        let act=|a:&str|json!({"action":a,"id":id});
-        work_call(&t,"take",act("claim")).unwrap();
-        t.work_execution=work::snapshot(&t).unwrap();
-        let find=|p:&str|json!({"id":new_id(),"name":"grep_file","input":{"root":p,"pattern":"x"}});
-        work::proof::refused(&t,&[find(paths[first]),json!({"id":"bad","name":"wrong_tool"})]).unwrap();
-        work::admit(&t,&find(paths[first])).unwrap().finish(true).unwrap();
-        work::admit(&t,&find(paths[1-first])).unwrap().finish(false).unwrap();
-        work::admit(&t,&json!({"id":"other","name":"read_file","input":{"path":"unrelated"}})).unwrap().finish(true).unwrap();
-        assert!(work_call(&t,"partial",act("submit")).is_err());
-        for actor in [&t,&host] {
-            let view=work_call(actor,&new_id(),json!({"action":"list"})).unwrap()[0]["verification"].clone();
-            assert_eq!(view["results"][0]["met"],first==0);
-            assert_eq!(view["results"][1]["met"],first==0);
-            assert_eq!(view["results"][2]["met"],first==1);
-            assert_eq!(view["results"][2]["index"],3);
-            assert!(!view.to_string().contains("internal-"));
-        }
-        t.response_id=Some(new_id());
-        work::admit(&t,&find(paths[1-first])).unwrap().finish(true).unwrap();
-        work_call(&t,"delivered",act("submit")).unwrap();
-        assert_eq!(work_call(&host,"accept",act("confirm")).unwrap()["state"],"done");
-    }
-}
-
-#[tokio::test]
-async fn work_proof_cross_group_required_target_reaches_runner() {
+async fn cross_group_title_only_reaches_runner_and_only_external_owner_can_close() {
     let defs=crate::native::tools::definitions(&["group_external_send".to_owned()]);
-    assert_eq!(defs[0]["input_schema"]["properties"]["tasks"]["items"]["properties"]["requiredResults"],
-        crate::native::tools::result_schema());
+    assert!(defs[0]["input_schema"]["properties"]["tasks"]["items"]["properties"].get("requiredResults").is_none());
     let scratch = Scratch::new();
     let core = fixture::core(&scratch.0);
     let sid = tracked_group(&core);
@@ -3460,7 +3352,7 @@ async fn work_proof_cross_group_required_target_reaches_runner() {
     assert_eq!(g["members"].as_array().unwrap().len(), members.len());
     let target = g["groupId"].as_str().unwrap();
     let text = "审阅资料";
-    let p = json!({"groupId":target,"clientRequestId":"q","tasks":[{"title":"inspect","acceptance":"check","requiredResults":[{"tool":"read_file","target":"chapter.md"}]}],"text":text,"recipientIds":[g["members"][0]["id"]]});
+    let p = json!({"groupId":target,"clientRequestId":"q","tasks":[{"title":"inspect chapter.md"}],"text":text,"recipientIds":[g["members"][0]["id"]]});
     let mut blank = p.clone();
     blank["text"] = json!("  ");
     assert!(cross::prepare(&db(&core).unwrap(), &a, &blank).is_err());
@@ -3490,9 +3382,20 @@ async fn work_proof_cross_group_required_target_reaches_runner() {
     t.work_execution=work::snapshot(&t).unwrap();
     let submit=json!({"action":"submit","id":id});
     work::admit(&t,&json!({"id":"other","name":"read_file","input":{"path":"other"}})).unwrap().finish(true).unwrap();
-    assert!(work_call(&t,"bad",submit.clone()).unwrap_err().message.contains("work_evidence_missing"));
+    assert!(work_call(&t,"bad",submit.clone()).is_err());
     work::admit(&t,&json!({"id":"chapter","name":"read_file","input":{"path":"chapter.md"}})).unwrap().finish(true).unwrap();
-    work_call(&t,"ok",submit).unwrap();
+    assert!(work_call(&t,"ok",submit).is_err());
+    assert!(work_call(&t,"close",json!({"action":"complete","id":id})).is_err());
+    let item=work_call(&t,"read",json!({"action":"list"})).unwrap()[0].clone();
+    let decide=json!({"action":"complete","id":id,"groupId":target,"requestId":d["requestId"],"updatedAt":item["updatedAt"]});
+    let cancel=json!({"action":"cancel","groupId":target,"requestId":d["requestId"],"acceptance":null});
+    assert_eq!(cross::verify_decision(&db(&core).unwrap(),&a,&cancel,true).unwrap_err().message,"invalid_cancel_parameters");
+    let mut manage=decide;
+    manage["requestId"]=json!("unrelated");
+    assert!(cross::decide(&a,&manage).is_err());
+    manage.as_object_mut().unwrap().remove("requestId");
+    assert_eq!(cross::decide(&a,&manage).unwrap().len(),1);
+    assert!(cross::decide(&a,&manage).unwrap().is_empty());
 }
 
 #[tokio::test]

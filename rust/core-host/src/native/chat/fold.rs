@@ -941,9 +941,7 @@ async fn project_inner(
         if !background && turn.mode() != "ordinary" {
             let instruction = if participation::waking(turn) {
                 "本轮只处理接下来的跨群提醒。无需回答历史问题，用 group_react 私下收尾。".to_owned()
-            } else {work::owner_followup(turn)
-                .map(str::to_owned)
-                .unwrap_or_else(|| "请根据当前可见消息和可用工具完成本轮。".to_owned())};
+            } else {"请根据当前可见消息和可用工具完成本轮。".to_owned()};
             let instruction = if assignment.is_empty() { instruction }
                 else { format!("{assignment}\n{instruction}") };
             projection.messages.push(json!({"role":"user","content":instruction}));

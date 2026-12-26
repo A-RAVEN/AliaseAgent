@@ -1,5 +1,7 @@
 ## Why
 
+> **禁止额外采集对话数据。** 只查原群相关成员的真实上下文和已有记录。禁止另设监听、另存、导出或复制。截图只验界面。下文为历史记录，旧取证方式不得复用。
+
 当前 `add-smoke-tests` 和 `add-widget-interaction-tests` 覆盖了编译/分析/启停/日志/DB 和 Widget 渲染逻辑，但缺少端到端的数据流验证——SSE streaming、tool call 流程、auto-title、错误传播，以及对应的视觉回归。`SidecarBridge` 是 C++ FFI 硬依赖，widget test 无法通过它驱动 UI 交互。需要提取接口 + 注入 Fake 实现，使全自动的 integration test + 视觉回归成为可能。
 
 ## What Changes

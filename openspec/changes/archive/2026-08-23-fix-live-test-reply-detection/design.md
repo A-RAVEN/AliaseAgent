@@ -1,5 +1,7 @@
 ## Context
 
+> **禁止额外采集对话数据。** 只查原群相关成员的真实上下文和已有记录。禁止另设监听、另存、导出或复制。截图只验界面。下文为历史记录，旧取证方式不得复用。
+
 live 测试判断"模型是否回复"用一次性 widget 扫描:
 ```旧核心
 Finder get completedAssistant => find.byWidgetPredicate(

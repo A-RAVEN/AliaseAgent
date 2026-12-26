@@ -394,10 +394,6 @@ async fn deliver(
         if !delivery.retry {
             input.push_str(&work::assignment(turn)?);
         }
-        if let Some(followup) = work::owner_followup(turn) {
-            input.push_str("\n\n");
-            input.push_str(followup);
-        }
     }
     let outcome = turns(&mut server, &guard, turn, cfg, meter, &thread, input).await;
     attempt.recovery.had_error |= guard.had_tool_error();

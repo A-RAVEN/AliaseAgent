@@ -12,19 +12,18 @@ const READERS: [&str; 6] = [
     "grep_file",
     "get_current_time",
 ];
-const ACTIONS: [&str; 11] = [
-    "publish", "claim", "propose", "approve", "reject", "submit", "confirm", "cancel", "reopen",
-    "fail", "delete",
+const ACTIONS: [&str; 8] = [
+    "publish", "claim", "propose", "approve", "reject", "complete", "withdraw", "release",
 ];
-
+mod grants;
 use store::cross::owner;
-pub(super) mod proof;
-mod handoff;
-pub(super) mod dispatch;
 pub(super) mod automatic;
+pub(super) mod dispatch;
+mod handoff;
+pub(super) mod proof;
 mod surface;
+pub(super) use handoff::{assignment, assignment_seqs, offers};
 pub(super) use surface::surface;
-pub(super) use handoff::{offers, assignment, assignment_seqs};
 fn list(c: &Connection, sid: &str, id: Option<&str>, current: bool) -> RpcResult {
     list_for(c, sid, id, current, None)
 }
@@ -35,32 +34,86 @@ fn list_for(
     current: bool,
     member: Option<&str>,
 ) -> RpcResult {
-    visible_work(c,sid,id,current,member,None)
+    visible_work(c, sid, id, current, member, None)
 }
 
 fn visible_work(
-    c:&Connection, sid:&str, id:Option<&str>, current:bool, member:Option<&str>, scope:Option<&str>,
-)->RpcResult{
+    c: &Connection,
+    sid: &str,
+    id: Option<&str>,
+    current: bool,
+    member: Option<&str>,
+    scope: Option<&str>,
+) -> RpcResult {
     let mut q=c.prepare("SELECT id,title,publisher,state,runner,execution,reason,updated,acceptance FROM group_work
      WHERE sid=?1 AND (?2 IS NULL OR id=?2)
-     AND (?5 IS NULL OR request_id=?5 OR (request_id IS NULL AND state NOT IN ('done','failed','cancelled','rejected')))
+     AND (?5 IS NULL OR request_id=?5 OR EXISTS(SELECT 1 FROM work_grants WHERE work=group_work.id AND scope=?5))
+     AND NOT EXISTS (SELECT 1 FROM automatic_work a WHERE a.work=group_work.id AND (a.ticket LIKE 'direct:%' OR ?3) AND (?2 IS NULL OR ?4 IS NOT NULL))
      AND (?4 IS NULL OR EXISTS(SELECT 1 FROM group_members m WHERE m.group_session_id=?1 AND m.id=?4 AND m.removed_at IS NULL AND (m.history_after_seq IS NULL OR coalesce(published_seq,0)>m.history_after_seq)) OR EXISTS(SELECT 1 FROM external_participants e WHERE e.target=?1 AND e.id=?4 AND e.revoked IS NULL AND e.can_delegate AND published_seq>e.after_seq)) AND (NOT ?3 OR state NOT IN ('done','rejected','cancelled','failed')) ORDER BY updated,rowid")?;
     let mut rows=q.query_map(params![sid,id,current,member,scope],|r|Ok(json!({
         "id":r.get::<_,String>(0)?,"title":r.get::<_,String>(1)?,"publisher":r.get::<_,String>(2)?,
         "state":r.get::<_,String>(3)?,"runner":r.get::<_,Option<String>>(4)?,"executionId":r.get::<_,Option<String>>(5)?,
         "reason":r.get::<_,Option<String>>(6)?,"updatedAt":r.get::<_,i64>(7)?,"acceptance":r.get::<_,Option<String>>(8)?
     })))?.collect::<rusqlite::Result<Vec<_>>>()?;
-    if member.is_none() || owner(c,sid)?.as_deref()==member {
-        for row in &mut rows {proof::decorate(c,sid,row)?;}
-    } else {
-        for row in &mut rows {
-            if row["runner"].as_str()==member && row["state"]=="active" {
-                proof::decorate(c,sid,row)?;
-                // A runner sees its own actionable result, not manager audit records.
-                if let Some(fields)=row["verification"].as_object_mut() {
-                    fields.retain(|key,_| matches!(key.as_str(),"results"|"summary"|"ready"));
-                }
+    let manager = member.is_none() || owner(c, sid)?.as_deref() == member;
+    for item in &mut rows {
+        if item["acceptance"].is_string() && (manager || item["runner"].as_str() == member) {
+            if let Some(goals) = c
+                .query_row(
+                    "SELECT goals FROM work_goals WHERE work=?",
+                    [item["id"].as_str()],
+                    |r| r.get::<_, String>(0),
+                )
+                .optional()?
+            {
+                item["historicalTargets"] = serde_json::from_str(&goals)?;
             }
+        }
+        if item["acceptance"].is_null() || (!manager && item["runner"].as_str() != member) {
+            item.as_object_mut().unwrap().remove("acceptance");
+        }
+        if item["reason"] == "withdrawn" {
+            item["state"] = json!("withdrawn");
+        }
+        if manager || item["runner"].as_str() == member {
+            let mut q = c.prepare(
+                "SELECT a.decision, count(*) FROM work_audit a WHERE a.work=? GROUP BY a.decision",
+            )?;
+            let mut actual = json!({});
+            for pair in q.query_map([item["id"].as_str()], |r| {
+                Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?))
+            })? {
+                let (key, n) = pair?;
+                actual[key] = json!(n);
+            }
+            if actual != json!({}) {
+                item["operations"] = actual;
+            }
+            proof::decorate(c, sid, item)?;
+            let mut q=c.prepare("SELECT r.seq,g.member FROM work_reports r JOIN work_grants g ON g.execution=r.execution
+                JOIN messages m ON m.session_id=? AND m.seq=r.seq AND m.visibility='public'
+                WHERE g.work=? AND (?3 IS NULL OR g.scope=?3) ORDER BY r.seq")?;
+            let reports = q
+                .query_map(params![sid, item["id"].as_str(), scope], |r| {
+                    Ok(json!({"seq":r.get::<_,i64>(0)?,"author":r.get::<_,String>(1)?}))
+                })?
+                .collect::<rusqlite::Result<Vec<_>>>()?;
+            if !reports.is_empty() {
+                item["reports"] = json!(reports);
+            }
+        }
+    }
+    // A successor can close orphaned work without reading pre-join content.
+    if manager && let Some(who) = member {
+        let mut limited=c.prepare("SELECT w.id,w.state,w.updated FROM group_work w
+           WHERE w.sid=?1 AND (?2 IS NULL OR w.id=?2) AND w.state IN ('open','active') AND
+        (?4 IS NULL OR w.request_id=?4 OR EXISTS(SELECT 1 FROM work_grants WHERE work=w.id AND scope=?4)) AND
+           NOT EXISTS(SELECT 1 FROM automatic_work a WHERE a.work=w.id)
+           AND coalesce(w.published_seq,0)<=coalesce(
+             (SELECT history_after_seq FROM group_members WHERE group_session_id=?1 AND id=?3 AND removed_at IS NULL),
+             (SELECT after_seq FROM external_participants WHERE target=?1 AND id=?3 AND revoked IS NULL AND can_delegate),-1)")?;
+        for v in limited.query_map(params![sid,id,who,scope],|r|Ok(json!({"id":r.get::<_,String>(0)?,"state":r.get::<_,String>(1)?,"updatedAt":r.get::<_,i64>(2)?,"restricted":true})))?{
+            rows.push(v?);
         }
     }
     if id.is_some() {
@@ -72,11 +125,41 @@ fn visible_work(
     Ok(Value::Array(rows))
 }
 
+// Only an actual public terminal answer by the authorized holder is a
+// report. It neither asserts success nor changes the assignment.
+pub(super) fn report(c: &Connection, t: &Turn, seq: i64) -> Result<bool, RpcError> {
+    let Some(member) = t.member() else {
+        return Ok(false);
+    };
+    let Some((id, exec)) = active(c, t, member)? else {
+        return Ok(false);
+    };
+    if c.execute(
+        "INSERT OR IGNORE INTO work_reports(execution,seq)
+        SELECT ?1,?2 WHERE NOT EXISTS(SELECT 1 FROM automatic_work WHERE execution=?1)",
+        params![exec, seq],
+    )? == 0
+    {
+        return Ok(false);
+    }
+    c.execute(
+        "UPDATE group_work SET updated=max(updated+1,?) WHERE id=?",
+        params![now_ms(), id],
+    )?;
+    Ok(c.execute("INSERT OR IGNORE INTO participation_events(participant,kind,ref,version,request)
+        SELECT e.id,'delivery',?1,?2,d.id FROM external_participants e JOIN sessions s ON s.id=e.target
+        JOIN delegations d ON d.participant=e.id AND d.target=s.id
+        WHERE e.target=?3 AND e.id=s.owner_member_id AND e.revoked IS NULL AND e.can_read AND e.can_delegate
+        AND e.after_seq<?2 AND d.id=?4 AND d.status IN ('accepted','running')",
+        params![id,seq,t.sid,t.lease["requestId"].as_str()])?>0)
+}
+
 fn active(c: &Connection, turn: &Turn, member: &str) -> Result<Option<(String, String)>, RpcError> {
     Ok(c.query_row(
-        "SELECT id,execution FROM group_work WHERE sid=? AND runner=? AND state='active'
-         AND (request_id IS NULL OR request_id=?)",
-        params![turn.sid, member, turn.lease["requestId"].as_str()],
+        "SELECT w.id,w.execution FROM group_work w JOIN work_grants g ON w.execution=g.execution
+         WHERE w.sid=? AND w.runner=? AND w.state='active' AND g.live=1 AND g.same_instance=1 AND g.scope=?
+         AND (g.step IS ? OR ?='job-settled')",
+        params![turn.sid, member, turn.lease["requestId"].as_str(),turn.lease["stepId"].as_str().unwrap_or(&turn.run_id),turn.lease["source"].as_str()],
         |r| Ok((r.get(0)?, r.get(1)?)),
     )
     .optional()?)
@@ -96,29 +179,12 @@ fn notice(
 ) -> RpcResult {
     let now = now_ms();
     let mut record = json!({
-        "workId":job["id"], "title":job["title"], "action":action, "state":job["state"],
+        "workId":job["id"], "title":job["title"].as_str().unwrap_or("早期任务"), "action":action, "state":job["state"],
         "clientSendId":send, "stepId":step, "attemptId":attempt, "actor":actor, "createdAt":now,
         "runner":job["runner"]
     });
-    if let Some(summary)=job["verification"]["summary"].as_str()
-        && matches!(action,"submit"|"confirm"|"fail") {
-        record["summary"]=json!(summary);
-    }
-    if action=="fail" && job["verification"]["fileMissing"]==true {
-        record["issue"]=json!("file_missing");
-    }
-    if job["automatic"] == true {
-        record["automatic"] = json!(true);
-        if job["deliverySeq"].is_i64() {record["deliverySeq"] = job["deliverySeq"].clone();}
-    }
-    if matches!(action,"publish"|"reopen") && job["invited"].is_string() {
+    if action == "publish" && job["invited"].is_string() {
         record["invited"] = job["invited"].clone();
-    }
-    if action == "reopen" && job["previousRunner"].is_string() {
-        record["previousRunner"] = job["previousRunner"].clone();
-        record["submissionSeq"] = job["submissionSeq"].clone();
-        // WORK_PROJECTION strips free-text reason; it is never nested.
-        record["reason"] = job["revisionNote"].clone();
     }
     c.execute("INSERT INTO messages(id,session_id,role,content,created_at,author,visibility) VALUES(?,?,'assistant',?,?,?,'work-event')",
         params![new_id(),sid,record.to_string(),now,actor])?;
@@ -135,7 +201,10 @@ fn notice(
             params![seq, job["id"].as_str()],
         )?;
     }
-    c.execute("UPDATE sessions SET updated_at=? WHERE id=?", params![now, sid])?;
+    c.execute(
+        "UPDATE sessions SET updated_at=? WHERE id=?",
+        params![now, sid],
+    )?;
     ledger::evidence(c, sid, send, "workEvents", Some(&seq.to_string()), None)?;
     Ok(record)
 }
@@ -148,10 +217,20 @@ fn claim_note(c: &Connection, a: &Actor<'_>, text: &str, input: &Value) -> RpcRe
     c.execute("INSERT INTO messages(id,session_id,role,content,created_at,author,visibility) VALUES(?,?,'assistant',?,?,?,'public')",
         params![id,a.sid,text,now,a.member])?;
     let seq = ledger::assign_inserted_seq(c)?;
-    ledger::evidence(c, a.sid, a.send, "publicMessages", Some(&seq.to_string()),
-        Some(&json!({"source":"claim","stepId":a.step,"attemptId":a.attempt,"workId":input["id"],"author":a.member,"call":a.request,"attention":input["attention"],"audience":input["audience"]})))?;
-    Ok(json!({"id":id,"sessionId":a.sid,"author":a.member,"role":"assistant","visibility":"public",
-        "content":text,"seq":seq,"createdAt":now,"attachments":[],"isFinal":false}))
+    ledger::evidence(
+        c,
+        a.sid,
+        a.send,
+        "publicMessages",
+        Some(&seq.to_string()),
+        Some(
+            &json!({"source":"claim","stepId":a.step,"attemptId":a.attempt,"workId":input["id"],"author":a.member,"call":a.request,"attention":input["attention"],"audience":input["audience"]}),
+        ),
+    )?;
+    Ok(
+        json!({"id":id,"sessionId":a.sid,"author":a.member,"role":"assistant","visibility":"public",
+        "content":text,"seq":seq,"createdAt":now,"attachments":[],"isFinal":false}),
+    )
 }
 
 struct Actor<'a> {
@@ -173,10 +252,15 @@ fn transition(
     a: Actor<'_>,
     input: &Value,
 ) -> Result<(Value, Vec<Value>), RpcError> {
-    transition_for(c,a,input,None)
+    transition_for(c, a, input, None)
 }
 
-fn transition_for(c:&Connection, a:Actor<'_>, input:&Value, turn:Option<&Turn>) -> Result<(Value,Vec<Value>),RpcError> {
+fn transition_for(
+    c: &Connection,
+    a: Actor<'_>,
+    input: &Value,
+    turn: Option<&Turn>,
+) -> Result<(Value, Vec<Value>), RpcError> {
     let sid = a.sid;
     let actor = a.member.unwrap_or("@operator");
     let host = owner(c, sid)?;
@@ -185,9 +269,6 @@ fn transition_for(c:&Connection, a:Actor<'_>, input:&Value, turn:Option<&Turn>) 
     }
     let can_publish = host.as_deref() == Some(actor);
     let action = required(input, "action")?;
-    if a.member.is_some() && !ACTIONS.contains(&action) {
-        return Err(invalid("work_action_denied"));
-    }
     let fingerprint = digest(input);
     if let Some((hash, stored)) = c
         .query_row(
@@ -200,16 +281,65 @@ fn transition_for(c:&Connection, a:Actor<'_>, input:&Value, turn:Option<&Turn>) 
         if hash != fingerprint {
             return Err(invalid("work_call_conflict"));
         }
-        let result:Value=serde_json::from_str(&stored)?;
-        if a.member.is_some() && !can_publish && matches!(action,"confirm"|"publish"|"approve"|"reject"|"reopen"|"delete"){
+        let result: Value = serde_json::from_str(&stored)?;
+        if a.member.is_some()
+            && !can_publish
+            && matches!(
+                action,
+                "confirm"
+                    | "publish"
+                    | "approve"
+                    | "reject"
+                    | "reopen"
+                    | "delete"
+                    | "complete"
+                    | "withdraw"
+            )
+        {
             return Err(invalid("work_role_denied"));
         }
-        if let Some(member)=a.member && action!="delete"{
-            for item in result.as_array().map(Vec::as_slice).unwrap_or(std::slice::from_ref(&result)){
-                list_for(c,sid,Some(required(item,"id")?),false,Some(member))?;
+        if let Some(member) = a.member
+            && action != "delete"
+        {
+            for item in result
+                .as_array()
+                .map(Vec::as_slice)
+                .unwrap_or(std::slice::from_ref(&result))
+            {
+                if can_publish
+                    && matches!(action, "complete" | "withdraw")
+                    && item.as_object().is_some_and(|o| {
+                        o.keys()
+                            .all(|k| matches!(k.as_str(), "id" | "state" | "updatedAt"))
+                    })
+                {
+                    continue;
+                }
+                let now = list_for(c, sid, Some(required(item, "id")?), false, Some(member))?;
+                if now["restricted"] == true {
+                    return Err(invalid("work_role_denied"));
+                }
             }
         }
         return Ok((result, Vec::new()));
+    }
+    if (a.member.is_some() && !ACTIONS.contains(&action))
+        || (a.member.is_none() && !matches!(action, "cancel" | "resolve"))
+    {
+        return Err(invalid("work_action_denied"));
+    }
+    // Reject removed constraints after looking up idempotent legacy receipts.
+    if (action != "publish" && (input.get("task").is_some() || input.get("tasks").is_some()))
+        || input.get("acceptance").is_some()
+        || input.get("requiredResults").is_some()
+        || input["tasks"].as_array().into_iter().flatten().any(|task| {
+            task.as_object().is_some_and(|o| {
+                o.keys()
+                    .any(|k| !matches!(k.as_str(), "title" | "inviteMember"))
+            })
+        })
+    {
+        return Err(invalid("工作只需填写 title 描述，旧验收字段已移除。"));
     }
     // A retry changes attemptId but retains the scheduled stepId.
     if host.as_deref() == Some(actor) && matches!(action, "publish" | "claim") {
@@ -230,11 +360,18 @@ fn transition_for(c:&Connection, a:Actor<'_>, input:&Value, turn:Option<&Turn>) 
     // Operator actions may have no live lease. Only use the actual
     // publication record, never an adjacent chat utterance, for attribution.
     let origin = if a.send.is_none() && a.member.is_none() {
-        c.query_row("SELECT json_extract(m.content,'$.clientSendId') FROM group_work w
+        c.query_row(
+            "SELECT json_extract(m.content,'$.clientSendId') FROM group_work w
             JOIN messages m ON m.session_id=w.sid AND m.seq=w.published_seq
             WHERE w.sid=? AND w.id=? AND m.visibility='work-event'",
-            params![sid,input["id"].as_str()], |r|r.get::<_,Option<String>>(0)).optional()?.flatten()
-    } else { None };
+            params![sid, input["id"].as_str()],
+            |r| r.get::<_, Option<String>>(0),
+        )
+        .optional()?
+        .flatten()
+    } else {
+        None
+    };
     let mut result = if action == "publish" {
         if !can_publish {
             return Err(invalid("work_role_denied"));
@@ -243,19 +380,23 @@ fn transition_for(c:&Connection, a:Actor<'_>, input:&Value, turn:Option<&Turn>) 
             .as_array()
             .filter(|tasks| !tasks.is_empty())
             .ok_or_else(|| {
-                invalid(
-                    "work_tasks_required: publish 请填写 title 和 acceptance，批量用非空 tasks 数组",
-                )
+                invalid("work_tasks_required: publish 请填写 title，批量用非空 tasks 数组")
             })?;
         let mut jobs = Vec::with_capacity(tasks.len());
-        for (index,task) in tasks.iter().enumerate() {
-            let field=|key:&str|task[key].as_str().map(str::trim).filter(|v|!v.is_empty())
-                .ok_or_else(||invalid(format!("tasks[{index}].{key} 需要非空文字")));
+        for (index, task) in tasks.iter().enumerate() {
+            let field = |key: &str| {
+                task[key]
+                    .as_str()
+                    .map(str::trim)
+                    .filter(|v| !v.is_empty())
+                    .ok_or_else(|| invalid(format!("tasks[{index}].{key} 需要非空文字")))
+            };
             field("title")?;
-            let acceptance=field("acceptance")?;
-            let invited = dispatch::recipient(c,turn,task,index)?;
-            let mut job = create(c, sid, actor, task, Some(acceptance)).map_err(|mut e|{
-                if e.code == -32602 {e.message=format!("tasks[{index}].{}",e.message);}
+            let invited = dispatch::recipient(c, turn, task, index)?;
+            let mut job = create(c, sid, actor, task, "open").map_err(|mut e| {
+                if e.code == -32602 {
+                    e.message = format!("tasks[{index}].{}", e.message);
+                }
                 e
             })?;
             if let Some(id) = invited {
@@ -268,14 +409,9 @@ fn transition_for(c:&Connection, a:Actor<'_>, input:&Value, turn:Option<&Turn>) 
         if can_publish {
             return Err(invalid("work_role_denied"));
         }
-        create(c, sid, actor, input, None)?
+        create(c, sid, actor, input, "proposed")?
     } else {
-        let invite=if action=="reopen" {dispatch::recipient(c,turn,input,0)?} else {None};
-        let mut checked=input.clone();
-        checked["inviteMember"]=json!(invite);
-        let mut job=update(c, &a, actor, host.as_deref(), action, &checked)?;
-        if let Some(id)=invite{job["invited"]=json!(id);}
-        job
+        update(c, &a, actor, host.as_deref(), action, input)?
     };
     let message = if action == "claim" && a.foreground {
         opt(input, "message")?
@@ -294,19 +430,44 @@ fn transition_for(c:&Connection, a:Actor<'_>, input:&Value, turn:Option<&Turn>) 
             )?;
         }
     }
+    let internal = a.member.is_none()
+        && c.query_row(
+            "SELECT EXISTS(SELECT 1 FROM automatic_work WHERE work=? AND ticket LIKE 'direct:%')",
+            [result["id"].as_str()],
+            |r| r.get::<_, bool>(0),
+        )?;
     let mut messages = jobs
         .iter()
-        .map(|job| notice(c, sid, a.member, a.send.or(origin.as_deref()), job, action, a.step,a.attempt))
+        .filter(|_| !internal)
+        .map(|job| {
+            notice(
+                c,
+                sid,
+                a.member,
+                a.send.or(origin.as_deref()),
+                job,
+                action,
+                a.step,
+                a.attempt,
+            )
+        })
         .collect::<Result<Vec<_>, _>>()?;
     if let Some(jobs) = result.as_array_mut() {
-        for job in jobs { job.as_object_mut().unwrap().remove("invited"); }
+        for job in jobs {
+            job.as_object_mut().unwrap().remove("invited");
+        }
     }
-    if action=="reopen" && let Some(job)=result.as_object_mut(){job.remove("invited");}
+    if action == "claim" {
+        c.execute(
+            "UPDATE work_grants SET claim_seq=? WHERE execution=?",
+            params![messages[0]["seq"].as_i64(), result["executionId"].as_str()],
+        )?;
+    }
     if let Some(text) = message.filter(|text| !text.trim().is_empty()) {
-        let note = claim_note(c, &a, text,input)?;
+        let note = claim_note(c, &a, text, input)?;
         result["messageDelivery"] = json!({"status":"published","seq":note["seq"]});
         messages.push(note);
-    } else if matches!(action, "claim" | "submit") && opt(input,"message")?.is_some() {
+    } else if action == "claim" && opt(input, "message")?.is_some() {
         // If interrupted between commit and queue admission, a replay must
         // report uncertainty rather than silently resending an utterance.
         result["messageDelivery"] = json!({"status":"unknown"});
@@ -318,25 +479,16 @@ fn transition_for(c:&Connection, a:Actor<'_>, input:&Value, turn:Option<&Turn>) 
     Ok((result, messages))
 }
 
-fn create(
-    c: &Connection,
-    sid: &str,
-    actor: &str,
-    task: &Value,
-    acceptance: Option<&str>,
-) -> RpcResult {
+fn create(c: &Connection, sid: &str, actor: &str, task: &Value, state: &str) -> RpcResult {
     let title = required(task, "title")?.trim();
     let id = format!("W{}", new_id());
-    let state = if acceptance.is_some() {
-        "open"
-    } else {
-        "proposed"
-    };
+    if title.is_empty() {
+        return Err(invalid("title_required"));
+    }
     c.execute(
-        "INSERT INTO group_work(id,sid,title,publisher,state,updated,acceptance) VALUES(?,?,?,?,?,?,?)",
-        params![id, sid, title, actor, state, now_ms(), acceptance],
+        "INSERT INTO group_work(id,sid,title,publisher,state,updated) VALUES(?,?,?,?,?,?)",
+        params![id, sid, title, actor, state, now_ms()],
     )?;
-    proof::publish(c,&id,task)?;
     list(c, sid, Some(&id), false)
 }
 
@@ -350,63 +502,45 @@ fn update(
 ) -> RpcResult {
     let sid = a.sid;
     let id = required(input, "id")?;
-    let old = list_for(c, sid, Some(id), false, a.member)?;
-    if let Some(scope) = a.scope
-        && c.query_row(
-            "SELECT request_id IS NOT NULL AND request_id<>? FROM group_work WHERE sid=? AND id=?",
-            params![scope, sid, id],
-            |r| r.get::<_, bool>(0),
-        )?
-    {
-        return Err(invalid("work_belongs_to_another_request"));
+    let visible = list_for(c, sid, Some(id), false, a.member)?;
+    let restricted = visible["restricted"] == true;
+    let manager = host == Some(actor);
+    if restricted && !(manager && matches!(action, "complete" | "withdraw")) {
+        return Err(invalid("work_role_denied"));
     }
-    let state = old["state"].as_str().unwrap();
-    let manager = a.member.is_none() || host == Some(actor);
-    let runner = old["runner"] == actor;
+    let old = if restricted {
+        list(c, sid, Some(id), false)?
+    } else {
+        visible
+    };
+    let state = required(&old, "state")?;
+    if let Some(through) = a.through
+        && let Some((seq, event)) = handoff::latest(c, sid, id)?
+        && seq > through
+        && event["stepId"].as_str() != a.step
+    {
+        return Err(invalid("work_version_changed"));
+    }
     let next = match action {
-        "delete" if manager && matches!(state, "open" | "submitted" | "failed" | "proposed") => {
-            // The task leaves the board. Its public history, calls and audit remain.
-            c.execute(
-                "DELETE FROM group_work WHERE sid=? AND id=?",
-                params![sid, id],
-            )?;
-            let mut removed = old;
-            removed["state"] = json!("deleted");
-            return Ok(removed);
-        }
-        "fail" if (manager || runner) && matches!(state, "open" | "active" | "submitted") => {
-            let reason = required(input, "reason")?.trim();
-            if reason.is_empty() {
-                return Err(invalid("work_failure_reason_required"));
+        "claim" if state == "open" && a.member.is_some() => {
+            if grants::blocked(c, sid, actor)? {
+                return Err(invalid("member_busy"));
             }
-            c.execute(
-                "UPDATE group_work SET reason=? WHERE id=?",
-                params![reason, id],
-            )?;
-            if outstanding(c, &old)? {
-                "stopping"
-            } else {
-                "failed"
-            }
-        }
-        "claim" if state == "open" => {
-            handoff::check_opening(c, a, id)?;
-            if a.member.is_some() && c.query_row("SELECT EXISTS(SELECT 1 FROM work_retry_evidence WHERE work=? AND scope=? AND runner=? AND redirect=1)",params![id,a.scope,actor],|r|r.get::<_,bool>(0))?{
-                return Err(invalid("本次工作已改派，请由其他成员接手。"))
-            }
-            if c.query_row("SELECT EXISTS(SELECT 1 FROM group_work WHERE sid=? AND runner=? AND state IN ('active','stopping'))",
-                params![sid,actor],|r|r.get::<_,bool>(0))?{return Err(invalid("member_busy"))}
-            c.execute(
-                "UPDATE group_work SET runner=?,execution=?,reason=NULL WHERE sid=? AND id=?",
-                params![actor, new_id(), sid, id],
+            grants::issue(
+                c,
+                a.scope.ok_or_else(|| invalid("work_scope_required"))?,
+                a.step,
+                id,
+                actor,
+                None,
             )?;
             "active"
         }
         "claim" => return Err(invalid("work_unavailable")),
-        "approve" | "reject" if state == "proposed" && host == Some(actor) => {
+        "approve" | "reject" if state == "proposed" && manager => {
             c.execute(
-                "UPDATE group_work SET publisher=? WHERE id=?",
-                params![actor, id],
+                "UPDATE group_work SET publisher=?,request_id=? WHERE id=?",
+                params![actor, a.scope, id],
             )?;
             if action == "approve" {
                 "open"
@@ -414,55 +548,50 @@ fn update(
                 "rejected"
             }
         }
-        "submit" if state == "active" && runner => "submitted",
-        "confirm" if state == "submitted" && manager => "done",
-        "reopen" if manager && matches!(state, "submitted" | "failed" | "cancelled" | "done") => {
-            proof::guard_reopen(c,&old,a.member.and(a.scope),input["inviteMember"].as_str().filter(|who| *who!=actor))?;
-            c.execute(
-                "UPDATE group_work SET runner=NULL,execution=NULL,reason=NULL WHERE id=?",
-                [&id],
-            )?;
-            "open"
-        }
-        "cancel"
-            if (manager || runner)
-                && matches!(state, "open" | "proposed" | "active" | "submitted") =>
-        {
-            c.execute("UPDATE group_work SET reason='cancelled' WHERE id=?", [&id])?;
-            if outstanding(c, &old)? {
-                "stopping"
+        "complete" | "withdraw" if manager && matches!(state, "open" | "active") => {
+            if let Some(exec) = old["executionId"].as_str() {
+                grants::revoke(c, exec, action)?;
+            }
+            if action == "complete" {
+                "done"
             } else {
-                "failed"
+                c.execute("UPDATE group_work SET reason='withdrawn' WHERE id=?", [id])?;
+                "cancelled"
             }
         }
-        "resolve"
-            if a.member.is_none() && state == "stopping" && old["reason"] == "core_restarted" =>
-        {
-            c.execute("UPDATE work_audit SET decision='operator_reconciled' WHERE execution=? AND decision='started'",[old["executionId"].as_str()])?;
-            "failed"
+        "release" if grants::owns(c, id, actor)? => {
+            grants::revoke(c, required(&old, "executionId")?, action)?;
+            c.execute("UPDATE group_work SET state='open',runner=NULL,execution=NULL,reason=NULL WHERE id=?",[id])?;
+            "open"
+        }
+        "cancel" if a.member.is_none() && state == "active" => {
+            grants::revoke(c, required(&old, "executionId")?, "operator_stop")?;
+            state
+        }
+        "resolve" if a.member.is_none() => {
+            if c.execute("UPDATE work_audit SET decision='operator_reconciled' WHERE work=? AND (decision='unknown' OR (decision='started'
+                AND execution IN (SELECT execution FROM work_grants WHERE live=0 AND ended='core_restarted')))",[id])?==0{
+                return Err(invalid("work_not_pending_stop"));
+            }
+            if state == "stopping" {
+                "failed"
+            } else if state == "withdrawn" {
+                "cancelled"
+            } else {
+                state
+            }
         }
         _ => return Err(invalid("work_action_denied")),
     };
-    if action=="submit" && c.query_row("SELECT EXISTS(SELECT 1 FROM delegations WHERE execution=? AND operation='send' AND status<>'completed')",[old["executionId"].as_str()],|r|r.get::<_,bool>(0))? {return Err(invalid("delegation_incomplete: 请核对委托进度，失败时请 fail"))}
-    if action == "submit" && outstanding(c, &old)? {
-        return Err(invalid("work_still_running"));
-    }
-    if matches!(action,"submit"|"confirm"){
-        proof::check(c,sid,&old,action,input)?;
-    }
     c.execute(
         "UPDATE group_work SET state=?,updated=max(updated+1,?) WHERE sid=? AND id=?",
         params![next, now_ms(), sid, id],
     )?;
     let mut job = list(c, sid, Some(id), false)?;
-    if action == "reopen" && state == "submitted" {
-        if let Some((seq, event)) = handoff::latest(c, sid, id)?
-            && event["action"] == "submit" && event["runner"] == old["runner"]
-        {
-            job["previousRunner"] = old["runner"].clone();
-            job["submissionSeq"] = json!(seq);
-            job["revisionNote"] = json!(opt(input, "reason")?);
-        }
+    if restricted {
+        job.as_object_mut()
+            .unwrap()
+            .retain(|k, _| matches!(k.as_str(), "id" | "state" | "updatedAt"));
     }
     Ok(job)
 }
@@ -497,26 +626,36 @@ pub(super) fn policy(c: &Connection, sid: &str) -> Result<BTreeSet<String>, RpcE
 
 // Capture the actual turn before committing cancellation. A submitted task
 // retains its historical runner, who may already be working on something else.
-fn cancellation(
+pub(super) fn cancellation(
     c: &Connection,
     sid: &str,
     actor: Option<&str>,
     input: &Value,
 ) -> Result<Option<watch::Sender<bool>>, RpcError> {
-    if !matches!(input["action"].as_str(), Some("cancel" | "fail")) {
+    if !matches!(
+        input["action"].as_str(),
+        Some("cancel" | "withdraw" | "complete" | "release")
+    ) {
         return Ok(None);
     }
     let target: Option<(String,Option<String>)> = c
         .query_row(
-            "SELECT runner,request_id FROM group_work WHERE sid=? AND id=? AND state='active'",
+            "SELECT runner,g.scope FROM group_work w JOIN work_grants g ON g.execution=w.execution AND g.live=1 WHERE sid=? AND id=? AND state='active'",
             params![sid, required(input, "id")?],
             |r| Ok((r.get(0)?, r.get(1)?)),
         )
         .optional()?;
-    Ok(target.filter(|(m, _)| Some(m.as_str()) != actor)
-        .and_then(|(m, scope)| slot(sid).active.lock().unwrap().get(&m)
-            .filter(|active| scope.is_none() || active.request == scope)
-            .map(|active| active.stop.clone())))
+    Ok(target
+        .filter(|(m, _)| Some(m.as_str()) != actor)
+        .and_then(|(m, scope)| {
+            slot(sid)
+                .active
+                .lock()
+                .unwrap()
+                .get(&m)
+                .filter(|active| scope.is_none() || active.request == scope)
+                .map(|active| active.stop.clone())
+        }))
 }
 
 pub(super) fn notify(
@@ -526,14 +665,15 @@ pub(super) fn notify(
     stop: Option<watch::Sender<bool>>,
     messages: Vec<Value>,
 ) {
-    if messages.is_empty() {
-        return;
-    }
     if let Some(tx) = stop {
         let _ = tx.send(true);
     }
     for row in messages {
-        let kind = if row["visibility"] == "public" { "assistant.message" } else { "group.work" };
+        let kind = if row["visibility"] == "public" {
+            "assistant.message"
+        } else {
+            "group.work"
+        };
         event(core, sid, true, actor, kind, row);
     }
 }
@@ -546,18 +686,33 @@ pub(super) fn rpc(core: &Core, name: &str, p: &Value) -> RpcResult {
     }
     match name {
         "group.work.list" => {
-            let mut jobs = list(&conn,sid,None,false)?;
-            if let Some(client) = opt(p,"clientSendId")? {
+            let mut jobs = list(&conn, sid, None, false)?;
+            if let Some(client) = opt(p, "clientSendId")? {
                 let mut q = conn.prepare("SELECT DISTINCT json_extract(m.content,'$.workId')
                     FROM group_task_evidence e JOIN messages m ON m.session_id=e.group_id AND m.seq=e.ref
                     WHERE e.group_id=? AND e.client_send_id=? AND e.kind='workEvents' AND m.visibility='work-event'")?;
-                let ids = q.query_map(params![sid,client], |r| r.get::<_,String>(0))?
+                let ids = q
+                    .query_map(params![sid, client], |r| r.get::<_, String>(0))?
                     .collect::<rusqlite::Result<BTreeSet<_>>>()?;
-                jobs.as_array_mut().unwrap().retain(|job| job["id"].as_str().is_some_and(|id| ids.contains(id)));
+                jobs.as_array_mut()
+                    .unwrap()
+                    .retain(|job| job["id"].as_str().is_some_and(|id| ids.contains(id)));
             }
-            Ok(json!({"groupId":sid,"work":jobs}))
+            let mut q=conn.prepare("SELECT DISTINCT w.id FROM group_work w JOIN automatic_work a ON w.id=a.work
+              JOIN work_audit x ON x.execution=a.execution WHERE w.sid=? AND ?2 IS NULL AND x.decision IN ('unknown','started','exempt_running')")?;
+            let pending = q
+                .query_map(params![sid, opt(p, "clientSendId")?], |r| {
+                    r.get::<_, String>(0)
+                })?
+                .collect::<rusqlite::Result<Vec<_>>>()?;
+            Ok(json!({"groupId":sid,"work":jobs,"pendingDirectOperations":pending}))
         }
-        "group.work.get" => list(&conn, sid, Some(required(p, "id")?), false),
+        "group.work.get" => {
+            let id = required(p, "id")?;
+            let mut job = list(&conn, sid, Some(id), false)?;
+            job["executions"] = grants::log(&conn, id)?;
+            Ok(job)
+        }
         "group.work.policy" => {
             let bindings = super::super::mcp::bindings();
             let tx = conn.transaction()?;
@@ -596,11 +751,17 @@ pub(super) fn rpc(core: &Core, name: &str, p: &Value) -> RpcResult {
             }
             Ok(json!({"binding":key,"trusted":p["trusted"],"scope":"application"}))
         }
-        "group.work.cancel" | "group.work.resolve" | "group.work.delete" => {
+        "group.work.cancel" | "group.work.resolve" => {
             let action = name.rsplit('.').next().unwrap();
             let tx = conn.transaction()?;
             let input = json!({"action":action,"id":required(p,"id")?});
-            let stop = cancellation(&tx, sid, None, &input)?;
+            let replay:bool=tx.query_row("SELECT EXISTS(SELECT 1 FROM work_events WHERE sid=? AND actor='@operator' AND request=?)",
+                params![sid,required(p,"requestId")?],|r|r.get(0))?;
+            let stop = if replay {
+                None
+            } else {
+                cancellation(&tx, sid, None, &input)?
+            };
             let (job, msg) = transition(
                 &tx,
                 Actor {
@@ -608,7 +769,8 @@ pub(super) fn rpc(core: &Core, name: &str, p: &Value) -> RpcResult {
                     scope: None,
                     member: None,
                     turn_key: None,
-                    step: None, attempt:None,
+                    step: None,
+                    attempt: None,
                     through: None,
                     foreground: false,
                     send: None,
@@ -631,64 +793,25 @@ pub(super) fn close_request(
     c: &Connection,
     sid: &str,
     scope: &str,
-    client: Option<&str>,
     reason: &str,
-) -> Result<(bool, Vec<Value>), RpcError> {
-    let mut query =
-        c.prepare("SELECT id,state FROM group_work WHERE sid=? AND request_id=? ORDER BY rowid")?;
-    let jobs = query
-        .query_map(params![sid, scope], |r| {
-            Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))
-        })?
-        .collect::<rusqlite::Result<Vec<_>>>()?;
-    let mut messages = Vec::new();
-    let mut failure = false;
-    for (id, state) in jobs {
-        let cause = match state.as_str() {
-            "done" | "rejected" => continue,
-            "failed" | "stopping" => {
-                failure = true;
-                continue;
-            }
-            "proposed" => "not_approved",
-            _ if reason != "all_passed" => reason,
-            "open" => "unclaimed",
-            "submitted" => "unconfirmed",
-            _ => "unfinished",
-        };
-        let end = if state == "proposed" {
-            "rejected"
-        } else {
-            failure = true;
-            if state == "active" && outstanding(c, &list(c, sid, Some(&id), false)?)? {
-                "stopping"
-            } else {
-                "failed"
-            }
-        };
-        c.execute(
-            "UPDATE group_work SET state=?,reason=?,updated=? WHERE sid=? AND id=?",
-            params![end, cause, now_ms(), sid, id],
-        )?;
-        let job = list(c, sid, Some(&id), false)?;
-        messages.push(notice(c, sid, None, client, &job, "settle", None,None)?);
-    }
+) -> Result<(), RpcError> {
+    c.execute("UPDATE work_grants SET live=0,ended=?,ended_at=? WHERE live=1 AND scope=? AND work IN (SELECT id FROM group_work WHERE sid=?)",
+        params![reason,now_ms(),scope,sid])?;
     c.execute(
-        "UPDATE group_work SET request_id=NULL WHERE sid=? AND request_id=? AND request_id NOT IN (SELECT id FROM delegations)",
-        params![sid, scope],
+        "UPDATE group_work SET state='cancelled',reason=? WHERE sid=? AND state='active' AND id IN
+        (SELECT work FROM automatic_work WHERE request_id=? AND sid=?)",
+        params![reason, sid, scope, sid],
     )?;
-    Ok((failure, messages))
+    Ok(())
 }
 
-// Use the internal request ID even if the caller omitted clientSendId.
-// A submission on the same work ID is a new decision for the owner.
 pub(super) fn pending(
     c: &Connection,
     sid: &str,
 ) -> Result<HashMap<String, HashMap<String, String>>, RpcError> {
     let mut query = c.prepare(
         "SELECT request_id,id,state FROM group_work WHERE sid=? AND request_id IS NOT NULL
-         AND (state IN ('open','submitted') OR (state='proposed' AND request_id IN (SELECT id FROM delegations)) OR (state='failed' AND reason='step_failed'))",
+         AND state='open'",
     )?;
     let mut rows = query.query([sid])?;
     let mut pending = HashMap::<String, HashMap<String, String>>::new();
@@ -703,23 +826,25 @@ pub(super) fn pending(
 
 pub(super) const FOLLOWUP_KEYS: [&str; 3] = ["unclaimedWorkIds", "reviewWorkIds", "failedWorkIds"];
 
-pub(super) fn owner_followup(turn: &Turn) -> Option<&'static str> {
-    (turn.mode() == "owner" && FOLLOWUP_KEYS.iter().any(|key| turn.lease[*key].is_array())).then_some(
-        "请处理剩余工作：安排接手、核验交付或用 fail 说明无法完成的原因。"
-    )
-}
-
 // Classify the exact catalog sent to this member. This text never grants
 // access. admit() checks the current binding and execution at dispatch.
-pub(super) fn describe_access(turn: &Turn, cfg: &model::Config, defs: &mut Value) -> Result<(), RpcError> {
-    if turn.member().is_none() { return Ok(()); }
+pub(super) fn describe_access(
+    turn: &Turn,
+    cfg: &model::Config,
+    defs: &mut Value,
+) -> Result<(), RpcError> {
+    if turn.member().is_none() {
+        return Ok(());
+    }
     let exempt = policy(&*db(&turn.core)?, &turn.sid)?;
-    let local=model::media::local_turn(turn,&*db(&turn.core)?)?;
+    let local = model::media::local_turn(turn, &*db(&turn.core)?)?;
     const MEDIA: &str = "【本群可见附件直读免认领，本机路径和其他服务需任务授权】";
     const FREE: &str = "【免认领】";
     const WORK: &str = "【需当前任务授权】";
     for item in defs.as_array_mut().into_iter().flatten() {
-        let Some(name) = item["name"].as_str() else { continue };
+        let Some(name) = item["name"].as_str() else {
+            continue;
+        };
         let key = if name.starts_with("mcp__") {
             cfg.template["_mcpSources"][name][0].as_str()
         } else if super::super::tools::available(super::super::mcp::capability(name)) {
@@ -728,11 +853,18 @@ pub(super) fn describe_access(turn: &Turn, cfg: &model::Config, defs: &mut Value
             // Speech, submission and work management have separate rules.
             continue;
         };
-        let prefix = if local && exempt.contains(ATTACHMENT) && model::media::direct(cfg,name) {
+        let prefix = if local && exempt.contains(ATTACHMENT) && model::media::direct(cfg, name) {
             MEDIA
-        } else if key.is_some_and(|k| exempt.contains(k)) { FREE } else { WORK };
+        } else if key.is_some_and(|k| exempt.contains(k)) {
+            FREE
+        } else {
+            WORK
+        };
         let description = item["description"].as_str().unwrap_or("");
-        let text = description.trim_start_matches(MEDIA).trim_start_matches(FREE).trim_start_matches(WORK);
+        let text = description
+            .trim_start_matches(MEDIA)
+            .trim_start_matches(FREE)
+            .trim_start_matches(WORK);
         item["description"] = json!(format!("{prefix}{text}"));
     }
     Ok(())
@@ -747,59 +879,33 @@ pub(super) fn configure(
         return Ok(());
     };
     let c = db(&turn.core)?;
-    let mut jobs = visible_work(&c, &turn.sid, None, true, Some(member),turn.lease["requestId"].as_str())?;
-    if let Some(scope)=turn.lease["requestId"].as_str(){
-        let mut q=c.prepare("SELECT id FROM group_work WHERE sid=? AND request_id=? AND state='failed'
-           AND published_seq>coalesce((SELECT history_after_seq FROM group_members WHERE group_session_id=? AND id=?),-1)")?;
-        for row in q.query_map(params![turn.sid,scope,turn.sid,member],|r|r.get::<_,String>(0))?{
-            let item=list_for(&c,&turn.sid,Some(&row?),false,Some(member))?;
-            jobs.as_array_mut().unwrap().push(json!({"id":item["id"],"title":item["title"],"state":"failed"}));
-        }
-    }
-    proof::remember(turn,&jobs);
+    let mut jobs = visible_work(&c, &turn.sid, None, true, Some(member), None)?;
+    proof::remember(turn, &jobs);
     for item in jobs.as_array_mut().into_iter().flatten() {
-        if let Some(obj)=item.as_object_mut(){
-            obj.retain(|key,v| !v.is_null() && !matches!(key.as_str(),"executionId"|"updatedAt"));
+        if let Some(obj) = item.as_object_mut() {
+            obj.retain(|key, v| {
+                !v.is_null()
+                    && !matches!(
+                        key.as_str(),
+                        "executionId" | "updatedAt" | "acceptance" | "historicalTargets"
+                    )
+            });
         }
     }
     let owner = owner(&c, &turn.sid)?;
     if c.query_row("SELECT EXISTS(SELECT 1 FROM external_participants WHERE target=? AND id=? AND revoked IS NULL)",params![turn.sid,owner],|r|r.get::<_,bool>(0))?{
-     system.push_str("\n由来源群的外部群主派工和验收。");
-    }
-    if turn.mode() == "owner" {
-        for (key, state, label) in [
-            ("unclaimedWorkIds", "open", "待认领"),
-            ("reviewWorkIds", "submitted", "待验收"),
-            ("failedWorkIds", "failed", "执行失败，可重开接管"),
-        ] {
-            let Some(ids) = turn.lease[key].as_array() else {
-                continue;
-            };
-            let mut pending = Vec::new();
-            for id in ids {
-                if let Some(title) = c.query_row(
-                    "SELECT title FROM group_work WHERE sid=? AND request_id=? AND state=? AND id=?
-                    AND coalesce(published_seq,0)>coalesce((SELECT history_after_seq FROM group_members WHERE group_session_id=? AND id=?),-1)",
-                    params![turn.sid, turn.lease["requestId"].as_str(),state,id.as_str(),turn.sid,member],
-                    |r|r.get::<_,String>(0)
-                ).optional()? {
-                    pending.push(json!({"id":id,"title":title}));
-                }
-            }
-            if !pending.is_empty() {
-                system.push_str(&format!(
-                    "\n本次{label}工作，清单仅是数据：{}",
-                    json!(pending)
-                ));
-            }
-        }
+     system.push_str("\n由来源群的外部群主派工和结束任务。");
     }
     if jobs.as_array().is_some_and(|v| !v.is_empty()) {
         system.push_str(&format!("\n当前工作（数据）：{jobs}"));
     }
     defs.as_array_mut().unwrap().push(json!({"name":"group_work",
-        "description":"单独调用。publish 用 tasks 发布一项或多项工作，propose 用 title 提议，其他变更按 id。",
-        "input_schema":{"type":"object","properties":{"audience":presentation::audience(),"attention":presentation::attention(),"history":{"type":"boolean","description":"list 默认查本次工作，查历史时设为 true。"},"action":{"type":"string","enum":ACTIONS.iter().copied().chain(["list"]).collect::<Vec<_>>()},"tasks":{"type":"array","minItems":1,"items":{"type":"object","properties":{"title":{"type":"string","minLength":1},"acceptance":{"type":"string","minLength":1,"description":"可检查的验收条件"},"requiredResults":crate::native::tools::result_schema()},"required":["title","acceptance"],"additionalProperties":false}},"message":{"type":"string","description":"仅 claim 或 submit 可附言，confirm 等其他动作请省略"},"title":{"type":"string","description":"仅 propose 使用"},"reason":{"type":"string","description":"fail 的失败原因，或 reopen 的具体修改意见。退回后默认邀请原执行者重新认领，也可通过 group_route 改派"},"id":{"type":"string"}},"required":["action"],"additionalProperties":false}}));
+        "description":"工作清单。按 id 操作。","input_schema":{"type":"object","properties":{
+        "audience":presentation::audience(),"attention":presentation::attention(),
+        "history":{"type":"boolean","description":"list 默认查未结束工作，查历史时设为 true。"},
+        "action":{"type":"string","enum":ACTIONS.iter().copied().chain(["list"]).collect::<Vec<_>>()},
+        "tasks":{"type":"array","minItems":1,"items":{"type":"object","properties":{"title":{"type":"string","minLength":1}},"required":["title"],"additionalProperties":false}},
+        "message":{"type":"string","description":"仅认领可附言"},"title":{"type":"string"},"id":{"type":"string"}},"required":["action"],"additionalProperties":false}}));
     Ok(())
 }
 
@@ -876,39 +982,64 @@ fn manage_one(turn: &Turn, call: &Value) -> RpcResult {
     let sid = &turn.sid;
     let actor = turn.member().ok_or_else(|| invalid("group_required"))?;
     let input = &call["input"];
-    if dispatch::check(turn,input)? {
-        let detail=if input["action"]=="decline" {"未认领，已交回。"} else {"本次未派出，已结束派工。"};
+    if dispatch::check(turn, input)? {
+        let detail = if input["action"] == "decline" {
+            "未认领，已交回。"
+        } else {
+            "本次未派出，已结束派工。"
+        };
         return Ok(json!({"ok":true,"content":detail}));
     }
     if input["action"] == "list" {
-        let scope=if input["history"]==true {None} else {turn.lease["requestId"].as_str()};
-        return Ok(json!({"ok":true,"content":visible_work(&tx,sid,None,false,Some(actor),scope)?.to_string()}));
+        if !input
+            .as_object()
+            .is_some_and(|o| o.keys().all(|k| matches!(k.as_str(), "history" | "action")))
+            || !input.get("history").is_none_or(Value::is_boolean)
+        {
+            return Err(invalid("invalid_work_query"));
+        }
+        let rows = visible_work(&tx, sid, None, input["history"] != true, Some(actor), None)?;
+        proof::remember(turn, &rows);
+        return Ok(json!({"ok":true,"content":rows.to_string()}));
     }
-    if input["action"]=="submit" && let Some((id,exec))=automatic::current(&tx,turn)?
-        && input["id"]==id && !automatic::needs_review(&tx,&exec)? {
-        return Err(invalid("本次工作随最终答复交付。"));
-    }
-    let message = opt(input, "message")?;
+    let request = format!("{}:{}", turn.run_id, required(call, "id")?);
+    let replay = tx.query_row(
+        "SELECT EXISTS(SELECT 1 FROM work_events WHERE sid=? AND actor=? AND request=?)",
+        params![sid, actor, request],
+        |r| r.get::<_, bool>(0),
+    )?;
+    let message = if replay { None } else { opt(input, "message")? };
     if message.is_some_and(|text| text.trim().is_empty()) {
         return Err(invalid("附言为空，请省略 message"));
     }
-    if message.is_some()
-        && (!matches!(input["action"].as_str(), Some("claim" | "submit")) || turn.speech.is_none())
-    {
-        return Err(invalid("work_message_unavailable：请去掉 message 后再调用。仅支持发言的 claim 和 submit 可以附言"));
+    if message.is_some() && (input["action"] != "claim" || turn.speech.is_none()) {
+        return Err(invalid(
+            "work_message_unavailable：请去掉 message 后再调用。仅 claim 可附言",
+        ));
     }
     let stop = cancellation(&tx, sid, Some(actor), input)?;
-    let request = format!("{}:{}", turn.run_id, required(call, "id")?);
     let step = turn.lease["stepId"].as_str().unwrap_or(&turn.run_id);
     let turn_key = json!([turn.task(), step]).to_string();
     let foreground = turn.speech.as_ref().is_some_and(|s| s.foreground());
-    if input["action"]=="confirm" && !tx.query_row("SELECT EXISTS(SELECT 1 FROM work_events WHERE sid=? AND actor=? AND request=?)",params![sid,actor,request],|r|r.get::<_,bool>(0))? {
-        let id=required(input,"id")?;
-        let seen=turn.review_versions.lock().unwrap();
-        if let Some(versions)=seen.as_ref() && !tx.query_row(
-            "SELECT EXISTS(SELECT 1 FROM group_work WHERE sid=? AND id=? AND updated=? AND state='submitted')",
-            params![sid,id,versions.get(id).map(|x|x.0)],|r|r.get::<_,bool>(0))?{
-            return Err(invalid("work_version_changed: 请核对当前提交再验收"));
+    let mut through = turn.lease["workThroughSeq"].as_i64();
+    if matches!(
+        input["action"].as_str(),
+        Some("withdraw" | "complete" | "release" | "claim" | "approve" | "reject")
+    ) && !replay
+    {
+        let id = required(input, "id")?;
+        let seen = turn.review_versions.lock().unwrap();
+        if let Some((version, _)) = seen.as_ref().and_then(|v| v.get(id)) {
+            if !tx.query_row(
+                "SELECT EXISTS(SELECT 1 FROM group_work WHERE sid=? AND id=? AND updated=?)",
+                params![sid, id, version],
+                |r| r.get::<_, bool>(0),
+            )? {
+                return Err(invalid("work_version_changed"));
+            }
+            if input["action"] != "claim" {
+                through = None;
+            }
         }
     }
     let (job, msg) = transition_for(
@@ -918,30 +1049,56 @@ fn manage_one(turn: &Turn, call: &Value) -> RpcResult {
             scope: turn.lease["requestId"].as_str(),
             member: Some(actor),
             turn_key: Some(&turn_key),
-            step: Some(step), attempt:turn.lease["attemptId"].as_str(),
+            step: Some(step),
+            attempt: turn.lease["attemptId"].as_str(),
             foreground,
-            through: turn.lease["workThroughSeq"].as_i64(),
+            through,
             send: turn.task(),
             request: &request,
         },
-        input, Some(turn),
+        input,
+        Some(turn),
     )?;
-    if input["action"]=="publish" && !msg.is_empty() {dispatch::correction(turn,input)?;}
-    if input["action"]=="publish" && msg.is_empty() && dispatch::pending(turn) {
+    if input["action"] == "publish" && !msg.is_empty() {
+        dispatch::correction(turn, input)?;
+    }
+    if input["action"] == "publish" && msg.is_empty() && dispatch::pending(turn) {
         return Err(invalid("此前已发布的工作不能代替这次纠正"));
     }
     tx.commit()?;
     drop(conn);
-    if input["action"]=="claim" && !msg.is_empty() {dispatch::claimed(turn,&input["id"]);}
-    if input["action"]=="publish" && !msg.is_empty() { dispatch::committed(turn,input); }
-    if input["action"]=="submit" { participation::dispatch(&turn.core); }
-    let changed = !msg.is_empty();
-    if turn.mode() == "owner" && foreground && changed {
-        turn.published.lock().unwrap().extend(msg.iter()
-            .filter(|row|row["visibility"]=="public").filter_map(|row|row["seq"].as_i64()));
+    if input["action"] == "claim" && !msg.is_empty() {
+        dispatch::claimed(turn, &input["id"]);
     }
-    let work_seq=msg.iter().find(|m|m["workId"]==job["id"] && m["action"]==input["action"]).and_then(|m|m["seq"].as_i64());
-    notify(&turn.core, sid, Some(actor), stop, msg);
+    if input["action"] == "publish" && !msg.is_empty() {
+        dispatch::committed(turn, input);
+    }
+    let changed = !msg.is_empty();
+    if changed {
+        let mut seen = turn.review_versions.lock().unwrap();
+        for item in job
+            .as_array()
+            .map(Vec::as_slice)
+            .unwrap_or(std::slice::from_ref(&job))
+        {
+            if let (Some(id), Some(version)) = (item["id"].as_str(), item["updatedAt"].as_i64()) {
+                seen.get_or_insert_with(Default::default)
+                    .insert(id.into(), (version, Value::Null));
+            }
+        }
+    }
+    if turn.mode() == "owner" && foreground && changed {
+        turn.published.lock().unwrap().extend(
+            msg.iter()
+                .filter(|row| row["visibility"] == "public")
+                .filter_map(|row| row["seq"].as_i64()),
+        );
+    }
+    let work_seq = msg
+        .iter()
+        .find(|m| m["workId"] == job["id"] && m["action"] == input["action"])
+        .and_then(|m| m["seq"].as_i64());
+    notify(&turn.core, sid, Some(actor), stop.filter(|_| changed), msg);
     if changed
         && input["action"] == "claim"
         && let Some(speech) = &turn.speech
@@ -949,38 +1106,38 @@ fn manage_one(turn: &Turn, call: &Value) -> RpcResult {
         speech.handoff();
     }
     let mut response = json!({"ok":true,"content":job.to_string()});
-    if changed && input["action"]=="fail" && job["runner"]==actor && job["verification"]["fileMissing"]==true{
-        response["reportedFailure"]=json!(true);
-    }
     if changed
-        && (input["action"] == "submit" || !foreground)
+        && !foreground
         && let Some(text) = message
     {
-        let send =
-            json!({"workSeq":work_seq,"workId":job["id"],"id":format!("work-{request}"),"name":"group_send","input":{"message":text,"attention":input["attention"],"audience":input["audience"]}});
-        let delivery = match speech::call_with_source(turn, &send, required(input,"action")?) {
+        let send = json!({"workSeq":work_seq,"workId":job["id"],"id":format!("work-{request}"),"name":"group_send","input":{"message":text,"attention":input["attention"],"audience":input["audience"]}});
+        let delivery = match speech::call_with_source(turn, &send, required(input, "action")?) {
             Ok(v) => serde_json::from_str(required(&v, "content")?)
                 .map_err(|_| failed("invalid_speech_receipt"))?,
             Err(e) => json!({"status":"failed","error":e.message}),
         };
         let mut receipt = job;
         receipt["messageDelivery"] = delivery;
-        db(&turn.core)?.execute("UPDATE work_events SET result=? WHERE sid=? AND actor=? AND request=?",
-            params![receipt.to_string(),sid,actor,request])?;
+        db(&turn.core)?.execute(
+            "UPDATE work_events SET result=? WHERE sid=? AND actor=? AND request=?",
+            params![receipt.to_string(), sid, actor, request],
+        )?;
         response["content"] = json!(receipt.to_string());
     }
     Ok(response)
 }
 
-pub(super) fn command_pending(turn:&Turn)->Result<bool,RpcError> {
+pub(super) fn command_pending(turn: &Turn) -> Result<bool, RpcError> {
     Ok(db(&turn.core)?.query_row("SELECT EXISTS(SELECT 1 FROM work_audit a JOIN group_work w
         ON a.execution=w.execution WHERE a.sid=? AND a.member=? AND a.tool IN ('run_command','generate_video')
-        AND a.decision='started' AND w.state='active' AND w.request_id=?)",
+        AND a.decision='started' AND w.state='active' AND w.execution IN (SELECT execution FROM work_grants WHERE live=1 AND scope=?))",
         params![turn.sid,turn.member(),turn.lease["requestId"].as_str()],|r|r.get(0))?)
 }
 
 pub(super) fn active_id(turn: &Turn) -> Result<Option<String>, RpcError> {
-    let Some(member) = turn.member() else { return Ok(None); };
+    let Some(member) = turn.member() else {
+        return Ok(None);
+    };
     Ok(active(&*db(&turn.core)?, turn, member)?.map(|v| v.0))
 }
 
@@ -997,7 +1154,10 @@ pub(super) fn recheck(turn: &Turn, binding: &str) -> Result<(), RpcError> {
 
 pub(super) fn recheck_locked(turn: &Turn, binding: &str, c: &Connection) -> Result<(), RpcError> {
     turn.validate(c)?;
-    if binding!="generate_video" && policy(c, &turn.sid)?.contains(binding) {
+    if turn.work_execution.is_none()
+        && binding != "generate_video"
+        && policy(c, &turn.sid)?.contains(binding)
+    {
         return Ok(());
     }
     let grant = active(
@@ -1020,10 +1180,14 @@ pub(super) struct Admission {
 
 #[cfg(test)]
 pub(super) fn admit(turn: &Turn, call: &Value) -> Result<Admission, RpcError> {
-    admit_scoped(turn,call,false)
+    admit_scoped(turn, call, false)
 }
 
-pub(super) fn admit_scoped(turn: &Turn, call: &Value, attachment:bool) -> Result<Admission, RpcError> {
+pub(super) fn admit_scoped(
+    turn: &Turn,
+    call: &Value,
+    attachment: bool,
+) -> Result<Admission, RpcError> {
     let c = db(&turn.core)?;
     turn.validate(&c)?;
     let member = turn.member().ok_or_else(|| invalid("group_required"))?;
@@ -1039,7 +1203,12 @@ pub(super) fn admit_scoped(turn: &Turn, call: &Value, attachment:bool) -> Result
         None
     };
     let allowed = policy(&c, &turn.sid)?;
-    let exempt = (name!="generate_video" && allowed.contains(binding.as_deref().unwrap_or(super::super::mcp::capability(name))))
+    let exempt = (name != "generate_video"
+        && allowed.contains(
+            binding
+                .as_deref()
+                .unwrap_or(super::super::mcp::capability(name)),
+        ))
         || (attachment && turn.work_execution.is_none() && allowed.contains(ATTACHMENT));
     let expected = turn.work_execution.as_deref();
     if let Some(exec)=expected && c.query_row(
@@ -1048,20 +1217,44 @@ pub(super) fn admit_scoped(turn: &Turn, call: &Value, attachment:bool) -> Result
         params![exec,required(call,"id")?],|r|r.get::<_,bool>(0))? {
         return Err(invalid("该调用已经登记，请查原结果。"));
     }
-    let decision = if exempt {
-        "exempt"
-    } else if expected.is_none() || (!automatic::permits(name) && automatic::current(&c,turn)?.is_some()) {
-        "execution_permission_required"
-    } else if current.as_ref().map(|v| v.1.as_str()) != expected {
+    let decision = if expected.is_some() && current.as_ref().map(|v| v.1.as_str()) != expected {
         "execution_grant_expired"
+    } else if !exempt
+        && !matches!(
+            name,
+            "job_status" | "job_output" | "job_cancel" | "video_status" | "video_cancel"
+        )
+        && c.query_row(
+            "SELECT EXISTS(SELECT 1 FROM work_audit WHERE execution=? AND decision='unknown')",
+            [expected],
+            |r| r.get::<_, bool>(0),
+        )?
+    {
+        "work_outcome_unknown"
+    } else if exempt {
+        "exempt"
+    } else if expected.is_none()
+        || (!automatic::permits(name) && automatic::current(&c, turn)?.is_some())
+    {
+        "execution_permission_required"
     } else {
         "started"
     };
     c.execute("INSERT INTO work_audit(sid,member,run,call_id,tool,work,execution,policy,decision,at) VALUES(?,?,?,?,?,?,?,?,?,?)",
         params![turn.sid,member,turn.run_id,required(call,"id")?,name,current.as_ref().map(|v|&v.0),expected,digest(&json!([allowed,binding,attachment])),decision,now_ms()])?;
-    let audit=c.last_insert_rowid();
-    if expected.is_some() && expected==current.as_ref().map(|v|v.1.as_str()) {
-        proof::start(&c,turn,call,audit,binding.as_deref(),!matches!(decision,"started"|"exempt"))?;
+    let audit = c.last_insert_rowid();
+    if expected.is_some() && expected == current.as_ref().map(|v| v.1.as_str()) {
+        proof::start(
+            &c,
+            turn,
+            call,
+            audit,
+            binding.as_deref(),
+            !matches!(decision, "started" | "exempt"),
+        )?;
+    }
+    if decision == "work_outcome_unknown" {
+        return Err(invalid("原操作结果未知，请先核实，不能重复执行。"));
     }
     if !matches!(decision, "started" | "exempt") {
         return Err(invalid(format!(
@@ -1079,30 +1272,49 @@ pub(super) fn admit_scoped(turn: &Turn, call: &Value, attachment:bool) -> Result
 }
 
 impl Admission {
-    pub(super) fn background(&self) -> Result<(),RpcError> {
-        db(&self.core)?.execute("UPDATE work_audit SET decision='exempt_running' WHERE seq=? AND decision='exempt'",[self.seq])?;
+    pub(super) fn background(&self) -> Result<(), RpcError> {
+        db(&self.core)?.execute(
+            "UPDATE work_audit SET decision='exempt_running' WHERE seq=? AND decision='exempt'",
+            [self.seq],
+        )?;
         Ok(())
     }
     pub(super) fn finish(self, success: bool) -> Result<(), RpcError> {
-        self.settle(if success {"ok"} else {"failed"},None,None)
+        self.settle(if success { "ok" } else { "failed" }, None, None)
     }
-    pub(super) fn settle(self, outcome:&str,generation:Option<&str>,artifact:Option<&str>)->Result<(),RpcError>{
-        self.settle_with_reads(outcome,generation,artifact,None)
+    pub(super) fn settle(
+        self,
+        outcome: &str,
+        generation: Option<&str>,
+        artifact: Option<&str>,
+    ) -> Result<(), RpcError> {
+        self.settle_with_reads(outcome, generation, artifact, None)
     }
-    pub(super) fn settle_with_reads(self,outcome:&str,generation:Option<&str>,artifact:Option<&str>,read:Option<(&str,&Value)>)->Result<(),RpcError>{
-        let success=matches!(outcome,"ok"|"disabled");
+    pub(super) fn settle_with_reads(
+        self,
+        outcome: &str,
+        generation: Option<&str>,
+        artifact: Option<&str>,
+        read: Option<(&str, &Value)>,
+    ) -> Result<(), RpcError> {
+        let success = matches!(outcome, "ok" | "disabled");
         let mut c = db(&self.core)?;
         let tx = c.transaction()?;
         tx.execute("UPDATE work_proofs SET outcome=?,generation=?,artifact=? WHERE audit=? AND outcome='pending'",
             params![outcome,generation,artifact,self.seq])?;
-        if success && tx.changes()==1 && let Some((name,read))=read {
-            let hashes=proof::read_targets(name,read);
-            tx.execute("INSERT INTO work_read_receipts(audit,requested,targets) VALUES(?,?,?)",
-                params![self.seq,read["total"].as_u64(),hashes.to_string()])?;
+        if success
+            && tx.changes() == 1
+            && let Some((name, read)) = read
+        {
+            let hashes = proof::read_targets(name, read);
+            tx.execute(
+                "INSERT INTO work_read_receipts(audit,requested,targets) VALUES(?,?,?)",
+                params![self.seq, read["total"].as_u64(), hashes.to_string()],
+            )?;
         }
         tx.execute(
             "UPDATE work_audit SET decision=CASE WHEN decision='exempt_running' THEN 'exempt' ELSE ? END WHERE seq=? AND decision IN ('started','exempt_running')",
-            params![if success { "finished" } else { "tool_error" }, self.seq],
+            params![if success { "finished" } else if outcome=="unknown" { "unknown" } else { "tool_error" }, self.seq],
         )?;
         tx.execute("UPDATE group_work SET state='failed', updated=?
              WHERE state='stopping' AND execution=(SELECT execution FROM work_audit WHERE seq=?)
@@ -1119,28 +1331,9 @@ pub(super) fn abort(turn: &Turn, reason: &str) -> Result<(), RpcError> {
     let mut c = db(&turn.core)?;
     let tx = c.transaction()?;
     if let Some((id, execution)) = active(&tx, turn, member)? {
-        tx.execute("UPDATE group_work SET state=CASE WHEN EXISTS(SELECT 1 FROM work_audit WHERE execution=? AND decision='started') THEN 'stopping' ELSE 'failed' END,reason=?,updated=? WHERE id=?",
-            params![execution,reason,now_ms(),id])?;
-        let job = list(&tx, &turn.sid, Some(&id), false)?;
-        let msg = notice(
-            &tx,
-            &turn.sid,
-            Some(member),
-            turn.task(),
-            &job,
-            "fail",
-            turn.lease["stepId"].as_str(),turn.lease["attemptId"].as_str(),
-        )?;
+        grants::revoke(&tx, &execution, reason)?;
+        tx.execute("UPDATE group_work SET state='cancelled',reason=? WHERE id=? AND EXISTS(SELECT 1 FROM automatic_work WHERE work=?)",params![reason,id,id])?;
         tx.commit()?;
-        drop(c);
-        event(
-            &turn.core,
-            &turn.sid,
-            true,
-            Some(member),
-            "group.work",
-            msg,
-        );
     }
     Ok(())
 }
@@ -1152,28 +1345,39 @@ pub(super) fn external_action(
 ) -> Result<Vec<Value>, RpcError> {
     let sid = required(d, "groupId")?;
     let actor = required(d, "participantId")?;
-    let scope = required(d, "requestId")?;
+    let scope = d["requestId"].as_str();
     let action = required(input, "action")?;
+    if scope.is_none() && !matches!(action, "complete" | "withdraw") {
+        return Err(invalid("missing_request"));
+    }
     if owner(c, sid)?.as_deref() != Some(actor) {
         return Err(invalid("external_owner_required"));
     }
-    if action != "publish" {
-        if !matches!(action, "confirm" | "approve" | "reject" | "fail") {
+    let key = digest(&json!([scope, action, input]));
+    if action != "publish"
+        && !c.query_row(
+            "SELECT EXISTS(SELECT 1 FROM work_events WHERE sid=? AND actor=? AND request=?)",
+            params![sid, actor, key],
+            |r| r.get::<_, bool>(0),
+        )?
+    {
+        if !matches!(action, "complete" | "withdraw" | "approve" | "reject") {
             return Err(invalid("decision_denied"));
         }
-        if !c.query_row("SELECT EXISTS(SELECT 1 FROM group_work WHERE sid=? AND request_id=? AND id=? AND updated=?)",params![sid,scope,required(input,"id")?,input["updatedAt"].as_i64()],|r|r.get::<_,bool>(0))?{return Err(invalid("work_version_changed"))}
+        if !c.query_row("SELECT EXISTS(SELECT 1 FROM group_work w WHERE sid=?1 AND id=?2 AND updated=?3 AND
+          (?4 IS NULL OR request_id=?4 OR EXISTS(SELECT 1 FROM work_grants g WHERE g.work=w.id AND g.scope=?4)))",params![sid,required(input,"id")?,input["updatedAt"].as_i64(),scope],|r|r.get::<_,bool>(0))?{return Err(invalid("work_version_changed"))}
     }
-    let key = digest(&json!([scope, action, input]));
     Ok(transition(
         c,
         Actor {
             sid,
-            scope: Some(scope),
+            scope,
             member: Some(actor),
             send: d["clientSendId"].as_str(),
             request: &key,
-            turn_key: Some(scope),
-            step: None, attempt:None,
+            turn_key: scope,
+            step: None,
+            attempt: None,
             through: None,
             foreground: true,
         },
@@ -1182,33 +1386,68 @@ pub(super) fn external_action(
     .1)
 }
 
-pub(super) fn review_summary(c:&Connection,sid:&str,id:&str)->RpcResult{
-    Ok(list(c,sid,Some(id),false)?["verification"].clone())
-}
-
-// A review wake is for a specific set of submissions. Ordinary routing,
-// pending work on other sends and an incoming new submission do not block it.
-pub(super) fn review_pending(c: &Connection, t: &Turn) -> Result<bool, RpcError> {
-    Ok(!review_ids(c,t)?.is_empty())
-}
-
-pub(super) fn closing_ids(t:&Turn) -> Result<BTreeSet<String>,RpcError>{
-    let mut ids=review_ids(&*db(&t.core)?,t)?;
-    ids.extend(active_id(t)?);
-    Ok(ids)
-}
-
-fn review_ids(c:&Connection,t:&Turn) -> Result<BTreeSet<String>,RpcError>{
-    let (Some(member), Some(ids)) = (t.member(), t.lease["reviewWorkIds"].as_array()) else {
-        return Ok(BTreeSet::new());
-    };
-    if ids.is_empty() || owner(c, &t.sid)?.as_deref() != Some(member) {
-        return Ok(BTreeSet::new());
+pub(super) fn external_list(
+    c: &Connection,
+    sid: &str,
+    member: &str,
+    scope: Option<&str>,
+) -> RpcResult {
+    let mut jobs = visible_work(c, sid, None, scope.is_none(), Some(member), scope)?;
+    for j in jobs.as_array_mut().unwrap() {
+        j.as_object_mut().unwrap().retain(|k, _| {
+            matches!(
+                k.as_str(),
+                "id" | "state" | "title" | "runner" | "updatedAt" | "restricted" | "reports"
+            )
+        });
     }
-    let mut q=c.prepare("SELECT id FROM group_work WHERE sid=?1 AND request_id=?2
-        AND state='submitted' AND id IN (SELECT value FROM json_each(?3))
-        AND coalesce(published_seq,0)>coalesce((SELECT history_after_seq FROM group_members
-            WHERE group_session_id=?1 AND id=?4),-1)")?;
-    Ok(q.query_map(params![t.sid, t.lease["requestId"].as_str(), json!(ids).to_string(), member],
-        |row|row.get(0))?.collect::<rusqlite::Result<_>>()?)
+    Ok(jobs)
+}
+
+// A route names the previous grant, not just a work ID. A delayed route
+// cannot follow a release, re-claim, owner change or member replacement.
+pub(super) fn link(c: &Connection, sid: &str, actor: &str, id: &str) -> RpcResult {
+    if owner(c, sid)?.as_deref() != Some(actor) {
+        return Err(invalid("work_role_denied"));
+    }
+    let job = list_for(c, sid, Some(id), true, Some(actor))?;
+    let member = required(&job, "runner")?;
+    if job["state"] != "active" || !grants::owns(c, id, member)? {
+        return Err(invalid("work_unavailable"));
+    }
+    list_for(c, sid, Some(id), true, Some(member))?;
+    let claim:i64=c.query_row("SELECT claim_seq FROM work_grants WHERE execution=? AND live=0 AND same_instance=1 AND claim_seq IS NOT NULL",
+        [job["executionId"].as_str()],|r|r.get(0)).optional()?.ok_or_else(||invalid("work_unavailable"))?;
+    Ok(
+        json!({"id":id,"owner":actor,"runner":member,"claim":claim,"previous":job["executionId"],"version":job["updatedAt"]}),
+    )
+}
+
+pub(super) fn resume(turn: &Turn, route: &Value) -> Result<(), RpcError> {
+    let mut conn = db(&turn.core)?;
+    let tx = conn.transaction()?;
+    turn.validate(&tx)?;
+    let id = required(route, "id")?;
+    let member = turn.member().ok_or_else(|| invalid("group_required"))?;
+    if route["runner"] != member || link(&tx, &turn.sid, required(route, "owner")?, id)? != *route {
+        return Err(invalid("work_version_changed"));
+    }
+    grants::issue(
+        &tx,
+        required(&turn.lease, "requestId")?,
+        Some(required(&turn.lease, "stepId")?),
+        id,
+        member,
+        route["claim"].as_i64(),
+    )?;
+    tx.execute(
+        "UPDATE group_work SET updated=max(updated+1,?) WHERE id=?",
+        params![now_ms(), id],
+    )?;
+    tx.commit()?;
+    Ok(())
+}
+
+pub(super) fn closing_ids(t: &Turn) -> Result<BTreeSet<String>, RpcError> {
+    Ok(active_id(t)?.into_iter().collect())
 }

@@ -6,14 +6,6 @@ mod picture;
 pub(super) mod video_generation;
 pub(super) use catalog::{available, names, ready, start};
 
-pub(super) fn result_schema() -> Value {
-    json!({"type":"array","description":"连接服务只填 serviceName，指定该服务读取文件另列一项填 serviceName 和 path。其他操作用 tool 和可选 target。纯文字省略。",
-      "items":{"type":"object","anyOf":[
-        {"type":"object","properties":{"serviceName":{"type":"string","pattern":"^[A-Za-z0-9_-]{1,32}$"},"path":{"type":"string","minLength":1}},"required":["serviceName"],"additionalProperties":false},
-        {"type":"object","properties":{"tool":{"type":"string"},"target":{"type":"string","description":"指定的文件路径、服务名称或资源编号"}},"required":["tool"],"additionalProperties":false}
-      ]}})
-}
-
 pub fn definitions(names: &[String]) -> Value {
     let catalog = catalog::current();
     let mut seen = HashSet::new();

@@ -165,6 +165,7 @@ impl Speech {
         let end=messages.last().map_or(*cursor,|m|m["seq"].as_i64().unwrap());
         let out=json!({"messages":messages,"cursor":end});
         if end!=*cursor {
+            turn.check()?;
             continuation::save(&c,turn,call,&out.to_string(),Value::Null,None)?;
             *cursor=end;
         }

@@ -1,5 +1,7 @@
 ## ADDED Requirements
 
+> **禁止额外采集对话数据。** 仅通过现有 CLI 查原群相关成员的真实上下文和已有记录，不监听、抓取、另存、导出或复制。截图只验界面，不能单凭前端消息判定对话过程。 下文为历史记录，旧取证方法不得复用。
+
 ### Requirement: ping FFI call returns pong
 The system SHALL verify that `ping` FFI function returns "pong", confirming basic FFI bridge connectivity.
 

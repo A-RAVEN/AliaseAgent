@@ -16,7 +16,7 @@ interface ProcessPage {
 }
 
 const states: Record<string, string> = {
-  open: '待认领', proposed: '待审核', active: '进行中', submitted: '待验收', done: '已完成',
+  open: '待认领', proposed: '待审核', active: '已认领', withdrawn: '已撤回', submitted: '待验收', done: '已完成',
   rejected: '未采纳', stopping: '停止中', failed: '未完成', cancelled: '已取消', deleted: '已删除',
 };
 function handoffText(outcome: string) {
@@ -165,7 +165,7 @@ export function GroupProcessRow({ row, videoDetail, groupId, client, memberName,
       </ol>
       {jobs.map(job => <details key={job.workId} open={job.state === 'failed'}>
         <summary className="cursor-pointer">{job.title} · {Object.hasOwn(states, job.state) ? states[job.state] : '状态未知'}</summary>
-        {job.runner && <div>执行人 {memberName(job.runner)}</div>}
+        {job.runner && <div>{job.state === 'active' ? '负责人' : '经手人'} {memberName(job.runner)}</div>}
         {job.issue === 'file_missing' && <div>未找到文件，无法读取。请检查路径。</div>}
         {job.summary && <div>{job.summary}</div>}
         <div>任务编号 {job.workId}</div>

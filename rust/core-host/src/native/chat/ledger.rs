@@ -315,6 +315,8 @@ fn store_reply(
             reply.presentation.is_object().then_some(&reply.presentation),
         )?
     }
+    let reported=terminal && !private && calls.is_empty() && (!reply.text.trim().is_empty() || !reply.attachments.is_empty())
+        && work::report(&tx,turn,n)?;
     let auto_events = if terminal && !private && member.is_some() && calls.is_empty() {
         work::automatic::settle(&tx,turn,reply,n)?
     } else { Vec::new() };
@@ -326,7 +328,7 @@ fn store_reply(
     if !private && turn.mode() == "owner" {
         turn.published.lock().unwrap().push(n);
     }
-    if !private && reply.presentation["notifyParticipantId"].is_string() {participation::dispatch(&turn.core);}
+    if reported || (!private && reply.presentation["notifyParticipantId"].is_string()) {participation::dispatch(&turn.core);}
     let mut row = json!({"id":id,"sessionId":sid,"role":"assistant","content":reply.text,"seq":n,"createdAt":now,
         "author":member,"visibility":visibility,"toolCalls":tools,"thinking":thinking,"tokenCount":reply.input,"outputTokenCount":reply.output,"attachments":[],"isFinal":terminal&&calls.is_empty()&&!private&&(!reply.text.is_empty()||!links.is_empty())});
     if !links.is_empty() {
@@ -381,7 +383,7 @@ pub(in crate::native) const PROCESS_EVIDENCE: &str = "(
 // Keep free-form diagnostics and acceptance criteria out of shared history.
 pub(in crate::native) const WORK_PROJECTION: &str = "
  SELECT json_set(json_remove(m.content,'$.acceptance','$.reason','$.invited'),'$.seq',m.seq,
-         '$.currentState',coalesce(w.state,'deleted'),
+         '$.currentState',CASE WHEN w.state='cancelled' AND w.reason='withdrawn' THEN 'withdrawn' ELSE coalesce(w.state,'deleted') END,
          '$.currentRunner',w.runner,'$.currentUpdatedAt',w.updated,
          '$.summary',CASE w.reason
             WHEN 'core_restarted' THEN '应用重启，工作中断'

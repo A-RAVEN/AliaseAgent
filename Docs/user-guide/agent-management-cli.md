@@ -32,6 +32,8 @@ Windows 版本目录在桌面程序旁提供 Rust 管理 CLI `aliasagent.exe`。
   & .\scripts\aliasagent.cmd --profile dev call workspace.show
 ```
 
+> **禁止另行采集对话数据。** 通过现有 CLI 直接核对原群相关成员的真实上下文和已有记录。禁止另设监听、轮询抓取、导出正文、复制数据库或另存快照。截图只核对界面，不能只凭前端消息判定对话过程。
+
 `context.usage.list` 只读，默认 20 条，每页最多 100 条。将返回的 `nextCursor` 传给下一页的 `cursor`，空值表示已读完。可加 `clientSendId`、`runId` 或 `attemptId` 筛选。后台摘要可能没有发送 ID。配对设备不能直接调用此方法。
 
 用 `group.view` 返回的 `snapshot.attemptId` 或 `lastUsage.attemptId` 对齐记录。查看 `purpose`、`retryOf`、`uploaded` 和 `status` 区分主请求、工具续轮、摘要和重试。`budget` 中的 `localInputTokens`、`candidateTokens`、`inputTokens` 分别为本地估算、候选预测、实际采用预算。`decision` 说明选择原因。完整回报看 `actualInputTokens`，空值看 `reason`。旧数据返回空列表和 `no_records`。原始计数字段在 `counts`，没有正文、令牌或图片。
@@ -377,7 +379,7 @@ aliasagent call mcp.status --empty
 '{"name":"files"}' | aliasagent call mcp.unregister
 ```
 
-同名提交会覆盖这一条服务。`ok=true` 表示保存成功，只有 `state=connected` 才代表发现成功。注册等待包含工具发现，模板只保存 `mcp_register` 这一项授权。使用 `mcp.status` 查看服务当前的 `generation` 和工具数量。换代后请重新核对来源。`context.usage.list` 的 `mcpTools` 记录实际上传的 MCP 目录，`group.work.get` 的 `verification.serviceReceipts` 分开记录连接和使用。要核实接入并读取，发布时可用 `requiredResults` 同时指定 `{"tool":"mcp_register","target":"files"}` 和 `{"tool":"mcp__files__read_text_file","target":"文件路径"}`。只保存禁用配置用 `mcp_save_disabled` 作为结果要求。详见 [MCP 结果与权限](mcp.md#在哪里配置)。配对客户端无法使用这两个写方法。
+同名提交会覆盖这一条服务。`ok=true` 表示保存成功，只有 `state=connected` 才代表发现成功。模板用 `mcp_register` 授权。通过 `mcp.status` 查看当前服务代次与工具，`context.usage.list` 的 `mcpTools` 查看实际上传的目录，`group.work.get` 的 `executions` 查看实际调用。另查工具返回值确认读取结果。配对客户端无法使用这两个写方法。
 
 ## 音频与音乐工具的默认值
 
@@ -398,7 +400,7 @@ aliasagent call mcp.status --empty
 
 ## 群聊里查看协作原文
 
-单人群仍用同一条 `group.send`。用户直接发给唯一内部群主时，无需先发一条消息要求它认领。用原 `groupId`、`clientSendId` 调用 `group.task.get`，对照 `workEvents` 的自动登记标记 `automatic`、`deliverySeq` 与 `publicMessages` 实际序号。结果未投递时不要凭命令成功推断已完成。用 `group.work.get` 核对工作，视频查 `videoGeneration.list` 中的原作业。结果未知时不要换发送标识重试。通过 `participant delegate` 发起的外部请求、跨群工作和模型显式发布的工作仍按原流程认领和验收。
+单人群仍用 `group.send`。直接请求唯一内部群主时无需手动派工。按群和发送 ID 查询 `group.task.get` 的 `toolSummaries` 和 `publicMessages`，核对实际执行与公开答复。正式工作另查 `group.work.get` 的 `reports` 和 `executions`，续做沿用 `claimSeq`，每次重新签发 `executionId`。
 
 默认先显示讨论和结果。点击提问下的「查看过程」可以按顺序看认领、交接、提交和工具记录。在群内选择「全部消息」按发言时间阅读，选择「默认」恢复折叠。旧版「精简显示」对应现在的默认模式。没有可靠来源的历史发言继续显示。三种模式都保留原件，成员收到的公开消息相同。
 
@@ -406,7 +408,7 @@ CLI 先用 `group.task.get` 查询原发送，再从 `publicMessages` 选取序�
 
 在支持 `core.ping.historyChunks` 的核心上，给 `message.query` 传 `{"sessionId":"G","pageSize":30,"publicOnly":true,"compact":true,"bytePaging":true}` 获取公开发言及关联提问。把 `publicOnly` 换成 `"privateMemberId":"A"` 单独查询该成员的过程。展开超大结果时用同一会话、成员和调用标识执行 `tool.detail`。如返回 `jsonChunk`，按[历史分段读取](web-core-shim.md#历史分段读取)中的版本和字节偏移继续。
 
-有工作时，按同一次成功验收、实际送达和公开提交选择结果。成员自报的用途不决定展示。交付条目的 `presentation.delivery` 列出工作、提交和确认序号，`partial` 表示原答复只对其中部分工作有效。成员提出的风险、问题和纠错在过程入口按作者汇总，系统告警单独显示。
+`presentation.delivery` 中的 `report` 指向正式工作的公开答复序号。历史提交和确认序号保持原样。标记完成、撤回或放弃不会生成公开答复。
 
 以下示例沿用已选定的群、发送和消息。用 `workspace.show` 设置目标，用 `workspace.inspect` 只读核对。同一时刻只保留一个就绪工作区。
 
@@ -473,7 +475,7 @@ $target | ConvertTo-Json | .\aliasagent.exe --profile dev call workspace.inspect
 @{jobId=$jobId} | ConvertTo-Json | .\aliasagent.exe --profile dev call videoGeneration.resume
 ```
 
-发起用户侧的生成仍需通过现有模板与 `group.send`：先用 `template.list` / `template.save`（勾选 `generate_video`，需要时以 `videoGenerationModel` 覆盖全局）与 `videoGeneration.setDefault` 配置，再用 `group.send` 发提问，由成员按工具调用 `generate_video` / `video_status` / `video_cancel`；CLI 不能直接代成员提交生成或验收工作。待成员显式把已完成的视频 ID 交进公开回复后，用 `video.inspect {videoId}`（返回 `videoId`、`filename`、`sha256`、`bytes`、`width`、`height`、`durationMs`、`frames`、`hasAudio`、`mimeType`）和 `video.read {videoId, offset, length}` 核对最终附件。当前成品附件是成员私有（`session_id` 为群、`message_id` 为空）：成员在 `group_react` / `group_route` 的 `attachment_ids` 里显式提交自己已取回的视频 ID 后才进入原群公开消息，沉默或未提交保持私有。`video.inspect/read` 在本机可按视频 ID 读取成员私有成品（配对设备不能读取未公开的成品）；未公开前不会进入其他消息或上下文。等待超时、失联或授权失效只停止轮询并保留原记录与查询入口，不冒称失败、取消或成功；未确认真实视频服务前，配置回读、作业回执和本地附件都不能证明真实视频已生成。
+发起用户侧的生成仍需通过现有模板与 `group.send`：先用 `template.list` / `template.save`（勾选 `generate_video`，需要时以 `videoGenerationModel` 覆盖全局）与 `videoGeneration.setDefault` 配置，再用 `group.send` 发提问，由成员按工具调用 `generate_video` / `video_status` / `video_cancel`；CLI 不能直接代成员提交生成请求或代群主标记工作完成。待成员显式把已完成的视频 ID 交进公开回复后，用 `video.inspect {videoId}`（返回 `videoId`、`filename`、`sha256`、`bytes`、`width`、`height`、`durationMs`、`frames`、`hasAudio`、`mimeType`）和 `video.read {videoId, offset, length}` 核对最终附件。当前成品附件是成员私有（`session_id` 为群、`message_id` 为空）：成员在 `group_react` / `group_route` 的 `attachment_ids` 里显式提交自己已取回的视频 ID 后才进入原群公开消息，沉默或未提交保持私有。`video.inspect/read` 在本机可按视频 ID 读取成员私有成品（配对设备不能读取未公开的成品）；未公开前不会进入其他消息或上下文。等待超时、失联或授权失效只停止轮询并保留原记录与查询入口，不冒称失败、取消或成功；未确认真实视频服务前，配置回读、作业回执和本地附件都不能证明真实视频已生成。
 
 用 `workspace.show` 定位，随后用相同参数调用 `workspace.inspect` 只读核对。定位不会修改目标、生成视频或替成员确认工作。
 
@@ -489,7 +491,7 @@ $target | ConvertTo-Json | .\aliasagent.exe --profile dev call workspace.inspect
 
 模板的 toolOverrides 支持 group_create_child、group_external_read、group_external_send、group_external_decide。true 开启，false 关闭，null 恢复默认，省略不变。template.list 的 toolStates 说明实际选择，成员仍受工具子集和工作授权约束。
 
-群成员用 group_send 的 notifyParticipantId 指定已授权读取的外部参与者。排队后改稿省略该字段保留原目标，null 清除。普通文字提及不会触发通知。group.delegation.get 的 events 可核对委托结束及待验收的关联事件。consumed 为 read 表示主动读取，其他非空值指向接收执行，实际模型接收仍需核对输入和请求状态。failure 说明提醒未送达，原委托状态单独查看。
+群成员用 group_send 的 notifyParticipantId 指定已授权读取的外部参与者。排队后改稿省略该字段保留原目标，null 清除。普通文字提及不会触发通知。group.delegation.get 的 events 可核对委托结束及公开汇报的关联事件。consumed 为 read 表示主动读取，其他非空值指向接收执行，实际模型接收仍需核对输入和请求状态。failure 说明提醒未送达，原委托状态单独查看。
 
 ## 应用外调用者
 

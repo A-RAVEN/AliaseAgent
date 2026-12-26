@@ -1,5 +1,7 @@
 ## 1. 基础设施
 
+> **禁止额外采集对话数据。** 只查原群相关成员的真实上下文和已有记录。禁止另设监听、另存、导出或复制。截图只验界面。下文为历史记录，旧取证方式不得复用。
+
 - [x] 1.1 创建目录结构：`test/smoke/` + `test/smoke/references/` + `test/smoke/output/`，`.gitignore` 中忽略 `output/`
 - [x] 1.2 创建 `test/smoke/utils.sh`：`check_deps()`（验证 旧界面框架/旧核心/powershell/sqlite3 在 PATH）、`launch_app()`、`kill_app()`、`wait_for_window()`、`capture_screenshot()`（PowerShell CopyFromScreen）、`verify_logs()`、`verify_db()`
 

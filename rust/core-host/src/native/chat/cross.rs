@@ -11,7 +11,7 @@ pub(super) fn live(c: &Connection, t: &Turn) -> Result<(), RpcError> {
     if let Some(id)=t.lease["requestId"].as_str()
         && c.query_row("SELECT EXISTS(SELECT 1 FROM delegations d JOIN external_participants e ON e.id=d.participant
            WHERE d.id=? AND d.target=? AND (d.status NOT IN ('accepted','running') OR e.revoked IS NOT NULL
-           OR (d.source<>'@caller' AND NOT EXISTS(SELECT 1 FROM group_work w WHERE w.sid=d.source AND w.execution=d.execution AND w.state='active'))))",
+           OR (d.source<>'@caller' AND NOT EXISTS(SELECT 1 FROM group_work w WHERE w.sid=d.source AND w.execution=d.execution AND w.state='active' AND w.execution IN (SELECT execution FROM work_grants WHERE live=1 AND same_instance=1)))))",
            params![id,t.sid],|r|r.get::<_,bool>(0))? {
           return Err(invalid("delegation_expired"))
     }
@@ -26,8 +26,8 @@ fn authority(c: &Connection, t: &Turn) -> Result<(), RpcError> {
             WHERE sid=?
             AND runner=?
             AND execution=?
-            AND state='active')",
-            params![t.sid, t.member(), t.work_execution],
+            AND state='active' AND execution IN (SELECT execution FROM work_grants WHERE live=1 AND same_instance=1 AND scope=?))",
+            params![t.sid, t.member(), t.work_execution,t.lease["requestId"].as_str()],
             |r| r.get::<_, bool>(0),
         )?
     {
@@ -188,6 +188,15 @@ pub(super) fn prepare(c: &Connection, t: &Turn, p: &Value) -> Result<(Value, boo
         d["clientSendId"] = json!(client);
         return Ok((d, true));
     }
+    if p.get("continueWork").is_some() {
+        if a["delegate"]!=true || p.get("tasks").is_some() {return Err(invalid("external_owner_required"))}
+        let link=work::link(c,sid,required(&a,"id")?,required(p,"continueWork")?)?;
+        if link["version"]!=p["updatedAt"] {return Err(invalid("work_version_changed"))}
+        let target=json!([link["runner"]]);
+        if !p["recipientIds"].is_null() && p["recipientIds"]!=target {return Err(invalid("invalid_recipient"))}
+        d["recipientIds"]=target;
+        d["_resume"]=link;
+    }
     d["requestId"] = json!(new_id());
     d["clientSendId"] = json!(new_id());
     check_ancestry(c, t, sid)?;
@@ -226,7 +235,7 @@ pub(super) fn public_read(c:&Connection,a:&Value,p:&Value,consume:bool)->RpcResu
     let sid = required(p, "groupId")?;
     let request = opt(p, "requestId")?;
     let mut status = None;
-    let mut jobs = vec![];
+
     if let Some(id) = request {
         status = Some(
             c.query_row(
@@ -237,22 +246,10 @@ pub(super) fn public_read(c:&Connection,a:&Value,p:&Value,consume:bool)->RpcResu
             .optional()?
             .ok_or_else(|| invalid("invalid_reference"))?,
         );
-        if a["delegate"] == true && admin::owner(c, sid)?.as_deref() == a["id"].as_str() {
-            let mut q = c.prepare(
-                "SELECT id,title,state,updated,runner,acceptance
-            FROM group_work
-            WHERE sid=?
-            AND request_id=?
-            AND published_seq>?
-            ORDER BY rowid",
-            )?;
-            jobs=q.query_map(params![sid,id,a["after"].as_i64()],|r|Ok(json!({"id":r.get::<_,String>(0)?,"title":r.get::<_,String>(1)?,"state":r.get::<_,String>(2)?,"updatedAt":r.get::<_,i64>(3)?,"runner":r.get::<_,Option<String>>(4)?,"acceptance":r.get::<_,Option<String>>(5)?})))?.collect::<rusqlite::Result<Vec<_>>>()?;
-        }
-        for job in &mut jobs{
-            let current=work::review_summary(c,sid,required(job,"id")?)?;
-            if !current.is_null(){job["verification"]=current;}
-        }
     }
+    let jobs=if a["delegate"]==true && admin::owner(c,sid)?.as_deref()==a["id"].as_str(){
+        work::external_list(c,sid,required(a,"id")?,request)?.as_array().cloned().unwrap_or_default()
+    }else{vec![]};
     let after = p["afterSeq"]
         .as_i64()
         .unwrap_or(0)
@@ -308,7 +305,7 @@ async fn wait(t:&Turn,call:&Value)->RpcResult {
             let advanced=latest>*initial.get_or_insert(latest);
             if start.elapsed()>=duration || advanced || v["hasMore"]==true
                 || (v["status"].is_string() && !matches!(v["status"].as_str(),Some("running"|"accepted")))
-                || jobs.iter().any(|j|matches!(j["state"].as_str(),Some("submitted"|"proposed")))
+                || jobs.iter().any(|j|matches!(j["state"].as_str(),Some("proposed")))
                 || ((!v["status"].is_string() || p.get("afterSeq").is_some()) && !messages.is_empty()) {
                 let scope=json!({"groupId":p["groupId"],"participant":a,"execution":t.work_execution,"jobs":!jobs.is_empty()});
                 continuation::save(&tx,t,call,&v.to_string(),scope,None)?;
@@ -323,23 +320,28 @@ async fn wait(t:&Turn,call:&Value)->RpcResult {
     }
 }
 pub(super) fn verify_decision(c: &Connection, t: &Turn, p: &Value, cancel: bool) -> RpcResult {
+    if cancel && !p.as_object().is_some_and(|o|o.keys().all(|k|matches!(k.as_str(),"action"|"groupId"|"requestId"|"reason"|"id"|"updatedAt"))) {
+        return Err(invalid("invalid_cancel_parameters"));
+    }
     let a = access(c, t, p, if cancel { "send" } else { "delegate" })?;
     let mut d = p.clone();
     d["participantId"] = a["id"].clone();
+    if p.get("requestId").is_none() && matches!(p["action"].as_str(),Some("complete"|"withdraw")) {
+        return Ok(d)
+    }
     d["clientSendId"] = json!(
         c.query_row(
-            "SELECT target_send
+            "SELECT CASE WHEN status IN ('accepted','running') THEN target_send END
             FROM delegations
             WHERE id=?
-            AND participant=?
-            AND execution=?
-            AND status='running'",
+            AND participant=? AND target=? AND operation='send'
+            AND (NOT ? OR (execution=? AND status='running'))",
             params![
                 required(p, "requestId")?,
-                a["id"].as_str(),
+                a["id"].as_str(),p["groupId"].as_str(),cancel,
                 t.work_execution
             ],
-            |r| r.get::<_, String>(0)
+            |r| r.get::<_, Option<String>>(0)
         )
         .optional()?
         .ok_or_else(|| invalid("decision_expired"))?
@@ -350,8 +352,10 @@ pub(super) fn decide(t: &Turn, p: &Value) -> Result<Vec<Value>, RpcError> {
     let mut c = db(&t.core)?;
     let tx = c.transaction()?;
     let d = verify_decision(&tx, t, p, false)?;
+    let stop=work::cancellation(&tx,required(p,"groupId")?,d["participantId"].as_str(),p)?;
     let msgs = work::external_action(&tx, &d, p)?;
     tx.commit()?;
+    if !msgs.is_empty() && let Some(sender)=stop {let _=sender.send(true);}
     Ok(msgs)
 }
 pub(super) fn supervise(core: Core, sid: String, id: String) {
@@ -365,7 +369,7 @@ pub(super) fn supervise(core: Core, sid: String, id: String) {
             FROM group_work w
             WHERE w.sid=d.source
             AND w.execution=d.execution
-            AND w.state='active'))
+            AND w.state='active' AND w.execution IN (SELECT execution FROM work_grants WHERE live=1 AND same_instance=1)))
             FROM delegations d
             JOIN external_participants e ON e.id=d.participant
             WHERE d.id=?
@@ -395,7 +399,7 @@ pub(super) async fn tool(t: &Turn, call: &Value) -> RpcResult {
     let keys = match name {
         "group_create_child" => "title members clientRequestId ownerKind shareWorkspace",
         "group_external_send" => {
-            "groupId text clientRequestId previousRequestId tasks recipientIds"
+            "groupId text clientRequestId previousRequestId tasks recipientIds continueWork updatedAt"
         }
         "group_external_read" => "groupId requestId afterSeq limit waitMs",
         "group_external_decide" => "groupId requestId id updatedAt action reason acceptance",

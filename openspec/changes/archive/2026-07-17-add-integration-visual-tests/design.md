@@ -1,5 +1,7 @@
 ## Context
 
+> **禁止额外采集对话数据。** 只查原群相关成员的真实上下文和已有记录。禁止另设监听、另存、导出或复制。截图只验界面。下文为历史记录，旧取证方式不得复用。
+
 当前 `SidecarBridge` 是 `原生接口` 直接调用 C++ DLL 的单例。widget test 无法通过它驱动数据流——没有真实密钥、没有网络、没有 DLL。`add-widget-interaction-tests` 已通过 Fake repo 覆盖到 Repository 层，但消息发送→SSE 回调→状态更新的完整链路仍无法测试。
 
 需要提取 `ISidecar` 接口，创建 `FakeSidecar` 实现，注入到 `ChatScreen`，使 integration test 能控制整个数据流。

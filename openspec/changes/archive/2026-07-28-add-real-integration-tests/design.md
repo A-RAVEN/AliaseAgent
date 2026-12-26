@@ -1,5 +1,7 @@
 ## Context
 
+> **禁止额外采集对话数据。** 只查原群相关成员的真实上下文和已有记录。禁止另设监听、另存、导出或复制。截图只验界面。下文为历史记录，旧取证方式不得复用。
+
 当前测试架构三层：
 - **Tier 1 (C++ Catch2)**: 单元测试覆盖 provider 逻辑、SSRF blocklist、write callback 等，但不经过 `sidecar_api.cpp` FFI 包装器
 - **Tier 2 (旧核心 widget)**: 使用 FakeSidecar，完全模拟 FFI 调用

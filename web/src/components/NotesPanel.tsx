@@ -38,7 +38,7 @@ export function NotesPanel({client,id,command}:{client:CoreClient;id:string;comm
    }catch(e){if(token===epoch.current)fail(String(e))}
  }
  const match=data?.comparison?.match;
- return <section className="max-h-[75vh] max-w-full overflow-auto p-3 text-sm">
+ return <section className="max-h-notes max-w-full overflow-auto p-3 text-sm">
    {error&&<p role="alert">{error} <button type="button" onClick={()=>refresh(x=>x+1)}>重试</button></p>}
    {wav&&<audio controls src={wav}/>}
    {data&&<>

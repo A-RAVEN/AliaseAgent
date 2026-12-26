@@ -190,6 +190,10 @@ pub(super) fn modify_in(
             overrides.as_ref().unwrap_or(&Value::Null),
         )?;
     } else {
+        if reset {
+            tx.execute("UPDATE work_grants SET same_instance=0,live=0,ended=coalesce(ended,'member_changed')
+                WHERE member=? AND work IN (SELECT id FROM group_work WHERE sid=? AND state='active')",params![member,id])?;
+        }
         tx.execute(
             "UPDATE group_members SET name=?1,template_name=?2,
             overrides_json=CASE WHEN ?3 THEN ?4 ELSE overrides_json END,

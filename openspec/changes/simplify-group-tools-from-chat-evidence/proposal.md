@@ -19,6 +19,8 @@
 
 ### Modified Capabilities
 
+- `user-documentation` 统一群主和成员指南，说明跨轮持续负责与实际执行的区别。
+
 - `group-task-authorization` 以群为任务归属，明确持续认领、每次执行的授权、放弃、完成与撤回，移除验收字段。
 - `agent-group-chat` 分离发言、执行和任务结果，保留真实交付及错误。取消验收唤醒和按发送判任务失败。
 - `agent-management-cli` 同步当前群工作、跨轮查询、群主决定和原发送记录的区别。

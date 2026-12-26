@@ -4,7 +4,7 @@ use super::*;
 use rusqlite::OpenFlags;
 use std::fs;
 
-pub(super) const VERSION: i64 = 35;
+pub(super) const VERSION: i64 = 36;
 const SCHEMA: &str = include_str!("schema.sql");
 
 pub fn open(root: &Path, config: &Path) -> Result<Connection, RpcError> {
@@ -72,6 +72,9 @@ fn initialize(db: &mut Connection, version: i64) -> rusqlite::Result<()> {
         upgrade(&tx, version)?;
     }
     if version < VERSION {
+        tx.execute_batch("DROP TRIGGER IF EXISTS revoke_member_work;
+            DROP TRIGGER IF EXISTS revoke_workspace_work;
+            DROP TRIGGER IF EXISTS notify_review;")?;
         tx.execute_batch(SCHEMA)?;
         if version > 0 && version < 26 {
             unify_chats(&tx)?;
@@ -116,17 +119,27 @@ CREATE TABLE IF NOT EXISTS automatic_artifacts (
     )?;
     // Unlike local writes, a video job has a separate durable remote receipt.
     // A restart ends its local watch without authorizing another submission.
-    tx.execute("UPDATE work_audit SET decision='interrupted' WHERE decision='started' AND tool='generate_video'",[])?;
-    tx.execute("UPDATE group_work SET state=CASE WHEN EXISTS(SELECT 1 FROM work_audit a WHERE a.execution=group_work.execution AND decision='started') THEN 'stopping' ELSE 'failed' END, reason='core_restarted' WHERE state IN ('active','stopping','open','submitted')", [])?;
-    tx.execute(
-        "UPDATE group_work SET state='rejected',reason='core_restarted' WHERE state='proposed'",
-        [],
-    )?;
-    tx.execute("UPDATE group_work SET state='failed',reason=coalesce(reason,'cancelled') WHERE state='cancelled'", [])?;
-    tx.execute(
-        "UPDATE group_work SET request_id=NULL WHERE request_id IS NOT NULL AND request_id NOT IN (SELECT id FROM delegations)",
-        [],
-    )?;
+    tx.execute("UPDATE work_audit SET decision='unknown' WHERE decision='started' AND tool='generate_video'",[])?;
+    if version < 36 {
+        tx.execute_batch("
+          INSERT OR IGNORE INTO work_grants(execution,work,member,scope,claim_seq,live,ended,started_at)
+          SELECT w.execution,w.id,w.runner,coalesce(w.request_id,''),(
+            SELECT max(m.seq) FROM messages m WHERE m.session_id=w.sid AND m.visibility='work-event'
+             AND json_extract(m.content,'$.action')='claim' AND json_extract(m.content,'$.workId')=w.id
+             AND json_extract(m.content,'$.runner')=w.runner
+          ),0,'core_restarted',w.updated FROM group_work w WHERE w.state IN ('active','stopping');
+          UPDATE group_work SET state='open',runner=NULL,execution=NULL
+            WHERE state='submitted' AND NOT EXISTS(SELECT 1 FROM automatic_work a WHERE a.work=group_work.id);
+          UPDATE group_work SET state='failed' WHERE state='stopping' AND NOT EXISTS
+            (SELECT 1 FROM work_audit a WHERE a.execution=group_work.execution AND decision='started');")?;
+    }
+    tx.execute_batch("
+        UPDATE work_grants SET live=0,ended='core_restarted' WHERE live=1;
+        UPDATE work_grants SET ended='core_restarted' WHERE EXISTS
+          (SELECT 1 FROM work_audit a WHERE a.execution=work_grants.execution AND decision='started');
+        UPDATE group_work SET reason='core_restarted' WHERE state='stopping';
+        UPDATE group_work SET state='cancelled',reason='interrupted'
+          WHERE state IN ('active','submitted') AND EXISTS (SELECT 1 FROM automatic_work a WHERE a.work=group_work.id);")?;
     // No unfinished delivery can survive a worker generation change.
     tx.execute("UPDATE group_tasks SET status='interrupted',stop_reason='interrupted' WHERE status IN ('accepted','running')",[])?;
     tx.execute(

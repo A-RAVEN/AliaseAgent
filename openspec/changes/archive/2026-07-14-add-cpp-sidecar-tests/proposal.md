@@ -1,5 +1,7 @@
 ## Why
 
+> **禁止额外采集对话数据。** 只查原群相关成员的真实上下文和已有记录。禁止另设监听、另存、导出或复制。截图只验界面。下文为历史记录，旧取证方式不得复用。
+
 The C++ Sidecar DLL handles all API communication (HTTP, SSE parsing, JSON assembly, tool execution) — the most critical and complex part of the system. Currently zero automated tests exist for the C++ side. The `ffi-bridge`, `model-gateway`, and `basic-tools` specs (40+ scenarios) have no verification beyond manual testing and the smoke test's "app launched and didn't crash" check. A C++ test harness with recorded/replayed SSE fixtures would catch regressions in the parsing and protocol layers.
 
 ## What Changes

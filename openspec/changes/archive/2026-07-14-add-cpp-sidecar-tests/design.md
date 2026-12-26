@@ -1,5 +1,7 @@
 ## Context
 
+> **禁止额外采集对话数据。** 只查原群相关成员的真实上下文和已有记录。禁止另设监听、另存、导出或复制。截图只验界面。下文为历史记录，旧取证方式不得复用。
+
 The C++ Sidecar DLL (`sidecar.dll`) is the most complex component — it handles HTTP/SSE communication with the Anthropic API, JSON parsing/assembly, and tool execution with filesystem access. The `ffi-bridge`, `model-gateway`, and `basic-tools` specs define 40+ behavioral scenarios. Currently zero automated C++ tests exist. A C++ test harness with recorded SSE fixtures provides the fastest path to coverage without requiring a live API key.
 
 **Code structure reality**: SSE parsing is NOT a standalone class — it is inline in the static `write_callback()` function (`model_gateway.cpp:68-206`) tightly coupled to `ModelGateway::Impl*`. HTTP request construction is NOT a separate builder — headers, body, and CURL options are built inline in `ModelGateway::execute()` (`model_gateway.cpp:293-351`). Rather than refactoring production code, tests use an embedded TCP mock server — `ModelGateway::execute()` sends requests to localhost where the mock server replays SSE fixture data and inspects incoming request headers/body.

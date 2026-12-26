@@ -1,5 +1,7 @@
 # Android 双来源换机 N04–N07
 
+> **禁止额外采集对话数据。** 仅通过现有 CLI 查原群相关成员的真实上下文和已有记录，不监听、抓取、另存、导出或复制。截图只验界面，不能单凭前端消息判定对话过程。 下文为历史记录，旧取证方法不得复用。
+
 使用官方 Android Emulator 37.3.10 的独立 Android 35 实例 `rustmobiledual:5572`，安装独立验收包 `com.aliasagent.mobile.acceptance.dual`。设备只经自己的环回 DNS、ADB reverse 与双域 CONNECT 代理测试。A、B 各有不同 Rust 核心、独立工作区和独立设备授权，分别显示「配对验收 · 电脑 A」与「配对验收 · 电脑 B」。原测试设备及 19455 夹具未被操作。
 
 ## 已完成的真实交互

@@ -1,5 +1,7 @@
 ## MODIFIED Requirements
 
+> **禁止额外采集对话数据。** 仅通过现有 CLI 查原群相关成员的真实上下文和已有记录，不监听、抓取、另存、导出或复制。截图只验界面，不能单凭前端消息判定对话过程。 下文为历史记录，旧取证方法不得复用。
+
 ### Requirement: Setup dialog renders
 
 The system SHALL render the setup flow as a two-step wizard when no config exists, and SHALL keep the existing follow-up ask (补问) path working: step one collects provider name, gateway base URL and API key (first-run defaults: provider name `magpie`, base URL `http://127.0.0.1:3425`, API key `magpie` — all editable; user decisions 2026-11-04, replacing the old hardcoded `anthropic` default; the magpie gateway convention is that the key literal is `magpie`); step two keeps the existing mandatory max-context-tokens input (positive integer) for the `general` template — its absence previously made the dialog re-appear, and that behavior SHALL NOT be dropped. The flow SHALL not be closable before both steps submit successfully (`barrierDismissible: false` semantics preserved), and existing widget assertions on the window field SHALL keep passing.

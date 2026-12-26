@@ -1,5 +1,7 @@
 ## 1. ISidecar 接口提取
 
+> **禁止额外采集对话数据。** 只查原群相关成员的真实上下文和已有记录。禁止另设监听、另存、导出或复制。截图只验界面。下文为历史记录，旧取证方式不得复用。
+
 - [x] 1.1 `lib/services/sidecar_bridge`：提取 `abstract class ISidecar`，包含 `sendMessage()` 和 `setWorkspace()` 签名
 - [x] 1.2 `SidecarBridge` 改为 `implements ISidecar`，签名和方法体不变
 - [x] 1.3 `lib/main`：`ChatScreen` 新增可选参数 `ISidecar? sidecar`，默认 `SidecarBridge.instance`

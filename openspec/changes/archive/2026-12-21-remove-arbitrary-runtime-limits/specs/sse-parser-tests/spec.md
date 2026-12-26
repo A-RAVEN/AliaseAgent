@@ -1,5 +1,7 @@
 ## MODIFIED Requirements
 
+> **禁止额外采集对话数据。** 仅通过现有 CLI 查原群相关成员的真实上下文和已有记录，不监听、抓取、另存、导出或复制。截图只验界面，不能单凭前端消息判定对话过程。 下文为历史记录，旧取证方法不得复用。
+
 ### Requirement: Parse tool use events
 The C++ SSE parser SHALL accumulate input_json_delta fragments and deliver the complete tool_use at content_block_stop.
 

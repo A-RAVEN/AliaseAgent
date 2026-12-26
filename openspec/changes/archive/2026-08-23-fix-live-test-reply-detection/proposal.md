@@ -1,5 +1,7 @@
 ## Why
 
+> **禁止额外采集对话数据。** 只查原群相关成员的真实上下文和已有记录。禁止另设监听、另存、导出或复制。截图只验界面。下文为历史记录，旧取证方式不得复用。
+
 Live UI 测试用 `completedAssistant`/`latestAssistantText`——对 widget 树的一次性 `find.byWidgetPredicate((w) => w is MessageBubble && w.role=='assistant' && !w.isStreaming)` 扫描。它只在 `MessageBubble` 已被 `ListView.builder`(chat_area:93-116)建出时命中;若回复气泡尚未 build / 已回收 / 在视口外,finder 返回空 → 测试误判"无回复"。
 
 `real_api_test` 3.3 实录(2026-08-23,`-d windows` + `ALIASAGENT_LOG_LEVEL=trace`):模型返回完整正确答复(`stop_reason=end_turn`),app **已存储**(`main:906 turnText.isNotEmpty` → `_msgRepo.insert`)且**已渲染**(截图 `3.3_edit_file.png` 清晰显示完整 Assistant 答复气泡),但测试报 silent-completion 假 fail——因为检查那一刻该气泡还没被列表 build 出来。

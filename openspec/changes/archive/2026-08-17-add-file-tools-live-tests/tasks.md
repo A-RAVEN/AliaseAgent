@@ -1,5 +1,7 @@
 ## 1. Live 隔离机制
 
+> **禁止额外采集对话数据。** 只查原群相关成员的真实上下文和已有记录。禁止另设监听、另存、导出或复制。截图只验界面。下文为历史记录，旧取证方式不得复用。
+
 - [x] 1.1 新建项目根 `原测试配置`，配置 `tags: live: skip: "Live test requires a real model API key. Run with: 历史窗口测试 --tags live --run-skipped test/integration/live_file_tools_test"`（skip 消息内嵌**规范命令**，与 design D1 / proposal / DEBUGGING.md 完全一致）
 - [x] 1.2 端到端验证隔离语义（第 2 轮 finding 6 后重跑留存输出）：a) 默认 原版命令（见迁移前记录） → `b420ydy83.output` 显示 `Skip: Live test requires a real model API key...` + `All tests skipped`（带原因、不发请求）✓；b) 规范命令 原版命令（见迁移前记录） 真正运行 4 用例 ✓（见 3.2 运行清单）；c) 无完整 config（USERPROFILE 指向无 config 路径）+ `--run-skipped` → `bn3gy1f06.output` 显示 `live file tools suite skipped` 通过、4 真实用例未注册、不发请求 ✓。实测与本地源码确认的语义一致
 - [x] 1.3 给 `live_file_tools_test` 加 `@Tags(['live'])` 注解（**实测**：`@Tags(['live'])` + `library;` 置于文件顶部，历史静态检查 通过、原版命令（见迁移前记录） 识别并跳过——注解在该 SDK 版本可用，无需 test(tags:) 回退）

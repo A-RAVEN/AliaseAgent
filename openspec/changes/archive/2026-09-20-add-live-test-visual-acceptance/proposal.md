@@ -1,5 +1,7 @@
 ## Why
 
+> **禁止额外采集对话数据。** 只查原群相关成员的真实上下文和已有记录。禁止另设监听、另存、导出或复制。截图只验界面。下文为历史记录，旧取证方式不得复用。
+
 Live 测试（`integration_test/real_api_test`、`integration_test/live_file_tools_test`）用**真实模型 + 真实桌面包**（`-d windows`）驱动完整应用，但断言只校验文本/状态，**从不留存界面画面**——真实模型渲染出的回答气泡、工具卡、思考卡的实际视觉效果，审查者无从看见。现有两条视觉路线都覆盖不到这个洞：`visual-assertions` 用 PowerShell `CopyFromScreen` 截的是**独立 exe** 的全屏黑盒；`visual-regression` 用 `RepaintBoundary.toImage()` 但配 **FakeSidecar 假事件**（无真实模型输出，看不到真实回答/真实工具结果）。同时主循环（Claude）拥有**原生视觉**（`Read` 工具直读 PNG，不依赖任何 MCP 图像分析工具），恰好能对 live 测试的截图做**判断式视觉效果验收**。主循环自身本就不依赖 MCP 图像工具，原生读图可用且免去 MCP 分析工具的依赖/质量不确定性——这一选择基于**主循环自身能力**，而非 MCP 禁令（该禁令约束的是 Workflow agent，不是做验收的主循环，见批判性自审 #10）。
 
 ## What Changes

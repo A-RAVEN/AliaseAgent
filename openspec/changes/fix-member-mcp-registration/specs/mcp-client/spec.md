@@ -1,3 +1,5 @@
+> 2026-12-26 与 [群任务简化](../../../simplify-group-tools-from-chat-evidence/overlap.md) 对齐。依 E5、E8 区分真实操作与群主决定。 原条款见 Git 54ca393，保留历史验收及未验结论。
+
 ## MODIFIED Requirements
 
 ### Requirement: agent 自助注册工具（mcp_register / mcp_unregister / mcp_list）
@@ -93,7 +95,7 @@
 
 ### Requirement: 成员实际使用新服务的依据
 
-系统 SHALL 将配置保存、连接、工具发现和实际调用分别关联至本次工作及服务代次，使用群工作验收检查，不以配置成功或工作结清推断文件内容。
+系统 SHALL 将配置保存、连接、工具发现和实际调用分别关联至本次工作及服务代次，按实际工具回执记录，不以配置成功或工作结清推断文件内容。
 
 #### Scenario: 接入并读取文件
 

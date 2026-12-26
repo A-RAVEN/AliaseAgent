@@ -1,5 +1,7 @@
 # AliasAgent 交互审阅 · 2026-12-16
 
+> **禁止另行采集对话数据。** 通过现有 CLI 直接核对原群相关成员的真实上下文和已有记录。禁止另设监听、轮询抓取、导出正文、复制数据库或另存快照。截图只核对界面，不能只凭前端消息判定对话过程。 历史材料保留原结论及限制，不作为新的取证指令。
+
 **最值得拿掉的是那些要求用户重复决定，或者让用户以为自己做了选择、实际却没生效的控件。** 以“项目经理带编程工程师开一个群”为例，建议从聊天列表点「＋」，选群主，勾同伴，创建。默认不弹键盘。用户应该在发送第一句话时才需要打字。
 
 [试一下建群草案](interaction-review-2026-12-16.html) · [现有手机列表截图](../openspec/changes/archive/2026-12-15-add-parent-child-group-collaboration/evidence/android-tree.png) · [现有手机聊天截图](../openspec/changes/archive/2026-12-15-add-parent-child-group-collaboration/evidence/android-home.png) · [现有桌面截图](../openspec/changes/archive/2026-12-15-add-parent-child-group-collaboration/evidence/pc-tree.png)

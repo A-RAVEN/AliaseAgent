@@ -485,6 +485,7 @@ struct Reply {
     parts: Vec<Value>,
     pass: bool,
     routes: Vec<String>,
+    continuation: Option<Value>,
     thinking: Value,
     input: i64,
     output: i64,

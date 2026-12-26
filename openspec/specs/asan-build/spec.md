@@ -2,6 +2,8 @@
 
 ## Purpose
 
+> **禁止额外采集对话数据。** 涉及真实对话时，只用现有 CLI 逐一核对原群相关成员的「真实上下文」与已有记录。禁止另开监听、轮询抓取、埋点、另存快照、导出正文或复制数据库。截图只验界面，禁止只凭前端消息或截图判断对话过程。
+
 规定 CMake 与重建脚本如何为 sidecar_tests 启用 AddressSanitizer，包括 Windows 测试运行时及依赖的链接方式，并限定应用加载的 sidecar.dll 保持无 ASan 插桩。
 
 ## Requirements

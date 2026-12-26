@@ -1,5 +1,7 @@
 # 群聊交卷纠正验收
 
+> **禁止额外采集对话数据。** 仅通过现有 CLI 查原群相关成员的真实上下文和已有记录，不监听、抓取、另存、导出或复制。截图只验界面，不能单凭前端消息判定对话过程。 下文为历史记录，旧取证方法不得复用。
+
 2026-12-09，Windows 原生桌面客户端与已配对的 Android 15 模拟器在同一隔离核心上用鼠标操作。普通成员「小林」与群主 `general` 使用本地固定响应网关，可重复触发缺少结构化交卷、延迟以及有效交卷。外部成员 C 使用本机真实 Codex 进程。Android 真机未测。
 
 在同一条「@小林 请整理这次会议的待办事项。」下，两端都显示小林已自动纠正四次；恢复后该触发下出现一条署名小林的公开回复。手机另一次从发言人下拉定向发送 `Ok` 后，暂停只在步骤卡提示；结束后两端均保留上一条公开回复，结束的步骤不再提供操作。[Windows 暂停](evidence/mouse/pc-member-pause-final.jpg) · [手机暂停](evidence/mouse/android-member-pause-final.jpg) · [恢复后的一条回复](evidence/mouse/android-one-reply-final.jpg) · [手机发送者暂停](evidence/mouse/android-sender-pause-final.jpg) · [手机结束](evidence/mouse/android-member-ended-final.jpg) · [Windows 读回](evidence/mouse/pc-mobile-step-ended.jpg)

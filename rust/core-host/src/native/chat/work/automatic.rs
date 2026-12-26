@@ -54,54 +54,6 @@ pub(super) fn eligible(c: &Connection, t: &Turn) -> Result<bool, RpcError> {
         params![t.sid,scope], |r|r.get(0))?)
 }
 
-fn actor<'a>(t: &'a Turn, request: &'a str) -> Actor<'a> {
-    Actor {
-        sid: &t.sid,
-        scope: t.lease["requestId"].as_str(),
-        member: t.member(),
-        send: t.task(),
-        request,
-        turn_key: None,
-        step: t.lease["stepId"].as_str(),
-        attempt: t.lease["attemptId"].as_str(),
-        foreground: false,
-        through: None,
-    }
-}
-
-fn record(
-    c: &Connection,
-    t: &Turn,
-    mut job: Value,
-    action: &str,
-    delivery: Option<i64>,
-) -> RpcResult {
-    job["automatic"] = json!(true);
-    job["deliverySeq"] = json!(delivery);
-    let row = notice(
-        c,
-        &t.sid,
-        t.member(),
-        t.task(),
-        &job,
-        action,
-        t.lease["stepId"].as_str(),
-        t.lease["attemptId"].as_str(),
-    )?;
-    c.execute(
-        "INSERT INTO work_events(sid,actor,request,fingerprint,result,action) VALUES(?,?,?,?,?,?)",
-        params![
-            t.sid,
-            t.member(),
-            format!("host:{}:{action}", job["id"]),
-            digest(&job),
-            job.to_string(),
-            action
-        ],
-    )?;
-    Ok(row)
-}
-
 // Concurrent calls in one response share only the execution minted for that
 // response. A late response cannot attach itself to a newer claim.
 pub(in crate::native::chat) fn prepare(
@@ -130,9 +82,8 @@ pub(in crate::native::chat) fn prepare(
     if !call["input"].is_object() {
         return Err(invalid("invalid_tool_arguments"));
     }
-    let mut events = Vec::new();
     let execution = if let Some((id, execution)) = active(&tx, t, member)? {
-        let same:bool=tx.query_row("SELECT EXISTS(SELECT 1 FROM automatic_work WHERE sid=? AND request_id=? AND member=? AND work=? AND execution=? AND ticket=?)",
+        let same:bool=tx.query_row("SELECT EXISTS(SELECT 1 FROM automatic_work WHERE sid=? AND request_id=? AND member=? AND work=? AND execution=? AND ticket=('direct:'||?))",
             params![t.sid,scope,member,id,execution,ticket],|r|r.get(0))?;
         if !same {
             return Err(invalid("execution_grant_expired"));
@@ -149,36 +100,18 @@ pub(in crate::native::chat) fn prepare(
             "write_file" | "edit_file" => "更新文件",
             _ => "核对资料",
         };
-        let job = create(
-            &tx,
-            &t.sid,
-            member,
-            &json!({"title":title}),
-            Some("核对本次工具结果并交付给用户"),
-        )?;
-        let id = required(&job, "id")?;
-        tx.execute(
-            "UPDATE group_work SET request_id=? WHERE id=?",
-            params![scope, id],
-        )?;
-        events.push(record(&tx, t, job.clone(), "publish", None)?);
-        let claim = update(
-            &tx,
-            &actor(t, ticket),
-            member,
-            Some(member),
-            "claim",
-            &json!({"id":id}),
-        )?;
-        let execution = required(&claim, "executionId")?.to_string();
+        // Internal ledger identity only. Never publish this as a task.
+        let id = new_id();
+        tx.execute("INSERT INTO group_work(id,sid,title,publisher,state,updated,request_id) VALUES(?,?,?,?,'open',?,?)",
+            params![id,t.sid,title,member,now_ms(),scope])?;
+        let execution = grants::issue(&tx,scope,Some(t.lease["stepId"].as_str().unwrap_or(&t.run_id)),&id,member,None)?;
+        tx.execute("UPDATE group_work SET state='active' WHERE id=?",[&id])?;
         tx.execute("INSERT INTO automatic_work(sid,request_id,member,work,execution,ticket) VALUES(?,?,?,?,?,?)",
-            params![t.sid,scope,member,id,execution,ticket])?;
-        events.push(record(&tx, t, claim, "claim", None)?);
+            params![t.sid,scope,member,id,execution,format!("direct:{ticket}")])?;
         execution
     };
     tx.commit()?;
     drop(conn);
-    notify(&t.core, &t.sid, Some(member), None, events);
     t.work_execution = Some(execution);
     if let Some(s) = &t.speech {
         s.handoff();
@@ -191,20 +124,12 @@ pub(super) fn current(c: &Connection, t: &Turn) -> Result<Option<(String, String
         return Ok(None);
     };
     Ok(c.query_row("SELECT a.work,a.execution FROM automatic_work a JOIN group_work w ON w.sid=a.sid AND w.id=a.work AND w.execution=a.execution
-      WHERE a.sid=? AND a.request_id=? AND a.member=? AND w.runner=a.member AND w.state='active' AND a.delivered IS NULL",
+      WHERE a.sid=? AND a.request_id=? AND a.member=? AND w.runner=a.member AND w.state='active' AND a.delivered IS NULL AND a.execution IN (SELECT execution FROM work_grants WHERE live=1 AND same_instance=1)",
       params![t.sid,t.lease["requestId"].as_str(),member],|r|Ok((r.get(0)?,r.get(1)?))).optional()?)
 }
 
-pub(super) fn needs_review(c: &Connection, exec: &str) -> Result<bool, RpcError> {
-    Ok(c.query_row("SELECT EXISTS(SELECT 1 FROM work_audit WHERE execution=? AND decision<>'not_executed' AND tool IN ('write_file','edit_file'))",[exec], |r|r.get(0))?)
-}
-
 pub(in crate::native::chat) fn active_auto(t: &Turn) -> Result<bool, RpcError> {
-    let c = db(&t.core)?;
-    let Some((_, exec)) = current(&c, t)? else {
-        return Ok(false);
-    };
-    Ok(!needs_review(&c, &exec)?)
+    Ok(current(&*db(&t.core)?,t)?.is_some())
 }
 
 // Host-only proof for this live turn. No raw inputs in the audit log. Missing
@@ -241,7 +166,10 @@ fn verified_calls(c: &Connection, t: &Turn, exec: &str) -> Result<bool, RpcError
                 }
             }
             "not_executed" | "exempt" => continue,
-            "tool_error" if proof::auxiliary(&row.get::<_,String>(2)?) => continue,
+            "tool_error" if proof::auxiliary(&row.get::<_,String>(2)?) => {
+                let Some((_,response))=proof else{return Ok(false)};
+                if !successes.values().any(|later| *later!=response) {return Ok(false)}
+            },
             "tool_error" => {
                 // Only an identical read in a later response counts. Siblings
                 // can be admitted in either order, even for the same resource.
@@ -271,11 +199,9 @@ pub(in crate::native::chat) fn settle(
     if owner(c, &t.sid)?.as_deref() != Some(member) {
         return Err(invalid("execution_grant_expired"));
     }
-    if needs_review(c, &exec)? || outstanding(c, &list(c, &t.sid, Some(&id), false)?)? {
-        return Err(invalid("工作仍需核实或验收"));
+    if outstanding(c,&json!({"executionId":exec}))? {
+        return Err(invalid("work_still_running"));
     }
-    let args = json!({"id":id});
-    let mut records = Vec::new();
     let videos_ok = if c.table_exists(None, "video_jobs")? {
         c.query_row("SELECT NOT EXISTS(SELECT 1 FROM video_jobs WHERE sid=? AND json_extract(target,'$.execution')=?
             AND (status<>'ready' OR video IS NULL OR video NOT IN (SELECT value FROM json_each(?))))",
@@ -290,29 +216,11 @@ pub(in crate::native::chat) fn settle(
         |r| r.get(0),
     )?;
     let verified = videos_ok && images_ok && verified_calls(c, t, &exec)?
-        && list(c, &t.sid, Some(&id), false)?["verification"]["ready"] == true;
-    if !verified
-        || reply.presentation["audience"] == "group"
-        || reply.presentation["attention"].is_string()
-    {
-        let failed = update(
-            c,
-            &actor(t, &exec),
-            member,
-            Some(member),
-            "fail",
-            &json!({"id":id,"reason":"未核实本次工具结果或交付"}),
-        )?;
-        records.push(record(c, t, failed, "fail", Some(seq))?);
-    } else {
-        for action in ["submit", "confirm"] {
-            let job = update(c, &actor(t, &exec), member, Some(member), action, &args)?;
-            records.push(record(c, t, job, action, Some(seq))?);
-        }
-    }
-    c.execute(
-        "UPDATE automatic_work SET delivered=? WHERE execution=?",
-        params![seq, exec],
-    )?;
-    Ok(records)
+        && reply.presentation["audience"] != "group" && !reply.presentation["attention"].is_string();
+    let reason=if verified {"delivered"} else {"unverified_delivery"};
+    grants::revoke(c,&exec,reason)?;
+    c.execute("UPDATE group_work SET state=?,reason=?,updated=? WHERE id=?",
+        params![if verified {"done"}else{"cancelled"},reason,now_ms(),id])?;
+    c.execute("UPDATE automatic_work SET delivered=? WHERE execution=?",params![seq, exec])?;
+    Ok(Vec::new())
 }

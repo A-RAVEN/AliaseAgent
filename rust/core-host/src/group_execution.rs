@@ -80,7 +80,7 @@ struct Request {
     speaker_pending: bool,
     mentions: VecDeque<String>,
     planned: HashSet<String>,
-    reminded: BTreeMap<String, String>,
+    resume_from: Option<(String,String)>,
     handoffs: handoff::Handoffs,
     routing: Routing,
 }
@@ -108,7 +108,7 @@ impl Request {
             speaker_pending: admission.speaker_id.is_some(),
             mentions: admission.mentioned_ids.iter().cloned().collect(),
             planned: HashSet::new(),
-            reminded: BTreeMap::new(),
+            resume_from:None,
             handoffs: Default::default(),
             routing: Routing::Unplanned,
             admission,
@@ -122,7 +122,7 @@ impl Request {
 
     fn eligible(&self, id: &str) -> bool {
         !self.planned.contains(id) && self.has_member(id)
-            && (self.author.as_deref() != Some(id) || self.handoffs.assigned.contains_key(id))
+            && (self.author.as_deref() != Some(id) || self.handoffs.assigned.contains_key(id) || self.resume_from.as_ref().is_some_and(|(m,_)|m==id))
     }
 
     fn new_wave(&mut self) -> bool {
@@ -137,8 +137,8 @@ impl Request {
         self.trigger = Some(seq);
         self.visibility = self.visibility.max(seq);
         self.author = Some(author);
+        self.resume_from=None;
         self.handoffs.assigned.clear();
-        self.handoffs.reminder_only = false;
         self.routing = Routing::Unplanned;
         self.planned.clear();
         true
@@ -477,10 +477,6 @@ impl Group {
             let has_running = running.contains(request_id);
             let remaining = pending.get(request_id).filter(|jobs| !jobs.is_empty());
             request.retain_open(remaining, &self.active);
-            if remaining.is_none() {
-                request.reminded.clear();
-            }
-            let reminder = remaining.filter(|jobs| **jobs != request.reminded);
             if earlier_busy && !request.admission.parallel {
                 self.requests.push_back(request);
                 continue;
@@ -494,28 +490,7 @@ impl Group {
             {
                 // Once a directed wave settles, later public replies can trigger another
                 // wave while unrelated members finish their existing leases.
-                if !request.new_wave()
-                    && reminder.is_some()
-                    && !had_active
-                    && request.admission.reactions_enabled
-                    && request.admission.owner_id.is_some()
-                    && request.trigger.is_some()
-                    && matches!(request.routing, Routing::Ready(Some(_)))
-                    && !request.serial_failed
-                    && !request.waiting(&busy, owner_barrier)
-                {
-                    if request.rounds >= request.admission.max_rounds {
-                        // Even a serial reminder starts a new, chargeable wave.
-                        request.capped = true;
-                    } else {
-                        // Reuse the original trigger without a synthetic message.
-                        request.wave += 1;
-                        request.author = None;
-                        request.handoffs.reminder_only = true;
-                        request.planned.clear();
-                        request.routing = Routing::Unplanned;
-                    }
-                }
+                request.new_wave();
             }
             let dispatched_before = dispatch.len();
             while let Some(candidate) = request.candidate(&busy, owner_barrier) {
@@ -531,6 +506,9 @@ impl Group {
                 request.started += 1;
                 let mut lease = self.lease(&request, candidate);
                 request.attach_assignment(&mut lease);
+                if request.resume_from.as_ref().is_some_and(|(m,_)|*m==lease.candidate.member) {
+                    lease.value["resumeFrom"]=json!(request.resume_from.take().unwrap().1);
+                }
                 if lease.candidate.mode == "owner" {
                     let mut results = std::mem::take(&mut request.handoffs.results);
                     results.retain(|v| remaining.and_then(|m| m.get(v["workId"].as_str()?))
@@ -538,25 +516,6 @@ impl Group {
                     if !results.is_empty() {
                         lease.value["handoffResults"] = Value::Array(results);
                     }
-                }
-                if let Some(jobs) = reminder
-                    && lease.candidate.mode == "owner"
-                {
-                    for (state, key) in [
-                        ("open", "unclaimedWorkIds"),
-                        ("submitted", "reviewWorkIds"),
-                        ("failed", "failedWorkIds"),
-                    ] {
-                        let ids: Vec<_> = jobs
-                            .iter()
-                            .filter(|(_, s)| *s == state)
-                            .map(|(id, _)| id)
-                            .collect();
-                        if !ids.is_empty() {
-                            lease.value[key] = json!(ids);
-                        }
-                    }
-                    request.reminded.clone_from(jobs);
                 }
                 busy.insert(lease.candidate.member.clone());
                 dispatch.push(lease.value.clone());
@@ -603,14 +562,7 @@ impl Group {
                 self.rounds = request.rounds;
                 self.trigger = request.trigger;
             }
-            let deciding = request.admission.awaiting_decision
-                && !request.stopped
-                && remaining.is_some_and(|jobs| {
-                    jobs.values()
-                        .any(|v| matches!(v.as_str(), "submitted" | "proposed"))
-                });
             if had_active
-                || deciding
                 || dispatch.len() > dispatched_before
                 || request.waiting(&busy, owner_barrier)
             {
@@ -835,13 +787,12 @@ impl Group {
             .iter_mut()
             .find(|request| request.admission.request_id == lease.request)
             .ok_or("stale_group_lease")?;
-        // A solo owner's background delivery is already its reply. Pending
-        // claims and reviews still dispatch through the ordinary work reminders.
+        // A solo owner's background delivery is already its reply.
         let solo_delivery = lease.candidate.source == "job-settled"
             && status == "replied"
             && request.members.len() == 1
             && request.admission.owner_id.as_ref() == Some(&lease.candidate.member)
-            && params["workActive"] != true;
+            ;
         if let Some(seq) = committed.filter(|_| lease.candidate.mode != "owner" && !solo_delivery) {
             if request
                 .last_message
@@ -883,7 +834,18 @@ impl Group {
                     .collect();
                 request.handoffs.published = params["assignmentSeqs"].clone();
                 request.route_work(&lease, &mut selected, offers, committed);
-                Routing::Ready(Some(selected))
+                if let Some(target)=params["resumeMember"].as_str().filter(|m|*m==member || selected.iter().any(|id|id==m)) {
+                    request.planned.remove(target);
+                    request.resume_from=Some((target.to_owned(),lease.step.clone()));
+                }
+                if params["resumeMember"]==*member && !request.stopped {
+                    request.wave+=1;
+                    request.planned.clear();
+                    request.author=None;
+                    Routing::Unplanned
+                } else {
+                    Routing::Ready(Some(selected))
+                }
             };
         }
         Ok(json!({}))

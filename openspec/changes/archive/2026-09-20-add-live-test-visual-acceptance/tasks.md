@@ -1,5 +1,7 @@
 # add-live-test-visual-acceptance
 
+> **禁止额外采集对话数据。** 只查原群相关成员的真实上下文和已有记录。禁止另设监听、另存、导出或复制。截图只验界面。下文为历史记录，旧取证方式不得复用。
+
 ## 1. Spike：单用例验证 toImage 出真图
 
 - [x] 1.1 核对 `test/integration/helpers/screenshot_utils` 的 `captureWidgetAsPng(GlobalKey, String)` 签名可直接复用（`RepaintBoundary.toImage` → PNG 落盘），确定是否需轻量封装 `captureLiveShot(tester, key, name)`（统一 `test/live_visual/` 目录 + try/catch + 失败打日志不 fail 测试）

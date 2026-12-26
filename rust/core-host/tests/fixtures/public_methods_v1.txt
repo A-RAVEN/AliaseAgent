@@ -46,7 +46,6 @@ group.chain
 group.work.list
 group.work.get
 group.work.cancel
-group.work.delete
 group.work.resolve
 group.work.policy
 group.work.trust

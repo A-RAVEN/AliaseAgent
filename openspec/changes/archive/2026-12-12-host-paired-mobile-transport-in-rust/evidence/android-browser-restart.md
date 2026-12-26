@@ -1,5 +1,7 @@
 # Android 浏览器预览 V10/V11 的同根恢复
 
+> **禁止额外采集对话数据。** 仅通过现有 CLI 查原群相关成员的真实上下文和已有记录，不监听、抓取、另存、导出或复制。截图只验界面，不能单凭前端消息判定对话过程。 下文为历史记录，旧取证方法不得复用。
+
 ## Android 实际操作
 
 在 19455 隔离入口的 5558 验收应用实际执行 `browser_navigate`，从工具卡点「看页面」后看到[较早的计数](android-browser-viewport-live-a.png)和[较晚的计数](android-browser-viewport-live-b.png)，表明真实环回页面持续运行。

@@ -379,7 +379,7 @@ pub(super) fn handle(core: &Core, method: &str, p: &Value) -> RpcResult {
 
 fn check_stopping(db: &Connection, id: &str) -> Result<(), RpcError> {
     if db.query_row(
-        "SELECT EXISTS(SELECT 1 FROM group_work WHERE sid=? AND state IN ('active','stopping'))",
+        "SELECT EXISTS(SELECT 1 FROM group_work w JOIN work_grants g ON w.id=g.work WHERE w.sid=? AND (g.live=1 OR EXISTS(SELECT 1 FROM work_audit a WHERE a.execution=g.execution AND decision IN ('started','unknown'))))",
         [id],
         |r| r.get::<_, bool>(0),
     )? {

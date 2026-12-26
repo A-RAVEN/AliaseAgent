@@ -80,7 +80,7 @@ function newestWork(a: WorkRecord, b: WorkRecord) {
   if (state(b) === 'deleted') return b;
   const delta = (a.currentUpdatedAt ?? 0) - (b.currentUpdatedAt ?? 0);
   if (delta !== 0) return delta > 0 ? a : b;
-  const rank = (e: WorkRecord) => ['failed','done','rejected'].includes(state(e)) ? 2 : state(e) === 'stopping' ? 1 : 0;
+  const rank = (e: WorkRecord) => ['failed','done','withdrawn','rejected'].includes(state(e)) ? 2 : state(e) === 'stopping' ? 1 : 0;
   return rank(a) > rank(b) ? a : b;
 }
 

@@ -15,7 +15,6 @@ pub(super) struct Offer {
 pub(super) struct Handoffs {
     // Consumed across waves, scoped to this one send. A new opening has a new seq.
     seen: HashSet<(String, u64, Vec<(String, Option<String>)>)>,
-    pub(super) reminder_only: bool,
     // Dedicated invitations whose targets had already been scheduled or
     // were never normal speech candidates. Retire them when the work moves.
     dedicated: HashSet<String>,
@@ -39,13 +38,7 @@ impl Request {
         self.handoffs.message = message;
         self.handoffs.step = Some(lease.step.clone());
         let explicit = selected.clone();
-        // A pending job cannot veto an ordinary answer to a new trigger.
-        // Only a synthetic reminder must converge on a repeated assignment.
-        let mut allowed = if self.handoffs.reminder_only {
-            Vec::new()
-        } else {
-            explicit.clone()
-        };
+        let mut allowed = explicit.clone();
         for offer in &offers {
             let targets = if let Some(invited) = &offer.invited {
                 vec![invited.clone()]
@@ -76,9 +69,6 @@ impl Request {
             {
                 continue;
             }
-            // Invalidate only this item's old reminder. The directed barrier
-            // prevents the next one from racing ahead of its recipients.
-            self.reminded.remove(&offer.id);
             for (id, obstacle) in key {
                 if let Some(reason) = obstacle {
                     self.handoffs
@@ -94,7 +84,6 @@ impl Request {
                     // The busy set still serializes the two steps.
                     if self.planned.remove(&id)
                         || !explicit.contains(&id)
-                        || self.handoffs.reminder_only
                     {
                         self.handoffs.dedicated.insert(id.clone());
                     }

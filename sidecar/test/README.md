@@ -1,5 +1,7 @@
 # Sidecar C++ Tests
 
+> **禁止另行采集对话数据。** 通过现有 CLI 直接核对原群相关成员的真实上下文和已有记录。禁止另设监听、轮询抓取、导出正文、复制数据库或另存快照。截图只核对界面，不能只凭前端消息判定对话过程。
+
 C++ unit tests for the Sidecar DLL, covering SSE parsing, tool execution, and HTTP request construction.
 
 ## Prerequisites

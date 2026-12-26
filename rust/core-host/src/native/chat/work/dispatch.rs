@@ -10,6 +10,7 @@ pub(in crate::native::chat) struct State {
     pub(super) active: Option<String>,
     resumed: BTreeSet<String>,
     choose_claim: bool,
+    multiple: bool,
     stopped: bool,
     pub(super) invited: bool,
     pub(in crate::native::chat) publish_disabled: bool,
@@ -133,48 +134,6 @@ fn covers<T>(old: &[T], new: &[T], compatible: impl Fn(&T, &T) -> bool) -> bool 
     true
 }
 
-fn canonical(g: &Value) -> Option<Value> {
-    proof::declared(&json!({"requiredResults":[g]})).ok()?.pop()
-}
-
-fn same_goal(old: &Value, new: &Value) -> bool {
-    if old == new {
-        return true;
-    }
-    if let Some(original) = canonical(old) {
-        return canonical(new).is_some_and(|v| v == original);
-    }
-    // For malformed entries retain the usable resource or service identity.
-    if old.get("serviceName").is_some() {
-        let keep_name = old["serviceName"]
-            .as_str()
-            .filter(|s| crate::native::mcp::valid_server_name(s));
-        let keep_path = old["path"].as_str().filter(|s| !s.trim().is_empty());
-        return keep_name.is_none_or(|s| new["serviceName"] == s)
-            && keep_path.is_none_or(|s| new["path"] == s)
-            && old.get("path").is_some() == new.get("path").is_some();
-    }
-    let tool = old["tool"].as_str().unwrap_or_default();
-    let target = old["target"].as_str().filter(|s| !s.trim().is_empty());
-    if proof::known_goal(tool) && tool != "group_work" {
-        if new["tool"] != tool {
-            return false;
-        }
-        if !proof::binds_target(tool) {
-            return true;
-        }
-        if tool.starts_with("mcp_register")
-            && !target.is_some_and(crate::native::mcp::valid_server_name)
-        {
-            return true;
-        }
-    }
-    target.is_none()
-        || old["target"] == new["target"]
-        || old["target"] == new["serviceName"]
-        || old["target"] == new["path"]
-}
-
 impl Rejected {
     fn matches(&self, input: &Value, roster: Option<&[group::Member]>) -> bool {
         if input["independent"] == true {
@@ -192,16 +151,6 @@ impl Rejected {
             && covers(&self.tasks, &replacement, |a, b| {
                 let title = string(&a["title"]);
                 let same_title = !title.is_empty() && title == string(&b["title"]);
-                let check = string(&a["acceptance"]);
-                let old = a["requiredResults"]
-                    .as_array()
-                    .map(Vec::as_slice)
-                    .unwrap_or_default();
-                let new = b["requiredResults"]
-                    .as_array()
-                    .map(Vec::as_slice)
-                    .unwrap_or_default();
-                let same_check = !check.is_empty() && check == string(&b["acceptance"]);
                 let known_recipient = a["inviteMember"].as_str().and_then(|s| unique(roster?, s));
                 if known_recipient.is_some()
                     && known_recipient
@@ -209,14 +158,7 @@ impl Rejected {
                 {
                     return false;
                 }
-                let goal_anchor = old.iter().any(|g| canonical(g).is_some());
-                (same_title || keyed && (same_check || goal_anchor))
-                    && (check.is_empty() || same_check)
-                    && (same_check
-                        || goal_anchor
-                        || known_recipient.is_some()
-                        || (same_title && keyed))
-                    && covers(old, new, same_goal)
+                same_title || (keyed && title.is_empty() && !string(&b["title"]).is_empty())
             })
     }
 }
@@ -263,7 +205,7 @@ pub(in crate::native::chat) fn silent(turn: &Turn) -> Result<bool, RpcError> {
     {
         return Ok(false);
     }
-    Ok(!super::review_pending(&*db(&turn.core)?, turn)?)
+    Ok(true)
 }
 
 pub(in crate::native::chat) fn is_publish(call: &Value) -> bool {
@@ -292,8 +234,6 @@ pub(in crate::native::chat) fn reject_at(
         "mixed"
     } else if reason.contains("inviteMember") {
         "member"
-    } else if reason.contains("requiredResults") {
-        "goal"
     } else {
         "invalid"
     };
@@ -347,7 +287,7 @@ pub(in crate::native::chat) fn reject_at(
 
 fn submitted(c: &Connection, turn: &Turn, id: Option<&str>) -> bool {
     c.query_row("SELECT EXISTS(SELECT 1 FROM group_work w JOIN work_audit a ON a.work=w.id AND a.execution=w.execution AND a.member=w.runner
-        JOIN work_proofs p ON p.audit=a.seq WHERE w.sid=?1 AND w.request_id=?2 AND w.runner=?3 AND w.state='submitted'
+        JOIN work_proofs p ON p.audit=a.seq WHERE w.sid=?1 AND w.execution IN (SELECT execution FROM work_grants WHERE scope=?2 AND live=1) AND w.runner=?3 AND w.state='active'
         AND p.outcome='ok' AND p.artifact IS NOT NULL AND (?4 IS NULL OR p.artifact=?4)
         AND NOT EXISTS(SELECT 1 FROM messages m JOIN json_each(m.attachments) j WHERE m.session_id=w.sid AND m.author=w.runner
         AND m.visibility='public' AND json_extract(j.value,'$.id')=p.artifact))",
@@ -396,7 +336,7 @@ pub(super) fn constrain(c: &Connection, turn: &Turn, tools: &mut Vec<Value>) {
                 actions.retain(|v| v == "list" || v == "claim");
                 actions.push(json!("decline"));
             }
-            item["description"] = json!(ONE_CLAIM);
+            item["description"] = json!(if state.multiple {ONE_CLAIM} else {SEPARATE_CLAIM});
             true
         });
         return;
@@ -419,13 +359,7 @@ pub(super) fn constrain(c: &Connection, turn: &Turn, tools: &mut Vec<Value>) {
                         Some(
                             "publish"
                                 | "list"
-                                | "submit"
-                                | "confirm"
-                                | "reopen"
-                                | "reject"
-                                | "fail"
-                                | "cancel"
-                                | "delete"
+                                | "complete" | "withdraw" | "release" | "reject"
                         )
                     )
                 });
@@ -434,7 +368,7 @@ pub(super) fn constrain(c: &Connection, turn: &Turn, tools: &mut Vec<Value>) {
             if !state.publish_disabled {
                 let keys=state.pending.iter().map(|p|p.correction.as_str()).collect::<Vec<_>>();
                 props["independent"]=json!({"type":"boolean","description":"另发独立工作时选用，不解除未派出的工作。"});
-                props["correction"]=json!({"type":"string","enum":keys,"description":"改名或补缺失字段时选择原批次，保留各项验收条件和有效目标。"});
+                props["correction"]=json!({"type":"string","enum":keys,"description":"纠正时选择原批次，保留原说明和有效接手人。"});
             }
             item["description"]=json!(if state.publish_disabled {OWNED}else{BLOCKED});
             true
@@ -447,8 +381,12 @@ pub(super) fn constrain(c: &Connection, turn: &Turn, tools: &mut Vec<Value>) {
 }
 
 pub(super) fn check(turn: &Turn, input: &Value) -> Result<bool, RpcError> {
+    if matches!(input["action"].as_str(),Some("decline"|"end_dispatch"))
+        && !input.as_object().is_some_and(|o|o.keys().all(|k|k=="action")) {
+        return Err(invalid("此操作只需 action"));
+    }
     let mut state = turn.dispatch.lock().unwrap();
-    if state.stopped && !matches!(input["action"].as_str(), Some("submit" | "cancel" | "fail")) {
+    if state.stopped && !matches!(input["action"].as_str(), Some("release" | "complete" | "withdraw")) {
         return Err(invalid("派工已结束"));
     }
     if state.choose_claim {
@@ -458,7 +396,7 @@ pub(super) fn check(turn: &Turn, input: &Value) -> Result<bool, RpcError> {
                 state.stopped = true;
                 Ok(true)
             }
-            _ => Err(invalid(ONE_CLAIM)),
+            _ => Err(invalid(if state.multiple {ONE_CLAIM}else{SEPARATE_CLAIM})),
         };
     }
     if state.pending.is_empty() {
@@ -474,8 +412,7 @@ pub(super) fn check(turn: &Turn, input: &Value) -> Result<bool, RpcError> {
             Ok(true)
         }
         Some("publish") if !state.publish_disabled => Ok(false),
-        Some("submit") if input.get("attention").is_none_or(Value::is_null) => Ok(false),
-        Some("list" | "confirm" | "reopen" | "reject" | "fail" | "cancel" | "delete") => Ok(false),
+        Some("list" | "complete" | "withdraw" | "release" | "reject") => Ok(false),
         _ => Err(invalid(BLOCKED)),
     }
 }
@@ -500,7 +437,7 @@ pub(super) fn correction(turn: &Turn, input: &Value) -> Result<(), RpcError> {
             .any(|p| p.matches(input, state.roster.as_deref()))
     {
         return Err(invalid(
-            "请逐项保留原批次的验收条件与有效目标，补齐缺项或改名需用对应 correction。无法对应时先结束本次派工。",
+            "请保留原批次每项工作描述和有效接手人，缺失标题用对应 correction 补齐。无法对应时先结束本次派工。",
         ));
     }
     Ok(())
@@ -531,11 +468,17 @@ pub(super) fn unknown(turn: &Turn, input: &Value) {
 
 pub(in crate::native::chat) const ONE_CLAIM: &str = "本批没有认领任何工作。一人同时只能接一项。请单独调用一次 group_work claim，选择一个工作 id；不接手用 decline。";
 
-const OWNED: &str = "本轮已认领，不能再发布。请继续原工作并提交或如实报告失败。";
+pub(in crate::native::chat) const SEPARATE_CLAIM:&str="本批未认领。请单独调用 group_work claim，不要同时进行其他操作。";
+const OWNED:&str="本轮已认领，不能再发布。";
+pub(in crate::native::chat) fn multiple_claims(calls:&[Value])->bool{
+    calls.iter().filter(|v|v["name"]=="group_work" && v["input"]["action"]=="claim")
+        .filter_map(|v|v["input"]["id"].as_str()).filter(|id|!id.trim().is_empty())
+        .collect::<BTreeSet<_>>().len()>1
+}
 pub(in crate::native::chat) fn hint(turn: &Turn) -> &'static str {
     let state = turn.dispatch.lock().unwrap();
     if state.choose_claim {
-        ONE_CLAIM
+        if state.multiple {ONE_CLAIM}else{SEPARATE_CLAIM}
     } else if state.publish_disabled {
         OWNED
     } else {
@@ -566,7 +509,9 @@ pub(in crate::native::chat) fn mixed_claim(turn: &Turn, calls: &[Value]) -> bool
             rejected.push(id.to_owned());
         }
     }
-    turn.dispatch.lock().unwrap().choose_claim = true;
+    let mut state=turn.dispatch.lock().unwrap();
+    state.choose_claim=true;
+    state.multiple=multiple_claims(calls);
     true
 }
 
@@ -621,9 +566,8 @@ mod tests {
 
     #[test]
     fn dispatch_requires_complete_original_batch() {
-        let first = json!({"title":"same","acceptance":"proof","requiredResults":[{"tool":"read_file","target":"a"}]});
-        let mut second = first.clone();
-        second["requiredResults"][0]["target"] = json!("b");
+        let first = json!({"title":"read a"});
+        let second = json!({"title":"read b"});
         let r = Rejected {
             independent: false,
             tasks: vec![first.clone(), second.clone()],
@@ -634,7 +578,8 @@ mod tests {
         let mut input = json!({"action":"publish","correction":"now","tasks":[second,first]});
         assert!(r.matches(&input, None));
         input["tasks"][1]["title"] = json!("renamed");
-        assert!(r.matches(&input, None));
+        assert!(!r.matches(&input, None));
+        input["tasks"][1]=first;
         input["correction"] = json!("stale");
         assert!(!r.matches(&input, None));
         input["correction"] = json!("now");
@@ -642,22 +587,6 @@ mod tests {
         assert!(!r.matches(&input, None));
         input["tasks"].as_array_mut().unwrap().pop();
         assert!(!r.matches(&input, None));
-        assert!(!same_goal(
-            &json!({"serviceName":"A"}),
-            &json!({"serviceName":"A","path":"x"})
-        ));
-        assert!(!same_goal(
-            &json!({"tool":"group_work","target":"text"}),
-            &json!({"tool":"read_file","target":"text"})
-        ));
-        assert!(same_goal(
-            &json!({"tool":"mcp_register","target":"A"}),
-            &json!({"serviceName":"A"})
-        ));
-        assert!(!proof::known_goal("fiction-service"));
-        assert!(!proof::known_goal("mcp__abc"));
-        assert!(proof::known_goal("mcp__alias__future"));
-        assert!(proof::known_goal("mcp__a__b__future"));
     }
 
     #[tokio::test]
@@ -696,7 +625,7 @@ mod tests {
         work_call(&t, "two", b).unwrap();
         assert!(pending(&t));
         bad["independent"] = json!(false);
-        bad["tasks"][0]["requiredResults"] = json!([{"tool":"text"}]);
+        bad["tasks"][0].as_object_mut().unwrap().remove("requiredResults");
         work_call(&t, "repair-extra", bad).unwrap();
         assert!(!pending(&t));
         let mut bad = publish_input("bad");

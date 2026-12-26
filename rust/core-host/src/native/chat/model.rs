@@ -369,7 +369,8 @@ impl Attempt {
         let grant = json!([turn.work_execution, digest(defs)]);
         work::proof::refused(turn,calls)?;
         let publish=calls.iter().find(|v|work::dispatch::is_publish(v));
-        let mixed_claim=work::dispatch::mixed_claim(turn,calls);
+        work::dispatch::mixed_claim(turn,calls);
+        let multiple=work::dispatch::multiple_claims(calls);
         let mixed_publish=publish.is_some() && calls.len()>1 && turn.mode()=="owner";
         let mut occurrences=std::collections::HashMap::new();
         for p in calls.iter().filter(|p|work::dispatch::is_publish(p)) {
@@ -385,8 +386,10 @@ impl Attempt {
             } else if !call["input"].is_object() {
                 "工具参数需要对象，本次操作未执行。"
             } else if calls.len()>1 && name=="group_work" && call["input"]["action"]=="claim" {
-                if mixed_claim {work::dispatch::ONE_CLAIM}
-                else {"本批未认领。一次只能单独调用一次 group_work claim，选择一项待领工作。"}
+                if !offered {"当前工具不可用。"}
+                else if !call["input"]["id"].as_str().is_some_and(|id|!id.trim().is_empty()) {"认领需要工作 id。"}
+                else if multiple {work::dispatch::ONE_CLAIM}
+                else {work::dispatch::SEPARATE_CLAIM}
             } else if mixed_publish && work::dispatch::is_publish(call) {
                 if turn.dispatch.lock().unwrap().publish_disabled {work::dispatch::hint(turn)} else {work::dispatch::MIXED}
             } else if mixed_publish && matches!(name,"group_send"|"group_route") {
@@ -853,18 +856,12 @@ pub(super) fn control(
     if turn.member().is_some() && work::command_pending(turn).map_err(|e|e.message)? {
         return Ok(Reply{pass:true,natural:true,..Default::default()});
     }
-    if turn.lease["reviewWorkIds"].is_array()
-        && work::review_pending(&*db(&turn.core).map_err(|e|e.message)?, turn).map_err(|e|e.message)? {
-        return Err("请先用 group_work 验收、退回或报告失败。".into());
-    }
-    if turn.speech.is_some()
-        && work::snapshot(turn).map_err(|e| e.message)?.is_some()
-        && !work::automatic::active_auto(turn).map_err(|e|e.message)?
-    {
-        return Err("工作尚未交付，请继续执行。用 group_send 发进度，完成后 submit，无法继续时说明原因并 cancel。".into());
-    }
     let input = &call["input"];
-    let pass = input["pass"].as_bool().ok_or("pass 必须是布尔值")?;
+    let pass=match input.get("pass"){
+        Some(Value::Bool(v))=>*v,
+        None if owner && input["message"].as_str().is_some_and(|s|!s.trim().is_empty())=>false,
+        _=>return Err("pass 必须是布尔值".into()),
+    };
     let text = match input["message"].as_str() {
         Some(v) => v.to_owned(),
         None if pass && !owner => String::new(),
@@ -887,6 +884,23 @@ pub(super) fn control(
             }
         }
     }
+    let continuation=if let Some(v)=input.get("continueWork") {
+        if !owner || turn.member()!=Some(self_id) || turn.delegated_by.is_some(){return Err("仅群主可安排续做".into())}
+        let id=v.as_str().ok_or("请引用原工作编号")?;
+        let c=db(&turn.core).map_err(|e|e.message)?;
+        turn.validate(&c).map_err(|e|e.message)?;
+        let route=work::link(&c,&turn.sid,self_id,id).map_err(|e|e.message)?;
+        let seen=turn.review_versions.lock().unwrap();
+        if seen.as_ref().and_then(|v|v.get(id)).map(|v|v.0)!=route["version"].as_i64(){
+            return Err("工作已变化，请查看最新工作列表".into());
+        }
+        let target=route["runner"].as_str().unwrap();
+        if routes.iter().any(|r|r!=target) || !members.iter().any(|m|m.id==target) {
+            return Err("续做只能安排给原负责人".into())
+        }
+        routes=vec![target.to_owned()];
+        Some(route)
+    } else {None};
     let mut attachments = vec![];
     if !pass && !input["attachment_ids"].is_null() {
         for item in input["attachment_ids"]
@@ -903,7 +917,8 @@ pub(super) fn control(
         }
     }
     Ok(Reply {
-        natural: owner && input.get("members").is_none(),
+        natural: continuation.is_none() && owner && input.get("members").is_none(),
+        continuation,
         presentation: presentation::detail(turn,call,"reply"),
         text,
         pass,
@@ -1349,9 +1364,6 @@ fn tool_groups(calls: &[Value], limit: usize) -> Vec<(usize, usize)> {
 
 pub(super) fn deliver(turn: &Turn, mut call: Value, output: RpcResult) -> RpcResult {
     super::super::mcp::redact_call(&mut call);
-    if call["name"]=="group_work" && output.as_ref().is_ok_and(|v|v["reportedFailure"]==true) {
-        call["reportedFailure"]=json!(true);
-    }
     let cancelled = output.as_ref().is_err_and(|err| err.message == "cancelled");
     let value = output.unwrap_or_else(|err| json!({"ok":false,"error":err.message}));
     let status = if cancelled || value["cancelled"] == true || (call["name"] == "run_command" && value["status"] == "killed") {
@@ -1381,12 +1393,6 @@ pub(super) fn deliver(turn: &Turn, mut call: Value, output: RpcResult) -> RpcRes
     });
     if let Some(info)=value.get("audioRead"){call["audioRead"]=info.clone();}
     if let Some(info)=value.get("videoRead"){call["videoRead"]=info.clone();}
-    if call["name"]=="group_work" && call["input"]["action"]=="submit" && value["ok"]==true
-        && serde_json::from_str::<Value>(&text).ok().is_some_and(|j|
-            j["verification"]["pendingMedia"]!=true &&
-            matches!(j["messageDelivery"]["status"].as_str(),Some("published"|"queued"))) {
-        call["submittedNote"]=json!(true);
-    }
     if value["unknown"] == true || value["status"] == "unknown" {
         call["uncertainOutcome"] = json!({"unknown":true});
     }
@@ -1457,6 +1463,35 @@ fn limit_retry_output(budget: &mut Value, previous: Option<i64>) {
     }
 }
 
+// This is the only mixed batch with a work operation. Validate the complete
+// pair before either query can affect the member's speech cursor.
+fn query_pair(turn:&Turn,calls:&[Value])->bool{
+    if calls.len()!=2 || turn.member().is_none() || turn.mode()=="ordinary" || turn.speech.is_none()
+        || work::dispatch::pending(turn) || calls[0]["id"]==calls[1]["id"]
+        || calls.iter().any(|v|!v["id"].as_str().is_some_and(|id|!id.trim().is_empty())) {return false}
+    let Some(list)=calls.iter().find(|v|v["name"]=="group_work") else{return false};
+    let input=&list["input"];
+    input["action"]=="list"
+        && input.as_object().is_some_and(|o|o.keys().all(|k|matches!(k.as_str(),"action"|"history")))
+        && input.get("history").is_none_or(Value::is_boolean)
+        && calls.iter().any(|v|v["name"]=="group_read" && v["input"]==json!({}))
+}
+
+fn query_results(turn:&Turn,calls:&[Value])->Result<Vec<Value>,RpcError>{
+    turn.check()?;
+    if !query_pair(turn,calls){return Err(invalid("invalid_query_pair"))}
+    let list=usize::from(calls[0]["name"]!="group_work");
+    let read=1-list;
+    let first=work::manage(turn,&calls[list]);
+    let ok=first.is_ok();
+    let mut saved=vec![Value::Null;2];
+    saved[list]=deliver(turn,calls[list].clone(),first)?;
+    let next=if ok { turn.check().and_then(|_|speech::call(turn,&calls[read])) }
+        else {Err(invalid("工作列表查询失败，未推进群消息位置"))};
+    saved[read]=deliver(turn,calls[read].clone(),next)?;
+    Ok(saved)
+}
+
 fn refused_catalog(
     turn: &Turn, cfg: &Config, attempt: &Attempt, defs: &Value, calls: &mut [Value],
 ) -> Result<Option<Value>, RpcError> {
@@ -1479,6 +1514,7 @@ fn refused_catalog(
             call["preflightError"] = json!(e.message);
         }
     }
+    let paired=!closing && query_pair(turn,calls);
     let reject = calls.iter().any(|call| {
         let name = call["name"].as_str().unwrap_or_default();
         call.get("preflightError").is_some()
@@ -1486,7 +1522,7 @@ fn refused_catalog(
             || attempt.recovery.uncertain(name, &call["input"])
             || (closing && !recovery::closing_action(name, &call["input"], ctl,
                 call["input"]["id"].as_str().is_some_and(|id|closing_ids.contains(id))))
-            || (calls.len()>1 && matches!(name, "group_route" | "group_react" | "group_work"))
+            || (!paired && calls.len()>1 && matches!(name, "group_route" | "group_react" | "group_work"))
     });
     Ok(reject.then_some(checked))
 }
@@ -1742,6 +1778,16 @@ pub(super) async fn execute(
         let mixed = calls.len() > 1;
         let mut saved = vec![];
         let mut correction = None;
+        if structured && query_pair(turn,&calls) {
+            for call in &mut calls {
+                call["toolName"]=call["name"].clone();
+                continuation::stamp(call,cfg);
+                call["runId"]=json!(turn.run_id);
+                ledger::record_tool(turn,call,"executing")?;
+            }
+            saved=query_results(turn,&calls)?;
+            calls.clear();
+        }
         for (start, end) in tool_groups(
             &calls,
             if attempt.experiment.is_empty() {
@@ -1945,9 +1991,7 @@ pub(super) async fn execute(
                 turn.event("assistant.message", row);
                 if turn.member().is_some() && turn.delegated_by.is_none()
                     && correction.is_none() && attempt.experiment.is_empty()
-                    && !turn.cancelled() && (saved.iter().any(|v| v["background"]==true)
-                    || (saved.len()==1 && (saved[0]["submittedNote"]==true || saved[0]["reportedFailure"]==true) && turn.mode()=="reaction"
-                        && !turn.direct_owner)) {
+                    && !turn.cancelled() && saved.iter().any(|v| v["background"]==true) {
                     // The watcher holds the request and owns the next wake. There
                     // is no model decision to make until a terminal result exists.
                     return Ok(Reply{pass:true,natural:true,..Default::default()});
@@ -2557,6 +2601,58 @@ mod dispatch_tests {
     }
 
     #[tokio::test]
+    async fn owner_omitted_pass_and_read_pair_are_narrow_exceptions() {
+        let scratch=Scratch::new();
+        let core=crate::native::fixture::core(&scratch.0);
+        let sid=tracked_group(&core);
+        let mut t=work_turn(&core,&sid,"A");
+        t.lease["mode"]=json!("owner");
+        let cfg=Config::load(&core,&sid,Some("A")).unwrap();
+        let solo=&cfg.members[..1];
+        let call = json!({"name":"group_route","input":{"message":"这是结果"}});
+        let reply = control(&call, true, solo, "A", &t).unwrap();
+        assert!(!reply.pass);
+        assert_eq!(reply.text, call["input"]["message"]);
+        assert!(call["input"].get("pass").is_none());
+        assert!(control(&call, false, solo, "A", &t).is_err());
+        for bad in [json!({"message":"  "}),json!({"pass":null,"message":"ok"}),json!({"pass":0,"message":"hello"}),json!({"message":"text","attachment_ids":["missing"]})]{
+            assert!(control(&json!({"input":bad}),true,solo,"A",&t).is_err());
+        }
+        assert!(control(&json!({"input":{"pass":true,"message":"ignored"}}),true,solo,"A",&t).unwrap().pass);
+        let floor=std::sync::Arc::new(tokio::sync::Mutex::new(()));
+        t.speech=Some(std::sync::Arc::new(speech::Speech::new(floor.clone(),speech::reserve(floor).await,0)));
+        let mut defs=catalog(&mut t,&cfg);
+        speech::configure(&mut String::new(),&mut defs);
+        for reverse in [false,true]{
+            let msg=ledger::progress(&t,format!("next {reverse}"),Value::Null).unwrap();
+            let mut pair=vec![json!({"name":"group_work","input":{"action":"list"},"id":new_id()}),
+                json!({"name":"group_read","input":{},"id":new_id()})];
+            for (idx,key,val) in [(1,"input",json!({"invalid":1})),(0,"input",json!({"action":"claim","id":"x"})),
+                (0,"input",json!({"action":"list","history":2})),(0,"id",pair[1]["id"].clone())]{
+                let mut bad=pair.clone();
+                bad[idx][key]=val;
+                assert!(refused_catalog(&t,&cfg,&Attempt::default(),&defs,&mut bad).unwrap().is_some());
+                assert!(query_results(&t,&bad).is_err());
+            }
+            if reverse {pair.reverse()}
+            assert!(refused_catalog(&t,&cfg,&Attempt::default(),&defs,&mut pair).unwrap().is_none());
+            let results=query_results(&t,&pair).unwrap();
+            assert_eq!(results.len(),2);
+            for (row,call) in results.iter().zip(&pair) {
+                assert_eq!(row["id"],call["id"]);
+                assert_eq!(row["status"],"done");
+            }
+            let read=&results[usize::from(!reverse)];
+            let v:Value=serde_json::from_str(read["result"].as_str().unwrap()).unwrap();
+            assert_eq!(v["cursor"],msg["seq"]);
+            assert_eq!(v["messages"].as_array().unwrap().last().unwrap()["message"],msg["content"]);
+            let replay=speech::call(&t,&pair[usize::from(!reverse)]).unwrap();
+            assert_eq!(replay["content"],read["result"]);
+        }
+        t.finish();
+    }
+
+    #[tokio::test]
     async fn dispatch_rejected_publish_is_not_cleared_by_empty_list_or_route() {
         let scratch = Scratch::new();
         let core = crate::native::fixture::core(&scratch.0);
@@ -2607,20 +2703,8 @@ mod dispatch_tests {
                 .contains("尚未派出")
         );
         assert!(work_call(&a, "wrong", publish_input("其他")).is_err());
-        assert!(
-            work_call(&a, "bad", proposal.clone())
-                .unwrap_err()
-                .message
-                .contains("requiredResults[0]")
-        );
-        proposal["tasks"][0]["requiredResults"][0]["tool"] = json!("mcp_register");
-        assert!(
-            work_call(&a, "raw", proposal.clone())
-                .unwrap_err()
-                .message
-                .contains("requiredResults[1]")
-        );
-        proposal["tasks"][0]["requiredResults"][1]["tool"] = json!("mcp__desk24q__read_text_file");
+        assert!(work_call(&a,"bad",proposal.clone()).is_err());
+        proposal["tasks"][0].as_object_mut().unwrap().remove("requiredResults");
         proposal["tasks"][0]["inviteMember"] = json!("B");
         let created = work_call(&a, "ok", proposal.clone()).unwrap();
         assert_eq!(work_call(&a, "ok", proposal).unwrap(), created);
@@ -2640,6 +2724,33 @@ mod dispatch_tests {
         assert!(work_call(&a, "self", json!({"action":"claim","id":created[0]["id"]})).is_err());
         a.lease["stepId"] = json!("owner2");
         assert!(work::offers(&a).unwrap()[0]["invited"].is_null());
+    }
+
+    #[tokio::test]
+    async fn dispatch_mixing_one_target_with_other_operations_does_not_imply_two_targets() {
+        for duplicate in [false,true] {
+            let scratch=Scratch::new();
+            let core=crate::native::fixture::core(&scratch.0);
+            let sid=tracked_group(&core);
+            let a=work_turn(&core,&sid,"A");
+            let mut b=work_turn(&core,&sid,"B");
+            b.lease["mode"]=json!("reaction");
+            let job=work_call(&a,"publish",publish_input("review")).unwrap()[0].clone();
+            let id=job["id"].as_str().unwrap();
+            b.lease["offeredWork"][id]=json!(1);
+            let claim=json!({"action":"claim","id":id});
+            let other=if duplicate {claim.clone()}else{json!({"action":"list"})};
+            let mut calls=vec![json!({"name":"group_work","id":"first","input":claim}),json!({"name":"group_work","id":"second","input":other})];
+            let cfg=Config::load(&core,&sid,Some("B")).unwrap();
+            let defs=catalog(&mut b,&cfg);
+            let mut attempt=Attempt::default();
+            let checked=refused_catalog(&b,&cfg,&attempt,&defs,&mut calls).unwrap().unwrap();
+            attempt.refuse_batch(&b,&cfg,&Reply::default(),&calls,&checked).unwrap();
+            let detail=json!(attempt.messages).to_string();
+            assert!(detail.contains(work::dispatch::SEPARATE_CLAIM) && !detail.contains("只能接一项"));
+            assert!(work::snapshot(&b).unwrap().is_none());
+            work_call(&b,"retry",claim).unwrap();
+        }
     }
 
     #[tokio::test]
@@ -2708,6 +2819,7 @@ mod dispatch_tests {
                     [jobs[1]["id"].as_str().unwrap()]
                 );
             } else {
+                assert!(work::manage(&b,&json!({"id":"bad","input":{"action":"decline","acceptance":null}})).is_err());
                 work::manage(&b, &json!({"id":"return","input":{"action":"decline"}})).unwrap();
                 assert_eq!(b.rejected_claims.lock().unwrap().len(), 2);
                 assert!(work::dispatch::stopped(&b));
@@ -2733,20 +2845,14 @@ mod dispatch_tests {
             .unwrap();
         let schema = def.get("input_schema").unwrap_or(&def["inputSchema"]);
         let props = &schema["properties"];
-        assert_eq!(props["task"]["required"], json!(["title", "acceptance"]));
+        assert_eq!(props["task"]["required"],json!(["title"]));
         assert_eq!(props["task"], props["tasks"]["items"]);
-        assert!(props.get("title").is_none());
+        assert!(props.get("acceptance").is_none());
         let partial = json!({"action":"publish","task":{"title":"接入并读出文件"}});
         work::dispatch::reject(&a, &partial, work::dispatch::MIXED);
-        assert!(
-            work_call(&a, "missing", partial)
-                .unwrap_err()
-                .message
-                .contains("task.acceptance")
-        );
+        assert!(work_call(&a,"legacy",json!({"action":"publish","task":{"title":"接入并读出文件","acceptance":"ok"}})).is_err());
         let mut input = publish_input("接入并读出文件")["tasks"][0].clone();
         input["inviteMember"] = json!("B");
-        input["requiredResults"] = json!([{"tool":"mcp_register","target":"sample"},{"tool":"mcp__sample__read_text_file","target":"file.txt"}]);
         let batch = json!({"action":"publish","tasks":[input]});
         input["action"] = json!("publish");
         let mut mixed = input.clone();
@@ -2758,13 +2864,8 @@ mod dispatch_tests {
                 .contains("混填")
         );
         let mut other = input.clone();
-        other["requiredResults"][1]["tool"] = json!("mcp__other__read_text_file");
-        assert!(
-            work_call(&a, "other", other)
-                .unwrap_err()
-                .message
-                .contains("同一次接入")
-        );
+        other["requiredResults"]=json!([{"tool":"read_file","target":"x"}]);
+        assert!(work_call(&a,"other",other).is_err());
         let retry=catalog(&mut a,&Config::load(&core,&sid,Some("A")).unwrap());
         let work=retry.as_array().unwrap().iter().find(|t|t["name"]=="group_work").unwrap();
         let key=&work.get("input_schema").unwrap_or(&work["inputSchema"])["properties"]["correction"]["enum"][0];
@@ -2805,8 +2906,7 @@ mod dispatch_tests {
             .refuse_batch(&owner, &cfg, &Reply::default(), &calls, &checked)
             .unwrap();
         let messages = json!(attempt.messages).to_string();
-        assert_eq!(messages.matches("本批未认领").count(), 2);
-        assert!(!messages.contains("decline"));
+        assert_eq!(messages.matches("一人同时只能接一项").count(),2);
         assert!(work::snapshot(&owner).unwrap().is_none());
     }
 
@@ -2865,10 +2965,10 @@ mod dispatch_tests {
         }
         assert!(!attempt.recovery.closing);
         assert!(!work::dispatch::stopped(&a));
-        assert!(surface.to_string().contains("submit"));
+        assert!(surface.to_string().contains("release"));
         assert!(!surface.as_array().unwrap().iter().any(|t| t["name"]=="group_send"));
         assert!(control(&json!({"input":{"message":"done","members":[],"pass":false}}),true,&cfg.members,"A",&a).is_err());
-        work_call(&a, "submit", json!({"action":"submit","id":id})).unwrap();
+        work_call(&a,"release",json!({"action":"release","id":id})).unwrap();
     }
 
     #[tokio::test]
@@ -2897,6 +2997,7 @@ mod dispatch_tests {
         assert!(work_call(&a, "first", task).is_err());
         assert_eq!(work::offers(&a).unwrap().len(), 1);
         assert_eq!(work::offers(&a).unwrap()[0]["invited"], "B");
+        assert!(work::manage(&a,&json!({"id":"bad-end","input":{"action":"end_dispatch","requiredResults":[]}})).is_err());
         work::manage(&a, &json!({"id":"end","input":{"action":"end_dispatch"}})).unwrap();
         assert!(work::dispatch::stopped(&a));
         assert_eq!(work::dispatch::issue(&a), Some("member"));

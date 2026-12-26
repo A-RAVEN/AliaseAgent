@@ -1,6 +1,8 @@
 ## Purpose
 
-验证真实窗口中的对话与工具调用，从应用状态识别已完成的助手回复，并区分测试超时、无回复和可跳过的错误。测试使用临时数据库，并为断言与失败诊断保留工具调用及文件状态证据。
+> **禁止额外采集对话数据。** 涉及真实对话时，只用现有 CLI 逐一核对原群相关成员的「真实上下文」与已有记录。禁止另开监听、轮询抓取、埋点、另存快照、导出正文或复制数据库。截图只验界面，禁止只凭前端消息或截图判断对话过程。
+
+验证真实窗口中的对话与工具调用，从应用状态识别已完成的助手回复，并区分测试超时、无回复和可跳过的错误。真实验收仅用唯一开发版和原数据根，通过 CLI 操作。下文组件交互与内部状态断言仅作组件回归，不能代替真实对话验收。
 
 ## Requirements
 
@@ -45,7 +47,7 @@ External failures (API/network) SHALL cause the test to be skipped, not failed. 
 
 #### Scenario: API key invalid or network unavailable
 - **WHEN** the app-exposed final assistant reply (`finalAssistantReply`) starts with "Error:" (an external-failure insert)
-- **THEN** the test SHALL be marked as skipped via markTestSkipped with the error message — it SHALL NOT be classified as an internal-bug silent-completion fail, because an "Error:" reply is distinguishable from a genuinely-empty reply/internal exception
+- **THEN** the test SHALL be marked as skipped via markTestSkipped with the error category and a reference to the original record — it SHALL NOT be classified as an internal-bug silent-completion fail, because an "Error:" reply is distinguishable from a genuinely-empty reply/internal exception
 
 #### Scenario: Internal bug detected
 - **WHEN** a ToolCallCard shows status "Error", or the assistant reply is non-empty without "Error:" prefix but tool call failed
@@ -58,7 +60,7 @@ External failures (API/network) SHALL cause the test to be skipped, not failed. 
 
 #### Scenario: Silent completion (no reply read from state)
 - **WHEN** the conversation stops streaming (ChatArea.isStreaming == false) AND, after a bounded grace period (e.g. 500 ms — on the error path `_endStreaming` sets isStreaming=false BEFORE `await _storeError` inserts the Error reply, so `finalAssistantReply` is briefly null before that insert completes), the app-exposed final assistant reply (`finalAssistantReply`) is still absent/null AND is not an "Error:"-prefixed insert — either the model returned an empty final text (e.g. a thinking-only response under adaptive thinking) or an internal exception ended the turn (e.g. a failing message/DB insert or sidecar error), which the test cannot distinguish
-- **THEN** the test SHALL fail with a clear attributable message naming the ambiguity ("model empty reply or internal exception"), preceded by an evidence dump ([OBS] tool calls and file state) — it SHALL NOT be skipped, because skipping would silently mask internal bugs and contradict the "Internal bugs SHALL fail" requirement
+- **THEN** the test SHALL fail with a clear attributable message naming the ambiguity ("model empty reply or internal exception"), with a reference to the existing record and the file verification outcome — it SHALL NOT be skipped, because skipping would silently mask internal bugs and contradict the "Internal bugs SHALL fail" requirement
 - **AND** the test SHALL read `finalAssistantReply` from the app STATE (not a one-shot widget scan), so that a reply which the app produced (and stored) but whose bubble was momentarily unbuilt is NOT misjudged as a silent completion; and an intermediate tool-turn text bubble (marked NOT final) SHALL NOT be exposed as the final reply
 - **SCOPE** an "Error:"-prefixed final reply (whether an external API failure OR an internal error surfaced via `_storeError`) is classified by the "API key invalid / network unavailable" skip scenario, NOT by this silent-completion fail — distinguishing internal-vs-external errors is a separate (pre-existing) concern, out of scope for this change
 
@@ -67,15 +69,15 @@ External failures (API/network) SHALL cause the test to be skipped, not failed. 
 - **THEN** unit tests, widget tests, real sidecar tests, and smoke tests SHALL still run independently
 
 ### Requirement: Test data isolation
-Live UI tests SHALL use a temporary database via `DatabaseService.openAt(tempDir)`. The temporary database SHALL be closed and deleted in tearDown.
+真实验收 SHALL 使用唯一开发版的原数据根。不得另建测试副本、复制数据库或在测试结束后删除会话。
 
 #### Scenario: Test sessions do not pollute user data
-- **WHEN** a live UI test creates sessions and messages
-- **THEN** they SHALL be stored in a temporary database; the user's real aliasagent.db SHALL remain unchanged
+- **WHEN** 真实测试需要新的会话
+- **THEN** 仅在开发版中创建可辨认的测试群，不改动用户原有会话
 
 #### Scenario: Cleanup after test
-- **WHEN** the test completes (pass, fail, or skip)
-- **THEN** tearDown SHALL close the database connection via DatabaseService.close() and delete the temporary directory
+- **WHEN** 测试结束、失败、中断或跳过
+- **THEN** 仅清理本组运行资源，所有原群和调用记录保留在开发版
 
 ### Requirement: AppShell-based test setup
 Live UI tests SHALL pump the full AppShell widget (not bare ChatScreen with injected sidecar), so that _initSearchAndTools() executes and registers all tool definitions including web_fetch.
@@ -89,20 +91,21 @@ Live UI tests SHALL pump the full AppShell widget (not bare ChatScreen with inje
 - **THEN** the test SHALL be skipped (SetupDialog would block the test)
 
 ### Requirement: Live test output observability
-窗口版 live 测试（真实模型驱动）SHALL 在**断言前及所有失败路径（等待超时 / 错误状态检测）**输出该轮**实际工具调用**（toolName / 完整 input / status / result）与涉及文件的**最终状态**（如有工具调用/文件修改；无工具调用的用例如实报告"无工具调用"），使失败可归因；不输出测试内容即规范违规。
 
-#### Scenario: Tool calls are dumped before assertions
-- **WHEN** a live test reaches its assertion phase with tool calls having occurred this turn
-- **THEN** the test SHALL print each `ToolCallCard`'s `toolName`, `status`, complete `input`, and a result preview BEFORE the file-state assertions run
+真实对话测试 SHALL 直接在原群核对每位相关成员的真实上下文、同次工具调用、输入、返回和投递。无论成功、失败或中断，报告只记原群和相关记录定位、结论与限制。
 
-#### Scenario: Failure paths dump before fail/skip
-- **WHEN** a live test fails (wait timeout / error-status detection) before or during its assertions
-- **THEN** the test SHALL print the tool-call and file-state evidence BEFORE calling `fail(...)` or `markTestSkipped(...)`, so the failure is attributable
+#### Scenario: 核对调用
+- **WHEN** 测试涉及工具调用
+- **THEN** 先按群和成员用 `group.view` 查真实上下文，再用 `message.query` 指定 `privateMemberId` 核对调用与返回。工具卡仅用于验证显示
 
-#### Scenario: File state is dumped for file-modifying tests
-- **WHEN** a live test involves `write_file` / `edit_file` and reaches its assertions
-- **THEN** the test SHALL dump the affected files' final content, attributable per-file
+#### Scenario: 失败或超时
+- **WHEN** 测试超时、出错或提前结束
+- **THEN** 保留原群中的首次失败，按原记录核对最后成功步骤及首个失败步骤。无法归因时说明限制，不改变原有失败或受阻判定
 
-#### Scenario: No-tool-call tests report explicitly
-- **WHEN** a live test case makes no tool calls (e.g. basic conversation / extended thinking)
-- **THEN** the test SHALL first verify no `ToolCallCard` exists (not merely assume it), then print "无工具调用" instead of an empty dump
+#### Scenario: 文件变更
+- **WHEN** 成员使用文件工具写入或修改文件
+- **THEN** 将实际调用与各目标文件的最终内容逐一核对，在原处检查结果，禁止抄录工具输入或输出
+
+#### Scenario: 无工具调用
+- **WHEN** 需要判断该轮是否调用了工具
+- **THEN** 仅在相关成员原有上下文和记录足以覆盖该轮时确认未调用。缺少工具卡或记录不完整不能证明没有调用

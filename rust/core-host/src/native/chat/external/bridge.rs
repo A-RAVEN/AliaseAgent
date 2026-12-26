@@ -384,20 +384,13 @@ impl Binding {
         let outcome = if matches!(name, "group_send" | "group_read" | "group_work")
             && turn.member().is_some()
         {
-            let mut state = self.submitted.lock().unwrap();
+            let state = self.submitted.lock().unwrap();
             if state.decision.is_some() || !self.available() {
                 return Ok(text("本轮已结束或已提交。", true));
             }
             if name == "group_work" {
                 let outcome=work::manage(&turn, &call);
-                if turn.mode()=="reaction" && input["action"]=="submit"
-                    && let Ok(v)=&outcome && let Some(body)=v["content"].as_str()
-                    && let Ok(receipt)=serde_json::from_str::<Value>(body)
-                    && receipt["verification"]["pendingMedia"]!=true
-                    && matches!(receipt["messageDelivery"]["status"].as_str(),Some("queued"|"published")) {
-                    state.decision=Some(Reply{pass:true,natural:true,..Default::default()});
-                }
-                if outcome.is_ok() && matches!(input["action"].as_str(),Some("claim"|"submit"|"cancel"|"fail")) {
+                if outcome.is_ok() && matches!(input["action"].as_str(),Some("claim"|"release"|"complete"|"withdraw")) {
                     let mut fresh=self.turn.clone();
                     self.offered(&mut fresh)?;
                     *self.offered_turn.lock().unwrap()=Some(fresh);

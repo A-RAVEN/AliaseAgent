@@ -373,8 +373,7 @@ async fn video_group_delivery_and_retention() {
             .contains("cancelled")
     );
     use crate::native::chat::tests::work_call;
-    work_call(&turn, "cancel", json!({"action":"cancel","id":task["id"]})).unwrap();
-    work_call(&turn, "reopen", json!({"action":"reopen","id":task["id"]})).unwrap();
+    work_call(&turn,"release",json!({"action":"release","id":task["id"]})).unwrap();
     work_call(&turn, "new", json!({"action":"claim","id":task["id"]})).unwrap();
     turn.work_execution = work::snapshot(&turn).unwrap();
     assert!(
@@ -1275,8 +1274,9 @@ async fn audio_authorization_and_native_budget() {
         let floor=std::sync::Arc::new(tokio::sync::Mutex::new(()));
         turn.speech=Some(std::sync::Arc::new(speech::Speech::new(floor.clone(),speech::reserve(floor).await,0)));
         let mut give=json!({"input":{"pass":false,"message":"","members":[],"attachment_ids":[file]}});
-        assert!(model::control(&give,true,&[],"A",&turn).is_err());
-        work_call(&turn,"finish-mix",json!({"action":"submit","id":_task["id"]})).unwrap();
+        assert_eq!(model::control(&give,true,&[],"A",&turn).unwrap().attachments.len(),1);
+        work_call(&turn,"fresh",json!({"action":"list"})).unwrap();
+        work_call(&turn,"finish-mix",json!({"action":"complete","id":_task["id"]})).unwrap();
         read["name"]=json!("audio_export");
         assert!(tool(&turn,&cfg,&read).await.is_err());
         give["input"]["pass"]=json!(true);

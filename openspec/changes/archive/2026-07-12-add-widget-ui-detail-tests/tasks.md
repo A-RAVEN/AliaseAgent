@@ -1,5 +1,7 @@
 ## 1. Markdown Render Tests
 
+> **禁止额外采集对话数据。** 只查原群相关成员的真实上下文和已有记录。禁止另设监听、另存、导出或复制。截图只验界面。下文为历史记录，旧取证方式不得复用。
+
 - [x] 1.1 `test/widget/markdown_render_test`：创建测试文件，测试 fenced code block（带语言标识和无语言标识）渲染为 monospace 字体 + 背景色区别于普通文本
 - [x] 1.2 测试 inline code（反引号包围）渲染为 monospace 且与周围文字区分
 - [x] 1.3 测试 bold（**text**）渲染为 FontWeight.bold

@@ -47,7 +47,6 @@
   "group.work.list": {"required": ["groupId"], "parameters": ["groupId", "clientSendId"]},
   "group.work.get": {"required": ["groupId", "id"], "parameters": ["groupId", "id"]},
   "group.work.cancel": {"required": ["groupId", "id", "requestId"], "parameters": ["groupId", "id", "requestId"]},
-  "group.work.delete": {"required": ["groupId", "id", "requestId"], "parameters": ["groupId", "id", "requestId"]},
   "group.work.resolve": {"required": ["groupId", "id", "requestId"], "parameters": ["groupId", "id", "requestId"]},
   "group.work.policy": {"required": ["groupId"], "parameters": ["groupId", "exemptions"]},
   "group.work.trust": {"required": ["groupId", "binding", "trusted"], "parameters": ["groupId", "binding", "trusted"]},

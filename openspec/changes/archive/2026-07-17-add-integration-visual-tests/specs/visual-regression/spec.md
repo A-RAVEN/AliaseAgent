@@ -1,5 +1,7 @@
 ## ADDED Requirements
 
+> **禁止额外采集对话数据。** 只查原群相关成员的真实上下文和已有记录。禁止另设监听、另存、导出或复制。截图只验界面。下文为历史记录，旧取证方式不得复用。
+
 ### Requirement: Automated screenshot capture in test scenarios
 The system SHALL capture screenshots at defined points during integration test scenarios using 旧界面框架's `RenderRepaintBoundary.toImage()` API.
 

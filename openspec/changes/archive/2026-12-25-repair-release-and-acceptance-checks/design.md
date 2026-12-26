@@ -1,5 +1,7 @@
 ## Context
 
+> **禁止额外采集对话数据。** 只查原群相关成员的真实上下文和已有记录。禁止另设监听、另存、导出或复制。截图只验界面。下文为历史记录，旧取证方式不得复用。
+
 [审计 08–11、15](../../../../Docs/audit-2026-12-25.md)对照 Windows 发布目录、管理 CLI、群聊检查器与现行 AGENTS。build_windows_release.ps1 复制解码器，test_windows_release.ps1 与 LaunchLayout.cs 的库存却漏项。group.mjs 允许筛到零项，保留服务时的退出路径还可能吞掉失败。管理冒烟把旧公共表当成当前全集。
 
 ## Goals / Non-Goals

@@ -228,9 +228,19 @@
   --height-group-create: 90dvh;
   --width-group-create: min(95vw, 48rem);
   --height-group-links: 38vh;
+  --grid-template-columns-group-header: minmax(0, 1fr) auto;
+  --grid-template-rows-group-header: 2rem 1.25rem;
+  --width-group-actions: 64%;
+  --height-group-status: 45%;
+  --height-notes: 75vh;
 }
 
 /* Keep these in the utility layer so dialog and phone layout rules retain priority. */
+@utility grid-cols-group-header { grid-template-columns: var(--grid-template-columns-group-header); }
+@utility grid-rows-group-header { grid-template-rows: var(--grid-template-rows-group-header); }
+@utility max-w-group-actions { max-width: var(--width-group-actions); }
+@utility max-h-group-status { max-height: var(--height-group-status); }
+@utility max-h-notes { max-height: var(--height-notes); }
 @utility grid-cols-context-stats { grid-template-columns: var(--grid-template-columns-context-stats); }
 @utility pb-prompt-safe { padding-bottom: var(--spacing-prompt-safe); }
 @utility z-video-preview { z-index: var(--z-index-video-preview); }

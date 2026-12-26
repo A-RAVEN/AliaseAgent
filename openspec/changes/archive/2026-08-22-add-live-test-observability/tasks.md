@@ -1,5 +1,7 @@
 # add-live-test-observability
 
+> **禁止额外采集对话数据。** 只查原群相关成员的真实上下文和已有记录。禁止另设监听、另存、导出或复制。截图只验界面。下文为历史记录，旧取证方式不得复用。
+
 ## 1. 共享 helper
 
 - [x] 1.1 新建 `integration_test/live_observability`：`dumpToolCards(WidgetTester, {required String phase})` 遍历聊天列表内 `ToolCallCard` 输出 toolName / status / 完整 input / result 预览；**按 `ToolCallActivity.id` 去重**（ListView.builder 滚动回收会重复挂载同一卡片）+ 拖拽次数上限（复用 `_scanErrorCardsWithScroll` 的 12 次）；ListView 回收用 `find.descendant(of: find.byType(ChatArea), matching: find.byType(ListView))` 唯一锁定后滚动/轮询

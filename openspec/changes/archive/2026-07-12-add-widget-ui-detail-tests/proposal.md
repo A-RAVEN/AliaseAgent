@@ -1,5 +1,7 @@
 ## Why
 
+> **禁止额外采集对话数据。** 只查原群相关成员的真实上下文和已有记录。禁止另设监听、另存、导出或复制。截图只验界面。下文为历史记录，旧取证方式不得复用。
+
 Current widget/integration tests verify the core message send→receive flow and session management, but skip three UI detail categories: (1) Markdown rendering (code blocks, bold, italic, inline code), (2) keyboard input behavior (Enter submit vs Shift+Enter newline), and (3) auto-scroll behavior. These are specified in `chat-ui/spec.md` but lack automated verification. Filling these gaps brings test coverage to completeness for the 旧核心-side UI layer.
 
 ## What Changes

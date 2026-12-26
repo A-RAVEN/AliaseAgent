@@ -20,20 +20,6 @@ pub(super) fn latest(
     Ok(row.map(|(seq, text)| (seq, parse(Some(text)))))
 }
 
-pub(super) fn check_opening(c: &Connection, a: &Actor<'_>, id: &str) -> Result<(), RpcError> {
-    if let Some(through) = a.through
-        && let Some((seq, event)) = latest(c, a.sid, id)?
-        && event["action"] == "reopen"
-        && seq > through
-        && !(a.step.is_some()
-            && a.step == event["stepId"].as_str()
-            && a.member == event["actor"].as_str())
-    {
-        return Err(invalid("work_opening_changed"));
-    }
-    Ok(())
-}
-
 pub(in crate::native::chat) fn offers(turn: &Turn) -> Result<Vec<Value>, RpcError> {
     let c = db(&turn.core)?;
     let mut out = Vec::new();

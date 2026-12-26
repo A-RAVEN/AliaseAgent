@@ -1,5 +1,7 @@
 ## ADDED Requirements
 
+> **禁止额外采集对话数据。** 仅通过现有 CLI 查原群相关成员的真实上下文和已有记录，不监听、抓取、另存、导出或复制。截图只验界面，不能单凭前端消息判定对话过程。 下文为历史记录，旧取证方法不得复用。
+
 ### Requirement: Live tests are window-based integration tests (规范形态)
 文件工具 live 测试 SHALL 为**窗口版 integration_test**（`integration_test/` 目录，`IntegrationTestWidgets旧界面框架Binding` + `pumpWidget(MyApp)`，在真实桌面窗口运行完整应用，可见真实 AI 回答的 UI 渲染），而不是 headless 旧窗口测试库er 套件。运行 SHALL 使用窗口版规范命令 原版命令（见迁移前记录）。隔离：live 套件 SHALL **无条件**在无完整 config / API 不可用时 `markTestSkipped`（不失败、不静默运行、不 fallback 到错误默认端点）；`原测试配置` 的 `tags.live.skip` 对 原版命令（见迁移前记录） **已实测生效**（task 12.1 探针确认），故套件带 `live` tag 且默认跳过、显式命令触发（`--tags live --run-skipped`）。本要求仅约束本 change 新建的窗口版套件；既有 `integration_test/real_api_test` 不强制改造。
 

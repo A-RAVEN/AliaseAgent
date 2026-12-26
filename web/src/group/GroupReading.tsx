@@ -43,7 +43,7 @@ export function useGroupReading(client:CoreClient,groupId:string,anchor:()=>void
     refresh();
     const stop=client.onReading?.(id=>{if(id===groupId)refresh()});
     const off=client.onEvent?.(e=>{if(e.type==='config.changed'){setSaved(undefined);refresh()}
-      if(e.type==='group.work' && e.groupId===groupId && ['reopen','cancel','delete','fail','resolve','settle'].includes(String(e.data.action)))setTick(t=>t+1);});
+      if(e.type==='group.work' && e.groupId===groupId && ['complete','withdraw','release','reopen','cancel','delete','fail','resolve','settle'].includes(String(e.data.action)))setTick(t=>t+1);});
     const disconnect=client.onStatus?.(s=>{if(s==='open')refresh();else {serial.current++;setSaved(undefined);setPreview(undefined)}});
     return ()=>{serial.current++;stop?.();off?.();disconnect?.()};
   },[client,groupId]);

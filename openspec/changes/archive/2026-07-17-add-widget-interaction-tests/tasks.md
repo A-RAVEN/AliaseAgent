@@ -1,5 +1,7 @@
 ## 1. 基础设施
 
+> **禁止额外采集对话数据。** 只查原群相关成员的真实上下文和已有记录。禁止另设监听、另存、导出或复制。截图只验界面。下文为历史记录，旧取证方式不得复用。
+
 - [x] 1.1 创建 `test/widget/` 目录结构，删除 `test/widget_test`（counter 模板测试）
 - [x] 1.2 创建 `test/widget/helpers/test_utils`：共享 test data factory（创建测试用的 Session、Message、ToolCallActivity 实例）
 - [x] 1.3 创建 `test/widget/helpers/fakes`：手写 `FakeSessionRepository` / `FakeMessageRepository`（mockito 对 concrete class 兼容性问题，改为手写 fake）

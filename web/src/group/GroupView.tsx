@@ -1405,7 +1405,7 @@ export function GroupView({
         {isUser && issue && <div className="text-xs text-warn" role="status">{{
           mixed: '有工作没派出去。群主同时尝试了其他操作，安排没有生效。可以请群主重新安排。',
           member: '有工作没派出去。请确认接手人还在群里，或换位成员。',
-          goal: '有工作没派出去。验收要求有误，可以请群主重新安排。',
+          goal: '有工作没派出去。请群主检查工作说明并重新安排。',
           invalid: '有工作没派出去。请让群主检查工作要求后重新安排。',
           unknown: '还无法确认工作是否派出。请先查看过程，避免重复安排。',
         }[issue]}</div>}
@@ -1440,7 +1440,7 @@ export function GroupView({
     >
       <header className="group-header relative z-30 border-b border-line px-4 py-2">
         {/* 第一行：临时运行提示不挤走群标题或操作 */}
-        <div className="flex min-h-8 items-center justify-between gap-2 max-sm:grid max-sm:grid-cols-[minmax(0,1fr)_auto] max-sm:grid-rows-[2rem_1.25rem]">
+        <div className="flex min-h-8 items-center justify-between gap-2 max-sm:grid max-sm:grid-cols-group-header max-sm:grid-rows-group-header">
           <div className="min-w-0 flex-1">
             <h1 className="truncate text-xl font-semibold">{phone ? (
               tab === 'chat' && !membersOpen
@@ -1454,7 +1454,7 @@ export function GroupView({
               } else setMembersOpen(true);
             }}>{group.title} ›</button>}</h1>
           </div>
-          <div className="flex min-w-0 max-w-[64%] items-center gap-2 max-sm:contents">
+          <div className="flex min-w-0 max-w-group-actions items-center gap-2 max-sm:contents">
             {chainRunning && (
               <span className="min-w-0 overflow-x-auto whitespace-nowrap text-xs text-accent [scrollbar-width:none] max-sm:col-span-2 max-sm:row-start-2" title={reactionText} data-testid="reaction-active">
                 {reactionText}
@@ -2146,7 +2146,7 @@ export function GroupView({
           </ul>
           <Participants memberAvatars={memberAvatars} key={group.id} {...{group,sessions,client,onReload,onError,onNavigate,remote,editorRequest}} />
           {tab === 'chat' && membersOpen &&
-            <div className="sticky bottom-0 z-10 max-h-[45%] shrink-0 overflow-y-auto bg-surface empty:hidden" role="status">
+            <div className="sticky bottom-0 z-10 max-h-group-status shrink-0 overflow-y-auto bg-surface empty:hidden" role="status">
               {notices}
             </div>}
         </aside>

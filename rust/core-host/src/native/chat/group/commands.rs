@@ -422,12 +422,12 @@ mod tests {
         assert!(work::command_pending(&turn).unwrap());
         let early=model::control(&json!({"input":{"pass":false,"message":"premature"}}),false,&[],"A",&turn).unwrap();
         assert!(early.natural && early.pass && early.text.is_empty());
-        assert_eq!(work_call(&turn,"early",json!({"action":"submit","id":job["id"]})).unwrap_err().message,"work_still_running");
+        assert_eq!(work_call(&turn,"early",json!({"action":"submit","id":job["id"]})).unwrap_err().message,"work_action_denied");
         let video=json!({"kind":"video","status":"ready","video_id":"vid_sample","job_id":"vjob_id"});
         let notice=persist(&turn,"vjob_id",&video).unwrap().unwrap();
         assert_eq!(notice["visibility"],"private-to-author");
         assert!(persist(&turn,"vjob_id",&video).unwrap().is_none());
-        work_call(&turn,"stop",json!({"action":"cancel","id":job["id"]})).unwrap();
+        work_call(&turn,"stop",json!({"action":"withdraw","id":job["id"]})).unwrap();
         assert!(work::recheck(&turn,"generate_video").is_err());
         admission.finish(false).unwrap();
         assert!(!work::command_pending(&turn).unwrap());
@@ -551,7 +551,7 @@ mod tests {
             println!("start={start}");
             assert_eq!(start["status"], "running");
             let cancel =
-                work_call(&turn, "stop", json!({"action":"cancel","id":job["id"]})).unwrap();
+                work_call(&turn, "stop", json!({"action":"withdraw","id":job["id"]})).unwrap();
             assert_eq!(cancel["state"], "stopping");
             watch_job(
                 turn.clone(),

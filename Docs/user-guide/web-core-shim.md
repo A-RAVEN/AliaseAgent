@@ -266,10 +266,9 @@ web 客户端本身是独立子项目，回退到最少形态就是恢复 `web/s
 | `group.step.end` | `{groupId, stepId, attemptId}` | 结束本次纠正并返回最新快照；其他成员的结果保留。 |
 | `group.chain` | `{groupId}` | `{groupId, sessionId, status, triggerSeq, rounds, stopReason, error, steps}`；当前 / 最近一条链的只读状态。`status ∈ {idle, running, completed, cancelled, failed}`（`idle` = 本进程内还没有链，核心重启后回到它）；`stopReason ∈ {all_passed, round_cap, cancelled, failed, no_members}`（运行中为 null）；`error` 为失败真因：`failed` 时非空且含可归因文本，`completed` / `cancelled` / 运行中为 null；`rounds` 只计反应轮；`steps` 是 0..N 条观察数据（**不是第二份消息存储**） |
 | `group.work.list` | `{"groupId": "G"}` | 群工作清单，可附加 clientSendId 限定有结构化记录的工作。删除前的历史通过 group.task.get 查。 |
-| `group.work.get` | `{"groupId": "G", "id": "W1"}` | 按工作编号查看当前状态。 |
-| `group.work.cancel` | `{"groupId": "G", "id": "W1", "requestId": "req1"}` | 撤销执行授权并记录失败，在途操作停止前为 stopping，重复请求沿用同一 requestId。 |
-| `group.work.delete` | `{"groupId": "G", "id": "W1", "requestId": "req3"}` | 删除不再需要的未完成工作，保留审计与公开记录。执行中或停止中的工作不可删除。 |
-| `group.work.resolve` | `{"groupId": "G", "id": "W1", "requestId": "req2"}` | 仅在核心重启且操作者核对旧动作已停止后解除占用。 |
+| `group.work.get` | `{"groupId": "G", "id": "W1"}` | 按工作编号查看负责人、认领版本、历次执行与调用记录。 |
+| `group.work.cancel` | `{"groupId": "G", "id": "W1", "requestId": "req1"}` | 应急停止本次执行，保留负责人。重试用原 requestId。 |
+| `group.work.resolve` | `{"groupId": "G", "id": "W1", "requestId": "req2"}` | 核心重启后仅在核对旧操作已停止时解除执行占用，保留任务归属。 |
 | `group.work.policy` | `{"groupId": "G"}` | 省略 exemptions 查询，空数组关闭调查豁免，null 恢复继承。 |
 | `group.work.trust` | `{"groupId": "G", "binding": "mcp:...", "trusted": false}` | 按 policy 返回的精确绑定设置全应用 MCP 豁免，影响所有继承群。 |
 | `group.list` | 无 | `{groups:[{...session, reactionsEnabled, maxRounds, workspace, busy, runningMemberId, members:[{id,name,template,removedAt,overrides,effective}]}]}`；含已移除成员；`maxRounds` 是整数或 null；`workspace` 是组的工作路径设置值（字符串或 null）；`busy` 是布尔、`runningMemberId` 是当前运行成员或 null（成员间隙为 null），供断线重连后恢复「链在跑」 |
@@ -348,6 +347,8 @@ web 客户端本身是独立子项目，回退到最少形态就是恢复 `web/s
   `group.chain` 的 `steps` 里可观察。
 
 ## 测试
+
+> **禁止另行采集对话数据。** 通过现有 CLI 直接核对原群相关成员的真实上下文和已有记录。禁止另设监听、轮询抓取、导出正文、复制数据库或另存快照。截图只核对界面，不能只凭前端消息判定对话过程。
 
 ```powershell
 # 在仓库根运行 Rust 核心单元测试和 Web 组件测试

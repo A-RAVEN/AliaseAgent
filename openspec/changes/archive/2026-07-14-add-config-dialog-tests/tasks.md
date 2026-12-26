@@ -1,5 +1,7 @@
 ## 1. ConfigService + AppShell DI
 
+> **禁止额外采集对话数据。** 只查原群相关成员的真实上下文和已有记录。禁止另设监听、另存、导出或复制。截图只验界面。下文为历史记录，旧取证方式不得复用。
+
 - [x] 1.1 `lib/services/config_service`：`load()` 和 `save()` 新增可选 `String? configPath` 参数，默认值 `ConfigService.configPath`，向后兼容
 - [x] 1.2 `lib/main`：`AppShell` 新增可选 `ConfigResult Function()? configLoader` 参数（4-5 行：field + constructor param + `_loadConfig()` 中的调用），默认 `ConfigService.load`
 - [x] 1.3 所有测试文件中添加 `tearDown(() { registry.clear(); resolver = null; })` — 清除全局 registry/resolver 状态，防止跨测试泄漏

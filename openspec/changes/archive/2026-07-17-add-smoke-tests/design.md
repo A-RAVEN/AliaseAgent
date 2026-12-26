@@ -1,5 +1,7 @@
 ## Context
 
+> **禁止额外采集对话数据。** 只查原群相关成员的真实上下文和已有记录。禁止另设监听、另存、导出或复制。截图只验界面。下文为历史记录，旧取证方式不得复用。
+
 AliasAgent 是一个 旧桌面应用，核心状态集中在 `_ChatScreenState`，通过 C FFI 调用 sidecar。当前验证手段分散：原版命令（见迁移前记录）（静态）、原版命令（见迁移前记录）（编译）、`checkpoint_X_verify`（逻辑层）、手动启动 + 侧车日志（运行时）。缺少一个统一的编排层，也没有视觉验证能力。
 
 Claude 运行环境：可执行 bash 命令、读写文件、查询 SQLite、读取日志，且 MCP 提供 `ui_diff_check`、`analyze_image`、`extract_text_from_screenshot` 等截图分析工具。瓶颈在截图——旧界面框架 的 GPU 渲染无法被 Windows GDI `PrintWindow` 捕获，但 PowerShell `CopyFromScreen` 直接读取屏幕缓冲区，可以正确捕获 GPU 渲染窗口。

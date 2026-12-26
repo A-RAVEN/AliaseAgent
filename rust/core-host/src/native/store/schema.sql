@@ -304,16 +304,30 @@ CREATE TABLE IF NOT EXISTS work_audit (
   work TEXT, execution TEXT, policy TEXT NOT NULL, decision TEXT NOT NULL, at INTEGER NOT NULL
 );
 CREATE INDEX IF NOT EXISTS work_outstanding ON work_audit(execution) WHERE decision='started';
-CREATE TRIGGER IF NOT EXISTS revoke_member_work AFTER UPDATE OF name,template_name,overrides_json,removed_at ON group_members
+-- A held task can span many short-lived grants. Keep the execution id for
+-- receipts even after revocation, never as proof that a grant is live.
+CREATE TABLE IF NOT EXISTS work_grants (
+ execution TEXT PRIMARY KEY, work TEXT NOT NULL REFERENCES group_work(id) ON DELETE CASCADE,
+ member TEXT NOT NULL, claim_seq INTEGER, scope TEXT NOT NULL, step TEXT,
+ live INTEGER NOT NULL DEFAULT 1, same_instance INTEGER NOT NULL DEFAULT 1,
+ ended TEXT, started_at INTEGER NOT NULL, ended_at INTEGER
+);
+CREATE UNIQUE INDEX IF NOT EXISTS live_work_grant ON work_grants(work) WHERE live=1;
+CREATE TABLE IF NOT EXISTS work_reports (
+ execution TEXT NOT NULL REFERENCES work_grants(execution) ON DELETE CASCADE,
+ seq INTEGER NOT NULL, PRIMARY KEY(execution,seq)
+);
+CREATE INDEX IF NOT EXISTS work_grant_request ON work_grants(scope,member);
+CREATE TRIGGER IF NOT EXISTS revoke_member_work AFTER UPDATE OF template_name,overrides_json,removed_at ON group_members
+WHEN OLD.template_name IS NOT NEW.template_name OR OLD.overrides_json IS NOT NEW.overrides_json OR OLD.removed_at IS NOT NEW.removed_at
 BEGIN
- UPDATE group_work SET state=CASE WHEN EXISTS(SELECT 1 FROM work_audit a WHERE a.execution=group_work.execution AND decision='started') THEN 'stopping' ELSE 'failed' END,reason='member_changed'
- WHERE sid=NEW.group_session_id AND runner=NEW.id AND state='active';
+ UPDATE work_grants SET same_instance=0, live=0, ended=coalesce(ended,'member_changed')
+ WHERE member=NEW.id AND work IN (SELECT id FROM group_work WHERE sid=NEW.group_session_id AND state='active');
 END;
 CREATE TRIGGER IF NOT EXISTS revoke_workspace_work AFTER UPDATE OF workspace ON sessions
 WHEN OLD.workspace IS NOT NEW.workspace
 BEGIN
- UPDATE group_work SET state=CASE WHEN EXISTS(SELECT 1 FROM work_audit a WHERE a.execution=group_work.execution AND decision='started') THEN 'stopping' ELSE 'failed' END,reason='workspace_changed'
- WHERE sid=NEW.id AND state='active';
+ UPDATE work_grants SET live=0, ended='workspace_changed' WHERE live=1 AND work IN (SELECT id FROM group_work WHERE sid=NEW.id);
 END;
 CREATE TABLE IF NOT EXISTS trusted_work_tools (binding TEXT PRIMARY KEY);
 
@@ -426,16 +440,6 @@ CREATE TRIGGER IF NOT EXISTS notify_delegation AFTER UPDATE OF status ON delegat
  SELECT id,'result',NEW.id,NEW.id,NEW.status FROM external_participants
  WHERE id=NEW.participant AND target=NEW.target AND revoked IS NULL AND can_send;
 END;
-CREATE TRIGGER IF NOT EXISTS notify_review AFTER UPDATE OF state ON group_work
- WHEN NEW.state='submitted' AND OLD.state<>'submitted'
- BEGIN
- INSERT OR IGNORE INTO participation_events(participant,kind,ref,version,request)
- SELECT e.id,'review',NEW.id,NEW.updated,d.id FROM delegations d
- JOIN external_participants e ON e.id=d.participant AND e.target=NEW.sid
- JOIN sessions s ON s.id=e.target AND s.owner_member_id=e.id
- WHERE d.id=NEW.request_id AND d.target=NEW.sid AND e.revoked IS NULL AND e.can_delegate AND e.can_read;
-END;
-
 -- @caller is a source discriminator, never a session. The second part of
 -- this composite key is an immutable registration, never a display name.
 CREATE TABLE IF NOT EXISTS independent_callers(

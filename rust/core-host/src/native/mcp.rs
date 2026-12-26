@@ -181,39 +181,16 @@ fn binding(server: &str, config: &Value, raw: &str, definition: &Value) -> Strin
     )
 }
 
+#[cfg(test)]
 fn single_target(def:&Value)->bool {
     let props=&def["input_schema"]["properties"];
     ["path","filePath","uri"].iter().filter(|k|props[**k]["type"]=="string").count()==1
-}
-
-pub(super) fn target_supported(name:&str, registrations:&[&Value])->bool {
-    if let Some((_,_,def,_,_))=routes().into_iter().find(|(_,_,d,_,_)|d["name"]==name) {
-        return single_target(&def) || def["_receipt"].is_object()
-    }
-    registrations.iter().any(|r|r["target"].as_str().is_some_and(|s|
-        valid_server_name(s) && name.strip_prefix(&format!("mcp__{s}__")).and_then(effects::standard_key).is_some()))
-}
-
-pub(super) fn possible_public(name:&str)->bool {
-    let Some(rest)=name.strip_prefix("mcp__") else {return false;};
-    name.len()<=128 && rest.bytes().all(tools::safe)
-        && (1..=32.min(rest.len())).any(|i|rest[i..].strip_prefix("__").is_some_and(|raw|!raw.is_empty()) && valid_server_name(&rest[..i]))
-}
-
-pub(super) fn raw_only(name:&str)->bool {
-    !matches!(name,"text"|"mcp_save_disabled"|"mcp_register"|"mcp_register_stdio"|"mcp_register_http"|"mcp_unregister")
-        && !name.starts_with("mcp__") && !super::tools::available(name) &&
-        (effects::standard_key(name).is_some() || routes().iter().any(|(_,raw,..)|raw==name))
 }
 
 // Hints for pending goals are not evidence. Prefer the actual, unique route.
 // Before registration only canonical reference names have a known owner.
 pub(super) fn read_source(name:&str)->Option<String> {
     lookup_source(name,true)
-}
-pub(super) fn expected_reader(name:&str)->Option<String> {
-    // An undiscovered name with several potential service boundaries is ambiguous.
-    lookup_source(name,name.matches("__").count()==2 && !name.contains("___"))
 }
 fn lookup_source(name:&str,allow_hint:bool)->Option<String>{
     let mgr=MANAGER.lock().unwrap();

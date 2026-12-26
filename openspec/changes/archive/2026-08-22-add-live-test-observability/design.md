@@ -1,5 +1,7 @@
 ## Context
 
+> **禁止额外采集对话数据。** 只查原群相关成员的真实上下文和已有记录。禁止另设监听、另存、导出或复制。截图只验界面。下文为历史记录，旧取证方式不得复用。
+
 两个 旧核心 窗口版 live 套件违反 `CLAUDE.md`「测试输出可观测性」规范：
 
 - `integration_test/live_file_tools_test` — 每用例只打印 `[TEST N] OK` + 错误卡片计数，不输出任何 `ToolCallActivity`（工具名 / input / result）或文件最终状态。失败（如 run-8 Test 3 模型偏离）无法从输出归因。

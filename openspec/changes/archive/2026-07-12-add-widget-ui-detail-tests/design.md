@@ -1,5 +1,7 @@
 ## Context
 
+> **禁止额外采集对话数据。** 只查原群相关成员的真实上下文和已有记录。禁止另设监听、另存、导出或复制。截图只验界面。下文为历史记录，旧取证方式不得复用。
+
 `chat-ui/spec.md` specifies Markdown rendering (code blocks, bold/italic/inline code), keyboard input behavior (Enter/Shift+Enter), and auto-scroll. Current widget tests verify message rendering at a high level but skip these UI details. The existing test infrastructure (widget test + Fake repos) can exercise these without code changes.
 
 ## Goals / Non-Goals

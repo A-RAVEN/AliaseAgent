@@ -1,5 +1,7 @@
 ## 1. app 侧:isFinalReply 标记 + 公开 State + 只读 getter(标识/暴露,不改对话行为)
 
+> **禁止额外采集对话数据。** 只查原群相关成员的真实上下文和已有记录。禁止另设监听、另存、导出或复制。截图只验界面。下文为历史记录，旧取证方式不得复用。
+
 - [x] 1.1 `lib/models/chat_item`:`ChatMessageItem` 加 `final bool isFinalReply`(默认 false)。
 - [x] 1.2 `lib/main`:`_ChatScreenState` 改名公开 `ChatScreenState`;加只读 getter `String? get finalAssistantReply`(返回 `_chatItems` 中**最后一个** `isFinalReply == true && content.trim().isNotEmpty` 的 `message.content`,无则 null;取最末= 定位本轮最终回复,避免多轮会话旧轮回复掩盖本轮)。
 - [x] 1.3 `lib/main`:存**最终回复**(无工具调用分支,~:910-920)传 `isFinalReply: true`;存**中间轮文本**(~:946)保持 false(默认);**`_storeError`(~:1448-1462 存 "Error: <msg>")同样传 `isFinalReply: true`**(外部失败的 Error 回复也是该轮最终消息,须暴露给测试判 skip)。
