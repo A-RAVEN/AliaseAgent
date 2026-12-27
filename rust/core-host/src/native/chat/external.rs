@@ -288,6 +288,10 @@ async fn open_thread(
     Ok((required(&started["thread"], "id")?.into(), true))
 }
 
+pub(super) fn emit_phase(turn: &Turn, phase: &str, label: &str) {
+    turn.event("external.phase", json!({"phase": phase, "label": label}));
+}
+
 async fn setup(
     turn: &Turn,
     cfg: &model::Config,
@@ -317,6 +321,7 @@ async fn setup(
     for retry in [false, true] {
         turn.check()?;
         let guard = Guard::register(turn, cfg, defs);
+        emit_phase(turn, "starting", "正在启动外部执行器…");
         let mut server = Server::open(
             &turn.core,
             &cfg.provider,
@@ -331,6 +336,7 @@ async fn setup(
             server.migration =
                 migration::Migration::prepare(&turn.core, &key, &turn.sid, id).await?;
         }
+        emit_phase(turn, "thread", "正在建立外部会话…");
         let (opened, created) = open_thread(
             &mut server,
             cfg,
@@ -457,6 +463,7 @@ async fn turns(
                     server.next_request_id(),
                     false,
                 ));
+                emit_phase(turn, "sending", "正在等待外部模型回复…");
                 let response = tokio::select! {biased;
                     _=stop.changed()=>return Err(failed("cancelled")),
                     msg=server.request("turn/start",params)=>msg?,
@@ -468,6 +475,7 @@ async fn turns(
                 result?
             }
             Runner::Antigravity(client) => {
+                emit_phase(turn, "sending", "正在等待外部模型回复…");
                 client.prompt(turn, guard, meter, thread, &input).await?
             }
         };
@@ -793,5 +801,69 @@ async fn early_turn_notification_and_late_frames_stay_distinct() {
             .as_bytes(),
         early
     );
+    turn.finish();
+}
+
+#[tokio::test]
+async fn emit_phase_broadcasts_live_event_without_persisting_messages() {
+    use crate::native::{
+        chat::tests::{Scratch, tracked_group, work_turn},
+        fixture,
+    };
+    let root = Scratch::new();
+    let (core, mut rx) = fixture::with_pipe(&root.0);
+    core.peers.lock().unwrap().insert(
+        1,
+        crate::native::Peer {
+            participant: None,
+            workspace: None,
+            compact: true,
+            device: None,
+            pending: Arc::new(tokio::sync::Semaphore::new(1)),
+        },
+    );
+    let sid = tracked_group(&core);
+    let turn = work_turn(&core, &sid, "A");
+    // Drain turn-start frames before emitting phases.
+    while rx.try_recv().is_ok() {}
+    let msg_count_before: i64 = db(&core)
+        .unwrap()
+        .query_row("SELECT COUNT(*) FROM messages WHERE session_id=?1", [&sid], |r| r.get(0))
+        .unwrap();
+
+    emit_phase(&turn, "starting", "正在启动外部执行器…");
+    emit_phase(&turn, "thread", "正在建立外部会话…");
+    emit_phase(&turn, "sending", "正在等待外部模型回复…");
+
+    let mut phases = Vec::new();
+    while let Ok(frame) = rx.try_recv() {
+        let outer: Value = serde_json::from_slice(&frame).unwrap();
+        if outer["kind"] != "text" {
+            continue;
+        }
+        let msg: Value = serde_json::from_str(outer["text"].as_str().unwrap()).unwrap();
+        if msg["method"] == "agent.event" && msg["params"]["type"] == "external.phase" {
+            assert_eq!(msg["params"]["sessionId"], sid);
+            assert_eq!(msg["params"]["groupId"], sid);
+            assert_eq!(msg["params"]["memberId"], "A");
+            phases.push((
+                msg["params"]["data"]["phase"].as_str().unwrap().to_owned(),
+                msg["params"]["data"]["label"].as_str().unwrap().to_owned(),
+            ));
+        }
+    }
+    assert_eq!(
+        phases,
+        vec![
+            ("starting".to_owned(), "正在启动外部执行器…".to_owned()),
+            ("thread".to_owned(), "正在建立外部会话…".to_owned()),
+            ("sending".to_owned(), "正在等待外部模型回复…".to_owned()),
+        ]
+    );
+    let msg_count_after: i64 = db(&core)
+        .unwrap()
+        .query_row("SELECT COUNT(*) FROM messages WHERE session_id=?1", [&sid], |r| r.get(0))
+        .unwrap();
+    assert_eq!(msg_count_after, msg_count_before);
     turn.finish();
 }

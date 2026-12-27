@@ -152,9 +152,6 @@ Search providers are configured in `%USERPROFILE%\.aliasagent\config.json` (Wind
     "kimi": {
       "api_key": "sk-your-kimi-api-key",
       "model": "moonshot-v1-auto"
-    },
-    "searxng": {
-      "base_url": "http://localhost:8888"
     }
   }
 }
@@ -166,43 +163,9 @@ Search providers are configured in `%USERPROFILE%\.aliasagent\config.json` (Wind
 | `search.zhipuai.model` | No | `glm-4-flash` | ZhipuAI model for web search |
 | `search.kimi.api_key` | Yes (for Kimi) | — | Kimi API key. If not set, Kimi provider is disabled. |
 | `search.kimi.model` | No | `moonshot-v1-auto` | Kimi model for web search |
-| `search.searxng.base_url` | No | `http://localhost:8888` | Local SearXNG instance URL. No API key needed. |
+| `search.deepseek` | No | — | DeepSeek server-side search config (`api_key`/`base_url`/`model` optional; reuses DeepSeek session model credentials when pointing at `api.deepseek.com`). |
 
 **Naming convention**: All config keys use `snake_case` (`api_key`, `base_url`), consistent with the existing `ProviderConfig.api_key` field.
-
-### SearXNG Deployment
-
-SearXNG runs locally as a Python dev-mode service. Use the setup script:
-
-**Windows:**
-```bat
-scripts\setup_searxng.bat
-```
-
-**Linux/macOS:**
-```bash
-bash scripts/setup_searxng.sh
-```
-
-The script will:
-1. Clone SearXNG to `tools/searxng/` (depth=1)
-2. Create a Python virtual environment
-3. Install dependencies
-4. Generate `settings.yml` with JSON format enabled and Bing engine configured
-
-**Start SearXNG:**
-```bash
-cd tools/searxng
-source venv/bin/activate   # or: venv\Scripts\activate
-python -m searx.webapp
-```
-
-Access at `http://localhost:8888`. Test the JSON API:
-```
-http://localhost:8888/search?q=test&format=json
-```
-
-**Stop**: Ctrl+C. **Update**: `cd tools/searxng && git pull`.
 
 ### API Key Security
 
@@ -222,7 +185,7 @@ The model can invoke `web_search` to search across configured providers:
 User: What's the latest news about 旧界面框架 4.0?
 → Model calls web_search(query="旧界面框架 4.0 latest news", providers=[], depth="basic")
 → Sidecar queries all configured providers in parallel
-→ Results returned per-namespace: {zhipuai: [...], searxng: [...], kimi: "..."}
+→ Results returned per-namespace: {zhipuai: [...], deepseek: [...], kimi: "..."}
 ```
 
 **Troubleshooting web_search:**
@@ -275,13 +238,10 @@ Set `ALIASAGENT_LOG_LEVEL=trace` to see search-related logs:
 
 ```
 2026-07-18 12:34:56.000 [TRACE] ensure_search_infra called
-2026-07-18 12:34:56.100 [INFO] SearXNG liveness check: reachable
 2026-07-18 12:34:56.200 [TRACE] get_search_providers called
 2026-07-18 12:34:57.000 [TRACE] web_search called
 2026-07-18 12:34:57.001 [INFO] web_search: query="test" depth=basic max_results=5 providers=2 deadline=30s
-2026-07-18 12:34:57.500 [INFO] SearXNG: GET http://localhost:8888/search?q=test&format=json
 2026-07-18 12:34:57.800 [INFO] ZhipuAI search: query="test" depth=basic max_results=5
-2026-07-18 12:34:58.200 [INFO] SearXNG: 3 results (from 10 total)
 2026-07-18 12:34:59.000 [INFO] ZhipuAI search: 5 results
 2026-07-18 12:35:00.000 [TRACE] web_fetch called
 2026-07-18 12:35:00.001 [INFO] web_fetch: url=https://example.com/article

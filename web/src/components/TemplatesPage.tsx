@@ -651,6 +651,14 @@ export function TemplatesPage({
                   </option>
                 ))}
               </select>
+              {!providers.some((name) => isExternalProvider({ kind: providerKinds[name] })) && (
+                <p
+                  data-testid="template-external-provider-hint"
+                  className="mt-1 text-xs text-muted"
+                >
+                  如需使用 Codex 或 Antigravity，可先在「Provider 配置」中添加对应服务。
+                </p>
+              )}
             </label>
             <label className="text-xs text-muted">
               {isLocal(form.provider) ? `模型（留空使用 ${runtime} 默认值）` : providerIsExternal
@@ -941,6 +949,14 @@ export function TemplatesPage({
       </>}
 
       {!form && !onCreated && <div className="min-h-0 flex-1 overflow-y-auto px-4 py-3">
+        {list.current && providers.length === 0 && (
+          <p
+            data-testid="templates-no-providers-hint"
+            className="mb-2 rounded-card border border-line bg-surface px-3 py-2 text-xs text-muted"
+          >
+            暂无可用服务，请先在「Provider 配置」中添加模型服务或外部执行器。
+          </p>
+        )}
         <ul className="space-y-2">
           {templates.map((template) => (
             <li

@@ -51,6 +51,17 @@ pub(super) fn tools_catalog(participant_only: bool) -> Value {
             }
         }));
         tools.push(json!({
+            "name": "aliasagent_dev_group_list",
+            "description": "List existing dev groups (optionally filtered by workspace path, sorted by updatedAt descending), returning {groups, totalMatched} with active memberCount.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "workspace": { "type": "string" },
+                    "limit": { "type": "integer", "minimum": 1, "maximum": 200 }
+                }
+            }
+        }));
+        tools.push(json!({
             "name": "aliasagent_dev_group_delegate_wait",
             "description": "Delegate a requirement under an independent external caller identity and wait until completion (default 60000 ms), returning structured receipt, delivery, and public replies.",
             "inputSchema": {
@@ -64,6 +75,20 @@ pub(super) fn tools_catalog(participant_only: bool) -> Value {
                     "timeoutMs": { "type": "integer", "minimum": 1 }
                 },
                 "required": ["groupId", "text"]
+            }
+        }));
+        tools.push(json!({
+            "name": "aliasagent_dev_group_wait",
+            "description": "Read-only wait for an already-delegated request by groupId and clientRequestId (default 60000 ms) without re-delegating, returning structured receipt, delivery, and public replies.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "groupId": { "type": "string" },
+                    "clientRequestId": { "type": "string" },
+                    "callerId": { "type": "string" },
+                    "timeoutMs": { "type": "integer", "minimum": 1 }
+                },
+                "required": ["groupId", "clientRequestId"]
             }
         }));
         tools.push(json!({
@@ -203,6 +228,27 @@ fn resolve_caller(args: &mut Value) -> Result<String> {
     explicit
         .or_else(|| env::var("ALIASAGENT_CALLER").ok().filter(|s| !s.trim().is_empty()))
         .ok_or_else(|| Error::Input("需要 callerId 或设置 ALIASAGENT_CALLER".into()))
+}
+
+fn parse_optional_limit(v: Option<&Value>, default: usize) -> Result<usize> {
+    match v {
+        None | Some(Value::Null) => Ok(default),
+        Some(val) => val
+            .as_u64()
+            .and_then(|n| usize::try_from(n).ok())
+            .filter(|n| *n > 0 && *n <= 200)
+            .ok_or_else(|| Error::Input("limit 必须是 1..=200 的正整数".into())),
+    }
+}
+
+fn parse_optional_timeout_ms(v: Option<&Value>, default: u64) -> Result<u64> {
+    match v {
+        None | Some(Value::Null) => Ok(default),
+        Some(val) => val
+            .as_u64()
+            .filter(|n| *n > 0 && *n <= i64::MAX as u64 / 1000)
+            .ok_or_else(|| Error::Input("timeoutMs 必须是正整数毫秒".into())),
+    }
 }
 
 pub(super) fn parse_member_obj(v: &Value, field: &str) -> Result<dev_group::MemberSpec> {
@@ -348,6 +394,30 @@ pub(super) async fn handle_rpc(
                         Err(e) => Ok((true, err_to_value(e))),
                     }
                 }
+                "aliasagent_dev_group_list" => {
+                    let parsed = (|| -> Result<dev_group::ListArgs> {
+                        let workspace = match arguments.get("workspace") {
+                            None | Some(Value::Null) => None,
+                            Some(Value::String(raw)) => {
+                                let trimmed = raw.trim();
+                                if trimmed.is_empty() {
+                                    return Err(Error::Input("workspace 不能为空白".into()));
+                                }
+                                Some(trimmed.to_owned())
+                            }
+                            Some(_) => return Err(Error::Input("workspace 必须是字符串".into())),
+                        };
+                        let limit = parse_optional_limit(arguments.get("limit"), 20)?;
+                        Ok(dev_group::ListArgs { workspace, limit })
+                    })();
+                    match parsed {
+                        Ok(list_args) => match dev_group::run_list(ep, list_args).await {
+                            Ok(v) => Ok((false, v)),
+                            Err(e) => Ok((true, err_to_value(e))),
+                        },
+                        Err(e) => Ok((true, err_to_value(e))),
+                    }
+                }
                 "aliasagent_dev_group_delegate_wait" => {
                     let parsed = (|| -> Result<dev_group::DelegateWaitArgs> {
                         let group = arguments["groupId"]
@@ -367,11 +437,10 @@ pub(super) async fn handle_rpc(
                             .filter(|s| !s.is_empty())
                             .map(str::to_owned)
                             .unwrap_or_else(|| Uuid::new_v4().to_string());
-                        let timeout_ms = arguments
-                            .get("timeoutMs")
-                            .and_then(Value::as_u64)
-                            .filter(|n| *n > 0)
-                            .unwrap_or(dev_group::DEFAULT_WAIT_TIMEOUT_MS);
+                        let timeout_ms = parse_optional_timeout_ms(
+                            arguments.get("timeoutMs"),
+                            dev_group::DEFAULT_WAIT_TIMEOUT_MS,
+                        )?;
                         let caller_id = arguments["callerId"]
                             .as_str()
                             .map(str::trim)
@@ -395,7 +464,52 @@ pub(super) async fn handle_rpc(
                         })
                     })();
                     match parsed {
-                        Ok(wait_args) => match dev_group::run_delegate_wait(ep, wait_args).await {
+                        Ok(wait_args) => {
+                            match dev_group::run_delegate_wait_quiet(ep, wait_args).await {
+                                Ok((code, v)) => Ok((code != 0, v)),
+                                Err(e) => Ok((true, err_to_value(e))),
+                            }
+                        }
+                        Err(e) => Ok((true, err_to_value(e))),
+                    }
+                }
+                "aliasagent_dev_group_wait" => {
+                    let parsed = (|| -> Result<dev_group::WaitArgs> {
+                        let group = arguments["groupId"]
+                            .as_str()
+                            .map(str::trim)
+                            .filter(|s| !s.is_empty())
+                            .ok_or_else(|| Error::Input("groupId 不能为空".into()))?
+                            .to_owned();
+                        let client_request_id = arguments["clientRequestId"]
+                            .as_str()
+                            .map(str::trim)
+                            .filter(|s| !s.is_empty())
+                            .ok_or_else(|| Error::Input("clientRequestId 不能为空".into()))?
+                            .to_owned();
+                        let timeout_ms = parse_optional_timeout_ms(
+                            arguments.get("timeoutMs"),
+                            dev_group::DEFAULT_WAIT_TIMEOUT_MS,
+                        )?;
+                        let caller_id = arguments["callerId"]
+                            .as_str()
+                            .map(str::trim)
+                            .filter(|s| !s.is_empty())
+                            .map(str::to_owned)
+                            .or_else(|| {
+                                env::var("ALIASAGENT_CALLER")
+                                    .ok()
+                                    .filter(|s| !s.trim().is_empty())
+                            });
+                        Ok(dev_group::WaitArgs {
+                            group,
+                            client_request_id,
+                            caller_id,
+                            timeout_ms,
+                        })
+                    })();
+                    match parsed {
+                        Ok(wait_args) => match dev_group::run_wait_quiet(ep, wait_args).await {
                             Ok((code, v)) => Ok((code != 0, v)),
                             Err(e) => Ok((true, err_to_value(e))),
                         },
@@ -450,7 +564,9 @@ pub(super) async fn handle_rpc(
                             } else {
                                 arguments
                             };
-                            match participant::invoke_action(ep, &caller_id, action, input).await {
+                            match participant::invoke_action_quiet(ep, &caller_id, action, input)
+                                .await
+                            {
                                 Ok(v) => Ok((false, v)),
                                 Err(e) => Ok((true, err_to_value(e))),
                             }

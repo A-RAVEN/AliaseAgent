@@ -47,7 +47,7 @@ public:
     /// Set the Content-Type header for responses (default: text/event-stream).
     void set_content_type(const std::string& ct) { content_type_ = ct; }
 
-    /// Enable plain (non-chunked) response body mode for SearXNG / web_fetch tests.
+    /// Enable plain (non-chunked) response body mode for JSON / web_fetch tests.
     void set_plain_mode(bool v) { plain_mode_ = v; }
 
     /// Enable multi-request loop mode — serves multiple connections sequentially.
@@ -262,11 +262,18 @@ private:
               }
             }
           } else {
+            size_t pos = 0;
+            while (pos < response.size()) {
+              const size_t rem = response.size() - pos;
 #ifdef _WIN32
-            send(client, response.c_str(), (int)response.size(), 0);
+              const int sent = send(client, response.c_str() + pos,
+                                    static_cast<int>(std::min<size_t>(rem, 65536)), 0);
 #else
-            send(client, response.c_str(), response.size(), 0);
+              const ssize_t sent = send(client, response.c_str() + pos, rem, 0);
 #endif
+              if (sent <= 0) break;
+              pos += static_cast<size_t>(sent);
+            }
           }
 #ifdef _WIN32
           closesocket(client);

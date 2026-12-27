@@ -59,6 +59,14 @@ $env:ALIASAGENT_CALLER = "<登记返回的 callerId>"
 }
 ```
 
+### 按工作区列出现有开发群（`dev-group list`）
+
+```powershell
+& .\scripts\aliasagent.cmd --profile dev dev-group list --workspace "E:\Projects\MyRepo" --limit 20
+```
+
+- 纯只读查询 `group.list`，按规范化工作区路径（跨斜杠/Windows 盘符大小写一致）过滤并忽略无工作区群，按 `updatedAt` 降序返回 `{groups: [{groupId, title, workspace, ownerMemberId, memberCount, updatedAt}], totalMatched}`（`memberCount` 仅统计未移除成员）。
+
 ### 以真实外部作者身份委托并等待交付（`dev-group delegate-wait`）
 
 ```powershell
@@ -69,8 +77,20 @@ $env:ALIASAGENT_CALLER = "<登记返回的 callerId>"
 ```
 
 - 默认等待超时为 `60000` 毫秒（与 `task wait` 的 60 秒默认口径一致），可通过 `--timeout-ms` 调整。
-- 使用 `ALIASAGENT_CALLER`（或 `--caller-id`）通过受限参与者通道提交 `participant delegate`，通过无正文的 `participant events` 阻塞等待终态，最后调用显式 `participant receipt`（持 `can_read` 时附带只读公开 `delivery.{publicSeqs, works}` 摘要）和 `participant read` 组装单个结构化 JSON 返回。
+- 使用 `ALIASAGENT_CALLER`（或 `--caller-id`）通过受限参与者通道提交 `participant delegate`，内部静默轮询无正文的 `participant events`（CLI 等待全程至多在 stderr 打印 1 次等待提示，MCP 模式零 stderr 噪声），最后调用显式 `participant receipt`（持 `can_read` 时附带只读公开 `delivery.{publicSeqs, works}` 摘要）和 `participant read` 组装单个结构化 JSON 返回。
 - 退出码保持统一口径：`0` 完成、`2` 输入错误、`3` 连接或身份错误、`4` RPC 拒绝、`5` 等待超时、`6` 任务失败/取消。
+
+### 超时后只读续等既有委托（`dev-group wait`）
+
+```powershell
+& .\scripts\aliasagent.cmd --profile dev dev-group wait `
+  --group $groupId `
+  --request-id $clientRequestId `
+  --timeout-ms 120000
+```
+
+- 当 `dev-group delegate-wait` 因长任务超时返回退出码 `5` 时，直接把返回的 `clientRequestId` 传给 `dev-group wait --request-id`（注意这里传的是 `clientRequestId`，与 `delegate-wait --request-id` 一致）即可纯只读续等终态、回填服务端 `requestId` 并读回完整 `delivery` 与 `messages`，**绝不重复委托**。
+- 若传入的是普通 `post` 发言（`status="published"`、`requestId=null`），直接返回退出码 `2` 的输入错误，不空转至超时。
 
 ### 读取群内正式工作与公开交付汇总（`dev-group summary`）
 
@@ -120,9 +140,11 @@ $env:ALIASAGENT_CALLER = "<登记返回的 callerId>"
 }
 ```
 
-- **默认模式（9 个标准工具）**：
+- **默认模式（11 个标准工具，等待过程不向 stderr 输出提示）**：
   - `aliasagent_dev_group_open`（`owner` 与 `members[]` 支持可选字符串 `rolePreset`，取值 `dev-owner` / `dev-coder` / `dev-reviewer`；返回 JSON 同样带 `appliedPresets`）
+  - `aliasagent_dev_group_list`（按可选 `workspace` 与 `limit` 1..=200 列出现有开发群）
   - `aliasagent_dev_group_delegate_wait`
+  - `aliasagent_dev_group_wait`（凭 `groupId` + `clientRequestId` 纯只读续等既有委托）
   - `aliasagent_dev_group_summary`
   - `aliasagent_participant_whoami`
   - `aliasagent_participant_read`
@@ -131,4 +153,4 @@ $env:ALIASAGENT_CALLER = "<登记返回的 callerId>"
   - `aliasagent_participant_receipt`
   - `aliasagent_participant_events`
 - **受限模式（`aliasagent [--profile ...] mcp-server --participant-only`）**：
-  - 仅暴露上述后 **6 个 `aliasagent_participant_*` 工具**，隐藏全部 `aliasagent_dev_group_*` 工具且拒绝调用，永不连接管理 RPC。
+  - 仅暴露上述后 **6 个 `aliasagent_participant_*` 工具**，隐藏全部 5 个 `aliasagent_dev_group_*` 工具且以 `-32601` 拒绝调用，永不连接管理 RPC。

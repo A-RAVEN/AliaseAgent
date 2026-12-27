@@ -20,4 +20,9 @@ void crash_rotate_dumps(const char* crash_dir, int max_files);
 /// Called by crash handler after writing exception info.
 void dump_ffi_ring_buffer();
 
+/// Test-only helper: close any open crash log handle and optionally point
+/// crash_log() at `<crash_dir>/crash.log` (or pass nullptr to close without
+/// reopening). Does not affect crash_init() production idempotency.
+void crash_set_log_dir_for_tests(const char* crash_dir);
+
 #endif // CRASH_HANDLER_H

@@ -3,9 +3,7 @@
 ## Purpose
 
 规定 旧核心 与 C++ Sidecar 双向调用的 TRACE 日志，以及各上下文如何独立保存最近的回调元数据，供崩溃处理器从最近注册的存活网关写入诊断日志。
-
 ## Requirements
-
 ### Requirement: C-to-旧核心 callback invocation tracing
 The sidecar SHALL log each invocation of a C-to-旧核心 callback (on_chunk, on_tool_call, on_thinking, on_done) at TRACE level with callback type and thread ID.
 
@@ -53,11 +51,15 @@ Each context's model gateway SHALL maintain a fixed-size ring buffer of the last
 - **THEN** 甲's ring buffer SHALL contain only 甲's callbacks and 乙's SHALL contain only 乙's; neither SHALL clear or overwrite the other
 
 ### Requirement: Ring buffer dump on crash
-On crash, the crash handler SHALL dump the ring buffer of the most recently registered live gateway to the crash log. Registration and lookup SHALL be guarded by one mutex; a destroyed gateway SHALL clear the pointer if it still points at that gateway, so the dump never dereferences freed memory.
+On crash, the crash handler SHALL dump the ring buffer of the most recently registered live gateway to the crash log. Registration and lookup SHALL be guarded by one mutex; a destroyed gateway SHALL clear the pointer if it still points at that gateway, so the dump never dereferences freed memory. The automated C++ test suite SHALL verify ring buffer wraparound after more than 256 callbacks (e.g., 300+ SSE events) and assert the dumped crash log header, entry count (capped at 256), chronological retention of newest entries, and empty dump after gateway destruction.
 
 #### Scenario: Crash after FFI calls
 - **WHEN** a crash occurs after several FFI callback invocations
 - **THEN** the crash log contains "Last N FFI calls:" followed by the most recently registered context's ring buffer contents with timestamps
+
+#### Scenario: Crash after more than 256 FFI calls wraps cleanly
+- **WHEN** more than 256 callbacks (e.g., 300 SSE text deltas plus DONE) are dispatched through `ModelGateway` and `dump_ffi_ring_buffer()` runs
+- **THEN** the crash log contains "Last 256 FFI calls:" with exactly 256 entries preserving the newest callbacks in order and overwriting the oldest entries
 
 #### Scenario: Crash before any FFI calls
 - **WHEN** a crash occurs before any FFI callbacks were invoked
@@ -66,3 +68,4 @@ On crash, the crash handler SHALL dump the ring buffer of the most recently regi
 #### Scenario: Last gateway destroyed before crash
 - **WHEN** the only contexts have been disposed and then a crash occurs
 - **THEN** the crash log contains "FFI ring buffer: empty" and does not read the disposed gateway's memory
+

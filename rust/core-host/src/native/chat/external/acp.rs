@@ -626,9 +626,11 @@ pub(super) async fn setup(
     } else {
         None
     };
+    super::emit_phase(turn, "starting", "正在启动外部执行器…");
     let mut client = Client::open(&turn.core, &cfg.provider, &cfg.workspace, role).await?;
     if role_needed(&client, system) {
         client.close().await;
+        super::emit_phase(turn, "starting", "正在启动外部执行器…");
         client = Client::open(
             &turn.core,
             &cfg.provider,
@@ -652,6 +654,7 @@ pub(super) async fn setup(
         ));
     }
     client.instructions(&mut params, system)?;
+    super::emit_phase(turn, "thread", "正在建立外部会话…");
     let (id, fresh) = client
         .session(params, delivery.thread.as_deref(), delivery.retry)
         .await?;

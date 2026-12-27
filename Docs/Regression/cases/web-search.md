@@ -2,26 +2,26 @@
 
 [全测说明](../README.md) · [规格目录](../specs.md)。禁止额外采集对话数据。以下为用例合同，旧版或在途合同不授权执行与当前规则冲突的操作。
 
-### S-5f630d58a7057160.95d01a3cb2806390 可用清单反映真实配置
-
-**后端清单与可用性** · 主规格
-
-- **WHEN** 配置里写了 `search.deepseek` 且密钥可用
-- **THEN** 可用后端清单 SHALL 至少包含 `deepseek`；清单里 SHALL NOT 出现没有配好凭据的后端
-
 ### S-5f630d58a7057160.01a1eb92614f3874 可用清单反映真实配置
 
-**后端清单与可用性** · remove-dead-searxng-and-harden-tracing-tests (MODIFIED)
+**后端清单与可用性** · 主规格
 
 - **WHEN** 配置里写了 `search.deepseek` 且密钥可用
 - **THEN** 可用后端清单 SHALL 至少包含 `deepseek`；清单里 SHALL NOT 出现没有配好凭据的后端或已移除的 `searxng`
 
 ### S-f2432b110a53fe56.8be928640882fb55 指定后端时只发给它
 
-**后端清单与可用性** · 主规格 / remove-dead-searxng-and-harden-tracing-tests (MODIFIED)
+**后端清单与可用性** · 主规格
 
 - **WHEN** 一次 `web_search` 调用指定了 `providers: ["kimi"]`
 - **THEN** 这次搜索 SHALL 只调用 `kimi`，SHALL NOT 调用清单里的其它后端
+
+### S-d8810666ddec74f9.a2214ba001d0ea09 存量配置含废弃 searxng 段时平滑兼容
+
+**后端清单与可用性** · 主规格
+
+- **WHEN** `apply_search_config_json` 收到包含 `"searxng": {"base_url": "http://localhost:8888"}` 的旧配置
+- **THEN** 配置初始化 SHALL 成功返回且不因该废弃键报错，同时不注册任何 SearXNG 搜索后端
 
 ### S-1cb0ef7a877f6a5b.09f38baa196b0b19 有 DeepSeek 模型就有搜索工具
 
@@ -64,10 +64,3 @@
 
 - **WHEN** one search provider blocks until timeout inside `dispatch_web_search`
 - **THEN** `g_dispatch_mutex` is not held during provider execution or `std::future` teardown, allowing concurrent search dispatches to proceed without blocking for 60 seconds.
-
-### S-d8810666ddec74f9.a2214ba001d0ea09 存量配置含废弃 searxng 段时平滑兼容
-
-**后端清单与可用性** · remove-dead-searxng-and-harden-tracing-tests (MODIFIED)
-
-- **WHEN** `apply_search_config_json` 收到包含 `"searxng": {"base_url": "http://localhost:8888"}` 的旧配置
-- **THEN** 配置初始化 SHALL 成功返回且不因该废弃键报错，同时不注册任何 SearXNG 搜索后端

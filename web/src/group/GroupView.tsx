@@ -160,6 +160,8 @@ export interface GroupViewProps {
    * `chain.status` 仍在 ⇒ 取消按钮照样可用。
    */
   streamingMembers: string[];
+  /** 外部成员首字前的实时准备阶段文案（按 memberId 隔离，非持久化）。 */
+  memberPhases?: Record<string, string>;
   /** 当前 / 最近一条链的只读状态（`group.chain`；断线重连后由 App 重拉）。 */
   chain: GroupChainResult | null;
   /**
@@ -208,6 +210,7 @@ export function GroupView({
   toolNames,
   templateSummaries,
   streamingMembers,
+  memberPhases = {},
   chain,
   chainCompletedTick,
   earlierCursor,
@@ -973,11 +976,21 @@ export function GroupView({
   // **来源不变**（D7：streamingMembers / 回退 runningMemberId）——多成员徽标由成员卡的
   // `runningMemberIds` 集合负责，头部这里不换来源。
   const streamingNames = streamingMembers
-    .map((memberId) => members.find((member) => member.id === memberId)?.name ?? memberId)
+    .map((memberId) => {
+      const name = members.find((member) => member.id === memberId)?.name ?? memberId;
+      if (!name) return '';
+      const phase = memberPhases[memberId];
+      return phase ? `${name}（${phase}）` : name;
+    })
     .filter((name) => name.length > 0);
   const fallbackName =
     streamingNames.length === 0 && group.runningMemberId !== null
-      ? members.find((member) => member.id === group.runningMemberId)?.name ?? null
+      ? (() => {
+          const name = members.find((member) => member.id === group.runningMemberId)?.name ?? null;
+          if (!name) return null;
+          const phase = memberPhases[group.runningMemberId];
+          return phase ? `${name}（${phase}）` : name;
+        })()
       : null;
   const reactingNames =
     streamingNames.length > 0 ? streamingNames : fallbackName !== null ? [fallbackName] : [];
@@ -1860,7 +1873,7 @@ export function GroupView({
                         />
                         {runState === 'running' && (
                           <span className="sr-only" data-testid={`member-streaming-${member.id}`}>
-                            正在反应…
+                            {memberPhases[member.id] ?? '正在反应…'}
                           </span>
                         )}
                       </div>
@@ -2049,7 +2062,7 @@ export function GroupView({
                 <span className="text-warn">（已移除）</span>
               )}
               {streamingMembers.includes(member.id) && (
-                <span className="text-accent">正在反应…</span>
+                <span className="text-accent">{memberPhases[member.id] ?? '正在反应…'}</span>
               )}
             </button>
           ))}

@@ -344,7 +344,7 @@ TEST_CASE("C1 search_provider: concurrent dispatch does not block on slow provid
   {
     std::string err;
     REQUIRE(apply_search_config_json(
-        R"({"zhipuai":{"api_key":123,"search_engine":true},"kimi":{"api_key":null,"model":42},"searxng":{"base_url":[]}})",
+        R"({"zhipuai":{"api_key":123,"search_engine":true},"kimi":{"api_key":null,"model":42},"deepseek":{"api_key":false,"base_url":[]}})",
         err));
     REQUIRE_FALSE(apply_search_config_json("[1,2,3]", err));
     REQUIRE_FALSE(err.empty());

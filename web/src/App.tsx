@@ -336,6 +336,7 @@ export default function App() {
   // `memberId` 记，驱动成员卡片的「正在反应…」与取消按钮的可用性。断线重连后它清空，
   // 但 `group.list` 的 `busy` / `runningMemberId` 仍能恢复「链在跑」的判断。
   const [groupStreamingMembers, setGroupStreamingMembers] = useState<string[]>([]);
+  const [groupMemberPhases, setGroupMemberPhases] = useState<Record<string, string>>({});
   // 当前 / 最近一条链（change `group-reactive-mode` R.4）：`group.chain` 重拉 + 事件驱动。
   // 它让「发送态」在 `started` 后立即解除，同时仍能显示「链在跑」并启用取消。
   const [groupChain, setGroupChain] = useState<GroupChainResult | null>(null);
@@ -360,6 +361,7 @@ export default function App() {
     setGroupSummary(invalidateRunning);
     setGroupChain(null);
     setGroupStreamingMembers([]);
+    setGroupMemberPhases({});
     setRunningUnknown(true);
   }, []);
   const requestedAttachments = useRef<Set<string>>(new Set());
@@ -766,6 +768,7 @@ export default function App() {
           // 误启用、成员卡片显示假的「正在反应…」。
           setGroupChain(null);
           setGroupStreamingMembers([]);
+          setGroupMemberPhases({});
           if (!preserveLoadedContent) {
             // 首屏首次失败：清空并保留 GroupLoading 占位（不得用空时间线冒充完成）。
             setGroupSummary(null);
@@ -834,6 +837,7 @@ export default function App() {
       setNotice(null);
       // 群侧
       setGroupStreamingMembers([]);
+      setGroupMemberPhases({});
       setGroupChain(null);
       setGroupSummary(null);
       setGroupLiveTools({});
@@ -948,6 +952,37 @@ export default function App() {
     // 组事件按 payload（groupId/memberId）归位：消息类事件到达时重拉组数据，
     // 不依赖 DOM 选中的标签（design D11 的 payload 判据）。
     if (event.groupId && event.groupId === currentSessionIdRef.current) {
+      const clearGroupMemberPhase = (memberId?: string) => {
+        if (!memberId) return;
+        setGroupMemberPhases((previous) => {
+          if (!(memberId in previous)) return previous;
+          const next = { ...previous };
+          delete next[memberId];
+          return next;
+        });
+      };
+      if (event.type === 'external.phase') {
+        const label = typeof data.label === 'string' ? data.label.trim() : '';
+        if (event.memberId && label) {
+          const memberId = event.memberId;
+          setGroupMemberPhases((previous) =>
+            previous[memberId] === label ? previous : { ...previous, [memberId]: label },
+          );
+        }
+        return;
+      }
+      if (
+        event.type === 'tool.call' ||
+        event.type === 'tool.result' ||
+        event.type === 'assistant.chunk' ||
+        event.type === 'assistant.message' ||
+        event.type === 'thinking.delta' ||
+        event.type === 'thinking.block' ||
+        event.type === 'turn.failed' ||
+        event.type === 'agent.streaming'
+      ) {
+        clearGroupMemberPhase(event.memberId);
+      }
       if (event.type === 'command.progress') {
         const { stdout, stderr, background } = event.data;
         const result = [background ? '已转后台' : '', stdout, stderr].filter(Boolean).join('\n');
@@ -994,6 +1029,7 @@ export default function App() {
         return;
       }
       if (event.type === 'group.chain.completed') {
+        setGroupMemberPhases({});
         // 链进入终态：重拉组数据 + `group.chain`（steps 在后者里），并让组视图给
         // 一次性提示（`round_cap` / `forced_pass`）。refresh 之后再 bump tick，
         // 保证提示读到的 `chain` 是本次终态（change `group-reactive-mode` R.4）。
@@ -1024,6 +1060,7 @@ export default function App() {
       case 'user.message':
       case 'assistant.message':
       case 'assistant.chunk':
+      case 'external.phase':
       case 'tool.call':
       case 'tool.result':
       case 'thinking.delta':
@@ -1085,6 +1122,7 @@ export default function App() {
       if (!isCurrent()) return;
       if (current?.kind === 'group') {
         setGroupStreamingMembers([]);
+        setGroupMemberPhases({});
         await loadGroup(sessionId, { preserveLoadedContent: true });
         return;
       }
@@ -1109,7 +1147,7 @@ export default function App() {
           message.role === 'assistant' && message.isFinal !== false && (message.seq ?? 0) > userSeq);
         return {
           ...previous,
-          ...(ended ? { isStreaming: false } : {}),
+          ...(ended ? { isStreaming: false, streamingPhase: undefined } : {}),
           ...(hasFinal ? { streamingText: '', liveThinking: [] } : {}),
           messages,
         };
@@ -1894,6 +1932,7 @@ export default function App() {
             thinkingEfforts={groupEfforts}
             toolNames={groupToolNames}
             streamingMembers={groupStreamingMembers}
+            memberPhases={groupMemberPhases}
             chain={groupChain}
             chainCompletedTick={groupChainCompletedTick}
             error={error}

@@ -4,7 +4,6 @@
 #include "search_provider.h"
 #include "web_fetch.h"
 #include "zhipuai_search.h"
-#include "searxng_search.h"
 #include "kimi_search.h"
 #include "openai_transport.h"
 #include "tools.h"
@@ -338,36 +337,8 @@ TEST_CASE("Dispatch: permanent error in one provider doesn't affect others", "[s
 }
 
 // ============================================================================
-// 9.4e — SearXNG and Kimi ignore depth
+// 9.4e — Kimi ignores depth
 // ============================================================================
-
-TEST_CASE("SearXNG: depth parameter does not change behavior", "[searxng][mock]") {
-  // Depth parameter is ignored by SearXNG.
-  // Each search() call needs its own Server — MockServer serves one connection.
-  auto run_search = [](const std::string& depth) -> ProviderResult {
-    MockServer server;
-    server.set_content_type("application/json");
-    server.set_plain_mode(true);
-    server.set_response_body(R"({"query":"test","results":[{"title":"T","url":"http://t","content":"C"}]})");
-    server.start("", 200);
-    server.wait_ready();
-    auto p = get_searxng_provider();
-    p->set_base_url(server.base_url());
-    p->set_available(true);
-    return p->search("test", depth, 1);
-  };
-
-  auto r1 = run_search("basic");
-  auto r2 = run_search("deep");
-  auto r3 = run_search("unknown_depth_value");
-
-  // All return the same result regardless of depth
-  REQUIRE(r1.results.size() == 1);
-  REQUIRE(r2.results.size() == 1);
-  REQUIRE(r3.results.size() == 1);
-  REQUIRE(r1.results[0].title == r2.results[0].title);
-  REQUIRE(r1.results[0].title == r3.results[0].title);
-}
 
 TEST_CASE("Kimi: depth parameter does not change behavior", "[kimi][mock]") {
   // Verify that depth parameter is accepted without crashing.
@@ -651,91 +622,30 @@ TEST_CASE("web_fetch: CURLOPT_PROTOCOLS constants verified", "[web_fetch][protoc
 #endif
 
 // ============================================================================
-// 9.13 — SearXNG success: JSON → SearchResult mapping + client-side truncation
+// Legacy config compatibility — deprecated "searxng" section ignored cleanly
 // ============================================================================
 
-TEST_CASE("SearXNG: valid JSON results mapped correctly", "[searxng][mock]") {
-  MockServer server;
-  server.set_content_type("application/json");
-  server.set_plain_mode(true);
-  server.set_response_body(R"({
-    "query": "test",
-    "results": [
-      {"title": "Title 1", "url": "https://example.com/1", "content": "Content 1"},
-      {"title": "Title 2", "url": "https://example.com/2", "content": "Content 2"},
-      {"title": "Title 3", "url": "https://example.com/3", "content": "Content 3"}
-    ]
-  })");
-  server.start("", 200);
-  server.wait_ready();
+TEST_CASE("Search config: deprecated searxng key is ignored and never registered",
+          "[search_provider][compat]") {
+  struct ResetGuard {
+    ResetGuard() { clear_test_providers(); }
+    ~ResetGuard() { clear_test_providers(); }
+  } guard;
 
-  auto p = get_searxng_provider();
-  p->set_base_url(server.base_url());
-  p->set_available(true);
+  std::string err;
+  REQUIRE(apply_search_config_json(
+      R"({"searxng":{"base_url":"http://localhost:8888"}})", err));
+  REQUIRE(err.empty());
 
-  auto result = p->search("test", "basic", 2);
-  REQUIRE(result.results.size() == 2); // client-side truncation to max_results=2
-  REQUIRE(result.results[0].title == "Title 1");
-  REQUIRE(result.results[0].url == "https://example.com/1");
-  REQUIRE(result.results[1].title == "Title 2");
-  REQUIRE(result.results[1].url == "https://example.com/2");
-}
-
-// ============================================================================
-// 9.14 — SearXNG empty results
-// ============================================================================
-
-TEST_CASE("SearXNG: empty results returns no error", "[searxng][mock]") {
-  MockServer server;
-  server.set_content_type("application/json");
-  server.set_plain_mode(true);
-  server.set_response_body(R"({"query":"gibberish","results":[]})");
-  server.start("", 200);
-  server.wait_ready();
-
-  auto p = get_searxng_provider();
-  p->set_base_url(server.base_url());
-  p->set_available(true);
-
-  auto result = p->search("xyzabc123", "basic", 5);
-  REQUIRE(result.results.empty());
-  REQUIRE(result.error.message.empty()); // no error = success with no matches
-}
-
-// ============================================================================
-// 9.15 — SearXNG unavailable
-// ============================================================================
-
-TEST_CASE("SearXNG: connection refused returns transient error", "[searxng][timeout_test]") {
-  auto p = get_searxng_provider();
-  p->set_base_url("http://127.0.0.1:19999"); // nothing listening here
-  p->set_available(true); // force available to test connection error
-
-  auto result = p->search("test", "basic", 5);
-  REQUIRE(result.results.empty());
-  REQUIRE(result.error.is_transient == true);
-}
-
-// ============================================================================
-// 9.16 — SearXNG 403: format=json disabled
-// ============================================================================
-
-TEST_CASE("SearXNG: HTTP 403 returns clear error", "[searxng][mock]") {
-  MockServer server;
-  server.set_content_type("text/html");
-  server.set_plain_mode(true);
-  server.set_response_body("Forbidden");
-  server.start("", 403);
-  server.wait_ready();
-
-  auto p = get_searxng_provider();
-  p->set_base_url(server.base_url());
-  p->set_available(true);
-
-  auto result = p->search("test", "basic", 5);
-  REQUIRE(result.results.empty());
-  REQUIRE(result.error.message.find("403") != std::string::npos);
-  REQUIRE(result.error.message.find("format: json") != std::string::npos);
+  const auto providers = get_configured_providers();
+  for (const auto& p : providers) {
+    REQUIRE(p->name() != "searxng");
+  }
+  const auto catalog = nlohmann::json::parse(get_search_providers_json());
+  REQUIRE(catalog.is_array());
+  for (const auto& entry : catalog) {
+    REQUIRE(entry["name"] != "searxng");
+  }
 }
 
 // ============================================================================
@@ -1850,34 +1760,6 @@ static void inject_live_config() {
   }
 }
 
-TEST_CASE("SearXNG live: basic search", "[searxng][live]") {
-  auto p = get_searxng_provider();
-  p->set_base_url("http://localhost:8888");
-
-  auto result = p->search("Python programming", "basic", 5);
-  if (!result.error.message.empty()) {
-    std::cout << "[SearXNG] Error: " << result.error.message << std::endl;
-    if (result.error.is_transient) {
-      SUCCEED("Skipping live test — SearXNG not reachable");
-      return;
-    }
-    FAIL("SearXNG returned error: " << result.error.message);
-    return;
-  }
-
-  std::cout << "[SearXNG] Results: " << result.results.size() << std::endl;
-  for (size_t i = 0; i < result.results.size() && i < 3; i++) {
-    std::cout << "  [" << i << "] " << result.results[i].title
-              << " - " << result.results[i].url << std::endl;
-  }
-
-  if (result.results.empty()) {
-    WARN("SearXNG returned 0 results — engine may be blocked or misconfigured");
-  } else {
-    REQUIRE((!result.results[0].title.empty() || !result.results[0].url.empty()));
-  }
-}
-
 TEST_CASE("ZhipuAI live: Web Search API", "[zhipuai][live]") {
   inject_live_config();
   auto p = get_zhipuai_provider();
@@ -1976,21 +1858,6 @@ TEST_CASE("Kimi live: basic search", "[kimi][live]") {
     CHECK(!result.results[0].content.empty());
     std::cout << "[Kimi] Synthesized answer: " << result.results[0].content.substr(0, 200) << "..." << std::endl;
   }
-}
-
-// ============================================================================
-// 9.24 — SearXNG test harness (helper not test)
-// ============================================================================
-
-TEST_CASE("SearXNG harness: is_available check", "[searxng][harness]") {
-  // Simple TCP connectivity check to localhost:8888
-  // This is a placeholder for the SearXNGHarness utility
-  auto p = get_searxng_provider();
-  // Just verify the provider doesn't crash on this check
-  bool configured = p->is_configured();
-  // May be true or false depending on whether SearXNG is running
-  (void)configured;
-  SUCCEED("SearXNG harness check completed without crash");
 }
 
 // ============================================================================

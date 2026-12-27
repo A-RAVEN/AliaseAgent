@@ -523,3 +523,46 @@ describe('持久展示段落', () => {
     ]);
   });
 });
+
+describe('外部执行器 streamingPhase 指示行渲染', () => {
+  it('空会话与已有用户轮两处 indicator 均透传 streamingPhase，缺省为 undefined', () => {
+    // 1) 空列表分支（renderMessages 直接推 indicator）
+    const emptyDefault = renderMessages({ ...emptyChatView, isStreaming: true });
+    expect(emptyDefault).toEqual([{ key: 'streaming-indicator', kind: 'indicator' }]);
+
+    const emptyPhase = renderMessages({
+      ...emptyChatView,
+      isStreaming: true,
+      streamingPhase: '正在启动外部执行器…',
+    });
+    expect(emptyPhase).toEqual([
+      { key: 'streaming-indicator', kind: 'indicator', label: '正在启动外部执行器…' },
+    ]);
+
+    // 2) 已有用户轮分支（orderedTurnItems 推 indicator）
+    const userMsg: RawMessage = { id: 'u-phase', role: 'user', content: '查状态' };
+    const turnPhase = renderMessages({
+      ...emptyChatView,
+      messages: [userMsg],
+      isStreaming: true,
+      streamingPhase: '正在建立外部会话…',
+    });
+    const indicator = turnPhase.find((item) => item.kind === 'indicator');
+    expect(indicator).toEqual({
+      key: 'streaming-indicator',
+      kind: 'indicator',
+      label: '正在建立外部会话…',
+    });
+
+    // 清空 phase 后回落无 label（MessageList 显示「正在生成…」）
+    const turnDefault = renderMessages({
+      ...emptyChatView,
+      messages: [userMsg],
+      isStreaming: true,
+    });
+    expect(turnDefault.find((item) => item.kind === 'indicator')).toEqual({
+      key: 'streaming-indicator',
+      kind: 'indicator',
+    });
+  });
+});

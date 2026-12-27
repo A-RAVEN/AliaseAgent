@@ -38,6 +38,8 @@ export interface ChatItem {
   running?: boolean;
   /** `tool-group` 的稳定轮次身份（工具详情展开状态由此隔离）。 */
   turnKey?: string;
+  /** `indicator`：外部执行器首字前的实时阶段文案（缺省渲染「正在生成…」）。 */
+  label?: string;
 }
 
 /** Keep the mounted row when a page reveals an earlier member of its tool group. */
@@ -176,7 +178,12 @@ function groupTurns(view: ChatView): TurnDraft[] {
   return turns;
 }
 
-function orderedTurnItems(turn: TurnDraft, streamingText: string, running: boolean): ChatItem[] {
+function orderedTurnItems(
+  turn: TurnDraft,
+  streamingText: string,
+  running: boolean,
+  streamingPhase?: string,
+): ChatItem[] {
   const items: ChatItem[] = [];
   const seenTools = new Set<string>();
   const parts = [...turn.parts.values()].sort((a, b) => a.part.order - b.part.order);
@@ -226,7 +233,11 @@ function orderedTurnItems(turn: TurnDraft, streamingText: string, running: boole
       ?? groups.at(-1);
     if (activeGroup) activeGroup.running = true;
     else if (!items.some((item) => item.kind === 'streaming')) {
-      items.push({ key: 'streaming-indicator', kind: 'indicator' });
+      items.push({
+        key: 'streaming-indicator',
+        kind: 'indicator',
+        ...(streamingPhase ? { label: streamingPhase } : {}),
+      });
     }
   }
   return items;
@@ -249,7 +260,14 @@ export function renderMessages(view: ChatView): ChatItem[] {
       });
     }
     const isActive = turn === activeTurn;
-    items.push(...orderedTurnItems(turn, isActive ? view.streamingText : '', isActive && view.isStreaming));
+    items.push(
+      ...orderedTurnItems(
+        turn,
+        isActive ? view.streamingText : '',
+        isActive && view.isStreaming,
+        isActive ? view.streamingPhase : undefined,
+      ),
+    );
   }
 
   // 没有消息 / live 活动时仍要保留流式文本与“正在生成”指示（既有行为：
@@ -258,7 +276,11 @@ export function renderMessages(view: ChatView): ChatItem[] {
     if (view.streamingText.trim().length > 0) {
       items.push({ key: 'streaming', kind: 'streaming', text: view.streamingText });
     } else if (view.isStreaming) {
-      items.push({ key: 'streaming-indicator', kind: 'indicator' });
+      items.push({
+        key: 'streaming-indicator',
+        kind: 'indicator',
+        ...(view.streamingPhase ? { label: view.streamingPhase } : {}),
+      });
     }
   }
 

@@ -171,3 +171,62 @@ describe('live 思考 / live 工具并进消息后不重复', () => {
     expect(Object.keys(view.tools)).toEqual([]);
   });
 });
+
+describe('外部执行器实时阶段事件 external.phase', () => {
+  it('推进阶段文案并在带 displayPart 的文本/思考事件、turn.failed 与结束态彻底清除', () => {
+    let view = applyAgentEvent(emptyChatView, {
+      type: 'agent.streaming',
+      data: { streaming: true },
+    });
+    expect(view.streamingPhase).toBeUndefined();
+
+    view = applyAgentEvent(view, {
+      type: 'external.phase',
+      data: { phase: 'starting', label: '正在启动外部执行器…' },
+    });
+    expect(view.streamingPhase).toBe('正在启动外部执行器…');
+
+    view = applyAgentEvent(view, {
+      type: 'external.phase',
+      data: { phase: 'thread', label: '正在建立外部会话…' },
+    });
+    expect(view.streamingPhase).toBe('正在建立外部会话…');
+
+    // 真实 Codex / Antigravity 单聊的 assistant.chunk 带 displayPart（走早退路径），也必须清除阶段文案。
+    const withDisplayPart = applyAgentEvent(view, {
+      type: 'assistant.chunk',
+      data: {
+        text: '你好',
+        displayPart: { id: 'p-text', kind: 'text', turnId: 'u1', order: 0, text: '你好' },
+      },
+    });
+    expect(withDisplayPart.streamingPhase).toBeUndefined();
+    expect(withDisplayPart.liveDisplayParts?.some((p) => p.id === 'p-text')).toBe(true);
+
+    // 带 displayPart 的 thinking.delta 同样清除阶段文案。
+    const withThinkingPart = applyAgentEvent(view, {
+      type: 'thinking.delta',
+      data: {
+        index: 0,
+        delta: '思考中',
+        displayPart: { id: 'p-think', kind: 'thinking', turnId: 'u1', order: 0, index: 0, text: '思考中' },
+      },
+    });
+    expect(withThinkingPart.streamingPhase).toBeUndefined();
+    expect(withThinkingPart.liveDisplayParts?.some((p) => p.id === 'p-think')).toBe(true);
+
+    // turn.failed 与 agent.streaming=false 均清除阶段文案。
+    const afterFail = applyAgentEvent(view, {
+      type: 'turn.failed',
+      data: { error: 'boom' },
+    });
+    expect(afterFail.isStreaming).toBe(false);
+    expect(afterFail.streamingPhase).toBeUndefined();
+
+    const afterStop = applyAgentEvent(view, {
+      type: 'agent.streaming',
+      data: { streaming: false },
+    });
+    expect(afterStop.streamingPhase).toBeUndefined();
+  });
+});

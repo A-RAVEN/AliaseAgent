@@ -340,51 +340,37 @@
 - **WHEN** 无权限调用者使用其他成员、群、旧授权或跨会话游标
 - **THEN** 不得透出正文、凭据、记录存在性和可用引用
 
-### S-680feeb6552a62dd.c79d87020bc9171a External coding agent opens a dev group and delegates with real external author identity
-
-**CLI provides client-composed `dev-group` workflows and optional local stdio `mcp-server` mode** · 主规格
-
-- **WHEN** an external agent invokes `aliasagent dev-group open` with `--caller-id` followed by `aliasagent dev-group delegate-wait`
-- **THEN** the CLI checks `atomicGroupCreate`, creates the group with `clientRequestId`, grants the caller `read`/`send`/`delegate` access, posts the delegated requirement under the caller's real external author identity, and waits until completion (or exits `5` on timeout) returning structured JSON
-
 ### S-680feeb6552a62dd.b261da46f3390e13 External coding agent opens a dev group and delegates with real external author identity
 
-**CLI provides client-composed `dev-group` workflows and optional local stdio `mcp-server` mode** · polish-dev-group-workflow (MODIFIED)
+**CLI provides client-composed `dev-group` workflows and optional local stdio `mcp-server` mode** · 主规格
 
 - **WHEN** an external agent invokes `aliasagent dev-group open` with `--caller-id` followed by `aliasagent dev-group delegate-wait`
 - **THEN** the CLI checks `atomicGroupCreate`, creates the group with `clientRequestId`, grants the caller `read`/`send`/`delegate` access, posts the delegated requirement under the caller's real external author identity, and waits until completion (or exits `5` on timeout) returning structured JSON without repeating per-poll waiting notices to stderr
 
-### S-a5a2d57c522a1052.533a1986731151c3 Local stdio `mcp-server --participant-only` hides administrative tools
-
-**CLI provides client-composed `dev-group` workflows and optional local stdio `mcp-server` mode** · 主规格
-
-- **WHEN** an MCP client initializes `aliasagent mcp-server --participant-only` and calls `tools/list`
-- **THEN** strictly the 6 restricted participant tools (`aliasagent_participant_{whoami,read,post,delegate,receipt,events}`) are listed and the 3 `aliasagent_dev_group_*` tools are absent
-
 ### S-a5a2d57c522a1052.08237d49ec921b2c Local stdio `mcp-server --participant-only` hides administrative tools
 
-**CLI provides client-composed `dev-group` workflows and optional local stdio `mcp-server` mode** · polish-dev-group-workflow (MODIFIED)
+**CLI provides client-composed `dev-group` workflows and optional local stdio `mcp-server` mode** · 主规格
 
 - **WHEN** an MCP client initializes `aliasagent mcp-server --participant-only` and calls `tools/list`
 - **THEN** strictly the 6 restricted participant tools (`aliasagent_participant_{whoami,read,post,delegate,receipt,events}`) are listed and all 5 `aliasagent_dev_group_*` tools are absent and rejected with `-32601`
 
 ### S-d37c7cd7ace2cc71.fef786acdd36df02 `dev-group open` applies role presets atomically and narrows tools to template bounds
 
-**CLI provides client-composed `dev-group` workflows and optional local stdio `mcp-server` mode** · 主规格 / polish-dev-group-workflow (MODIFIED)
+**CLI provides client-composed `dev-group` workflows and optional local stdio `mcp-server` mode** · 主规格
 
 - **WHEN** an external agent runs `aliasagent dev-group open` (or calls MCP `aliasagent_dev_group_open`) specifying `dev-owner`, `dev-coder`, and `dev-reviewer` presets for members based on existing templates
 - **THEN** the CLI resolves each preset from `template.list`, intersects `preset.tools` with each template's `tools`, submits `overrides.toolsSubset` and `overrides.systemPromptAppend` atomically inside `group.create`, persists the reviewer without `write_file` or `edit_file`, and returns `appliedPresets` listing `toolsSubset` and any `omittedTools`
 
 ### S-3507b809ad3211b2.60161de066a9f562 Unknown role preset is rejected before creating a group
 
-**CLI provides client-composed `dev-group` workflows and optional local stdio `mcp-server` mode** · 主规格 / polish-dev-group-workflow (MODIFIED)
+**CLI provides client-composed `dev-group` workflows and optional local stdio `mcp-server` mode** · 主规格
 
 - **WHEN** a caller passes an unrecognized role preset name to `aliasagent dev-group open` or `aliasagent_dev_group_open`
 - **THEN** the CLI fails with an input error listing available presets before calling `group.create`, creating no group and leaving existing sessions untouched
 
 ### S-bd195981384cfdef.e9f41f029ffe330f External agent lists workspace dev groups and resumes waiting read-only
 
-**CLI provides client-composed `dev-group` workflows and optional local stdio `mcp-server` mode** · polish-dev-group-workflow (MODIFIED)
+**CLI provides client-composed `dev-group` workflows and optional local stdio `mcp-server` mode** · 主规格
 
 - **WHEN** an external agent runs `aliasagent dev-group list --workspace <dir>` and later runs `aliasagent dev-group wait --group <id> --request-id <clientRequestId>` after a timeout
 - **THEN** `dev-group list` returns `{groups, totalMatched}` containing only matching groups with active `memberCount` sorted by `updatedAt` descending within `limit`, and `dev-group wait` backfills `requestId` from `participant receipt`, ignores unrelated historical `result` events, returns complete `delivery` and `messages` without triggering a duplicate delegation, and emits at most one waiting notice on CLI stderr (zero in MCP stdio mode)

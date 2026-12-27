@@ -4,7 +4,26 @@ pub(super) async fn invoke_action(
     endpoint: &Endpoint,
     caller_id: &str,
     action: &str,
+    p: Value,
+) -> Result<Value> {
+    invoke_action_with_notice(endpoint, caller_id, action, p, true).await
+}
+
+pub(super) async fn invoke_action_quiet(
+    endpoint: &Endpoint,
+    caller_id: &str,
+    action: &str,
+    p: Value,
+) -> Result<Value> {
+    invoke_action_with_notice(endpoint, caller_id, action, p, false).await
+}
+
+async fn invoke_action_with_notice(
+    endpoint: &Endpoint,
+    caller_id: &str,
+    action: &str,
     mut p: Value,
+    emit_wait_notice: bool,
 ) -> Result<Value> {
     if !matches!(
         action,
@@ -76,7 +95,7 @@ pub(super) async fn invoke_action(
         {
             return Ok(v);
         }
-        if !waiting {
+        if emit_wait_notice && !waiting {
             eprintln!("正在等待新事件，按 Ctrl+C 可停止等待");
             waiting = true;
         }

@@ -228,6 +228,24 @@ void crash_init(const char* crash_dir) {
   std::set_terminate(on_terminate_handler);
 }
 
+void crash_set_log_dir_for_tests(const char* crash_dir) {
+  if (g_crash_log_handle != INVALID_HANDLE_VALUE) {
+    CloseHandle(g_crash_log_handle);
+    g_crash_log_handle = INVALID_HANDLE_VALUE;
+  }
+  g_crash_dir[0] = '\0';
+  if (!crash_dir || crash_dir[0] == '\0') {
+    return;
+  }
+  strncpy(g_crash_dir, crash_dir, sizeof(g_crash_dir) - 1);
+  g_crash_dir[sizeof(g_crash_dir) - 1] = '\0';
+  char log_path[512];
+  snprintf(log_path, sizeof(log_path), "%s\\crash.log", g_crash_dir);
+  g_crash_log_handle = CreateFileW(std::filesystem::u8path(log_path).c_str(), FILE_APPEND_DATA,
+      FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr,
+      OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+}
+
 // ============================================================================
 // Linux/macOS implementation
 // ============================================================================
@@ -320,6 +338,22 @@ void crash_init(const char* crash_dir) {
 
   // Register terminate handler
   std::set_terminate(on_terminate_handler);
+}
+
+void crash_set_log_dir_for_tests(const char* crash_dir) {
+  if (g_crash_log_fd >= 0) {
+    close(g_crash_log_fd);
+    g_crash_log_fd = -1;
+  }
+  g_crash_dir[0] = '\0';
+  if (!crash_dir || crash_dir[0] == '\0') {
+    return;
+  }
+  strncpy(g_crash_dir, crash_dir, sizeof(g_crash_dir) - 1);
+  g_crash_dir[sizeof(g_crash_dir) - 1] = '\0';
+  char log_path[512];
+  snprintf(log_path, sizeof(log_path), "%s/crash.log", g_crash_dir);
+  g_crash_log_fd = open(log_path, O_WRONLY | O_CREAT | O_APPEND, 0644);
 }
 
 #endif

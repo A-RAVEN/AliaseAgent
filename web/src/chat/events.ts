@@ -62,8 +62,12 @@ function mergeThinking(
 export function applyAgentEvent(view: ChatView, event: AgentEventLike): ChatView {
   const data = (event.data ?? {}) as Record<string, unknown>;
   const part = isDisplayPart(data.displayPart) ? data.displayPart : undefined;
-  if (part && (event.type === 'assistant.chunk' || event.type === 'thinking.delta'
-    || event.type === 'thinking.block' || event.type === 'tool.call' || event.type === 'tool.result')) {
+  const clearsPhase = event.type === 'assistant.chunk' || event.type === 'thinking.delta'
+    || event.type === 'thinking.block' || event.type === 'tool.call' || event.type === 'tool.result';
+  if (clearsPhase && view.streamingPhase !== undefined) {
+    view = { ...view, streamingPhase: undefined };
+  }
+  if (part && clearsPhase) {
     const key = displayPartKey(part);
     const inHistory = view.messages.some((message) =>
       messageDisplayParts(message).some((entry) => displayPartKey(entry) === key),
@@ -95,13 +99,19 @@ export function applyAgentEvent(view: ChatView, event: AgentEventLike): ChatView
         messages,
         ...(liveDisplayParts ? { liveDisplayParts } : {}),
         streamingText: '',
+        streamingPhase: undefined,
         liveThinking: [],
         tools: dropToolsMergedIntoMessages(view.tools, messages),
       };
     }
+    case 'external.phase': {
+      const label = typeof data.label === 'string' ? data.label.trim() : '';
+      if (!label) return view;
+      return { ...view, streamingPhase: label };
+    }
     case 'assistant.chunk': {
       const text = typeof data.text === 'string' ? data.text : '';
-      return { ...view, streamingText: view.streamingText + text };
+      return { ...view, streamingText: view.streamingText + text, streamingPhase: undefined };
     }
     case 'tool.call':
     case 'tool.result': {
@@ -157,11 +167,11 @@ export function applyAgentEvent(view: ChatView, event: AgentEventLike): ChatView
       };
     }
     case 'agent.streaming': {
-      return { ...view, isStreaming: Boolean(data.streaming) };
+      return { ...view, isStreaming: Boolean(data.streaming), streamingPhase: undefined };
     }
     case 'turn.failed': {
       // 整轮失败 → 不再生成；已落定的消息保留（失败原因由 App 的错误横幅展示）。
-      return { ...view, isStreaming: false };
+      return { ...view, isStreaming: false, streamingPhase: undefined };
     }
     default:
       // `turn.completed` 等"每次请求"事件不改变整轮状态（见上）。

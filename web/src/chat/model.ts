@@ -168,6 +168,8 @@ export interface ChatView {
   streamingText: string;
   /** 整轮流式态（只信 agent.streaming，不用 turn.completed）。 */
   isStreaming: boolean;
+  /** 外部执行器首字前的实时准备阶段文案（非持久化，出字/结束即清空）。 */
+  streamingPhase?: string;
 }
 
 export const emptyChatView: ChatView = {

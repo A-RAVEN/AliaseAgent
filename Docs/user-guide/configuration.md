@@ -124,9 +124,6 @@ C:\Users\你的名字\.aliasagent\config.json
     "kimi": {
       "api_key": "搜索服务的 key",
       "model": "kimi-k2-turbo-preview"
-    },
-    "searxng": {
-      "base_url": "http://localhost:8888"
     }
   },
   "tool": {
@@ -274,15 +271,14 @@ C:\Users\你的名字\.aliasagent\config.json
 | `browser.screenshot.max_width` | `browser.screenshot` 下（完整键名 `browser.screenshot.max_width`） | 「看页面」截图的降采样**宽上限**（像素），只缩不放。合法值 = 正整数（≥1）；大于视口宽时等于不降采样。缺省 1280 = Playwright 新建 context 的默认视口宽（实测 1280x720），所以缺省不产生重编码损失。缺失/非正整数回落 1280 并留一行日志 | 1280 |
 | `browser.screenshot.interval_ms` | `browser.screenshot` 下（完整键名 `browser.screenshot.interval_ms`） | 「看页面」浮窗的轮询间隔（毫秒），**合法值 ≥250**（约 4 帧/秒的预览下限，再低就是无意义地锤本地 RPC）。缺省 1000 = 1 帧/秒。缺失/越界回落 1000 并留一行日志 | 1000 |
 | `search` | 顶层 | 搜索服务配置（整块都可以不写） | 不注册任何搜索服务，也就没有 `web_search` 工具 |
-| `zhipuai` / `kimi` / `searxng` | 每个搜索服务 | 三家搜索服务的名字，对应各自的键 | 该服务不启用 |
+| `zhipuai` / `kimi` | 每个搜索服务 | 两家付费搜索服务的名字，对应各自的键 | 该服务不启用 |
 | `deepseek` | `search` 下 | DeepSeek 自己的搜索：**不用另外买搜索 key**，复用你在 `providers` 里已经填的那把（前提是那个地址指向 `api.deepseek.com`） | 该服务不启用（写一个空的 `{}` 就算启用） |
 | `search_engine` | `zhipuai` | 用哪个搜索引擎档位 | 由服务端默认决定 |
 | `api_key` / `base_url` / `model` | `deepseek` 下 | 单独给搜索指定密钥、地址、模型（都可选） | 用 `providers` 里那把密钥与地址；模型用 `deepseek-v4-flash` |
-| `base_url`（`searxng` 下） | `searxng` | 自建搜索服务地址 | `http://localhost:8888` |
 
 > **`core` 块的降级边界**：旧版本不认识 `core` 块，用旧版本保存一次配置会**丢掉它**（退回默认 16705）——与 `profile` 块同一条降级边界。要回退版本前先备份 `%USERPROFILE%\.aliasagent\config.json`。
 
-> 关于搜索：**`web_search` 工具只有在至少配了一家搜索服务时才会出现**。目前这一版里 `searxng` 在启动时被直接标记为不可用，所以实际能生效的是 `deepseek`、`zhipuai` 和 `kimi` 三家（前一家不用另外买 key，后两家要付费 key）。详见 [联网工具](tools-web.md)。
+> 关于搜索：**`web_search` 工具只有在至少配了一家搜索服务时才会出现**。当前支持 `deepseek`、`zhipuai` 和 `kimi` 三家（前一家不用另外买 key，后两家要付费 key）；存量配置中若残留已废弃的旧配置键会被静默忽略。详见 [联网工具](tools-web.md)。
 
 > 关于"把会话改到已有模板"：用当前会话工具栏（`对话视图` / `真实上下文` 同一行）右侧的模板下拉框，见 [Agent 模板](agent-templates.md)。切换会替换该会话运行中的 Agent 实例，并把数据库 `sessions.agent_type` 更新成新模板名；重启应用后仍按这个值重建实例。改 `agent_types` 里的模板定义本身不会改任何会话的引用。
 

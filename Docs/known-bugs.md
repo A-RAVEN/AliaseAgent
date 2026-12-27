@@ -8,10 +8,6 @@
 
 ## 1. 测试与 Sidecar 遗留项
 
-### `ffi_tracing_test.cpp` 缺 300 事件环形缓冲区回绕与 dump 格式测试
-- **相关文件**：`sidecar/test/ffi_tracing_test.cpp`
-- **现状（2026-12-27 已核源码）**：仅含 3 个基础测试（`ring buffer populated during dispatch`、`records tool calls`、`records thinking`），未覆盖 256 槽环形缓冲区写入 300 事件后的回绕行为与 dump 输出格式断言。
-
 ### `grep_file` 结果顺序依赖 ripgrep 多线程遍历顺序（未传 `--sort path`）
 - **相关文件**：`sidecar/src/tools.cpp`（`grep_file` 构造 `rg --json` 参数）
 - **现状（2026-12-27 已核源码）**：`rg` 参数未带 `--sort path`，同一查询多次或并发执行时命中集合相同但文件块先后顺序不确定。集成测试已改为无序集合对比，产品侧如需确定性排序需独立变更并同步规格。
@@ -34,11 +30,11 @@
 
 > 以下源自 2026-12-05 外部 harness 实测报告与主循环实证，扣除 F1 及已核实修复项（含 `sidecar/src/tools.cpp` 批量 `edit_file` 多次匹配已返回 `pair`/`matches` 行号）后仍留存的待复核/待改进条目；采纳进具体 change 前须先在当前代码复核。
 
-### 外部轮次长时间「正在生成…」缺少阶段进度解释
-- **说明**：Codex / Antigravity 外部轮次在进程启动、thread 建立、网络重试或传输回退期间，界面只显示「正在生成…」，慢与卡死不易区分。期望把阶段状态外露到过程区。
+### 外部轮次长时间「正在生成…」缺少阶段进度解释【代码与单测已落地，真实外部账号实测待验】
+- **说明**：change `improve-external-turn-progress-and-template-guidance` 已在 Rust `core-host`（`external.rs` / `external/acp.rs`）与 Web 单聊/群聊前端（`App.tsx`、`events.ts`、`render.ts`、`MessageList.tsx`、`GroupView.tsx`）实现瞬态 `external.phase` 事件推送（`starting` / `thread` / `sending`）与成员隔离渲染，且已通过 Rust 6-crate 全测与 Web Vitest 单测。因无人值守验收环境本机 `codex.auth.status` 为 `signedOut`（按规则不发起登录），真实外部账号端到端轮次观感待有已登录外部账号时补验。
 
-### 模板编辑器对 Codex 缺空态引导【待复核】
-- **说明**：当尚未配置 Codex provider 时，模板编辑器缺少「先去 Providers 页添加」的可发现指引（需结合 `web/src/components/TemplatesPage.tsx` 现状复核）。
+### 模板编辑器对 Codex/Antigravity 与空 Provider 缺内联指引【已落地】
+- **说明**：change `improve-external-turn-progress-and-template-guidance` 已在 `web/src/components/TemplatesPage.tsx` 补齐无 Provider 列表提示（`templates-no-providers-hint`，仅干净加载后为空时显示，加载中/失败不误闪）及表单「执行方式」栏无外部执行器指引（`template-external-provider-hint`，存在已配置或本地探测的 Codex/Antigravity 时自动隐藏）；已通过 Vitest 5 态单测及唯一开发版真实 GUI 截图核验。
 
 ### 交卷/提醒循环可见性与人工跳过出口
 - **说明**：当成员因系统性故障反复无法正常交卷时，界面缺少当前重试次数/耗时展示与「跳过该成员」出口（注意任何熔断设计须尊重既有不设硬重试上限裁定，需用户拍板）。

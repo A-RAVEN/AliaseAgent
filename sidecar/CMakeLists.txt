@@ -59,7 +59,6 @@ set(SOURCES
   src/web_fetch.cpp
   src/subprocess.cpp
   src/zhipuai_search.cpp
-  src/searxng_search.cpp
   src/kimi_search.cpp
   src/browser.cpp
   src/command_tool.cpp
@@ -120,7 +119,6 @@ add_executable(sidecar_tests
   src/web_fetch.cpp
   src/subprocess.cpp
   src/zhipuai_search.cpp
-  src/searxng_search.cpp
   src/kimi_search.cpp
   src/browser.cpp
   src/command_tool.cpp

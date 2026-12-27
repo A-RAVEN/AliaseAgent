@@ -73,6 +73,20 @@ pub(super) struct DelegateWaitArgs {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) struct ListArgs {
+    pub workspace: Option<String>,
+    pub limit: usize,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) struct WaitArgs {
+    pub group: String,
+    pub client_request_id: String,
+    pub caller_id: Option<String>,
+    pub timeout_ms: u64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct SummaryArgs {
     pub group: String,
     pub request_id: Option<String>,
@@ -230,6 +244,207 @@ pub(super) fn parse_delegate_wait_args(args: &[String]) -> Result<DelegateWaitAr
         caller_id: caller_id.or_else(|| env::var("ALIASAGENT_CALLER").ok().filter(|s| !s.trim().is_empty())),
         timeout_ms: timeout_ms.unwrap_or(DEFAULT_WAIT_TIMEOUT_MS),
     })
+}
+
+pub(super) fn parse_list_args(args: &[String]) -> Result<ListArgs> {
+    let mut workspace = None;
+    let mut limit = None;
+    let mut i = 0;
+    while i < args.len() {
+        let key = args[i].as_str();
+        let val = args
+            .get(i + 1)
+            .ok_or_else(|| Error::Input(format!("选项 {key} 缺少参数")))?;
+        if val.trim().is_empty() {
+            return Err(Error::Input(format!("选项 {key} 参数不能为空")));
+        }
+        match key {
+            "--workspace" => {
+                if workspace.replace(val.clone()).is_some() {
+                    return Err(Error::Input("重复选项 --workspace".into()));
+                }
+            }
+            "--limit" => {
+                let parsed = val
+                    .trim()
+                    .parse::<usize>()
+                    .ok()
+                    .filter(|n| *n > 0 && *n <= 200)
+                    .ok_or_else(|| Error::Input("--limit 必须是 1..=200 的正整数".into()))?;
+                if limit.replace(parsed).is_some() {
+                    return Err(Error::Input("重复选项 --limit".into()));
+                }
+            }
+            _ => return Err(Error::Input(format!("未知选项：{key}"))),
+        }
+        i += 2;
+    }
+    Ok(ListArgs {
+        workspace,
+        limit: limit.unwrap_or(20),
+    })
+}
+
+pub(super) fn parse_wait_args(args: &[String]) -> Result<WaitArgs> {
+    let mut group = None;
+    let mut client_request_id = None;
+    let mut caller_id = None;
+    let mut timeout_ms = None;
+    let mut i = 0;
+    while i < args.len() {
+        let key = args[i].as_str();
+        let val = args
+            .get(i + 1)
+            .ok_or_else(|| Error::Input(format!("选项 {key} 缺少参数")))?;
+        if val.trim().is_empty() {
+            return Err(Error::Input(format!("选项 {key} 参数不能为空")));
+        }
+        match key {
+            "--group" => {
+                if group.replace(val.clone()).is_some() {
+                    return Err(Error::Input("重复选项 --group".into()));
+                }
+            }
+            "--request-id" | "--client-request-id" => {
+                if client_request_id.replace(val.clone()).is_some() {
+                    return Err(Error::Input("重复选项 --request-id".into()));
+                }
+            }
+            "--caller-id" => {
+                if caller_id.replace(val.clone()).is_some() {
+                    return Err(Error::Input("重复选项 --caller-id".into()));
+                }
+            }
+            "--timeout-ms" => {
+                let parsed = val
+                    .trim()
+                    .parse::<u64>()
+                    .ok()
+                    .filter(|n| *n > 0 && *n <= i64::MAX as u64 / 1000)
+                    .ok_or_else(|| Error::Input("--timeout-ms 必须是正整数毫秒".into()))?;
+                if timeout_ms.replace(parsed).is_some() {
+                    return Err(Error::Input("重复选项 --timeout-ms".into()));
+                }
+            }
+            _ => return Err(Error::Input(format!("未知选项：{key}"))),
+        }
+        i += 2;
+    }
+    Ok(WaitArgs {
+        group: group.ok_or_else(|| Error::Input("dev-group wait 需要 --group".into()))?,
+        client_request_id: client_request_id.ok_or_else(|| {
+            Error::Input("dev-group wait 需要 --request-id <clientRequestId>".into())
+        })?,
+        caller_id: caller_id
+            .or_else(|| env::var("ALIASAGENT_CALLER").ok().filter(|s| !s.trim().is_empty())),
+        timeout_ms: timeout_ms.unwrap_or(DEFAULT_WAIT_TIMEOUT_MS),
+    })
+}
+
+pub(super) fn normalize_workspace_path(raw: &str) -> String {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return String::new();
+    }
+    let replaced = trimmed.replace('\\', "/");
+    let mut collapsed = String::with_capacity(replaced.len());
+    let mut prev_slash = false;
+    for ch in replaced.chars() {
+        if ch == '/' {
+            if !prev_slash {
+                collapsed.push('/');
+            }
+            prev_slash = true;
+        } else {
+            collapsed.push(ch);
+            prev_slash = false;
+        }
+    }
+    let bytes = collapsed.as_bytes();
+    let is_win_drive = bytes.len() >= 2 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':';
+    let normalized = if is_win_drive {
+        if collapsed.len() == 2 {
+            format!("{collapsed}/")
+        } else if collapsed.len() == 3 && collapsed.ends_with('/') {
+            collapsed
+        } else {
+            collapsed.trim_end_matches('/').to_owned()
+        }
+    } else if collapsed == "/" {
+        collapsed
+    } else {
+        collapsed.trim_end_matches('/').to_owned()
+    };
+    if cfg!(windows) || is_win_drive {
+        normalized.to_ascii_lowercase()
+    } else {
+        normalized
+    }
+}
+
+pub(super) fn filter_and_sort_groups(
+    listing: &Value,
+    workspace: Option<&str>,
+    limit: usize,
+) -> Value {
+    let filter_norm = workspace
+        .map(normalize_workspace_path)
+        .filter(|s| !s.is_empty());
+    let mut matched = listing
+        .get("groups")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter(|g| match &filter_norm {
+            None => true,
+            Some(target) => g["workspace"]
+                .as_str()
+                .map(normalize_workspace_path)
+                .filter(|s| !s.is_empty())
+                .is_some_and(|ws| ws == *target),
+        })
+        .collect::<Vec<_>>();
+
+    matched.sort_by(|a, b| {
+        let ta = a["updatedAt"].as_i64().unwrap_or(0);
+        let tb = b["updatedAt"].as_i64().unwrap_or(0);
+        tb.cmp(&ta)
+    });
+
+    let total_matched = matched.len();
+    let items = matched
+        .into_iter()
+        .take(limit)
+        .map(|g| {
+            let member_count = g
+                .get("members")
+                .and_then(Value::as_array)
+                .map(|arr| arr.iter().filter(|m| m["removedAt"].is_null()).count())
+                .unwrap_or(0);
+            json!({
+                "groupId": g["id"],
+                "title": g["title"],
+                "workspace": g["workspace"],
+                "ownerMemberId": g["ownerMemberId"],
+                "memberCount": member_count,
+                "updatedAt": g["updatedAt"],
+            })
+        })
+        .collect::<Vec<_>>();
+
+    json!({
+        "groups": items,
+        "totalMatched": total_matched,
+    })
+}
+
+pub(super) async fn run_list(endpoint: &Endpoint, args: ListArgs) -> Result<Value> {
+    let listing = call(endpoint, "group.list", &json!({}), false).await?;
+    Ok(filter_and_sort_groups(
+        &listing,
+        args.workspace.as_deref(),
+        args.limit,
+    ))
 }
 
 pub(super) fn parse_summary_args(args: &[String]) -> Result<SummaryArgs> {
@@ -502,34 +717,39 @@ fn delegation_exit_code(status: &str) -> Option<u8> {
     }
 }
 
-pub(super) async fn run_delegate_wait(
-    endpoint: &Endpoint,
-    args: DelegateWaitArgs,
-) -> Result<(u8, Value)> {
-    let caller_id = args.caller_id.ok_or_else(|| {
-        Error::Input("dev-group delegate-wait 需要 --caller-id 或设置 ALIASAGENT_CALLER".into())
-    })?;
-    let mut delegate_input = json!({
-        "groupId": args.group,
-        "clientRequestId": args.client_request_id,
-        "text": args.text,
-    });
-    if let Some(prev) = &args.previous_request_id {
-        delegate_input["previousRequestId"] = json!(prev);
-    }
-    let initial = participant::invoke_action(endpoint, &caller_id, "delegate", delegate_input).await?;
-    let request_id = initial["requestId"].as_str().map(str::to_owned);
+pub(super) async fn wait_for_delegation_with<F, Fut, N>(
+    group: &str,
+    caller_id: &str,
+    client_request_id: &str,
+    initial_request_id: Option<String>,
+    timeout_ms: u64,
+    mut on_wait_notice: N,
+    mut invoke: F,
+) -> Result<(u8, Value)>
+where
+    F: FnMut(&'static str, Value) -> Fut,
+    Fut: std::future::Future<Output = Result<Value>>,
+    N: FnMut(),
+{
     let started = Instant::now();
-    let budget = Duration::from_millis(args.timeout_ms);
+    let budget = Duration::from_millis(timeout_ms);
     let mut cursor: Option<String> = None;
+    let mut notice_emitted = false;
 
-    let mut latest = participant::invoke_action(
-        endpoint,
-        &caller_id,
+    let mut latest = invoke(
         "receipt",
-        json!({"groupId": args.group, "clientRequestId": args.client_request_id}),
+        json!({"groupId": group, "clientRequestId": client_request_id}),
     )
     .await?;
+
+    let mut request_id = initial_request_id
+        .or_else(|| latest["requestId"].as_str().map(str::to_owned));
+
+    if request_id.is_none() && latest["status"].as_str() == Some("published") {
+        return Err(Error::Input(format!(
+            "请求 {client_request_id} 属于普通发言（published）而非委托，无法等待执行终态"
+        )));
+    }
 
     let mut terminal_code = latest["status"].as_str().and_then(delegation_exit_code);
     while terminal_code.is_none() {
@@ -537,47 +757,60 @@ pub(super) async fn run_delegate_wait(
         if remaining.is_zero() {
             break;
         }
+        if !notice_emitted {
+            on_wait_notice();
+            notice_emitted = true;
+        }
         let mut ev_input = json!({
-            "groupId": args.group,
+            "groupId": group,
             "waitMs": remaining.min(Duration::from_millis(2000)).as_millis() as u64,
         });
         if let Some(c) = &cursor {
             ev_input["cursor"] = json!(c);
         }
-        let ev_res = participant::invoke_action(endpoint, &caller_id, "events", ev_input).await?;
+        let ev_res = invoke("events", ev_input).await?;
         if let Some(next_c) = ev_res["cursor"].as_str() {
             cursor = Some(next_c.to_owned());
         }
-        let matched_result = ev_res["events"]
+        let matched_event_code = ev_res["events"]
             .as_array()
             .into_iter()
             .flatten()
-            .any(|ev| {
+            .filter(|ev| {
                 ev["event"] == "result"
                     && request_id
                         .as_deref()
-                        .is_none_or(|req| ev["requestId"].as_str() == Some(req))
-            });
-        latest = participant::invoke_action(
-            endpoint,
-            &caller_id,
+                        .is_some_and(|req| ev["requestId"].as_str() == Some(req))
+            })
+            .filter_map(|ev| ev["status"].as_str().and_then(delegation_exit_code))
+            .next_back();
+
+        latest = invoke(
             "receipt",
-            json!({"groupId": args.group, "clientRequestId": args.client_request_id}),
+            json!({"groupId": group, "clientRequestId": client_request_id}),
         )
         .await?;
-        terminal_code = latest["status"].as_str().and_then(delegation_exit_code);
-        if matched_result && terminal_code.is_none() {
-            terminal_code = Some(0);
+        if request_id.is_none() {
+            request_id = latest["requestId"].as_str().map(str::to_owned);
         }
+        if request_id.is_none() && latest["status"].as_str() == Some("published") {
+            return Err(Error::Input(format!(
+                "请求 {client_request_id} 属于普通发言（published）而非委托，无法等待执行终态"
+            )));
+        }
+        terminal_code = latest["status"]
+            .as_str()
+            .and_then(delegation_exit_code)
+            .or(matched_event_code);
     }
 
     let Some(code) = terminal_code else {
         return Ok((
             5,
             json!({
-                "groupId": args.group,
+                "groupId": group,
                 "callerId": caller_id,
-                "clientRequestId": args.client_request_id,
+                "clientRequestId": client_request_id,
                 "requestId": request_id,
                 "clientSendId": latest["clientSendId"],
                 "status": latest["status"],
@@ -588,14 +821,7 @@ pub(super) async fn run_delegate_wait(
     };
 
     let messages = if let Some(req) = &request_id {
-        match participant::invoke_action(
-            endpoint,
-            &caller_id,
-            "read",
-            json!({"groupId": args.group, "requestId": req}),
-        )
-        .await
-        {
+        match invoke("read", json!({"groupId": group, "requestId": req})).await {
             Ok(v) => v["messages"].clone(),
             Err(_) => Value::Null,
         }
@@ -604,9 +830,9 @@ pub(super) async fn run_delegate_wait(
     };
 
     let mut out = json!({
-        "groupId": args.group,
+        "groupId": group,
         "callerId": caller_id,
-        "clientRequestId": args.client_request_id,
+        "clientRequestId": client_request_id,
         "requestId": request_id,
         "clientSendId": latest["clientSendId"],
         "status": latest["status"],
@@ -619,6 +845,95 @@ pub(super) async fn run_delegate_wait(
         out["messages"] = messages;
     }
     Ok((code, out))
+}
+
+async fn run_delegate_wait_mode(
+    endpoint: &Endpoint,
+    args: DelegateWaitArgs,
+    emit_cli_notice: bool,
+) -> Result<(u8, Value)> {
+    let caller_id = args.caller_id.ok_or_else(|| {
+        Error::Input("dev-group delegate-wait 需要 --caller-id 或设置 ALIASAGENT_CALLER".into())
+    })?;
+    let mut delegate_input = json!({
+        "groupId": args.group,
+        "clientRequestId": args.client_request_id,
+        "text": args.text,
+    });
+    if let Some(prev) = &args.previous_request_id {
+        delegate_input["previousRequestId"] = json!(prev);
+    }
+    let initial =
+        participant::invoke_action_quiet(endpoint, &caller_id, "delegate", delegate_input).await?;
+    let request_id = initial["requestId"].as_str().map(str::to_owned);
+    let caller_owned = caller_id.clone();
+    wait_for_delegation_with(
+        &args.group,
+        &caller_id,
+        &args.client_request_id,
+        request_id,
+        args.timeout_ms,
+        || {
+            if emit_cli_notice {
+                eprintln!("正在等待委托完成，按 Ctrl+C 可停止等待");
+            }
+        },
+        move |action, input| {
+            let caller = caller_owned.clone();
+            async move { participant::invoke_action_quiet(endpoint, &caller, action, input).await }
+        },
+    )
+    .await
+}
+
+pub(super) async fn run_delegate_wait(
+    endpoint: &Endpoint,
+    args: DelegateWaitArgs,
+) -> Result<(u8, Value)> {
+    run_delegate_wait_mode(endpoint, args, true).await
+}
+
+pub(super) async fn run_delegate_wait_quiet(
+    endpoint: &Endpoint,
+    args: DelegateWaitArgs,
+) -> Result<(u8, Value)> {
+    run_delegate_wait_mode(endpoint, args, false).await
+}
+
+async fn run_wait_mode(
+    endpoint: &Endpoint,
+    args: WaitArgs,
+    emit_cli_notice: bool,
+) -> Result<(u8, Value)> {
+    let caller_id = args.caller_id.ok_or_else(|| {
+        Error::Input("dev-group wait 需要 --caller-id 或设置 ALIASAGENT_CALLER".into())
+    })?;
+    let caller_owned = caller_id.clone();
+    wait_for_delegation_with(
+        &args.group,
+        &caller_id,
+        &args.client_request_id,
+        None,
+        args.timeout_ms,
+        || {
+            if emit_cli_notice {
+                eprintln!("正在等待委托完成，按 Ctrl+C 可停止等待");
+            }
+        },
+        move |action, input| {
+            let caller = caller_owned.clone();
+            async move { participant::invoke_action_quiet(endpoint, &caller, action, input).await }
+        },
+    )
+    .await
+}
+
+pub(super) async fn run_wait(endpoint: &Endpoint, args: WaitArgs) -> Result<(u8, Value)> {
+    run_wait_mode(endpoint, args, true).await
+}
+
+pub(super) async fn run_wait_quiet(endpoint: &Endpoint, args: WaitArgs) -> Result<(u8, Value)> {
+    run_wait_mode(endpoint, args, false).await
 }
 
 pub(super) async fn run_summary(endpoint: &Endpoint, args: SummaryArgs) -> Result<Value> {
@@ -714,9 +1029,21 @@ pub(super) async fn execute(endpoint: &Endpoint, args: &[String]) -> Result<u8> 
             println!("{value}");
             Ok(0)
         }
+        "list" => {
+            let parsed = parse_list_args(rest)?;
+            let value = run_list(endpoint, parsed).await?;
+            println!("{value}");
+            Ok(0)
+        }
         "delegate-wait" => {
             let parsed = parse_delegate_wait_args(rest)?;
             let (code, value) = run_delegate_wait(endpoint, parsed).await?;
+            println!("{value}");
+            Ok(code)
+        }
+        "wait" => {
+            let parsed = parse_wait_args(rest)?;
+            let (code, value) = run_wait(endpoint, parsed).await?;
             println!("{value}");
             Ok(code)
         }
@@ -727,7 +1054,7 @@ pub(super) async fn execute(endpoint: &Endpoint, args: &[String]) -> Result<u8> 
             Ok(0)
         }
         _ => Err(Error::Input(
-            "dev-group open | delegate-wait | summary。详见 --help。".into(),
+            "dev-group open | list | delegate-wait | wait | summary。详见 --help。".into(),
         )),
     }
 }

@@ -599,3 +599,73 @@ it('CLI 重选原模型后用户只改一次提示词，关闭请求也保留原
   expect(screen.getByTestId<HTMLTextAreaElement>('template-form-system-prompt').value).toBe('一次粘贴的人工草稿');
   expect(requests.some(r=>r.method==='template.save')).toBe(false);
 });
+
+describe('TemplatesPage 无 Provider 与无外部执行器内联指引', () => {
+  it('加载中与加载失败时不误闪空服务提示，仅在干净加载且无 Provider 时显示', async () => {
+    // 1) 挂起加载中：不应出现空服务提示
+    const pendingClient = {
+      request: vi.fn(() => new Promise(() => {})),
+    } as unknown as CoreClient;
+    const { unmount } = render(
+      <TemplatesPage client={pendingClient} onClose={vi.fn()} onChanged={vi.fn()} />,
+    );
+    expect(screen.queryByTestId('templates-no-providers-hint')).toBeNull();
+    unmount();
+
+    // 2) 加载失败：不应出现空服务提示
+    const failingClient = {
+      request: vi.fn(() => Promise.reject(new Error('network down'))),
+    } as unknown as CoreClient;
+    const failedView = render(
+      <TemplatesPage client={failingClient} onClose={vi.fn()} onChanged={vi.fn()} />,
+    );
+    await waitFor(() => expect(failingClient.request).toHaveBeenCalled());
+    expect(screen.queryByTestId('templates-no-providers-hint')).toBeNull();
+    failedView.unmount();
+
+    // 3) 干净加载成功但 providers 为空：显示提示且添加按钮禁用
+    const { client } = fakeClient({ providers: [], templates: [] });
+    render(<TemplatesPage client={client} onClose={vi.fn()} onChanged={vi.fn()} />);
+    const hint = await screen.findByTestId('templates-no-providers-hint');
+    expect(hint.textContent).toContain('Provider 配置');
+    expect((screen.getByTestId('template-add') as HTMLButtonElement).disabled).toBe(true);
+  });
+
+  it('模板编辑器仅在无已配置或本地外部执行器时显示外部运行指引，存在外部执行器时隐藏', async () => {
+    // 仅普通网关：显示指引
+    const { client: gwOnly } = fakeClient({
+      providers: ['gateway'],
+      templates: [{ name: 'general', provider: 'gateway', model: 'm1' }],
+    });
+    const first = render(<TemplatesPage client={gwOnly} onClose={vi.fn()} onChanged={vi.fn()} />);
+    fireEvent.click(await screen.findByTestId('template-edit'));
+    const extHint = screen.getByTestId('template-external-provider-hint');
+    expect(extHint.textContent).toContain('Codex');
+    expect(extHint.textContent).toContain('Provider 配置');
+    first.unmount();
+
+    // 存在本地探测到的 Codex：隐藏指引
+    const withLocalClient = {
+      request: vi.fn(async (method: string) => {
+        if (method === 'template.list') {
+          return {
+            templates: [{ name: 'general', provider: 'gateway', model: 'm1', system_prompt: '', tools: [] }],
+            providers: ['gateway'],
+            localCodex: '@local/codex',
+            tools: [],
+            defaultTools: [],
+            thinkingEfforts: ['low', 'high'],
+            effectiveNote: '',
+          };
+        }
+        if (method === 'config.get') {
+          return { missing: false, providers: { gateway: { models: [] } } };
+        }
+        return {};
+      }),
+    } as unknown as CoreClient;
+    render(<TemplatesPage client={withLocalClient} onClose={vi.fn()} onChanged={vi.fn()} />);
+    fireEvent.click(await screen.findByTestId('template-edit'));
+    expect(screen.queryByTestId('template-external-provider-hint')).toBeNull();
+  });
+});

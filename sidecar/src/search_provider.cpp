@@ -1,7 +1,6 @@
 #include "search_provider.h"
 #include "model_gateway.h"
 #include "zhipuai_search.h"
-#include "searxng_search.h"
 #include "kimi_search.h"
 #include "deepseek_search.h"
 #include "logger.h"
@@ -176,12 +175,16 @@ void set_test_providers(const std::vector<std::shared_ptr<ISearchProvider>>& pro
     g_test_mode_active = true; // always active after first call, even if empty
 }
 
+void clear_test_providers() {
+    std::lock_guard<std::mutex> lock(g_config_mutex);
+    g_test_providers.clear();
+    g_test_mode_active = false;
+}
+
 // Per-provider cached config
 static std::string g_zhipuai_api_key;
 static std::string g_kimi_api_key;
 static std::string g_kimi_model;
-static std::string g_searxng_base_url;
-static bool g_searxng_available = false; // cached TCP liveness result
 
 bool apply_search_config_json(const std::string& search_config_json,
                               std::string& error_out) {
@@ -235,21 +238,6 @@ bool apply_search_config_json(const std::string& search_config_json,
       }
     }
 
-    // SearXNG
-    if (cfg.contains("searxng") && cfg["searxng"].is_object()) {
-      auto& s = cfg["searxng"];
-      if (s.contains("base_url") && s["base_url"].is_string()) {
-        g_searxng_base_url = s["base_url"].get<std::string>();
-      }
-    }
-    if (g_searxng_base_url.empty()) {
-      g_searxng_base_url = "http://localhost:8888";
-    }
-
-    // Configure SearXNG provider instance
-    auto searxng = get_searxng_provider();
-    searxng->set_base_url(g_searxng_base_url);
-
     // DeepSeek 后端（tasks.md 3.1 / 3.2）：带凭据闸门。
     g_deepseek_section_seen = false;
     g_session_model_present = false;
@@ -277,9 +265,6 @@ bool apply_search_config_json(const std::string& search_config_json,
     apply_deepseek_gate(deepseek_own_key, deepseek_own_base,
                         deepseek_session_key, deepseek_session_base);
 
-    g_searxng_available = false;
-    searxng->set_available(false);
-    LOG_INFO("SearXNG liveness check: skipped (assume unavailable)");
     return true;
   } catch (const json::exception& e) {
     error_out = std::string("Failed to parse search config: ") + e.what();
@@ -331,23 +316,14 @@ std::vector<std::shared_ptr<ISearchProvider>> get_configured_providers() {
 
   std::vector<std::shared_ptr<ISearchProvider>> result;
 
-  // Providers will be populated by their respective implementation files
-  // (zhipuai_search.cpp, searxng_search.cpp, kimi_search.cpp) via
-  // factory functions registered in ensure_search_infra or via static init.
+  // Providers are populated by their respective implementation files
+  // (zhipuai_search.cpp, kimi_search.cpp, deepseek_search.cpp).
   //
   // ZhipuAI (Phase 4) — uses cached API key from ensure_search_infra
   if (!g_zhipuai_api_key.empty()) {
     auto zhipuai = get_zhipuai_provider();
     if (zhipuai->is_configured()) {
       result.push_back(zhipuai);
-    }
-  }
-
-  // SearXNG (Phase 5) — available if TCP liveness check passed
-  {
-    auto searxng = get_searxng_provider();
-    if (searxng->is_configured()) {
-      result.push_back(searxng);
     }
   }
 
@@ -377,7 +353,6 @@ std::vector<std::shared_ptr<ISearchProvider>> get_configured_providers() {
 // ============================================================================
 
 // Per-provider timeout constants (seconds)
-static const long SEARXNG_TIMEOUT_SEC = 5;
 static const long ZHIPUAI_TIMEOUT_SEC = 30;
 static const long KIMI_TIMEOUT_SEC = 30;
 

@@ -592,14 +592,14 @@
 
 ### S-6342949439f6b63d.6f1900cdc6893612 No providers configured shows inline guidance only after clean load
 
-**Template editor guides users to Providers when runtime providers are absent** · improve-external-turn-progress-and-template-guidance (ADDED)
+**Template editor guides users to Providers when runtime providers are absent** · 主规格
 
 - **WHEN** the templates management view finishes loading cleanly with an empty providers list
 - **THEN** the add-template button remains disabled and a concise inline hint directs the user to configure a provider in Provider settings; the hint is not shown while loading or when loading fails
 
 ### S-7983af4275a92169.57ce797373bda77c Template editor without external providers shows concise external runtime guidance
 
-**Template editor guides users to Providers when runtime providers are absent** · improve-external-turn-progress-and-template-guidance (ADDED)
+**Template editor guides users to Providers when runtime providers are absent** · 主规格
 
 - **WHEN** the user opens the template editor and only gateway providers are available (neither configured nor locally detected Codex or Antigravity)
 - **THEN** a concise inline hint inside the execution target grid cell directs the user to Provider settings for external runtimes, and the hint is hidden when a configured or locally detected Codex or Antigravity provider is present

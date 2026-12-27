@@ -183,7 +183,7 @@ function MessageItem({
     case 'indicator':
       return (
         <p data-testid="streaming-indicator" className="text-sm text-accent">
-          正在生成…
+          {item.label || '正在生成…'}
         </p>
       );
     default:

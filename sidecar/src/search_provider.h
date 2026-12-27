@@ -37,15 +37,14 @@ class ISearchProvider {
 public:
   virtual ~ISearchProvider() = default;
 
-  /// Unique kebab-case identifier (e.g., "zhipuai", "searxng", "kimi")
+  /// Unique kebab-case identifier (e.g., "zhipuai", "kimi", "deepseek")
   virtual std::string name() const = 0;
 
   /// Human-readable description of provider capabilities
   virtual std::string description() const = 0;
 
   /// Whether this provider is configured and ready to use.
-  /// For API-key providers: checks cached key is non-empty.
-  /// For SearXNG: returns cached TCP liveness check result (O(1), no new connection).
+  /// Checks cached credentials/gate state (O(1), no network connection).
   virtual bool is_configured() const = 0;
 
   /// Execute a search. Thread-safe — each call creates its own curl handle.
@@ -98,7 +97,6 @@ bool apply_search_config_json(const std::string& search_config_json,
 
 /// Initialize search infrastructure from caller config JSON.
 /// Parses per-provider credentials and caches them into provider instances.
-/// Performs SearXNG liveness check once (TCP connect to localhost:8888, 2s timeout).
 /// Uses std::call_once to guarantee idempotency — repeated calls return immediately.
 /// Returns JSON: {"ok":true} or {"ok":false,"error":"..."}
 ///
@@ -130,7 +128,10 @@ std::string dispatch_web_search(const std::string& request_json);
 
 /// Inject mock providers for testing. When set, get_configured_providers()
 /// returns these instead of the real configured providers.
-/// Pass an empty vector to clear test providers.
+/// Pass an empty vector to return an empty provider list in test mode.
 void set_test_providers(const std::vector<std::shared_ptr<ISearchProvider>>& providers);
+
+/// Restore the real provider registry after set_test_providers().
+void clear_test_providers();
 
 #endif // SEARCH_PROVIDER_H

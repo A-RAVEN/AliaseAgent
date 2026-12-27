@@ -545,7 +545,7 @@ async fn mcp_server_handshake_and_participant_only_filtering() {
         .is_none()
     );
 
-    // Default mode exposes exact 9 canonical tools
+    // Default mode exposes exact 11 canonical tools
     let full = mcp_server::handle_rpc(
         None,
         false,
@@ -563,7 +563,9 @@ async fn mcp_server_handshake_and_participant_only_filtering() {
         full_names,
         vec![
             "aliasagent_dev_group_open",
+            "aliasagent_dev_group_list",
             "aliasagent_dev_group_delegate_wait",
+            "aliasagent_dev_group_wait",
             "aliasagent_dev_group_summary",
             "aliasagent_participant_whoami",
             "aliasagent_participant_read",
@@ -600,15 +602,278 @@ async fn mcp_server_handshake_and_participant_only_filtering() {
         ]
     );
 
-    // Calling a dev_group tool under --participant-only is rejected with -32601
-    let denied = mcp_server::handle_rpc(
+    // Calling any dev_group tool under --participant-only is rejected with -32601
+    for (idx, (tool, arguments)) in [
+        (
+            "aliasagent_dev_group_open",
+            json!({"title":"x","owner":{"name":"a","templateName":"general"}}),
+        ),
+        ("aliasagent_dev_group_list", json!({})),
+        (
+            "aliasagent_dev_group_wait",
+            json!({"groupId":"g1","clientRequestId":"r1"}),
+        ),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let denied = mcp_server::handle_rpc(
+            None,
+            true,
+            &json!({"jsonrpc":"2.0","id":4 + idx,"method":"tools/call","params":{"name":tool,"arguments":arguments}}),
+        )
+        .await
+        .unwrap();
+        assert_eq!(denied["error"]["code"], -32601, "expected -32601 for {tool}");
+    }
+}
+
+#[test]
+fn dev_group_list_and_wait_parsing_and_workspace_filtering() {
+    let list_default = dev_group::parse_list_args(&[]).unwrap();
+    assert_eq!(list_default.workspace, None);
+    assert_eq!(list_default.limit, 20);
+
+    let list_custom = dev_group::parse_list_args(&args("--workspace E:\\Projects\\AliasAgent\\ --limit 5")).unwrap();
+    assert_eq!(list_custom.workspace.as_deref(), Some("E:\\Projects\\AliasAgent\\"));
+    assert_eq!(list_custom.limit, 5);
+    assert!(dev_group::parse_list_args(&args("--limit 0")).is_err());
+    assert!(dev_group::parse_list_args(&args("--limit 201")).is_err());
+    assert!(dev_group::parse_list_args(&args("--unknown x")).is_err());
+
+    let wait_args = dev_group::parse_wait_args(&args(
+        "--group g1 --request-id creq-1 --caller-id c1 --timeout-ms 12000",
+    ))
+    .unwrap();
+    assert_eq!(wait_args.group, "g1");
+    assert_eq!(wait_args.client_request_id, "creq-1");
+    assert_eq!(wait_args.caller_id.as_deref(), Some("c1"));
+    assert_eq!(wait_args.timeout_ms, 12000);
+    assert!(dev_group::parse_wait_args(&args("--group g1")).is_err());
+    assert!(dev_group::parse_wait_args(&args("--request-id creq-1")).is_err());
+    assert!(dev_group::parse_wait_args(&args("--group g1 --request-id creq-1 --timeout-ms 0")).is_err());
+
+    // Windows drive roots, repeated slashes, trailing slashes, case-insensitivity.
+    assert_eq!(dev_group::normalize_workspace_path("E:\\"), "e:/");
+    assert_eq!(dev_group::normalize_workspace_path("e://"), "e:/");
+    assert_eq!(dev_group::normalize_workspace_path("E:"), "e:/");
+    assert_eq!(
+        dev_group::normalize_workspace_path("E:\\Projects\\\\AliasAgent\\"),
+        dev_group::normalize_workspace_path("e:/projects/aliasagent")
+    );
+
+    let raw = json!({
+        "groups": [
+            {
+                "id": "g-old",
+                "title": "旧群",
+                "workspace": "e:/projects/aliasagent/",
+                "ownerMemberId": "m1",
+                "updatedAt": 100,
+                "members": [
+                    {"id": "m1", "removedAt": null},
+                    {"id": "m2", "removedAt": 50}
+                ]
+            },
+            {
+                "id": "g-new",
+                "title": "新群",
+                "workspace": "E:\\Projects\\AliasAgent",
+                "ownerMemberId": "m3",
+                "updatedAt": 300,
+                "members": [
+                    {"id": "m3", "removedAt": null},
+                    {"id": "m4", "removedAt": null}
+                ]
+            },
+            {
+                "id": "g-null",
+                "title": "无工作区",
+                "workspace": null,
+                "ownerMemberId": "m5",
+                "updatedAt": 400,
+                "members": [{"id": "m5"}]
+            },
+            {
+                "id": "g-other",
+                "title": "他处",
+                "workspace": "D:\\Other",
+                "ownerMemberId": "m6",
+                "updatedAt": 500,
+                "members": [{"id": "m6"}]
+            }
+        ]
+    });
+    let filtered = dev_group::filter_and_sort_groups(&raw, Some("E:\\Projects\\AliasAgent\\"), 1);
+    assert_eq!(filtered["totalMatched"], 2);
+    let rows = filtered["groups"].as_array().unwrap();
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0]["groupId"], "g-new");
+    assert_eq!(rows[0]["memberCount"], 2);
+
+    let filtered_all = dev_group::filter_and_sort_groups(&raw, Some("e:/projects/aliasagent"), 10);
+    assert_eq!(filtered_all["totalMatched"], 2);
+    assert_eq!(filtered_all["groups"][1]["groupId"], "g-old");
+    assert_eq!(filtered_all["groups"][1]["memberCount"], 1);
+}
+
+#[tokio::test]
+async fn dev_group_wait_backfills_request_id_ignores_unrelated_results_and_avoids_spam() {
+    use std::sync::{Arc, atomic::{AtomicUsize, Ordering}};
+
+    // 1) Multi-poll resume (initial_request_id = None):
+    //    - First receipt has status=running & requestId=req-target
+    //    - First events poll contains an unrelated historical result (req-old) -> must NOT finish early
+    //    - Second events poll contains req-target result -> receipt returns completed -> read returns messages
+    //    - Wait notice callback fires at most once across 2 polls
+    let receipt_calls = Arc::new(AtomicUsize::new(0));
+    let events_calls = Arc::new(AtomicUsize::new(0));
+    let notices = Arc::new(AtomicUsize::new(0));
+    let r_c = receipt_calls.clone();
+    let e_c = events_calls.clone();
+    let n_c = notices.clone();
+
+    let (code, out) = dev_group::wait_for_delegation_with(
+        "g1",
+        "caller-1",
+        "creq-target",
         None,
-        true,
-        &json!({"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"aliasagent_dev_group_open","arguments":{"title":"x","owner":{"name":"a","templateName":"general"}}}}),
+        5000,
+        move || {
+            n_c.fetch_add(1, Ordering::SeqCst);
+        },
+        move |action, input| {
+            let r_c = r_c.clone();
+            let e_c = e_c.clone();
+            async move {
+                match action {
+                    "receipt" => {
+                        let n = r_c.fetch_add(1, Ordering::SeqCst);
+                        if n < 2 {
+                            Ok(json!({
+                                "status": "running",
+                                "requestId": "req-target",
+                                "clientSendId": "send-1"
+                            }))
+                        } else {
+                            Ok(json!({
+                                "status": "completed",
+                                "requestId": "req-target",
+                                "clientSendId": "send-1",
+                                "delivery": {"publicSeqs": [12], "works": [{"id": "W1", "state": "done"}]}
+                            }))
+                        }
+                    }
+                    "events" => {
+                        let n = e_c.fetch_add(1, Ordering::SeqCst);
+                        if n == 0 {
+                            Ok(json!({
+                                "cursor": "c1",
+                                "events": [{"event": "result", "requestId": "req-old", "status": "completed"}]
+                            }))
+                        } else {
+                            Ok(json!({
+                                "cursor": "c2",
+                                "events": [{"event": "result", "requestId": "req-target", "status": "completed"}]
+                            }))
+                        }
+                    }
+                    "read" => {
+                        assert_eq!(input["requestId"], "req-target");
+                        Ok(json!({"messages": [{"seq": 12, "content": "ok"}]}))
+                    }
+                    other => panic!("unexpected action {other}"),
+                }
+            }
+        },
     )
     .await
     .unwrap();
-    assert_eq!(denied["error"]["code"], -32601);
+    assert_eq!(code, 0);
+    assert_eq!(notices.load(Ordering::SeqCst), 1);
+    assert_eq!(events_calls.load(Ordering::SeqCst), 2);
+    assert_eq!(out["requestId"], "req-target");
+    assert_eq!(out["delivery"]["publicSeqs"], json!([12]));
+    assert_eq!(out["messages"][0]["content"], "ok");
+
+    // 2) Non-delegation `post` receipt (`status: "published"`, `requestId: null`) fails immediately with Error::Input
+    let err = dev_group::wait_for_delegation_with(
+        "g1",
+        "caller-1",
+        "creq-post",
+        None,
+        5000,
+        || {},
+        |action, _| async move {
+            assert_eq!(action, "receipt");
+            Ok(json!({"status": "published", "requestId": null}))
+        },
+    )
+    .await
+    .unwrap_err();
+    assert!(matches!(err, Error::Input(_)));
+
+    // 3) Matched failed event derives exit code 6 instead of forcing 0
+    let (fail_code, _) = dev_group::wait_for_delegation_with(
+        "g1",
+        "caller-1",
+        "creq-fail",
+        Some("req-fail".into()),
+        5000,
+        || {},
+        |action, _| async move {
+            match action {
+                "receipt" => Ok(json!({"status": "running", "requestId": "req-fail"})),
+                "events" => Ok(json!({
+                    "cursor": "c1",
+                    "events": [{"event": "result", "requestId": "req-fail", "status": "failed"}]
+                })),
+                "read" => Ok(json!({"messages": []})),
+                other => panic!("unexpected {other}"),
+            }
+        },
+    )
+    .await
+    .unwrap();
+    assert_eq!(fail_code, 6);
+}
+
+#[tokio::test]
+async fn mcp_server_validates_list_and_wait_numeric_arguments() {
+    let ep = Endpoint {
+        profile: "dev".into(),
+        port: 1,
+        root: None,
+    };
+    let bad_limit = mcp_server::handle_rpc(
+        Some(&ep),
+        false,
+        &json!({"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"aliasagent_dev_group_list","arguments":{"limit":0}}}),
+    )
+    .await
+    .unwrap();
+    assert_eq!(bad_limit["result"]["isError"], true);
+    assert!(
+        bad_limit["result"]["content"][0]["text"]
+            .as_str()
+            .unwrap()
+            .contains("limit")
+    );
+
+    let bad_timeout = mcp_server::handle_rpc(
+        Some(&ep),
+        false,
+        &json!({"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"aliasagent_dev_group_wait","arguments":{"groupId":"g1","clientRequestId":"r1","timeoutMs":0}}}),
+    )
+    .await
+    .unwrap();
+    assert_eq!(bad_timeout["result"]["isError"], true);
+    assert!(
+        bad_timeout["result"]["content"][0]["text"]
+            .as_str()
+            .unwrap()
+            .contains("timeoutMs")
+    );
 }
 
 #[tokio::test]
