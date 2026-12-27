@@ -561,49 +561,88 @@ std::string read_request(const context::Context& ctx, const std::string& request
                     std::to_string(limit) + " total_bytes=" + std::to_string(total));
     }
 
-    // 仅定位到 u_offset 并读取所需切片；若末尾小于总长则多读 1 字节用于校验 UTF-8 字符边界。
-    const bool need_lookahead = (u_offset + u_limit) < u_total;
-    const size_t want_read = static_cast<size_t>(u_limit) + (need_lookahead ? 1u : 0u);
+    // 仅定位到 lookbehind 起点并读取所需切片（前置最多 3 字节用于前向边界回退，
+    // 若末尾小于总长则多读最多 3 字节用于校验 UTF-8 字符边界及前向回退）。
+    const uint64_t lookbehind_start = u_offset >= 3 ? (u_offset - 3) : 0;
+    const size_t lookbehind = static_cast<size_t>(u_offset - lookbehind_start);
+    const uint64_t tail_avail = u_total - (u_offset + u_limit);
+    const bool need_lookahead = tail_avail > 0;
+    const size_t lookahead = static_cast<size_t>(std::min<uint64_t>(3, tail_avail));
+    const size_t want_read = lookbehind + static_cast<size_t>(u_limit) + lookahead;
 #ifdef _WIN32
-    if (_fseeki64(f, static_cast<long long>(u_offset), SEEK_SET) != 0) {
+    if (_fseeki64(f, static_cast<long long>(lookbehind_start), SEEK_SET) != 0) {
         std::fclose(f);
         return fail("无法定位引用偏移：" + want);
     }
 #else
-    if (fseeko(f, static_cast<off_t>(u_offset), SEEK_SET) != 0) {
+    if (fseeko(f, static_cast<off_t>(lookbehind_start), SEEK_SET) != 0) {
         std::fclose(f);
         return fail("无法定位引用偏移：" + want);
     }
 #endif
-    std::string slice(want_read, '\0');
+    std::string buf(want_read, '\0');
     size_t got_total = 0;
     while (got_total < want_read) {
-        const size_t n = std::fread(&slice[got_total], 1, want_read - got_total, f);
+        const size_t n = std::fread(&buf[got_total], 1, want_read - got_total, f);
         if (n == 0) break;
         got_total += n;
     }
     std::fclose(f);
-    if (got_total < static_cast<size_t>(u_limit)) {
+    if (got_total < lookbehind + static_cast<size_t>(u_limit)) {
+        const uint64_t readable = got_total > lookbehind ? (got_total - lookbehind) : 0;
         return fail("读取区间越界：offset=" + std::to_string(offset) + " limit=" +
-                    std::to_string(limit) + " total_bytes=" + std::to_string(u_offset + got_total));
+                    std::to_string(limit) + " total_bytes=" + std::to_string(u_offset + readable));
     }
-    slice.resize(got_total);
+    buf.resize(got_total);
 
-    // ⑤ 切点必须落在字符边界上（否则返回的会是半个字符）
-    if (u_offset > 0 && !slice.empty() && !is_char_start(slice, 0)) {
-        return fail("切点落在多字节字符中间：offset=" + std::to_string(offset));
+    // ⑤ 切点必须落在字符边界上（否则返回的会是半个字符），失败时提供确定性的最近合法偏移。
+    const size_t slice_start = lookbehind;
+    const size_t slice_end = slice_start + static_cast<size_t>(u_limit);
+    if (u_offset > 0 && static_cast<size_t>(u_limit) > 0 && !is_char_start(buf, slice_start)) {
+        size_t back = 1;
+        while (back <= lookbehind && !is_char_start(buf, slice_start - back)) ++back;
+        const uint64_t nearest =
+            (back <= lookbehind) ? (u_offset - back) : (u_offset - lookbehind);
+        return json{{"ok", false},
+                    {"error", "切点落在多字节字符中间：offset=" + std::to_string(offset)},
+                    {"nearest_valid_offset", static_cast<long long>(nearest)}}
+            .dump(-1, ' ', false, json::error_handler_t::replace);
     }
-    if (need_lookahead && slice.size() > static_cast<size_t>(u_limit) &&
-        !is_char_start(slice, static_cast<size_t>(u_limit))) {
-        return fail("区间末尾落在多字节字符中间：offset+limit=" +
-                    std::to_string(u_offset + u_limit));
+    if (need_lookahead && buf.size() > slice_end && !is_char_start(buf, slice_end)) {
+        size_t back = 1;
+        const size_t max_back = std::min<size_t>(3, static_cast<size_t>(u_limit));
+        while (back <= max_back && !is_char_start(buf, slice_end - back)) ++back;
+        uint64_t nearest = u_offset;
+        if (back <= max_back && is_char_start(buf, slice_end - back)) {
+            nearest = u_offset + u_limit - back;
+        }
+        // If limit was smaller than the single code point starting at u_offset, advance to its end.
+        if (nearest <= u_offset) {
+            size_t fwd = 1;
+            while (fwd < lookahead && slice_end + fwd < buf.size() &&
+                   !is_char_start(buf, slice_end + fwd)) {
+                ++fwd;
+            }
+            nearest = u_offset + u_limit + fwd;
+            if (nearest > u_total) nearest = u_total;
+        }
+        return json{{"ok", false},
+                    {"error", "区间末尾落在多字节字符中间：offset+limit=" +
+                                  std::to_string(u_offset + u_limit)},
+                    {"nearest_valid_offset", static_cast<long long>(nearest)}}
+            .dump(-1, ' ', false, json::error_handler_t::replace);
     }
 
-    slice.resize(static_cast<size_t>(u_limit));
+    const std::string slice = buf.substr(slice_start, static_cast<size_t>(u_limit));
+    const json next_offset =
+        (u_offset + u_limit < u_total)
+            ? json(static_cast<long long>(u_offset + u_limit))
+            : json(nullptr);
     return json{{"ok", true},
                 {"text", slice},
                 {"bytes_read", static_cast<long long>(slice.size())},
-                {"total_bytes", total}}
+                {"total_bytes", total},
+                {"next_offset", next_offset}}
         .dump(-1, ' ', false, json::error_handler_t::replace);
 }
 

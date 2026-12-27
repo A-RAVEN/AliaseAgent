@@ -127,8 +127,8 @@ function placeImages(root: Root, allowed: ReadonlySet<string>) {
   }
 }
 
-export function PublicImageMessage({ text, attachmentIds, scope, referenceSeq, referenceMember }: {
-  text: string; attachmentIds: readonly string[]; scope: ImageScope; referenceSeq?:number; referenceMember?:string;
+export function PublicImageMessage({ text, attachmentIds, scope, referenceSeq, referenceMember, preserveLineBreaks = false }: {
+  text: string; attachmentIds: readonly string[]; scope: ImageScope; referenceSeq?:number; referenceMember?:string; preserveLineBreaks?: boolean;
 }) {
   const read = useImageReader(scope);
   // Keep the renderer type stable across session refreshes. Otherwise React
@@ -141,6 +141,7 @@ export function PublicImageMessage({ text, attachmentIds, scope, referenceSeq, r
         : <span>{alt || '未附图片'}</span>;
     },
   }), [read]);
-  return <ChatMarkdown text={text} scope={{seq:referenceSeq ?? scope.publicSeq, memberId:referenceMember}}
+  return <ChatMarkdown text={text} preserveLineBreaks={preserveLineBreaks}
+    scope={{seq:referenceSeq ?? scope.publicSeq, memberId:referenceMember}}
     rehypePlugins={[() => (root: Root) => placeImages(root, new Set(attachmentIds))]} components={components}/>;
 }

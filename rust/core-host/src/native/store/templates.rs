@@ -234,6 +234,65 @@ fn execution_target(name: &str, kind: &str, models: &Value) -> Value {
     json!({"provider":name,"kind":kind,"models":models,"modelRequired":!matches!(kind, "localCodex" | "localAntigravity"),"recommendedTools":tools})
 }
 
+fn preset_tools(list: &[&str]) -> Vec<&'static str> {
+    DEFAULTS
+        .into_iter()
+        .filter(|tool| list.contains(tool) && runtime_tools::available(tool))
+        .collect()
+}
+
+fn role_presets() -> Value {
+    let owner_and_reviewer = [
+        "read_file",
+        "list_dir",
+        "glob_file",
+        "grep_file",
+        "get_current_time",
+        "run_command",
+        "read_spill",
+        "job_output",
+        "job_list",
+        "job_kill",
+    ];
+    let coder = [
+        "read_file",
+        "write_file",
+        "edit_file",
+        "list_dir",
+        "glob_file",
+        "grep_file",
+        "get_current_time",
+        "run_command",
+        "read_spill",
+        "job_output",
+        "job_list",
+        "job_kill",
+    ];
+    json!([
+        {
+            "name": "dev-owner",
+            "label": "开发群主（统筹与验收）",
+            "description": "拆解开发需求、协调编码与审查分工、运行校验命令并验收交付。",
+            "systemPrompt": "你是软件开发群的群主，负责拆解需求、明确派工给编码员与审查员、在验收前核对测试与审查结论，只汇报实质进展与最终交付结果。",
+            "tools": preset_tools(&owner_and_reviewer),
+        },
+        {
+            "name": "dev-coder",
+            "label": "开发编码员（实现与自测）",
+            "description": "阅读源码、实施代码改动并运行构建与单元测试后汇报修改和验证结果。",
+            "systemPrompt": "你是软件开发群的编码员，改动前先读取相关源码，保持变更聚焦并遵循项目规范；改完后运行构建与单元测试，清晰汇报修改文件、测试命令与实际结果。",
+            "tools": preset_tools(&coder),
+        },
+        {
+            "name": "dev-reviewer",
+            "label": "代码审查员（只读核查与验证）",
+            "description": "独立审查代码改动、核对规格边界并运行只读检查或测试，不直接修改源文件。",
+            "systemPrompt": "你是软件开发群的独立代码审查员，只读检查 diff、规格边界与潜在缺陷，必要时运行只读校验或测试，按文件与行号明确指出阻断项与风险，不直接修改代码。",
+            "tools": preset_tools(&owner_and_reviewer),
+        }
+    ])
+}
+
 pub(super) fn list(_core: &Core, cfg: &Value, p: &Value) -> RpcResult {
     if let Some(draft) = p.get("compactionPreview") {
         return Ok(json!({"compactionPreview":compaction::preview(cfg,draft)?}));
@@ -315,6 +374,7 @@ pub(super) fn list(_core: &Core, cfg: &Value, p: &Value) -> RpcResult {
     out["providers"] = json!(providers.keys().collect::<Vec<_>>());
     out["tools"] = json!(names);
     out["defaultTools"] = json!(DEFAULTS);
+    out["rolePresets"] = role_presets();
     out["thinkingEfforts"] = json!(EFFORTS);
     out["allowedModalities"] = json!(["text", "image"]);
     out["effectiveNote"] =

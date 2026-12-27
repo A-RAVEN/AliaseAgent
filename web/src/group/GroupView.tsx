@@ -1275,7 +1275,7 @@ export function GroupView({
     }
     const isUser = author === null;
     const visitor = group.externalParticipants?.find(p=>p.id===author);
-    const original=<PublicImageMessage text={item.content} attachmentIds={item.attachmentIds ?? []}
+    const original=<PublicImageMessage preserveLineBreaks text={item.content} attachmentIds={item.attachmentIds ?? []}
                 scope={{ sessionId: group.id, publicSeq: item.seq ?? undefined }} />;
     const avatar = isUser
       ? userAvatar
@@ -2081,7 +2081,7 @@ export function GroupView({
                   .slice(-1).map(item => <div key={item.seq}>
                     {item.videoIds?.map(id=><VideoPlayer key={id} client={client} id={id} onAttach={onAttachVideo}/>)}
                     <AudioReply client={client} groupId={group.id} memberId={selectedMember.id}>
-                    <PublicImageMessage text={item.content} attachmentIds={item.attachmentIds ?? []} referenceMember={selectedMember.id}
+                    <PublicImageMessage preserveLineBreaks text={item.content} attachmentIds={item.attachmentIds ?? []} referenceMember={selectedMember.id}
                     scope={{ sessionId: group.id, publicSeq: item.seq! }} /></AudioReply></div>)}
               </section>
             )}

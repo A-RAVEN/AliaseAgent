@@ -340,6 +340,20 @@
 - **WHEN** 无权限调用者使用其他成员、群、旧授权或跨会话游标
 - **THEN** 不得透出正文、凭据、记录存在性和可用引用
 
+### S-680feeb6552a62dd.c79d87020bc9171a External coding agent opens a dev group and delegates with real external author identity
+
+**CLI provides client-composed `dev-group` workflows and optional local stdio `mcp-server` mode** · 主规格
+
+- **WHEN** an external agent invokes `aliasagent dev-group open` with `--caller-id` followed by `aliasagent dev-group delegate-wait`
+- **THEN** the CLI checks `atomicGroupCreate`, creates the group with `clientRequestId`, grants the caller `read`/`send`/`delegate` access, posts the delegated requirement under the caller's real external author identity, and waits until completion (or exits `5` on timeout) returning structured JSON
+
+### S-a5a2d57c522a1052.533a1986731151c3 Local stdio `mcp-server --participant-only` hides administrative tools
+
+**CLI provides client-composed `dev-group` workflows and optional local stdio `mcp-server` mode** · 主规格
+
+- **WHEN** an MCP client initializes `aliasagent mcp-server --participant-only` and calls `tools/list`
+- **THEN** strictly the 6 restricted participant tools (`aliasagent_participant_{whoami,read,post,delegate,receipt,events}`) are listed and the 3 `aliasagent_dev_group_*` tools are absent
+
 ### S-dc2ea994c0eaa020.e0c06fc22bbdaf32 跨轮处理仍在群里的任务
 
 **CLI 与群内工作操作一致** · simplify-group-tools-from-chat-evidence (ADDED)
@@ -353,17 +367,3 @@
 
 - **WHEN** 新请求带旧验收字段或使用提交、确认、判失败、退回、重开或删除任务动作
 - **THEN** 写入前明确拒绝，不提供新写入别名。原有操作者应急权限与按原身份查旧回执不变
-
-### S-680feeb6552a62dd.c79d87020bc9171a External coding agent opens a dev group and delegates with real external author identity
-
-**CLI provides client-composed `dev-group` workflows and optional local stdio `mcp-server` mode** · streamline-external-agent-dev-workflow (ADDED)
-
-- **WHEN** an external agent invokes `aliasagent dev-group open` with `--caller-id` followed by `aliasagent dev-group delegate-wait`
-- **THEN** the CLI checks `atomicGroupCreate`, creates the group with `clientRequestId`, grants the caller `read`/`send`/`delegate` access, posts the delegated requirement under the caller's real external author identity, and waits until completion (or exits `5` on timeout) returning structured JSON
-
-### S-a5a2d57c522a1052.533a1986731151c3 Local stdio `mcp-server --participant-only` hides administrative tools
-
-**CLI provides client-composed `dev-group` workflows and optional local stdio `mcp-server` mode** · streamline-external-agent-dev-workflow (ADDED)
-
-- **WHEN** an MCP client initializes `aliasagent mcp-server --participant-only` and calls `tools/list`
-- **THEN** strictly the 6 restricted participant tools (`aliasagent_participant_{whoami,read,post,delegate,receipt,events}`) are listed and the 3 `aliasagent_dev_group_*` tools are absent

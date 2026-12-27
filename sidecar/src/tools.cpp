@@ -1564,6 +1564,7 @@ std::string edit_file(const std::string& request_json) {
         json resp;
         resp["ok"] = false;
         resp["error"] = "edits overlap";
+        resp["pairs"] = json::array({hits[i - 1].pair, hits[i].pair});
         return resp.dump();
       }
     }

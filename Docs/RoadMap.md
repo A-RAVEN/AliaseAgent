@@ -87,24 +87,17 @@
 **为什么放在阶段 C3 与阶段 E 之后**：在修完已知真实缺陷、拆除一次性清理脚手架并统一规则/测试基线之后，再按 [常设全量手册](Regression/README.md) 推进全产品回归，所有结论都能直接落在最终干净版本上；同步跟进 `correct-context-calibration-and-threshold-fallback`（26–27）在上游身份可证实后的闭环。
 - **Android 验收范围（2026-12-27 用户明确裁定）**：使用本机已就绪的本地 Android 模拟器虚拟设备 `rustmobile`（Android 15，API 35，x86_64，见 [AGENTS.md](../AGENTS.md#本机-android-模拟器)：`E:/Projects/AliasAgent/build/rust-android-emulator-37.3.10/emulator/emulator.exe`、`ANDROID_AVD_HOME=E:/Projects/AliasAgent/build/mobile-transport-avd-546fa393/`、`rustmobile.avd/` 及 `stock-image/x86_64/system.img`，均已实测核对存在且 `-list-avds` 返回 `rustmobile`）覆盖 Android 客户端 GUI 验收（包括阶段 C2 音视频媒体选择与 WebView 恢复及全量手册 Android 项）；验收记录须如实标明来源为本地 Android 模拟器 `rustmobile`（无实体真机手机）。
 
-### 阶段 F · 日常代码开发生产力闭环（已出提案待实施：F1 → F2 → F3）
+### 阶段 F · 已完成、独立后审 PASS 并归档（2026-12-27，F1 + F2 + F3）：日常代码开发生产力闭环
 
-> **目标（2026-12-27 用户方向）**：把 AliasAgent 打磨为可直接辅助日常代码开发的生产力工具，支持外部模型（如 Antigravity / Claude Code / Codex）以真实外部身份在应用内建群提需求，由群成员稳定完成编码、测试与代码审查并交付。
-> **现状前提**：本机管理 CLI 已支持通过 `aliasagent call group.create` + `group.participant.grant` + `aliasagent participant delegate/events(waitMs)`（或 `task wait`）直接组合完成“外部 Agent 建群 → 以独立外部作者身份提需求 → 阻塞等结果”，无需等到阶段 F3 即可先用现有版本试跑；同时建议择机基于当前干净基线构建新版 Windows 正式版，把阶段 A–E 的稳定性修复同步到日常环境。
+> **状态**：**F1、F2、F3 均已完成、通过独立前审与独立后审（`VERDICT: PASS` × 3）并归档**（基于基线提交 `8caeb95`；全量 106 份主规格校验通过、`sync_regression_cases.py --check` 同步 2,970 条用例、`check_native_sources.py` 通过）。
+> - **F1 实证（[归档目录](../openspec/changes/archive/2026-12-27-harden-coding-tools-and-group-markdown/execution.md)）**：C++ Catch2 `~[live]` **446 用例 / 5,830 断言全绿**，同步开发版 `sidecar.dll`（`fbdb67b2...`）；Web `tsc --noEmit && vite build` + Vitest **68 文件 / 743 用例全绿**；唯一开发版原群 `阶段F1·编码工具与表格验收`（`229fa823-0d7f-450c-82c8-8ced43512cda`、`seq=3678`/`3681`）实证 `run_command` 省略 0 字节 `stderr` spill、GFM 表格与单元格内可点击文件引用正常渲染，截图 `build/history-review/stage-f1-dev-accept.png`（`ALERTS=0`）；独立后审 `247746d2` PASS。
+> - **F2 实证（[归档目录](../openspec/changes/archive/2026-12-27-improve-dev-group-roles-and-tool-grants/execution.md)）**：Rust 6-crate workspace **496 单测全绿 / 0 警告**；唯一开发版实测 `template.list` 返回 `rolePresets`（`dev-owner(10)`、`dev-coder(12)`、`dev-reviewer(10)` 且审查员不含 `write_file`/`edit_file`）；原群 `阶段F2·开发角色与认领解锁验收`（`07af6374-81ea-4bec-bbb5-5342d1a4c37a`、`seq=3688`→`3689`→`3694`）实证编码员认领后收到 `"unlockedTools":["edit_file","load_skill","read_spill","run_command","write_file"]`（与 `history_events` 请求工具差集 `49867 \ 49793` 1:1 精确一致），立即解除预认领误判并执行 `run_command` 交付 `F2-CLAIM-OK` 由群主结项 `done`，截图 `build/history-review/stage-f2-dev-accept.png`（`ALERTS=0`）；独立后审 `9b3059be` PASS。
+> - **F3 实证（[归档目录](../openspec/changes/archive/2026-12-27-streamline-external-agent-dev-workflow/execution.md)）**：Rust 6-crate workspace **499 单测全绿 / 0 警告**（含 `aliasagent` CLI 13/13 与 `route_contract` 2/2）；本机 stdio `aliasagent mcp-server` 实测 9 工具、`--participant-only` 严控 6 工具（含 Windows UTF-8 BOM 兼容与真实 `tools/call aliasagent_participant_whoami`）；唯一开发版端到端狗粮实测外部调用者 `Antigravity·F3验收`（`dcac17d0-fa47-4d83-bae8-346b767cbf23`）经 `dev-group open` 建群 `阶段F3·外部Agent狗粮开发验收`（`369cd25b-e399-430f-8793-0cf4d6711ff9`）、`dev-group delegate-wait` 派工 `W44014a99`（编码员 `read_file` + `run_command`、审查员只读复核、群主结项 `done`）、显式 `participant receipt` 返回 `delivery.{publicSeqs, works}` 与 `dev-group summary` 读回，截图 `build/history-review/stage-f3-dev-accept.png`（`ALERTS=0`）；独立后审 `caa7b7de` PASS。
 
-**为什么按 F1 → F2 → F3 顺序推进**：编码工具返回噪声与群聊 Markdown 表格渲染（F1）会影响每一次编码和审查可读性，最轻量且零前置依赖，先行落地；接着解决成员认领任务后动态工具交接（`unlockedTools`）与软件开发角色预设（F2），消除模型误判无命令权限和手工配模板摩擦；最后在 F1/F2 之上封装 `dev-group` 组合子命令与本机 stdio `mcp-server`（F3），让外部编程 Agent 一键建开发群、派活并拿到结构化交付汇总。期间继续并行按需收口既有活跃项 `fix-mcp-and-template-tool-selection` 与 `correct-context-calibration-and-threshold-fallback`。
-
-- **F1 · [编码工具链与群聊 Markdown 表格/换行加固](../openspec/changes/harden-coding-tools-and-group-markdown/proposal.md)**：
-  - `sidecar/src/command_jobs.cpp` 已完成空流省略 0 字节 `spill` 引用，`subprocess.cpp` 起进程失败保持中文 `error` 并透传结构化 `os_error` / `os_error_message`；
-  - `sidecar/src/spill.cpp` 的 `read_spill` 返回 `next_offset`（续读）与 UTF-8 误切时的 `nearest_valid_offset`；
-  - `sidecar/src/tools.cpp` 批量 `edit_file` 重叠拒绝返回冲突的 `pairs: [a, b]`；
-  - `web/src/components/ChatMarkdown.tsx` 接入仅表格 GFM 扩展（`micromark-extension-gfm-table` + `mdast-util-gfm-table`，不启用破坏中文标点的 autolink-literal）并在 `PublicImageMessage` / `GroupView.tsx` 保留群聊单行换行（根治 `Docs/known-bugs.md` 首条缺陷），保留单元格内文件/链接引用预览。
-- **F2 · [开发群角色预设与认领后工具解锁交接](../openspec/changes/improve-dev-group-roles-and-tool-grants/proposal.md)**：
-  - 修复认领工作后动态工具目录扩展（21→36）但模型仍误报无 `run_command` 的问题：在 `group_work(claim)` 返回中复用 `work::surface` 实时授权路径，由程序确定性列出本次真实新解锁的 `unlockedTools`（严格不放宽空闲限制与模板白名单）；
-  - 在 `template.list` 提供只读软件开发角色预设 `rolePresets`（`dev-owner`、`dev-coder`、`dev-reviewer`，含 `read_spill` / `job_*` 配套命令工具，`dev-reviewer` 不含 `write_file`/`edit_file`，兼容网关与本地 Codex/Antigravity 成员）。
-- **F3 · [外部编程 Agent 协作流与本机 MCP 封装](../openspec/changes/streamline-external-agent-dev-workflow/proposal.md)**：
-  - 在保持 `?chat=participant` 严格非管理边界、`participant events` 纯事件无正文以及 `post`/`delegate` 重放稳定性的前提下，仅为显式 `participant receipt` 查询补充只读公开交付摘要 `delivery.{publicSeqs, works}`（严守 `can_read` 与 `historyAfterSeq`，不泄露成员私有工具正文）；
-  - 在 `aliasagent` CLI 新增客户端组合子命令 `dev-group {open, delegate-wait, summary}` 及可选本机 stdio `mcp-server [--participant-only]`（标准 9 工具 / 受限 6 工具目录），并在开发版完成一次外部 Agent 建群编码+审查的真实狗粮验收。
+**已交付能力**：
+- **F1 · [编码工具链与群聊 Markdown 表格/换行加固](../openspec/changes/archive/2026-12-27-harden-coding-tools-and-group-markdown/proposal.md)**：已完成空流省略 0 字节 `spill`、起进程失败保持中文 `error` 并透传结构化 `os_error`/`os_error_message`、`read_spill` 返回 `next_offset`/`nearest_valid_offset`、批量 `edit_file` 重叠返回 `pairs`、`ChatMarkdown` 仅表格 GFM 扩展（不破坏中文标点裸 URL）与群聊单行换行保留。
+- **F2 · [开发群角色预设与认领后工具解锁交接](../openspec/changes/archive/2026-12-27-improve-dev-group-roles-and-tool-grants/proposal.md)**：已完成 `group_work(claim)` 复用 `work::surface` 同源动态授权计算并返回排序后的 `unlockedTools`（兼容幂等重放、不放宽空闲限制），以及 `template.list` 只读 `rolePresets`（`dev-owner`、`dev-coder`、`dev-reviewer`）。
+- **F3 · [外部编程 Agent 协作流与本机 MCP 封装](../openspec/changes/archive/2026-12-27-streamline-external-agent-dev-workflow/proposal.md)**：已完成显式 `participant receipt` 在持有 `can_read` 时附带只读公开 `delivery.{publicSeqs, works}`（保持 `?chat=participant` 非管理边界、`participant events` 无正文与 `post`/`delegate` 重放稳定）、`aliasagent dev-group {open, delegate-wait, summary}` 及本机 stdio `aliasagent mcp-server [--participant-only]`。
 
 ### 阶段 G · 低优先级探索（未立项）：群级工作区隔离（不与 Git 强绑定）× 子群 × 规格驱动协同工作流
 

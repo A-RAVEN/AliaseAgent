@@ -509,7 +509,12 @@ $env:ALIASAGENT_CALLER = $registration.callerId
 '{"group":"编辑部","waitMs":30000}' | .\aliasagent.exe --profile dev participant events
 ```
 
-同名群按 whoami 的结果用 groupId 替代 group。read 只读公开文字，可传 afterSeq 翻页、requestId 限定本人的请求。post 用 canNotify 中的 participantId 作为 notifyParticipantId 点名，不请求本群回复。delegate 需要发言和委托权限。新委托回执中的 `deadline` 为 `null`，没有固定执行时限。历史回执保留原值。退出事件等待不会取消工作。断线重试用原键和相同参数，只取原回执。追问使用新键及 previousRequestId。events 返回引用，不含正文，读取后保存 cursor，下次原样传回，按 Ctrl+C 停止等待。旧游标重放仍返回原事件 ID。
+同名群按 whoami 的结果用 groupId 替代 group。read 只读公开文字，可传 afterSeq 翻页、requestId 限定本人的请求。post 用 canNotify 中的 participantId 作为 notifyParticipantId 点名，不请求本群回复。delegate 需要发言和委托权限。新委托回执中的 `deadline` 为 `null`，没有固定执行时限。历史回执保留原值。退出事件等待不会取消工作。断线重试用原键和相同参数，只取原回执。追问使用新键及 previousRequestId。显式 `participant receipt` 在调用者拥有 `can_read` 权限时附带只读公开 `delivery.{publicSeqs, works}` 摘要（严守 `historyAfterSeq` 且不含私有工具正文）。events 返回引用，不含正文，读取后保存 cursor，下次原样传回，按 Ctrl+C 停止等待。旧游标重放仍返回原事件 ID。
+
+### 外部编程 Agent 组合命令与本机 MCP（`dev-group` / `mcp-server`）
+
+- `aliasagent [--profile ...] dev-group open | delegate-wait | summary`：客户端组合建开发群（校验 `atomicGroupCreate`、携带 `clientRequestId` 并可选授予 `read`/`send`/`delegate`）、按 `ALIASAGENT_CALLER` 委托并等待交付（默认超时 `60000` 毫秒）及读取正式工作与公开交付汇总。
+- `aliasagent [--profile ...] mcp-server [--participant-only]`：本机 stdio MCP JSON-RPC 2.0 服务端，默认暴露 9 个标准工具（`aliasagent_dev_group_{open,delegate_wait,summary}` 与 `aliasagent_participant_{whoami,read,post,delegate,receipt,events}`），传入 `--participant-only` 时仅暴露 6 个受限 participant 工具。完整用法与配置示例见 [外部编程 Agent 协作流](external-dev-workflow.md)。
 
 单个群撤权用 `group.participant.revoke` 的 groupId 和 participantId。撤销整个绑定用 `caller.revoke` 的 callerId，会停止所有群授权。原消息与署名保留，重加按新的参与 ID 和可见起点执行，原游标失效。遇到拒绝先核对绑定和群权限，不要切换为用户代发。
 

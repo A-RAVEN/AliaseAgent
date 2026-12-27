@@ -795,7 +795,7 @@
 
 ### S-cddd698181428726.f04803227b7ee110 Markdown table with file references and Chinese-punctuation URLs renders cleanly in group chat
 
-**Group chat renders GFM Markdown tables and preserves single line breaks** · harden-coding-tools-and-group-markdown (ADDED)
+**Group chat renders GFM Markdown tables and preserves single line breaks** · 主规格
 
 - **WHEN** a group public message contains a GFM pipe table (`| 文件 | 结论 |` with a header separator row and file paths inside cells), bare URLs followed by Chinese punctuation (`。`, `）`), and multi-line text separated by single newlines
 - **THEN** the rendered DOM contains a `<table>` with `<thead>` and `<tbody>` rows, preserves clickable file-reference chips inside table cells, excludes trailing Chinese punctuation from bare URLs, and preserves single line breaks via `<br>` without altering raw stored message text

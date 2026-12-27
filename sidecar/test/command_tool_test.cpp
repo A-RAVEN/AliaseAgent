@@ -549,6 +549,7 @@ TEST_CASE("command jobs: process creation failure after handoff", "[jobs_failure
     auto r = json::parse(command_tool::launch(ctx, {"bad<name>.exe"}, {},
         "missing", "", "", 0, 100));
     REQUIRE(r["status"] == "running");
+    REQUIRE(r["spill"]["stdout"]["ref"].is_string());
     auto terminal = json::parse(command_tool::control(ctx, "job_output",
         json{{"job_id", r["job_id"]}, {"wait", true}}.dump()));
     REQUIRE(terminal["ok"] == false);
@@ -556,5 +557,41 @@ TEST_CASE("command jobs: process creation failure after handoff", "[jobs_failure
     REQUIRE(terminal["job_id"] == r["job_id"]);
     REQUIRE(terminal["duration_ms"].is_number());
     REQUIRE(terminal["error"].is_string());
-    REQUIRE(terminal["spill"]["stdout"]["ref"].is_string());
+    REQUIRE(terminal["error"].get<std::string>().find("命令") != std::string::npos);
+    REQUIRE(terminal["os_error"].is_number_unsigned());
+    REQUIRE(terminal["os_error"].get<unsigned long>() > 0);
+    REQUIRE(terminal["os_error_message"].is_string());
+    REQUIRE_FALSE(terminal["os_error_message"].get<std::string>().empty());
+    // Completed 0-byte streams omit spill references.
+    REQUIRE_FALSE(terminal.contains("spill"));
+}
+
+TEST_CASE("run_command: clean command omits 0-byte stderr spill while keeping stdout spill", "[command_tool][spill]") {
+    const json r = run_req(json{{"command", "Write-Output 'clean-only-stdout'"}}.dump());
+    INFO("r = " << r.dump());
+    REQUIRE(r["ok"] == true);
+    REQUIRE(r["exit_code"] == 0);
+    REQUIRE(r["stderr"] == "");
+    REQUIRE(r["truncated"]["stderr"] == false);
+    REQUIRE(r.contains("spill"));
+    REQUIRE(r["spill"].contains("stdout"));
+    REQUIRE_FALSE(r["spill"].contains("stderr"));
+    REQUIRE(r["spill"]["stdout"]["total_bytes"].get<size_t>() > 0);
+    remove_dir_recursive(current_context_dir());
+}
+
+TEST_CASE("command jobs: direct spawn failure keeps Chinese error and exposes os_error", "[command_tool][jobs_failure]") {
+    auto& ctx = context::Context::current();
+    const json r = json::parse(command_tool::launch(
+        ctx, {"definitely_nonexistent_binary_f1_test.exe"}, {},
+        "missing-direct", "", "", 5000, 100));
+    INFO("r = " << r.dump());
+    REQUIRE(r["ok"] == false);
+    REQUIRE(r["error"].is_string());
+    REQUIRE(r["error"].get<std::string>().find("命令没能安全启动") != std::string::npos);
+    REQUIRE(r["os_error"].is_number_unsigned());
+    REQUIRE(r["os_error"].get<unsigned long>() > 0);
+    REQUIRE(r["os_error_message"].is_string());
+    REQUIRE_FALSE(r["os_error_message"].get<std::string>().empty());
+    REQUIRE_FALSE(r.contains("spill"));
 }

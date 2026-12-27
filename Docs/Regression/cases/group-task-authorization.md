@@ -292,7 +292,7 @@
 
 ### S-4ea6aacf937118d6.73c8ce9370d9bff3 Coder claiming work sees `run_command` and write tools in `unlockedTools`, reviewer does not see write tools
 
-**Claiming work reports newly unlocked executable tools deterministically** · improve-dev-group-roles-and-tool-grants (ADDED)
+**Claiming work reports newly unlocked executable tools deterministically** · 主规格
 
 - **WHEN** a member whose template allows `run_command` and `edit_file` claims an open work item while idle
 - **THEN** the `group_work(claim)` response includes `"unlockedTools"` containing `"run_command"` and `"edit_file"` matching the next model request's live tool catalog

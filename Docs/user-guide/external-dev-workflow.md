@@ -1,0 +1,112 @@
+# 外部编程 Agent 协作流与本机 MCP 接入
+
+本指南介绍外部编程 Agent（如 Antigravity、Claude Code、Codex 等）如何以**真实外部作者身份**接入本机 AliasAgent：一键建开发群、按角色分工派发编码与代码审查任务、阻塞等待结果并读回结构化交付摘要。
+
+> **权限边界**：`?chat=participant` 通道始终严格非管理化（禁止执行管理 RPC），`participant events` 保持纯事件无正文；`dev-group open` 与 `dev-group summary` 是本机管理 CLI 的客户端组合命令。
+
+## 1. 登记外部调用者身份
+
+先在当前环境登记一次外部调用者身份，获取 `callerId`（本机 Windows 凭据绑定自动创建）：
+
+```powershell
+'{"name":"Antigravity"}' | & .\scripts\aliasagent.cmd --profile dev call caller.register
+```
+
+将返回的 `callerId` 写入调用环境（或在命令中传 `--caller-id`）：
+
+```powershell
+$env:ALIASAGENT_CALLER = "<登记返回的 callerId>"
+```
+
+可先通过 `template.list` 查看内置的只读软件开发角色预设 `rolePresets`（`dev-owner`、`dev-coder`、`dev-reviewer`），再按需用 `template.save` 保存对应模板（见 [Agent 模板](agent-templates.md)）。
+
+## 2. 使用 `aliasagent dev-group` 组合命令
+
+### 创建开发群并授予外部参与权限（`dev-group open`）
+
+```powershell
+& .\scripts\aliasagent.cmd --profile dev dev-group open `
+  --title "登录模块重构" `
+  --workspace "E:\Projects\MyRepo" `
+  --owner "开发群主:general" `
+  --member "开发编码员:general" `
+  --member "代码审查员:general" `
+  --caller-id $env:ALIASAGENT_CALLER
+```
+
+- 自动先核验核心 `atomicGroupCreate` 能力，携带 `clientRequestId` 原子建群，再调用 `group.participant.grant` 授予 `read` / `send` / `delegate` 权限。
+- stdout 返回单个 JSON 对象，包含 `groupId`、`ownerMemberId`、`members`、`callerId`、`participantId` 和 `clientRequestId`。
+
+### 以真实外部作者身份委托并等待交付（`dev-group delegate-wait`）
+
+```powershell
+& .\scripts\aliasagent.cmd --profile dev dev-group delegate-wait `
+  --group $groupId `
+  --text "请开发编码员修复 parser 空行处理并补单测，再请代码审查员只读核查 diff 后汇总结论。" `
+  --timeout-ms 120000
+```
+
+- 默认等待超时为 `60000` 毫秒（与 `task wait` 的 60 秒默认口径一致），可通过 `--timeout-ms` 调整。
+- 使用 `ALIASAGENT_CALLER`（或 `--caller-id`）通过受限参与者通道提交 `participant delegate`，通过无正文的 `participant events` 阻塞等待终态，最后调用显式 `participant receipt`（持 `can_read` 时附带只读公开 `delivery.{publicSeqs, works}` 摘要）和 `participant read` 组装单个结构化 JSON 返回。
+- 退出码保持统一口径：`0` 完成、`2` 输入错误、`3` 连接或身份错误、`4` RPC 拒绝、`5` 等待超时、`6` 任务失败/取消。
+
+### 读取群内正式工作与公开交付汇总（`dev-group summary`）
+
+```powershell
+& .\scripts\aliasagent.cmd --profile dev dev-group summary --group $groupId --request-id $requestId
+```
+
+- 支持 `--request-id`（自动经 `group.delegation.get` / `participant receipt` 解析对应的 `clientSendId`）、`--send-id` 或按群查询最近公开消息（`--limit` 默认 20）。
+- 返回结构化 `{groupId, requestId, clientSendId, status, works, publicMessages}`。
+
+## 3. 显式 `participant receipt` 的 `delivery` 摘要
+
+当外部调用者拥有 `can_read` 权限并显式调用 `participant receipt` 时，回执附带只读公开摘要：
+
+```json
+{
+  "groupId": "...",
+  "requestId": "...",
+  "status": "completed",
+  "delivery": {
+    "publicSeqs": [104, 108],
+    "works": [
+      { "id": "W...", "state": "done", "title": "..." }
+    ]
+  }
+}
+```
+
+- 严格遵守 `historyAfterSeq` 边界，不包含成员私有工具参数、私有思考或授权前的历史消息。
+- 未授予 `can_read` 时不返回 `delivery` 字段；`post` / `delegate` 幂等重放仍返回原始基础回执，不引入可变漂移。
+
+## 4. 本机 Stdio MCP 服务端（`aliasagent mcp-server`）
+
+外部支持 MCP 的编程 Agent 可直接把 `aliasagent` 配为本机 stdio MCP server（零额外运行依赖、不监听任何新端口，只经环回 WebSocket 连接已验证的本机核心）：
+
+```json
+{
+  "mcpServers": {
+    "aliasagent": {
+      "command": "E:/Projects/AliasAgent/rust/core-host/target/debug/aliasagent.exe",
+      "args": ["--profile", "dev", "mcp-server"],
+      "env": {
+        "ALIASAGENT_CALLER": "<你的 callerId>"
+      }
+    }
+  }
+}
+```
+
+- **默认模式（9 个标准工具）**：
+  - `aliasagent_dev_group_open`
+  - `aliasagent_dev_group_delegate_wait`
+  - `aliasagent_dev_group_summary`
+  - `aliasagent_participant_whoami`
+  - `aliasagent_participant_read`
+  - `aliasagent_participant_post`
+  - `aliasagent_participant_delegate`
+  - `aliasagent_participant_receipt`
+  - `aliasagent_participant_events`
+- **受限模式（`aliasagent [--profile ...] mcp-server --participant-only`）**：
+  - 仅暴露上述后 **6 个 `aliasagent_participant_*` 工具**，隐藏全部 `aliasagent_dev_group_*` 工具且拒绝调用，永不连接管理 RPC。

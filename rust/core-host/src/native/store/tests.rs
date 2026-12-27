@@ -209,6 +209,55 @@ fn rc5_conditional_tool_catalog_agrees_across_cli_validation_and_model_definitio
 }
 
 #[test]
+fn template_list_exposes_readonly_dev_role_presets_without_mutating_templates() {
+    let dir = Temp::new();
+    let core = super::super::fixture::core(&dir.0);
+    let settings = json!({
+        "providers": {"p": {"api_key": "placeholder", "provider_id": "p-id"}},
+        "agent_types": {
+            "existing": {"provider": "p", "model": "m", "tools": ["read_file"], "tools_explicit": true, "max_context_tokens": 8000}
+        }
+    });
+    config::write(&core.config, &settings).unwrap();
+    let before = fs::read(&core.config).unwrap();
+
+    let listing = config::handle(&core, "template.list", &json!({})).unwrap();
+    let presets = listing["rolePresets"].as_array().expect("rolePresets array");
+    let names: Vec<_> = presets.iter().filter_map(|p| p["name"].as_str()).collect();
+    assert_eq!(names, vec!["dev-owner", "dev-coder", "dev-reviewer"]);
+
+    for preset in presets {
+        assert!(preset["label"].as_str().is_some_and(|s| !s.is_empty()));
+        assert!(preset["description"].as_str().is_some_and(|s| !s.is_empty()));
+        assert!(preset["systemPrompt"].as_str().is_some_and(|s| !s.is_empty()));
+        assert!(preset.get("provider").is_none());
+        assert!(preset.get("model").is_none());
+        let tools = strings(&preset["tools"], "preset.tools").unwrap();
+        assert!(tools.contains(&"run_command".to_owned()));
+        assert!(tools.contains(&"read_spill".to_owned()));
+        assert!(tools.contains(&"job_output".to_owned()));
+        assert!(tools.contains(&"job_list".to_owned()));
+        assert!(tools.contains(&"job_kill".to_owned()));
+        assert!(tools.contains(&"read_file".to_owned()));
+    }
+
+    let coder = presets.iter().find(|p| p["name"] == "dev-coder").unwrap();
+    let coder_tools = strings(&coder["tools"], "coder.tools").unwrap();
+    assert!(coder_tools.contains(&"write_file".to_owned()));
+    assert!(coder_tools.contains(&"edit_file".to_owned()));
+
+    let reviewer = presets.iter().find(|p| p["name"] == "dev-reviewer").unwrap();
+    let reviewer_tools = strings(&reviewer["tools"], "reviewer.tools").unwrap();
+    assert!(!reviewer_tools.contains(&"write_file".to_owned()));
+    assert!(!reviewer_tools.contains(&"edit_file".to_owned()));
+
+    // Saved templates and config.json are never mutated.
+    assert_eq!(listing["templates"].as_array().unwrap().len(), 1);
+    assert_eq!(listing["templates"][0]["name"], "existing");
+    assert_eq!(fs::read(&core.config).unwrap(), before);
+}
+
+#[test]
 fn migrate_wal_backup_keeps_uncheckpointed_rows_and_proofs() {
     let root = Temp::new();
     let old = root.db();

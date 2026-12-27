@@ -2,6 +2,8 @@ import { createContext, memo, useContext, useMemo, useState, type ReactNode } fr
 import ReactMarkdown, { type Options } from 'react-markdown';
 import { FileText } from 'lucide-react';
 import type { Root, RootContent, PhrasingContent } from 'mdast';
+import { gfmTable } from 'micromark-extension-gfm-table';
+import { gfmTableFromMarkdown } from 'mdast-util-gfm-table';
 import { externalLinkTarget } from '../layout/externalLinkTarget';
 
 export type ReferenceScope = { seq?: number; memberId?: string };
@@ -97,7 +99,20 @@ function MarkdownLink({href = '', children}: {href?: string; children?: ReactNod
 const stableUrlTransform: NonNullable<Options['urlTransform']> = (url, key) =>
   key === 'href' ? url : '';
 
+function remarkGfmTable(this: { data: () => object }) {
+  const data = this.data() as {
+    micromarkExtensions?: unknown[];
+    fromMarkdownExtensions?: unknown[];
+  };
+  (data.micromarkExtensions ??= []).push(gfmTable());
+  (data.fromMarkdownExtensions ??= []).push(gfmTableFromMarkdown());
+}
+
 const defaultImg: NonNullable<Options['components']>['img'] = ({ alt }) => <span>{alt}</span>;
+
+const defaultTable: NonNullable<Options['components']>['table'] = ({ children }) => (
+  <div className="markdown-table-wrap"><table>{children}</table></div>
+);
 
 export interface ChatMarkdownProps {
   text: string;
@@ -119,14 +134,14 @@ export const ChatMarkdown = memo(function ChatMarkdown({
     [scope.seq, scope.memberId],
   );
   const remarkPlugins = useMemo<NonNullable<Options['remarkPlugins']>>(
-    () => [() => (tree: Root) => {
+    () => [remarkGfmTable, () => (tree: Root) => {
       detectBareReferences(tree, text);
       if (preserveLineBreaks) keepSoftBreaks(tree);
     }],
     [text, preserveLineBreaks],
   );
   const mergedComponents = useMemo<NonNullable<Options['components']>>(
-    () => ({ img: defaultImg, ...components, a: MarkdownLink }),
+    () => ({ img: defaultImg, table: defaultTable, ...components, a: MarkdownLink }),
     [components],
   );
   return <MessageScope.Provider value={scopeValue}><div className="markdown-body chat-markdown"><ReactMarkdown

@@ -25,6 +25,8 @@
     "dompurify": "^3.5.1",
     "linkedom": "^0.18.15",
     "lucide-react": "^1.77.0",
+    "mdast-util-gfm-table": "^2.0.1",
+    "micromark-extension-gfm-table": "^2.1.2",
     "qrcode.react": "4.2.0",
     "react": "^19.2.0",
     "react-dom": "^19.2.0",

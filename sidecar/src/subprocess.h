@@ -27,12 +27,14 @@
 namespace subprocess {
 
 struct Result {
-  bool started = false;       // process created/exec'd successfully
-  bool timed_out = false;     // terminated due to timeout
-  bool stopped_early = false; // stdout handler requested early termination
-  int exit_code = -1;         // process exit code (-1 if not captured)
-  std::string stdout_data;    // captured stdout (only when no on_stdout_chunk)
-  std::string stderr_data;    // captured stderr
+  bool started = false;                // process created/exec'd successfully
+  bool timed_out = false;              // terminated due to timeout
+  bool stopped_early = false;          // stdout handler requested early termination
+  int exit_code = -1;                  // process exit code (-1 if not captured)
+  unsigned long launch_error_code = 0; // OS error code when started == false
+  std::string launch_error_message;    // OS diagnostic text when started == false
+  std::string stdout_data;             // captured stdout (only when no on_stdout_chunk)
+  std::string stderr_data;             // captured stderr
 };
 
 /// Optional stdout consumer. Called with each chunk of stdout as it arrives

@@ -5,6 +5,8 @@
 #ifdef _WIN32
 #include <windows.h>
 #else
+#include <cerrno>
+#include <cstring>
 #include <unistd.h>
 #include <sys/wait.h>
 #include <signal.h>
@@ -200,22 +202,55 @@ static std::vector<wchar_t> build_environment_block(
   return out;
 }
 
+static std::string format_win32_error(DWORD code) {
+  if (code == 0) return {};
+  LPWSTR buf = nullptr;
+  const DWORD n = FormatMessageW(
+      FORMAT_MESSAGE_ALLOCATE_BUFFER | FORMAT_MESSAGE_FROM_SYSTEM | FORMAT_MESSAGE_IGNORE_INSERTS,
+      nullptr, code, MAKELANGID(LANG_NEUTRAL, SUBLANG_DEFAULT), reinterpret_cast<LPWSTR>(&buf), 0,
+      nullptr);
+  std::string text;
+  if (n > 0 && buf) {
+    std::wstring w(buf, n);
+    LocalFree(buf);
+    while (!w.empty() && (w.back() == L'\r' || w.back() == L'\n' || w.back() == L' ' || w.back() == L'\t')) {
+      w.pop_back();
+    }
+    text = wide_to_utf8(w);
+  }
+  if (text.empty()) text = "Win32 error " + std::to_string(code);
+  return text;
+}
+
 /// 把 UTF-8 的 argv + 工作目录拼成一条宽字符命令行并启动进程。
 /// 返回的 HANDLE 等仍由调用方按原逻辑处理；本函数只负责"启动"这一步。
-/// 失败时 started=false（具体的错误原因目前不向外传，见 known-bugs）。
 static bool start_process_wide(const std::vector<std::string>& argv,
                                const std::string& cwd, STARTUPINFOW* si,
                                PROCESS_INFORMATION* pi,
-                               const std::vector<std::pair<std::string, std::string>>& extra_env) {
+                               const std::vector<std::pair<std::string, std::string>>& extra_env,
+                               unsigned long& err_code,
+                               std::string& err_msg) {
   std::wstring wide_cmd = build_command_line_wide(argv);
-  if (wide_cmd.empty() && !argv.empty()) return false;
+  if (wide_cmd.empty() && !argv.empty()) {
+    err_code = ERROR_NO_UNICODE_TRANSLATION;
+    err_msg = "invalid UTF-8 in argv";
+    g_last_start_error = ERROR_NO_UNICODE_TRANSLATION;
+    g_last_start_had_env = !extra_env.empty();
+    return false;
+  }
   std::vector<wchar_t> cmd_buf(wide_cmd.begin(), wide_cmd.end());
   cmd_buf.push_back(L'\0');
   std::wstring wide_cwd;
   const wchar_t* cwd_ptr = nullptr;
   if (!cwd.empty()) {
     wide_cwd = utf8_to_wide(cwd);
-    if (wide_cwd.empty()) return false;
+    if (wide_cwd.empty()) {
+      err_code = ERROR_NO_UNICODE_TRANSLATION;
+      err_msg = "invalid UTF-8 in cwd";
+      g_last_start_error = ERROR_NO_UNICODE_TRANSLATION;
+      g_last_start_had_env = !extra_env.empty();
+      return false;
+    }
     cwd_ptr = wide_cwd.c_str();
   }
   std::vector<wchar_t> env_block = build_environment_block(extra_env);
@@ -233,16 +268,28 @@ static bool start_process_wide(const std::vector<std::string>& argv,
   InitializeProcThreadAttributeList(nullptr, 1, 0, &size);
   std::vector<unsigned char> storage(size);
   extended.lpAttributeList = reinterpret_cast<LPPROC_THREAD_ATTRIBUTE_LIST>(storage.data());
-  if (!InitializeProcThreadAttributeList(extended.lpAttributeList, 1, 0, &size)) return false;
+  if (!InitializeProcThreadAttributeList(extended.lpAttributeList, 1, 0, &size)) {
+    const DWORD init_err = GetLastError();
+    err_code = init_err;
+    err_msg = format_win32_error(init_err);
+    g_last_start_error = init_err;
+    g_last_start_had_env = env_ptr != nullptr;
+    return false;
+  }
   HANDLE handles[] = {si->hStdInput, si->hStdOutput, si->hStdError};
-  const BOOL started = UpdateProcThreadAttribute(extended.lpAttributeList, 0,
-      PROC_THREAD_ATTRIBUTE_HANDLE_LIST, handles, sizeof(handles), nullptr, nullptr) &&
-      CreateProcessW(nullptr, cmd_buf.data(), nullptr, nullptr, TRUE,
-                     flags, env_ptr, cwd_ptr, &extended.StartupInfo, pi);
+  BOOL started = UpdateProcThreadAttribute(extended.lpAttributeList, 0,
+      PROC_THREAD_ATTRIBUTE_HANDLE_LIST, handles, sizeof(handles), nullptr, nullptr);
+  if (started) {
+    started = CreateProcessW(nullptr, cmd_buf.data(), nullptr, nullptr, TRUE,
+                             flags, env_ptr, cwd_ptr, &extended.StartupInfo, pi);
+  }
+  // Capture GetLastError() immediately before DeleteProcThreadAttributeList can clobber it.
+  const DWORD create_err = started ? 0 : GetLastError();
   DeleteProcThreadAttributeList(extended.lpAttributeList);
   if (!started) {
-    // 起不来的原因目前只在这里记下（kn-1.7：调用方拿不到，见 Docs/known-bugs.md）
-    g_last_start_error = GetLastError();
+    err_code = create_err;
+    err_msg = format_win32_error(create_err);
+    g_last_start_error = create_err;
     g_last_start_had_env = env_ptr != nullptr;
   }
   return started != 0;
@@ -258,7 +305,11 @@ static bool start_process_wide(const std::vector<std::string>& argv,
 
 Result run(const std::vector<std::string>& argv, const Options& opts) {
   Result res;
-  if (argv.empty()) return res;
+  if (argv.empty()) {
+    res.launch_error_code = ERROR_INVALID_PARAMETER;
+    res.launch_error_message = "empty argv";
+    return res;
+  }
 
   HANDLE hStdInRd = nullptr, hStdInWr = nullptr;
   HANDLE hStdOutRd = nullptr, hStdOutWr = nullptr;
@@ -268,6 +319,9 @@ Result run(const std::vector<std::string>& argv, const Options& opts) {
   if (!CreatePipe(&hStdInRd, &hStdInWr, &sa, 0) ||
       !CreatePipe(&hStdOutRd, &hStdOutWr, &sa, 0) ||
       !CreatePipe(&hStdErrRd, &hStdErrWr, &sa, 0)) {
+    const DWORD pipe_err = GetLastError();
+    res.launch_error_code = pipe_err;
+    res.launch_error_message = format_win32_error(pipe_err);
     if (hStdInRd) CloseHandle(hStdInRd);
     if (hStdInWr) CloseHandle(hStdInWr);
     if (hStdOutRd) CloseHandle(hStdOutRd);
@@ -288,18 +342,23 @@ Result run(const std::vector<std::string>& argv, const Options& opts) {
   si.dwFlags |= STARTF_USESTDHANDLES;
 
   // Job Object: kills the whole process tree when the job closes / is terminated.
+  DWORD job_create_err = 0;
   HANDLE hJob = CreateJobObjectW(nullptr, nullptr);
-  if (hJob) {
+  if (!hJob) {
+    job_create_err = GetLastError();
+  } else {
     JOBOBJECT_EXTENDED_LIMIT_INFORMATION jeli = {};
     jeli.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
     if (!SetInformationJobObject(hJob, JobObjectExtendedLimitInformation, &jeli, sizeof(jeli))) {
+      job_create_err = GetLastError();
       CloseHandle(hJob);
       hJob = nullptr;
     }
   }
 
   PROCESS_INFORMATION pi = {};
-  const bool ok = start_process_wide(argv, opts.cwd, &si, &pi, opts.extra_env);
+  const bool ok = start_process_wide(argv, opts.cwd, &si, &pi, opts.extra_env,
+                                     res.launch_error_code, res.launch_error_message);
 
   // Parent closes the write ends of stdout/stderr and read end of stdin so the
   // child owns the write ends (EOF propagates correctly).
@@ -318,10 +377,45 @@ Result run(const std::vector<std::string>& argv, const Options& opts) {
   // Attach both scopes before the command can start descendants. A restrictive
   // outer job may reject nesting; never run an uncontained managed command.
   const bool managed = bool(opts.cancelled);
-  const bool outer = !managed || (opts.context_job &&
-      AssignProcessToJobObject(opts.context_job, pi.hProcess));
-  const bool in_job = outer && hJob && AssignProcessToJobObject(hJob, pi.hProcess);
-  if ((managed && (!in_job || opts.cancelled())) || ResumeThread(pi.hThread) == DWORD(-1)) {
+  bool outer = true;
+  DWORD attach_err = 0;
+  std::string attach_msg;
+  if (managed) {
+    if (!opts.context_job) {
+      outer = false;
+      attach_err = ERROR_INVALID_HANDLE;
+      attach_msg = "missing context job object";
+    } else if (!AssignProcessToJobObject(opts.context_job, pi.hProcess)) {
+      outer = false;
+      attach_err = GetLastError();
+      attach_msg = format_win32_error(attach_err);
+    }
+  }
+  bool in_job = false;
+  if (outer) {
+    if (!hJob) {
+      attach_err = job_create_err ? job_create_err : ERROR_INVALID_HANDLE;
+      attach_msg = format_win32_error(attach_err);
+    } else if (!AssignProcessToJobObject(hJob, pi.hProcess)) {
+      attach_err = GetLastError();
+      attach_msg = format_win32_error(attach_err);
+    } else {
+      in_job = true;
+    }
+  }
+  bool launch_abort = managed && (!in_job || opts.cancelled());
+  if (!launch_abort) {
+    if (ResumeThread(pi.hThread) == DWORD(-1)) {
+      attach_err = GetLastError();
+      attach_msg = format_win32_error(attach_err);
+      launch_abort = true;
+    }
+  }
+  if (launch_abort) {
+    if (!(managed && opts.cancelled()) && attach_err != 0) {
+      res.launch_error_code = attach_err;
+      res.launch_error_message = attach_msg;
+    }
     TerminateProcess(pi.hProcess, 1);
     WaitForSingleObject(pi.hProcess, INFINITE);
     CloseHandle(pi.hThread);
@@ -525,12 +619,18 @@ Result run(const std::vector<std::string>& argv, const Options& opts) {
     }
   };
   if (pipe(pipe_stdin) != 0 || pipe(pipe_stdout) != 0 || pipe(pipe_stderr) != 0) {
+    const int e = errno;
+    res.launch_error_code = static_cast<unsigned long>(e);
+    res.launch_error_message = std::strerror(e);
     close_pipes();
     return res;
   }
 
   pid_t pid = fork();
   if (pid < 0) {
+    const int e = errno;
+    res.launch_error_code = static_cast<unsigned long>(e);
+    res.launch_error_message = std::strerror(e);
     close(pipe_stdin[0]); close(pipe_stdin[1]);
     close(pipe_stdout[0]); close(pipe_stdout[1]);
     close(pipe_stderr[0]); close(pipe_stderr[1]);

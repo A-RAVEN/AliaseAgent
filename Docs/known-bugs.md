@@ -2,9 +2,11 @@
 
 > **禁止另行采集对话数据。** 通过现有 CLI 直接核对原群相关成员的真实上下文和已有记录。禁止另设监听、轮询抓取、导出正文、复制数据库或另存快照。截图只核对界面，不能只凭前端消息判定对话过程。 历史材料保留原结论及限制，不作为新的取证指令。
 
-## 群聊里的 Markdown 表格和普通换行
+## 群聊里的 Markdown 表格和普通换行（已于 `harden-coding-tools-and-group-markdown` 修复）
 
 2026-12-22 本机开发版，原群「交互修复 · 开发协作 · 9b949fc」。消息 1734 的文件标题对应表在默认聊天里显示为带竖线的连续文字。1763 的两行原文也被排在同一段。CLI 能读回原始换行，数据完整。截图见 build/compact-group-53322cf/C-default.png 和 C3-default.png。本次群调度变更未修改 Markdown 渲染。
+
+**2026-12-27 修复**：已在 `web/src/components/ChatMarkdown.tsx` 接入仅表格 GFM 扩展（`micromark-extension-gfm-table` + `mdast-util-gfm-table`，不启用破坏中文标点的 autolink-literals）并在 `PublicImageMessage` / `GroupView.tsx` 为群聊公开发言启用 `preserveLineBreaks`，保留横向滚动表格与单行换行。
 
 ## 网关成员可能执行工具子集之外的工具
 
@@ -63,7 +65,7 @@ tasks.md 中 6.7 标记 `[x]`（已完成），描述为"写入 300 事件 → �
 
 ---
 
-## subprocess: 起进程失败时只回一个不说明原因的空结果
+## subprocess: 起进程失败时只回一个不说明原因的空结果（已于 `harden-coding-tools-and-group-markdown` 修复）
 
 **来源**: `add-command-tool`（活跃 change，任务 1.7 记下的既有问题）
 **发现日期**: 2026-10-04
@@ -75,9 +77,9 @@ tasks.md 中 6.7 标记 `[x]`（已完成），描述为"写入 300 事件 → �
 
 实测现场（2026-10-04，把 `cwd` 指到一个已存在的中文目录、但用错了字符串形态时）：返回 `started=0 exit=-1`，而真实原因是 `GetLastError=267`（`ERROR_DIRECTORY`，目录名无效）——这个数字只有单独插桩才看得到，工具返回给模型的那一层什么也看不到。
 
-### 修复思路
+### 2026-12-27 修复
 
-`Options` 增一个"失败原因"出口（或让 `run` 在 `started=false` 时把 `GetLastError()` 与格式化后的文字放进 `stderr_data`/新字段），让上层能把它拼进给模型的说明里。改它会把变更的验收范围扩成"执行器的错误报告"，所以 `add-command-tool` 只记账不修。
+已在 `sidecar/src/subprocess.{h,cpp}` 为 `subprocess::Result` 增加 `launch_error_code` / `launch_error_message`（在调用 `DeleteProcThreadAttributeList` 等清理 API 前立刻捕获 `GetLastError()` 与 `FormatMessageW`，POSIX 捕获 `errno`/`strerror`），并在 `sidecar/src/command_jobs.cpp::Job::snapshot` 保持中文 `error` 的同时透传 `os_error` 与 `os_error_message`。
 
 ---
 

@@ -13,6 +13,7 @@ import { mp4, bindClip } from "./videoDraft";
 import { parseVideoDraft, applyVideoDraft, inspectEditor, canShowEditor } from '../workspaceEditor';
 import { DraftStore } from '../chat/drafts';
 import { SendTracker } from '../chat/sendTracker';
+import { GeneratedImageClient } from '../components/GeneratedImage';
 import { PhoneNavigation } from '../layout/phoneNavigation';
 import { mergeGroupActivities, type GroupActivity } from './activity';
 import { mergeMemberToolEvent, removePersistedMemberTools } from './memberPrivate';
@@ -233,6 +234,81 @@ it('工作区区分原群输入框与邀请，切换焦点不写入成员或发�
   expect(JSON.stringify(inspectEditor(invite))).not.toContain('保密');
   expect(client.request).not.toHaveBeenCalledWith('group.member.add',expect.anything());
   expect(client.request).not.toHaveBeenCalledWith('group.send',expect.anything());
+});
+
+it('群聊公开发言渲染 GFM 表格、保留单行换行并维持单元格内文件引用可点击', async () => {
+  const request = vi.fn(async () => ({
+    path: 'rust/core-host/src/native/chat/work.rs',
+    kind: 'text',
+    content: 'fn claim() {}',
+    truncated: false,
+  }));
+  const members = [member('a', '代码审查员')];
+  const content = [
+    '审查结论：通过',
+    '参考详情见 https://example.org/review。',
+    '',
+    '| 文件 | 风险 |',
+    '| --- | --- |',
+    '| rust/core-host/src/native/chat/work.rs | 低 |',
+  ].join('\n');
+  const client = { request } as unknown as CoreClient;
+  render(
+    <GeneratedImageClient.Provider value={client}>
+      <PhoneNavigation.Provider value={null}>
+        <GroupView
+          client={client}
+        group={groupOf(members)}
+        members={members}
+        timeline={[
+          {
+            seq: 3,
+            role: 'assistant',
+            messageId: 'm-3',
+            author: 'a',
+            authorName: '代码审查员',
+            content,
+            createdAt: 1700000000000,
+            attachmentIds: [],
+          },
+        ]}
+        lanes={[]}
+        snapshots={{ a: readySnapshot }}
+        templates={['general']}
+        thinkingEfforts={['high']}
+        toolNames={['read_file']}
+        streamingMembers={[]}
+        chain={null}
+        chainCompletedTick={0}
+        hasEarlier={false}
+        loadingEarlier={false}
+        error={null}
+        onLoadEarlier={() => {}}
+        onReload={async () => true}
+        onReloadMemberSnapshot={() => {}}
+        onError={() => {}}
+      />
+      </PhoneNavigation.Provider>
+    </GeneratedImageClient.Provider>,
+  );
+  const bubble = screen.getByTestId('timeline-member-message');
+  expect(bubble.querySelector('.markdown-table-wrap table thead')).toBeTruthy();
+  expect(bubble.querySelectorAll('.markdown-table-wrap table tbody tr')).toHaveLength(1);
+  expect(bubble.querySelectorAll('p > br')).toHaveLength(1);
+  const link = within(bubble).getByRole('link');
+  expect(link.getAttribute('href')).toBe('https://example.org/review');
+  const fileBtn = within(bubble).getByRole('button', { name: 'work.rs' });
+  fireEvent.click(fileBtn);
+  await waitFor(() =>
+    expect(request).toHaveBeenCalledWith(
+      'reference.preview',
+      expect.objectContaining({
+        sessionId: 'g-1',
+        target: 'rust/core-host/src/native/chat/work.rs',
+        seq: 3,
+      }),
+    ),
+  );
 });
 
 describe('群聊交卷暂停', () => {

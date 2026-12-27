@@ -220,3 +220,25 @@ Configuration keys and tool names that appear in the usage documents SHALL be ve
 #### Scenario: 只有桌面版的用户开始使用
 - **WHEN** 用户按指南从 Antigravity App 环境配置 CLI
 - **THEN** 可查到官方 CLI 获取方式、发现顺序、登录与验证、内置与已登记示例、目录回退、账号和额度边界、原生历史恢复范围、取消、权限风险及换任与认领流程。明确不能接管 App 旧会话，不披露令牌或承诺未经验证的能力
+
+### Requirement: User guides document structured command spill behavior, UTF-8 spill continuation, and group Markdown tables
+`Docs/user-guide/tools-command.md`, `Docs/user-guide/tools-file.md`, and `Docs/user-guide/group-chat.md` SHALL document omitted empty spill references and structured `os_error`/`os_error_message` launch diagnostics, `read_spill` `next_offset`/`nearest_valid_offset` continuation, batch `edit_file` overlap `pairs` reporting, and GFM table / single-linebreak rendering in group chat.
+
+#### Scenario: User guide matches implemented fields and UI behavior
+- **WHEN** the user-documentation consistency check verifies `tools-command.md`, `tools-file.md`, and `group-chat.md`
+- **THEN** the documented field names (`os_error`, `os_error_message`, `next_offset`, `nearest_valid_offset`, `pairs`) and table/linebreak rendering behavior match the implemented C++/Web code
+
+### Requirement: User guides document dev role presets and post-claim tool unlock handoff
+`Docs/user-guide/agent-templates.md`, `Docs/user-guide/group-chat.md`, and `README.md` SHALL document the `dev-owner`, `dev-coder`, and `dev-reviewer` `rolePresets` in `template.list` and the `unlockedTools` field returned when claiming group work.
+
+#### Scenario: Documentation matches implemented preset names and claim result field
+- **WHEN** documentation verification inspects `agent-templates.md` and `group-chat.md`
+- **THEN** the documented `rolePresets` (`dev-owner`, `dev-coder`, `dev-reviewer`) and `unlockedTools` field match `templates.rs` and `work.rs`
+
+### Requirement: User documentation covers the external coding-agent dev workflow
+`Docs/user-guide/external-dev-workflow.md` SHALL document registering a caller identity, opening a dev group via `aliasagent dev-group`, delegating coding and code-review work, configuring `aliasagent mcp-server` in external coding agents, and reading structured delivery summaries; `README.md` SHALL link to it in the feature guide index.
+
+#### Scenario: External dev workflow guide matches CLI subcommands and MCP tool names
+- **WHEN** documentation checks inspect `Docs/user-guide/external-dev-workflow.md` and `README.md`
+- **THEN** every documented `dev-group` subcommand and `mcp-server` tool name matches `aliasagent --help` and `rust/core-host/src/bin/aliasagent/`
+

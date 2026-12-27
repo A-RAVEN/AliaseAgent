@@ -1,6 +1,82 @@
 //! Build a capability view for one request, without changing the template.
 use super::*;
 
+fn is_control_tool(name: &str) -> bool {
+    matches!(
+        name,
+        "group_work"
+            | "group_read"
+            | "group_send"
+            | "group_route"
+            | "group_react"
+            | "read_tool_result"
+            | "claim_work"
+    )
+}
+
+fn live_capability_key<'a>(
+    name: &'a str,
+    cfg: &'a model::Config,
+    live: &model::Config,
+    bindings: &std::collections::BTreeMap<String, String>,
+) -> Option<Option<&'a str>> {
+    if name.starts_with("mcp__") {
+        let binding = cfg.template["_mcpSources"][name][0].as_str();
+        if binding.is_none() || binding != bindings.get(name).map(String::as_str) {
+            return None;
+        }
+        Some(binding)
+    } else {
+        let cap = crate::native::mcp::capability(name);
+        if live.template_name != cfg.template_name || !live.names.iter().any(|n| n == cap) {
+            return None;
+        }
+        Some(Some(cap))
+    }
+}
+
+fn idle_exempt(
+    name: &str,
+    key: Option<&str>,
+    cfg: &model::Config,
+    allowed: &BTreeSet<String>,
+    local: bool,
+) -> bool {
+    (name != "generate_video" && key.is_some_and(|k| allowed.contains(k)))
+        || (allowed.contains(ATTACHMENT) && local && model::media::direct(cfg, name))
+}
+
+/// Compute the exact sorted tool names newly unlocked when transitioning an idle member
+/// turn to active work execution, using the same live resolution rules as `surface()`.
+pub(super) fn unlocked_tools(
+    c: &Connection,
+    turn: &Turn,
+    member: &str,
+) -> Result<Vec<String>, RpcError> {
+    let mut cfg = model::Config::load_with(&turn.core, &turn.sid, Some(member), c)?;
+    let (_, mut defs) = cfg.surface(turn);
+    super::super::super::mcp::refresh(&mut cfg.names, &mut cfg.template, &mut defs);
+    let bindings = super::super::super::mcp::bindings();
+    let allowed = policy(c, &turn.sid)?;
+    let local = model::media::local_turn(turn, c)?;
+    let mut unlocked = BTreeSet::new();
+    for item in defs.as_array().into_iter().flatten() {
+        let Some(name) = item["name"].as_str() else {
+            continue;
+        };
+        if is_control_tool(name) {
+            continue;
+        }
+        let Some(key) = live_capability_key(name, &cfg, &cfg, &bindings) else {
+            continue;
+        };
+        if !idle_exempt(name, key, &cfg, &allowed, local) {
+            unlocked.insert(name.to_owned());
+        }
+    }
+    Ok(unlocked.into_iter().collect())
+}
+
 pub(in crate::native::chat) fn surface(
     turn: &mut Turn,
     cfg: &model::Config,
@@ -174,30 +250,11 @@ pub(in crate::native::chat) fn surface(
         let Some(name) = item["name"].as_str() else {
             return false;
         };
-        if matches!(
-            name,
-            "group_work"
-                | "group_read"
-                | "group_send"
-                | "group_route"
-                | "group_react"
-                | "read_tool_result"
-                | "claim_work"
-        ) {
+        if is_control_tool(name) {
             return true;
         }
-        let key = if name.starts_with("mcp__") {
-            let binding = cfg.template["_mcpSources"][name][0].as_str();
-            if binding.is_none() || binding != bindings.get(name).map(String::as_str) {
-                return false;
-            }
-            binding
-        } else {
-            let name = crate::native::mcp::capability(name);
-            if live.template_name != cfg.template_name || !live.names.iter().any(|n| n == name) {
-                return false;
-            }
-            Some(name)
+        let Some(key) = live_capability_key(name, cfg, &live, &bindings) else {
+            return false;
         };
         if has_work && unknown && !permits_while_unknown(name)
             && (name == "generate_video" || !key.is_some_and(|k| allowed.contains(k))) {

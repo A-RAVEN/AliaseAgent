@@ -228,21 +228,21 @@
 
 ### S-e8025f0de543c7c4.dd1d62dec27045f8 User guide matches implemented fields and UI behavior
 
-**User guides document structured command spill behavior, UTF-8 spill continuation, and group Markdown tables** · harden-coding-tools-and-group-markdown (ADDED)
+**User guides document structured command spill behavior, UTF-8 spill continuation, and group Markdown tables** · 主规格
 
 - **WHEN** the user-documentation consistency check verifies `tools-command.md`, `tools-file.md`, and `group-chat.md`
 - **THEN** the documented field names (`os_error`, `os_error_message`, `next_offset`, `nearest_valid_offset`, `pairs`) and table/linebreak rendering behavior match the implemented C++/Web code
 
 ### S-c93eae0719ff66bb.b30d66cb7729ceea Documentation matches implemented preset names and claim result field
 
-**User guides document dev role presets and post-claim tool unlock handoff** · improve-dev-group-roles-and-tool-grants (ADDED)
+**User guides document dev role presets and post-claim tool unlock handoff** · 主规格
 
 - **WHEN** documentation verification inspects `agent-templates.md` and `group-chat.md`
 - **THEN** the documented `rolePresets` (`dev-owner`, `dev-coder`, `dev-reviewer`) and `unlockedTools` field match `templates.rs` and `work.rs`
 
 ### S-d1aace0a0fec0d94.615207381e47e3ee External dev workflow guide matches CLI subcommands and MCP tool names
 
-**User documentation covers the external coding-agent dev workflow** · streamline-external-agent-dev-workflow (ADDED)
+**User documentation covers the external coding-agent dev workflow** · 主规格
 
 - **WHEN** documentation checks inspect `Docs/user-guide/external-dev-workflow.md` and `README.md`
 - **THEN** every documented `dev-group` subcommand and `mcp-server` tool name matches `aliasagent --help` and `rust/core-host/src/bin/aliasagent/`

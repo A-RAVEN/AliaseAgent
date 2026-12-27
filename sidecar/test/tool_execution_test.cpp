@@ -1234,11 +1234,26 @@ TEST_CASE("edit_file: overlapping edits rejected", "[edit_file][batch]") {
     auto j = parse_result(result);
     REQUIRE(j["ok"] == false);
     REQUIRE(j["error"] == "edits overlap");
+    REQUIRE(j["pairs"] == json::array({0, 1}));
 
     // Verify NO edit applied
     std::ifstream f(tmp.path() + "/overlap.txt");
     std::string content((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
     REQUIRE(content == "hello world\n");
+
+    // Non-first colliding pairs report exact 0-indexed [1, 2].
+    tmp.write("overlap3.txt", "alpha beta gamma\n");
+    tools::read_file("{\"path\":\"overlap3.txt\"}");
+    std::string result3 = tools::edit_file(
+        "{\"path\":\"overlap3.txt\",\"edits\":["
+        "{\"old_text\":\"alpha\",\"new_text\":\"A\"},"
+        "{\"old_text\":\"beta gam\",\"new_text\":\"B\"},"
+        "{\"old_text\":\"ta gamma\",\"new_text\":\"C\"}"
+        "]}");
+    auto j3 = parse_result(result3);
+    REQUIRE(j3["ok"] == false);
+    REQUIRE(j3["error"] == "edits overlap");
+    REQUIRE(j3["pairs"] == json::array({1, 2}));
 }
 
 TEST_CASE("edit_file: per-pair replace_all semantics", "[edit_file][batch]") {

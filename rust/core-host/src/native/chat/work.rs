@@ -462,6 +462,10 @@ fn transition_for(
             "UPDATE work_grants SET claim_seq=? WHERE execution=?",
             params![messages[0]["seq"].as_i64(), result["executionId"].as_str()],
         )?;
+        if let (Some(t), Some(member)) = (turn, a.member) {
+            let unlocked = surface::unlocked_tools(c, t, member)?;
+            result["unlockedTools"] = json!(unlocked);
+        }
     }
     if let Some(text) = message.filter(|text| !text.trim().is_empty()) {
         let note = claim_note(c, &a, text, input)?;

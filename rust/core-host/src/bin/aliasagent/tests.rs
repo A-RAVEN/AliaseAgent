@@ -221,3 +221,162 @@ fn task_syntax_and_all_receipt_states() {
         Err(Error::Method(_))
     ));
 }
+
+#[test]
+fn dev_group_parsing_composition_and_defaults() {
+    let open = dev_group::parse_open_args(&args(
+        "--title 代码群 --workspace E:/Proj --owner 群主:general --member 编码:general --member 审查:general --caller-id caller-1 --client-request-id req-open-1",
+    ))
+    .unwrap();
+    assert_eq!(open.title, "代码群");
+    assert_eq!(open.workspace.as_deref(), Some("E:/Proj"));
+    assert_eq!(open.owner.name, "群主");
+    assert_eq!(open.owner.template_name, "general");
+    assert_eq!(open.members.len(), 2);
+    assert_eq!(open.caller_id.as_deref(), Some("caller-1"));
+    assert_eq!(open.client_request_id, "req-open-1");
+
+    let create_params = dev_group::build_create_params(&open);
+    assert_eq!(create_params["clientRequestId"], "req-open-1");
+    assert_eq!(create_params["owner"]["name"], "群主");
+    assert_eq!(create_params["members"].as_array().unwrap().len(), 2);
+    // Capability guard enforces atomicGroupCreate on legacy core
+    assert!(check_creation_capability("group.create", &create_params, &json!({})).is_err());
+    assert!(
+        check_creation_capability("group.create", &create_params, &json!({"atomicGroupCreate": true}))
+            .is_ok()
+    );
+
+    let grant_params = dev_group::build_grant_params("g-1", "caller-1");
+    assert_eq!(
+        grant_params,
+        json!({"groupId": "g-1", "callerId": "caller-1", "read": true, "send": true, "delegate": true})
+    );
+
+    // Default wait timeout matches task wait 60s = 60000 ms
+    let wait_default = dev_group::parse_delegate_wait_args(&args(
+        "--group g-1 --text 请实现功能 --caller-id caller-1",
+    ))
+    .unwrap();
+    assert_eq!(wait_default.timeout_ms, 60_000);
+    assert!(!wait_default.client_request_id.is_empty());
+
+    let wait_custom = dev_group::parse_delegate_wait_args(&args(
+        "--group g-1 --text 复核 --request-id k-1 --timeout-ms 15000 --caller-id caller-1",
+    ))
+    .unwrap();
+    assert_eq!(wait_custom.timeout_ms, 15_000);
+    assert_eq!(wait_custom.client_request_id, "k-1");
+
+    let summary = dev_group::parse_summary_args(&args(
+        "--group g-1 --request-id req-9 --limit 10",
+    ))
+    .unwrap();
+    assert_eq!(summary.group, "g-1");
+    assert_eq!(summary.request_id.as_deref(), Some("req-9"));
+    assert_eq!(summary.limit, 10);
+
+    for bad in [
+        "--title 缺owner",
+        "--title 坏格式 --owner 无冒号",
+        "--title 重名 --owner a:b --owner c:d",
+    ] {
+        assert!(matches!(dev_group::parse_open_args(&args(bad)), Err(Error::Input(_))));
+    }
+    assert!(matches!(
+        dev_group::parse_delegate_wait_args(&args("--group g-1 --text hi --timeout-ms 0")),
+        Err(Error::Input(_))
+    ));
+    assert!(usage().contains("dev-group open"));
+    assert!(usage().contains("mcp-server [--participant-only]"));
+}
+
+#[tokio::test]
+async fn mcp_server_handshake_and_participant_only_filtering() {
+    let init = mcp_server::handle_rpc(
+        None,
+        false,
+        &json!({"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2024-11-05"}}),
+    )
+    .await
+    .unwrap();
+    assert_eq!(init["id"], 1);
+    assert_eq!(init["result"]["protocolVersion"], "2024-11-05");
+    assert_eq!(init["result"]["serverInfo"]["name"], "aliasagent-cli");
+
+    // Notification produces no reply
+    assert!(
+        mcp_server::handle_rpc(
+            None,
+            false,
+            &json!({"jsonrpc":"2.0","method":"notifications/initialized"})
+        )
+        .await
+        .is_none()
+    );
+
+    // Default mode exposes exact 9 canonical tools
+    let full = mcp_server::handle_rpc(
+        None,
+        false,
+        &json!({"jsonrpc":"2.0","id":2,"method":"tools/list","params":{}}),
+    )
+    .await
+    .unwrap();
+    let full_names: Vec<_> = full["result"]["tools"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|t| t["name"].as_str().unwrap())
+        .collect();
+    assert_eq!(
+        full_names,
+        vec![
+            "aliasagent_dev_group_open",
+            "aliasagent_dev_group_delegate_wait",
+            "aliasagent_dev_group_summary",
+            "aliasagent_participant_whoami",
+            "aliasagent_participant_read",
+            "aliasagent_participant_post",
+            "aliasagent_participant_delegate",
+            "aliasagent_participant_receipt",
+            "aliasagent_participant_events",
+        ]
+    );
+
+    // --participant-only exposes strictly the 6 restricted participant tools
+    let restricted = mcp_server::handle_rpc(
+        None,
+        true,
+        &json!({"jsonrpc":"2.0","id":3,"method":"tools/list","params":{}}),
+    )
+    .await
+    .unwrap();
+    let restricted_names: Vec<_> = restricted["result"]["tools"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|t| t["name"].as_str().unwrap())
+        .collect();
+    assert_eq!(
+        restricted_names,
+        vec![
+            "aliasagent_participant_whoami",
+            "aliasagent_participant_read",
+            "aliasagent_participant_post",
+            "aliasagent_participant_delegate",
+            "aliasagent_participant_receipt",
+            "aliasagent_participant_events",
+        ]
+    );
+
+    // Calling a dev_group tool under --participant-only is rejected with -32601
+    let denied = mcp_server::handle_rpc(
+        None,
+        true,
+        &json!({"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"aliasagent_dev_group_open","arguments":{"title":"x","owner":{"name":"a","templateName":"general"}}}}),
+    )
+    .await
+    .unwrap();
+    assert_eq!(denied["error"]["code"], -32601);
+}

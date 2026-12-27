@@ -206,6 +206,14 @@ impl Config {
     pub fn load(core: &Core, sid: &str, member: Option<&str>) -> Result<Self, RpcError> {
         Self::load_from(core, sid, member, None)
     }
+    pub(super) fn load_with(
+        core: &Core,
+        sid: &str,
+        member: Option<&str>,
+        conn: &Connection,
+    ) -> Result<Self, RpcError> {
+        Self::load_from(core, sid, member, Some(conn))
+    }
     fn load_from(
         core: &Core,
         sid: &str,
@@ -3487,5 +3495,131 @@ mod dispatch_tests {
                 .unwrap(),
             1
         );
+    }
+
+    #[tokio::test]
+    async fn post_claim_unlocked_tools_match_live_surface_for_coder_reviewer_and_readonly() {
+        let scratch = Scratch::new();
+        let core = crate::native::fixture::core(&scratch.0);
+        let sid = tracked_group(&core);
+        let coder_tools = json!([
+            "read_file", "write_file", "edit_file", "list_dir", "glob_file", "grep_file",
+            "get_current_time", "run_command", "read_spill", "job_output", "job_list", "job_kill"
+        ]);
+        let reviewer_tools = json!([
+            "read_file", "list_dir", "glob_file", "grep_file",
+            "get_current_time", "run_command", "read_spill", "job_output", "job_list", "job_kill"
+        ]);
+        let readonly_tools = json!(["read_file", "list_dir"]);
+        let mut settings = store::load_config(&core).unwrap();
+        settings["agent_types"]["general"]["tools"] = coder_tools.clone();
+        std::fs::write(&core.config, settings.to_string()).unwrap();
+
+        let tool_names = |defs: &Value| -> std::collections::BTreeSet<String> {
+            defs.as_array()
+                .unwrap()
+                .iter()
+                .filter_map(|d| d["name"].as_str().map(str::to_owned))
+                .collect()
+        };
+
+        // Publish 3 open tasks by owner A
+        let mut owner = work_turn(&core, &sid, "A");
+        owner.lease["mode"] = json!("owner");
+        owner.lease["stepId"] = json!("owner-f2");
+        let owner_cfg = Config::load(&core, &sid, Some("A")).unwrap();
+        catalog(&mut owner, &owner_cfg);
+        let jobs = work_call(
+            &owner,
+            "pub-f2",
+            json!({"action":"publish","tasks":[{"title":"coder-task"},{"title":"reviewer-task"},{"title":"readonly-task"}]}),
+        )
+        .unwrap();
+        let job_coder = jobs[0]["id"].as_str().unwrap().to_owned();
+        let job_reviewer = jobs[1]["id"].as_str().unwrap().to_owned();
+        let job_readonly = jobs[2]["id"].as_str().unwrap().to_owned();
+
+        // 1) dev-coder: idle omits run_command/write_file/edit_file; claim unlocks them & matches live surface
+        let mut b = work_turn(&core, &sid, "B");
+        b.lease["mode"] = json!("member");
+        b.lease["stepId"] = json!("step-coder");
+        let cfg_coder = Config::load(&core, &sid, Some("B")).unwrap();
+        let idle_names = tool_names(&catalog(&mut b, &cfg_coder));
+        assert!(!idle_names.contains("run_command"));
+        assert!(!idle_names.contains("write_file"));
+        assert!(!idle_names.contains("edit_file"));
+
+        let claim_call = json!({"action":"claim","id":job_coder});
+        let claim_body = work_call(&b, "claim-coder", claim_call.clone()).unwrap();
+        let unlocked: Vec<String> = serde_json::from_value(claim_body["unlockedTools"].clone()).unwrap();
+        assert!(unlocked.contains(&"run_command".to_owned()), "{unlocked:?}");
+        assert!(unlocked.contains(&"write_file".to_owned()), "{unlocked:?}");
+        assert!(unlocked.contains(&"edit_file".to_owned()), "{unlocked:?}");
+        assert!(unlocked.contains(&"read_spill".to_owned()), "{unlocked:?}");
+        assert!(!unlocked.contains(&"read_file".to_owned()), "{unlocked:?}");
+
+        // Exact match against active surface minus idle surface
+        let active_names = tool_names(&catalog(&mut b, &cfg_coder));
+        let mut expected_diff: Vec<String> = active_names.difference(&idle_names).cloned().collect();
+        expected_diff.sort();
+        assert_eq!(unlocked, expected_diff);
+
+        // Idempotent replay returns exact same unlockedTools
+        let replay_body = work_call(&b, "claim-coder", claim_call).unwrap();
+        assert_eq!(replay_body["unlockedTools"], claim_body["unlockedTools"]);
+        work_call(&b, "rel-coder", json!({"action":"release","id":job_coder})).unwrap();
+        b.finish();
+
+        // 2) dev-reviewer: overrides omit write_file/edit_file -> unlockedTools includes run_command, never write/edit
+        db(&core)
+            .unwrap()
+            .execute(
+                "UPDATE group_members SET overrides_json=? WHERE id='B'",
+                [json!({"toolsSubset": reviewer_tools}).to_string()],
+            )
+            .unwrap();
+        let mut r = work_turn(&core, &sid, "B");
+        r.lease["mode"] = json!("member");
+        r.lease["stepId"] = json!("step-reviewer");
+        let cfg_rev = Config::load(&core, &sid, Some("B")).unwrap();
+        let idle_rev = tool_names(&catalog(&mut r, &cfg_rev));
+        assert!(!idle_rev.contains("run_command"));
+        let rev_body = work_call(&r, "claim-rev", json!({"action":"claim","id":job_reviewer})).unwrap();
+        let rev_unlocked: Vec<String> = serde_json::from_value(rev_body["unlockedTools"].clone()).unwrap();
+        assert!(rev_unlocked.contains(&"run_command".to_owned()), "{rev_unlocked:?}");
+        assert!(!rev_unlocked.contains(&"write_file".to_owned()), "{rev_unlocked:?}");
+        assert!(!rev_unlocked.contains(&"edit_file".to_owned()), "{rev_unlocked:?}");
+        let active_rev = tool_names(&catalog(&mut r, &cfg_rev));
+        let mut expected_rev: Vec<String> = active_rev.difference(&idle_rev).cloned().collect();
+        expected_rev.sort();
+        assert_eq!(rev_unlocked, expected_rev);
+        assert!(!active_rev.contains("write_file") && !active_rev.contains("edit_file"));
+        work_call(&r, "rel-rev", json!({"action":"release","id":job_reviewer})).unwrap();
+        r.finish();
+
+        // 3) read-only subset: unlockedTools never includes run_command/write_file/edit_file
+        db(&core)
+            .unwrap()
+            .execute(
+                "UPDATE group_members SET overrides_json=? WHERE id='B'",
+                [json!({"toolsSubset": readonly_tools}).to_string()],
+            )
+            .unwrap();
+        let mut ro = work_turn(&core, &sid, "B");
+        ro.lease["mode"] = json!("member");
+        ro.lease["stepId"] = json!("step-readonly");
+        let cfg_ro = Config::load(&core, &sid, Some("B")).unwrap();
+        let idle_ro = tool_names(&catalog(&mut ro, &cfg_ro));
+        let ro_body = work_call(&ro, "claim-ro", json!({"action":"claim","id":job_readonly})).unwrap();
+        let ro_unlocked: Vec<String> = serde_json::from_value(ro_body["unlockedTools"].clone()).unwrap();
+        assert!(!ro_unlocked.contains(&"run_command".to_owned()));
+        assert!(!ro_unlocked.contains(&"write_file".to_owned()));
+        assert!(!ro_unlocked.contains(&"edit_file".to_owned()));
+        let active_ro = tool_names(&catalog(&mut ro, &cfg_ro));
+        let mut expected_ro: Vec<String> = active_ro.difference(&idle_ro).cloned().collect();
+        expected_ro.sort();
+        assert_eq!(ro_unlocked, expected_ro);
+        work_call(&ro, "rel-ro", json!({"action":"release","id":job_readonly})).unwrap();
+        ro.finish();
     }
 }

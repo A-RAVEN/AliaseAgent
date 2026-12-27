@@ -55,7 +55,8 @@ struct Stream {
     const auto tail = cut ? spill::tail_chars(last, preview) : "";
     const auto skipped = size - head.size() - tail.size();
     row["truncated"][tag] = cut;
-    if (file.ok) {
+    const bool emit_spill = file.ok && (size > 0 || !done);
+    if (emit_spill) {
       row["spill"][tag] = {{"ref", file.path}, {"total_bytes", size},
           {"omitted_bytes", skipped}, {"head", head}, {"tail", tail}};
     }
@@ -81,7 +82,7 @@ struct Stream {
       cursor += buf.size();
       row[tag] = spill::preview_text(buf);
       row["remaining_bytes"][tag] = size - cursor;
-      if (file.ok) {
+      if (emit_spill) {
         row["spill"][tag].erase("head");
         row["spill"][tag].erase("tail");
       }
@@ -104,6 +105,8 @@ struct Job {
   std::atomic<bool> stop{false};
   bool done = false, killed = false, started = false;
   int code = -1;
+  unsigned long launch_error_code = 0;
+  std::string launch_error_message;
   size_t preview;
   Stream out, err;
   Clock::time_point start = Clock::now(), end;
@@ -139,6 +142,8 @@ struct Job {
     err.out.close();
     started = result.started;
     code = result.exit_code;
+    launch_error_code = result.launch_error_code;
+    launch_error_message = std::move(result.launch_error_message);
     killed = result.stopped_early || (!started && stop);
     end = Clock::now();
     done = true;
@@ -157,6 +162,8 @@ struct Job {
     if (launch_failed) {
       r["ok"] = false;
       r["error"] = "命令没能安全启动，请检查工作目录和进程树权限";
+      if (launch_error_code != 0) r["os_error"] = launch_error_code;
+      if (!launch_error_message.empty()) r["os_error_message"] = launch_error_message;
       if (background) r["status"] = "failed";
     }
     if (brief) r["command"] = summary;

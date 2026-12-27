@@ -12,6 +12,14 @@ Agent 模板是一份"用哪个模型、带哪些工具、上下文多大"的可
 
 应用自带 `general` 模板；你可以再添加自己的模板（例如一个只读代码评审模板、一个能用命令行的高权限模板）。
 
+### 软件开发角色预设（`rolePresets`）
+
+`template.list` 额外返回只读的 `rolePresets` 数组，提供三组可直接参考或配合 `template.save` 建模板的软件开发角色预设（不改写已有模板，也不硬编码 Provider 或模型，同时兼容网关模型与本地 Codex / Antigravity 目标）：
+
+- `dev-owner`（开发群主）：侧重需求拆解、派工统筹与测试验收，工具集包含只读文件/搜索、时间与 `run_command`（含配套 `read_spill`、`job_output`、`job_list`、`job_kill`），不含写文件工具。
+- `dev-coder`（开发编码员）：负责阅读源码、修改文件与运行测试，工具集包含 `read_file`、`write_file`、`edit_file`、`list_dir`、`glob_file`、`grep_file`、`get_current_time`、`run_command` 及配套 `read_spill` / `job_*`。
+- `dev-reviewer`（代码审查员）：负责只读代码核查与测试验证，工具集包含只读文件/搜索与 `run_command`（含 `read_spill` / `job_*`），**明确省略 `write_file` 与 `edit_file`**。
+
 ## 在哪用
 
 打开「设置」里的「模板配置」。选择模型前，可以先到[服务列表](provider-models.md)检查目录。

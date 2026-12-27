@@ -478,7 +478,70 @@ TEST_CASE("spill: 重建同名上下文后序号继续，旧引用不被覆盖",
         INFO("old read -> " << old_read.dump());
         REQUIRE(old_read["ok"] == true);
         REQUIRE(old_read["text"] == "FIRST");
+        REQUIRE(old_read["next_offset"].is_null());
     }
+
+    context::reset_registry_for_tests();
+}
+
+TEST_CASE("read_spill: returns next_offset until EOF and nearest_valid_offset on mid-UTF-8 cuts", "[spill][read_spill]") {
+    TempDir root;
+    SpillRootGuard guard(root.path());
+    context::reset_registry_for_tests();
+
+    auto ctx = context_api::ensure_context("utf8-spill-ctx", nullptr);
+    // "你好世界" = 4 Chinese chars * 3 bytes = 12 bytes
+    const std::string content = "你好世界";
+    REQUIRE(content.size() == 12);
+    const spill::Written w = spill::write_for_context(*ctx, ctx->name(), "stdout", content);
+    REQUIRE(w.ok);
+
+    // Sequential chunked read with next_offset until EOF null.
+    const json c1 = json::parse(spill::read_request(
+        *ctx, json{{"ref", w.path}, {"offset", 0}, {"limit", 6}}.dump()));
+    REQUIRE(c1["ok"] == true);
+    REQUIRE(c1["text"] == "你好");
+    REQUIRE(c1["bytes_read"] == 6);
+    REQUIRE(c1["total_bytes"] == 12);
+    REQUIRE(c1["next_offset"] == 6);
+
+    const json c2 = json::parse(spill::read_request(
+        *ctx, json{{"ref", w.path}, {"offset", c1["next_offset"]}, {"limit", 6}}.dump()));
+    REQUIRE(c2["ok"] == true);
+    REQUIRE(c2["text"] == "世界");
+    REQUIRE(c2["bytes_read"] == 6);
+    REQUIRE(c2["next_offset"].is_null());
+
+    // Mid-UTF-8 offset (byte 4 is inside '好' [3..6)): suggests nearest_valid_offset = 3.
+    const json bad_off = json::parse(spill::read_request(
+        *ctx, json{{"ref", w.path}, {"offset", 4}, {"limit", 5}}.dump()));
+    INFO("bad_off -> " << bad_off.dump());
+    REQUIRE(bad_off["ok"] == false);
+    REQUIRE(bad_off["nearest_valid_offset"] == 3);
+    const json recovered_off = json::parse(spill::read_request(
+        *ctx, json{{"ref", w.path}, {"offset", bad_off["nearest_valid_offset"]}, {"limit", 6}}.dump()));
+    REQUIRE(recovered_off["ok"] == true);
+    REQUIRE(recovered_off["text"] == "好世");
+    REQUIRE(recovered_off["next_offset"] == 9);
+
+    // Mid-UTF-8 offset+limit (offset=0, limit=5 lands inside '好' [3..6)): suggests 3 -> limit=3 succeeds.
+    const json bad_end = json::parse(spill::read_request(
+        *ctx, json{{"ref", w.path}, {"offset", 0}, {"limit", 5}}.dump()));
+    INFO("bad_end -> " << bad_end.dump());
+    REQUIRE(bad_end["ok"] == false);
+    REQUIRE(bad_end["nearest_valid_offset"] == 3);
+    const json recovered_end = json::parse(spill::read_request(
+        *ctx, json{{"ref", w.path}, {"offset", 0}, {"limit", bad_end["nearest_valid_offset"].get<long long>()}}.dump()));
+    REQUIRE(recovered_end["ok"] == true);
+    REQUIRE(recovered_end["text"] == "你");
+    REQUIRE(recovered_end["next_offset"] == 3);
+
+    // Mid-UTF-8 offset+limit smaller than a single char (offset=0, limit=1): advances to 3 so limit=3 works.
+    const json bad_tiny = json::parse(spill::read_request(
+        *ctx, json{{"ref", w.path}, {"offset", 0}, {"limit", 1}}.dump()));
+    INFO("bad_tiny -> " << bad_tiny.dump());
+    REQUIRE(bad_tiny["ok"] == false);
+    REQUIRE(bad_tiny["nearest_valid_offset"] == 3);
 
     context::reset_registry_for_tests();
 }

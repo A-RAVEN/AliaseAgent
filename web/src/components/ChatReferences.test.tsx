@@ -140,3 +140,45 @@ it('keeps the latest selection on late responses, restores focus and clears the 
   result.rerender(view('another'));
   expect(screen.queryByRole('dialog')).toBeNull();
 });
+
+it('renders GFM pipe tables with clickable file references, preserves Chinese punctuation around bare URLs, and honors preserveLineBreaks on PublicImageMessage', () => {
+  const open = vi.fn();
+  const md = [
+    '第一行说明',
+    '第二行（参见 https://example.org/docs/guide）与 https://example.org/ref。',
+    '',
+    '| 文件 | 结论 |',
+    '| --- | --- |',
+    '| sidecar/src/spill.cpp:580 | 补齐 next_offset |',
+    '| web/src/components/ChatMarkdown.tsx | 表格渲染通过 |',
+  ].join('\n');
+  const { container } = render(
+    <OpenReference.Provider value={open}>
+      <PublicImageMessage preserveLineBreaks scope={{ sessionId: 'g', publicSeq: 21 }} attachmentIds={[]} text={md} />
+    </OpenReference.Provider>,
+  );
+
+  // GFM table structure inside horizontally scrollable wrapper
+  const wrap = container.querySelector('.markdown-table-wrap');
+  expect(wrap).toBeTruthy();
+  const table = wrap?.querySelector('table');
+  expect(table).toBeTruthy();
+  expect(table?.querySelectorAll('thead tr th').length).toBe(2);
+  expect(table?.querySelectorAll('tbody tr').length).toBe(2);
+  expect(table?.querySelectorAll('tbody td').length).toBe(4);
+
+  // Single line breaks preserved in prose without altering table structure
+  expect(container.querySelectorAll('p > br').length).toBe(1);
+
+  // Bare URLs exclude trailing Chinese punctuation (no GFM autolink-literal regression)
+  const links = screen.getAllByRole('link');
+  expect(links.map((l) => l.getAttribute('href'))).toEqual([
+    'https://example.org/docs/guide',
+    'https://example.org/ref',
+  ]);
+
+  // File reference inside table cell remains clickable
+  const fileBtn = screen.getByRole('button', { name: 'spill.cpp:580' });
+  fireEvent.click(fileBtn);
+  expect(open).toHaveBeenCalledWith('sidecar/src/spill.cpp:580', { seq: 21, memberId: undefined }, fileBtn);
+});

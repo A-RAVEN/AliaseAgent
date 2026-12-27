@@ -4,10 +4,16 @@ aliasagent [--profile daily|dev|test] [--port N] [--config PATH] call NAME [--em
 aliasagent [环境选项] mobile status|probe|enable|apply|disable|pair|revoke [--empty]
 aliasagent [环境选项] task status --group G --send-id K
 aliasagent [环境选项] task wait --group G --send-id K [--timeout 秒]
+aliasagent [环境选项] dev-group open --title T --owner 名称:模板 [--member 名称:模板]... [--workspace 目录] [--caller-id ID] [--client-request-id K]
+aliasagent [环境选项] dev-group delegate-wait --group G --text 内容 [--request-id K] [--caller-id ID] [--timeout-ms 毫秒]
+aliasagent [环境选项] dev-group summary --group G [--request-id K] [--send-id S] [--limit N]
+aliasagent [环境选项] mcp-server [--participant-only]
 
 methods 列举方法或显示指定方法的说明，无需连接核心。
 call 从标准输入读取 UTF-8 JSON 对象至 EOF。空输入或 --empty 表示 {}。
 mobile 使用同一核心的本机管理入口。enable/apply 和 revoke 从标准输入读取 JSON。
+dev-group 组合本机管理 RPC 与应用外参与者通道，用于外部编程 Agent 建开发群、按外部作者身份委托并等待交付（默认超时 60000 毫秒）与读取工作汇总。
+mcp-server 以标准 stdio MCP JSON-RPC 2.0 暴露 9 个工具（aliasagent_dev_group_open / delegate_wait / summary 与 aliasagent_participant_whoami / read / post / delegate / receipt / events）；传入 --participant-only 时仅暴露 6 个受限 participant 工具。
 先验证核心身份，再发起调用。成功向 stdout 写一个 JSON 值。
 退出码：2 输入错误，3 连接或身份错误，4 核心方法错误，5 等待超时，6 任务失败、提前停止或证据不足。任务结果写 stdout，诊断写 stderr。
 

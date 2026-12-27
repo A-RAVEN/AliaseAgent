@@ -280,3 +280,167 @@ async fn shared_target_distinguishes_equal_messages_and_grant_scope() {
     grant(&core, "origin", "solo", true).await;
     assert!(invoke(&core, "solo", "post", &p).await.is_err());
 }
+
+#[tokio::test]
+async fn explicit_receipt_delivery_respects_can_read_and_preserves_replay_and_text_free_events() {
+    let tmp = Scratch::new();
+    let core = fixture::core(&tmp.0);
+    let sid = tracked_group(&core);
+    {
+        let c = db(&core).unwrap();
+        c.execute(
+            "INSERT INTO independent_callers VALUES('reader','reader',1,NULL),('blind','blind',1,NULL)",
+            [],
+        )
+        .unwrap();
+        // Pre-grant public message and pre-grant work (must stay excluded by historyAfterSeq).
+        c.execute(
+            "INSERT INTO messages(id,session_id,role,content,created_at,author,visibility) VALUES('pre-msg',?,'assistant','PRE_GRANT_SECRET',1,'A','public')",
+            [&sid],
+        )
+        .unwrap();
+        let pre_seq = ledger::assign_inserted_seq(&c).unwrap();
+        c.execute(
+            "INSERT INTO group_work(id,sid,title,publisher,state,updated,published_seq) VALUES('W-pre',?,'PRE_WORK','A','open',1,?)",
+            params![&sid, pre_seq],
+        )
+        .unwrap();
+    }
+    let reader_pid = grant(&core, &sid, "reader", true).await;
+    let blind_pid = store::handle(
+        &core,
+        "group.participant.grant",
+        &json!({"groupId": sid, "callerId": "blind", "read": false, "send": true, "delegate": true}),
+    )
+    .await
+    .unwrap()
+    .unwrap()["participantId"]
+        .clone();
+
+    // 1) Reader delegates a request that produces a formal work, a public reply, and a private member tool record.
+    let p_reader = json!({"participantId": reader_pid, "groupId": sid, "text": "implement feature X", "clientRequestId": "req-reader"});
+    let (d_reader, is_replay) = prepare(&db(&core).unwrap(), "reader", "delegate", &p_reader).unwrap();
+    assert!(!is_replay);
+    let req_id = d_reader["requestId"].as_str().unwrap().to_owned();
+    let send_id = d_reader["clientSendId"].as_str().unwrap().to_owned();
+    let rec = Receipt::from(&d_reader, "group", d_reader.clone()).unwrap();
+    ledger::accept(
+        &core,
+        &sid,
+        Some("implement feature X"),
+        &[],
+        false,
+        rec.as_ref(),
+        ledger::Target::External(None, &d_reader),
+    )
+    .unwrap();
+    let reply_seq: i64;
+    {
+        let c = db(&core).unwrap();
+        // Formal work associated with this delegation after historyAfterSeq
+        c.execute(
+            "INSERT INTO messages(id,session_id,role,content,created_at,author,visibility) VALUES('we-1',?,'assistant','{}',2,'A','work-event')",
+            [&sid],
+        )
+        .unwrap();
+        let work_pub_seq = ledger::assign_inserted_seq(&c).unwrap();
+        c.execute(
+            "INSERT INTO group_work(id,sid,title,publisher,state,updated,published_seq,request_id) VALUES('W-f3',?,'Build F3 module','A','done',2,?,?)",
+            params![&sid, work_pub_seq, &req_id],
+        )
+        .unwrap();
+        // Private member tool call (must NEVER leak into receipt delivery)
+        c.execute(
+            "INSERT INTO messages(id,session_id,role,content,created_at,author,visibility) VALUES('priv-1',?,'assistant','PRIVATE_SECRET_TOOL_OUTPUT',3,'A','private-to-author')",
+            [&sid],
+        )
+        .unwrap();
+        let _ = ledger::assign_inserted_seq(&c).unwrap();
+        // Public reply attributed to this delegation
+        c.execute(
+            "INSERT INTO messages(id,session_id,role,content,created_at,author,visibility) VALUES('pub-1',?,'assistant','F3_PUBLIC_REPLY_TEXT',4,'A','public')",
+            [&sid],
+        )
+        .unwrap();
+        reply_seq = ledger::assign_inserted_seq(&c).unwrap();
+        ledger::evidence(
+            &c,
+            &sid,
+            Some(&send_id),
+            "publicMessages",
+            Some(&reply_seq.to_string()),
+            None,
+        )
+        .unwrap();
+        c.execute(
+            "UPDATE delegations SET status='completed' WHERE id=?",
+            [&req_id],
+        )
+        .unwrap();
+        c.execute(
+            "INSERT INTO participation_events(participant,kind,ref,version,request,outcome) VALUES(?,'result',?,1,?,'completed')",
+            params![reader_pid.as_str().unwrap(), &req_id, &req_id],
+        )
+        .unwrap();
+    }
+
+    // Explicit `receipt` for caller with can_read=true includes `delivery.{publicSeqs, works}` and zero private leaks.
+    let explicit = invoke(
+        &core,
+        "reader",
+        "receipt",
+        &json!({"groupId": sid, "clientRequestId": "req-reader"}),
+    )
+    .await
+    .unwrap();
+    assert_eq!(explicit["delivery"]["publicSeqs"], json!([reply_seq]));
+    assert_eq!(
+        explicit["delivery"]["works"],
+        json!([{"id": "W-f3", "state": "done", "title": "Build F3 module"}])
+    );
+    let explicit_str = explicit.to_string();
+    assert!(!explicit_str.contains("PRIVATE_SECRET_TOOL_OUTPUT"));
+    assert!(!explicit_str.contains("PRE_WORK"));
+    assert!(!explicit_str.contains("PRE_GRANT_SECRET"));
+
+    // Idempotent `delegate` replay returns exact base receipt WITHOUT mutable `delivery`.
+    let (replayed, was_replay) = prepare(&db(&core).unwrap(), "reader", "delegate", &p_reader).unwrap();
+    assert!(was_replay);
+    assert!(replayed.get("delivery").is_none());
+    let base_from_result = result(&db(&core).unwrap(), "reader", &d_reader).unwrap();
+    assert!(base_from_result.get("delivery").is_none());
+    assert_eq!(replayed, base_from_result);
+
+    // `participant events` remains strictly text-free (no work title or reply text).
+    let ev = invoke(&core, "reader", "events", &json!({"groupId": sid}))
+        .await
+        .unwrap();
+    let ev_str = ev.to_string();
+    assert!(!ev_str.contains("Build F3 module"));
+    assert!(!ev_str.contains("F3_PUBLIC_REPLY_TEXT"));
+    assert!(!ev_str.contains("PRIVATE_SECRET_TOOL_OUTPUT"));
+
+    // 2) Caller WITHOUT `can_read` receives base receipt with NO `delivery`.
+    let p_blind = json!({"participantId": blind_pid, "groupId": sid, "text": "blind req", "clientRequestId": "req-blind"});
+    let (d_blind, _) = prepare(&db(&core).unwrap(), "blind", "delegate", &p_blind).unwrap();
+    ledger::accept(
+        &core,
+        &sid,
+        Some("blind req"),
+        &[],
+        false,
+        None,
+        ledger::Target::External(None, &d_blind),
+    )
+    .unwrap();
+    let blind_receipt = invoke(
+        &core,
+        "blind",
+        "receipt",
+        &json!({"groupId": sid, "clientRequestId": "req-blind"}),
+    )
+    .await
+    .unwrap();
+    assert_eq!(blind_receipt["clientRequestId"], "req-blind");
+    assert!(blind_receipt.get("delivery").is_none());
+}

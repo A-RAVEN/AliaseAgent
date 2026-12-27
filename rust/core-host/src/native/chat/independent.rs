@@ -161,6 +161,56 @@ fn receipt(c: &Connection, a: &Value, key: &str) -> RpcResult {
  "requestId":r.get::<_,Option<String>>(3)?,"clientSendId":r.get::<_,Option<String>>(4)?,"status":r.get::<_,Option<String>>(5)?.unwrap_or_else(||"published".into()),"deadline":r.get::<_,Option<i64>>(6)?,"previousRequestId":r.get::<_,Option<String>>(7)?,"clientRequestId":key
  }))).optional()?.ok_or_else(||invalid("当前参与身份下找不到这条回执"))
 }
+
+fn delivery_summary(c: &Connection, a: &Value, base: &Value) -> RpcResult {
+    let sid = required(base, "groupId")?;
+    let after = a["after"].as_i64().unwrap_or(0);
+    let Some(req_id) = base["requestId"].as_str() else {
+        return Ok(json!({"publicSeqs": [], "works": []}));
+    };
+    let mut seq_q = c.prepare(
+        "SELECT DISTINCT m.seq
+         FROM messages m
+         JOIN group_task_evidence ev
+           ON ev.group_id = m.session_id
+          AND ev.kind = 'publicMessages'
+          AND ev.ref = cast(m.seq AS TEXT)
+         JOIN delegations d
+           ON d.target = ev.group_id
+          AND d.target_send = ev.client_send_id
+         WHERE m.session_id = ?1
+           AND m.seq > ?2
+           AND m.visibility = 'public'
+           AND m.content <> ''
+           AND d.id = ?3
+         ORDER BY m.seq",
+    )?;
+    let public_seqs: Vec<i64> = seq_q
+        .query_map(params![sid, after, req_id], |r| r.get(0))?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+
+    let mut work_q = c.prepare(
+        "SELECT w.id,
+                CASE WHEN w.reason = 'withdrawn' THEN 'withdrawn' ELSE w.state END,
+                w.title
+         FROM group_work w
+         WHERE w.sid = ?1
+           AND (w.request_id = ?2 OR EXISTS(SELECT 1 FROM work_grants g WHERE g.work = w.id AND g.scope = ?2))
+           AND NOT EXISTS(SELECT 1 FROM automatic_work a WHERE a.work = w.id)
+           AND coalesce(w.published_seq, 0) > ?3
+         ORDER BY w.updated, w.rowid",
+    )?;
+    let works: Vec<Value> = work_q
+        .query_map(params![sid, req_id, after], |r| {
+            Ok(json!({
+                "id": r.get::<_, String>(0)?,
+                "state": r.get::<_, String>(1)?,
+                "title": r.get::<_, String>(2)?,
+            }))
+        })?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    Ok(json!({"publicSeqs": public_seqs, "works": works}))
+}
 pub(super) async fn invoke(core: &Core, id: &str, action: &str, input: &Value) -> RpcResult {
     let mut p = input.clone();
     {
@@ -214,7 +264,11 @@ pub(super) async fn invoke(core: &Core, id: &str, action: &str, input: &Value) -
         }
         let a = access(&c, id, &p, "send")?;
         if action == "receipt" {
-            return receipt(&c, &a, required(&p, "clientRequestId")?);
+            let mut v = receipt(&c, &a, required(&p, "clientRequestId")?)?;
+            if a["read"] == true {
+                v["delivery"] = delivery_summary(&c, &a, &v)?;
+            }
+            return Ok(v);
         }
         p["participantId"] = a["id"].clone();
     }

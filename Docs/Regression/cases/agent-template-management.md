@@ -549,6 +549,13 @@
 - **WHEN** 用户在 Web 或 CLI 显式关闭单项、保存其他字段、派生模板，再将原模板该项恢复默认
 - **THEN** 明示选择按模板独立保留，未选择的项继续随模块和接收能力求值。显式空集、明确受限的白名单与成员子集不被扩张。能力来源和实际可用原因与运行时一致，既有视频原生与画面工具限制不变
 
+### S-034a79990c549b5b.2ea405136a58dfc9 CLI caller inspects `rolePresets` to bootstrap a coding and review team
+
+**Software-development role presets are discoverable in template listing** · 主规格
+
+- **WHEN** a user or external CLI caller calls `template.list`
+- **THEN** the response contains `rolePresets` with `dev-owner`, `dev-coder`, and `dev-reviewer`, where `dev-reviewer` includes read/search/test tools while omitting file-write tools (`write_file`, `edit_file`) and none of the presets hardcode a provider or overwrite saved templates
+
 ### S-7b76b72d72e7e43a.c59065a94071580f 仅选受管的音频工具
 
 **整表工具选择与逐项覆盖保持一致** · fix-mcp-and-template-tool-selection (ADDED)
@@ -569,10 +576,3 @@
 
 - **WHEN** 编辑只提交普通项与单独的逐项选择，或只更新无关字段
 - **THEN** 保留未改的明确选择和普通非空模板的动态继承。包含受管名的整表替换按所有工具重算，同次逐项选择优先。无覆盖的显式空集不得继承额外权限
-
-### S-034a79990c549b5b.2ea405136a58dfc9 CLI caller inspects `rolePresets` to bootstrap a coding and review team
-
-**Software-development role presets are discoverable in template listing** · improve-dev-group-roles-and-tool-grants (ADDED)
-
-- **WHEN** a user or external CLI caller calls `template.list`
-- **THEN** the response contains `rolePresets` with `dev-owner`, `dev-coder`, and `dev-reviewer`, where `dev-reviewer` includes read/search/test tools while omitting file-write tools (`write_file`, `edit_file`) and none of the presets hardcode a provider or overwrite saved templates
