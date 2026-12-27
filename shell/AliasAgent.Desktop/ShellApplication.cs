@@ -126,6 +126,12 @@ internal sealed class ShellApplication : ApplicationContext
         Application.Idle += StartOnce;
     }
 
+    protected override void Dispose(bool disposing)
+    {
+        if (disposing) Application.Idle -= StartOnce;
+        base.Dispose(disposing);
+    }
+
     /// <summary>
     /// 本次启动序列的上下文（任务 6.1e）。
     ///
@@ -585,9 +591,8 @@ internal sealed class ShellApplication : ApplicationContext
                 }
 
                 var location = connectionIncidentPath ?? _healthPaths.ShellLogPath;
-                ShowBalloon("本地核心连接异常",
-                    $"请右键托盘图标选择「退出」，再打开同一版本的 AliasAgent。日志：{location}",
-                    ToolTipIcon.Warning);
+                var detail = $"请右键托盘图标选择「退出」，再打开同一版本的 AliasAgent。日志：{location}";
+                ReportConnectionOutageBalloon(detail);
             },
             onConnectionRecovered: recoveredAt =>
             {
@@ -849,6 +854,19 @@ internal sealed class ShellApplication : ApplicationContext
         _tray?.ShowBalloonTip(kBalloonTipTimeoutMs, title, text, icon);
     }
 
+    internal void ReportConnectionOutageBalloon(string detail)
+    {
+        if (!_uiMarshaller.Post(() => ShowBalloon("本地核心连接异常", detail, ToolTipIcon.Warning)))
+        {
+            DesktopAlert.Report("runtime", "warning", "本地核心连接异常", detail,
+                _profile?.Name ?? _options.Profile, _logger, _launcher?.Command.LaunchId);
+        }
+    }
+
+    internal void AttachTrayForTests(NotifyIcon tray) => _tray = tray;
+
+    internal void RefreshTrayMenuForTests() => RefreshTrayMenu();
+
     private void RefreshTrayMenu()
     {
         var items = TrayMenuModel.Build(_state.State, _watchdog?.State);
@@ -866,7 +884,17 @@ internal sealed class ShellApplication : ApplicationContext
             menu.Items.Add(menuItem);
         }
 
+        var previousMenu = _tray.ContextMenuStrip;
         _tray.ContextMenuStrip = menu;
+        if (previousMenu != null && !ReferenceEquals(previousMenu, menu))
+        {
+            // Defer disposal to the next UI message tick so RefreshTrayMenu() invoked
+            // synchronously from ToolStripMenuItem.Click never disposes the active menu mid-unwind.
+            if (!_uiMarshaller.Post(() => previousMenu.Dispose()))
+            {
+                previousMenu.Dispose();
+            }
+        }
         _tray.Text = Brand.TrayText(_state.State, _standaloneCore != null);
     }
 
@@ -1155,6 +1183,9 @@ internal sealed class ShellApplication : ApplicationContext
         if (_tray != null)
         {
             _tray.Visible = false;
+            var menu = _tray.ContextMenuStrip;
+            _tray.ContextMenuStrip = null;
+            menu?.Dispose();
             _tray.Dispose();
             _tray = null;
         }
@@ -1363,6 +1394,9 @@ internal sealed class ShellApplication : ApplicationContext
         if (_tray != null)
         {
             _tray.Visible = false;
+            var menu = _tray.ContextMenuStrip;
+            _tray.ContextMenuStrip = null;
+            menu?.Dispose();
             _tray.Dispose();
             _tray = null;
         }

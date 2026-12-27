@@ -182,35 +182,6 @@ pub(super) struct Projection {
     wait: Value,
 }
 impl Projection {
-    pub fn omit_oldest(&mut self, messages: &mut Vec<Value>) -> bool {
-        let Some(which) = self.markers.iter().position(|m| m.level == 2) else {
-            return false;
-        };
-        let removed = self.markers.remove(which);
-        let Some(content) = messages
-            .get_mut(removed.index)
-            .and_then(|m| m["content"].as_array_mut())
-        else {
-            return false;
-        };
-        if removed.block >= content.len() {
-            return false;
-        }
-        content.remove(removed.block);
-        let empty = content.is_empty();
-        if empty {
-            messages.remove(removed.index);
-        }
-        for m in &mut self.markers {
-            if m.index == removed.index && m.block > removed.block {
-                m.block -= 1
-            }
-            if m.index > removed.index && empty {
-                m.index -= 1
-            }
-        }
-        true
-    }
     fn measure(&self, cfg: &Config, system: &str, messages: &[Value], defs: &Value) -> RpcResult {
         let mut result = budget(cfg, system, messages, defs, &cfg.thinking, 0)?;
         // Attribute only the text blocks that actually reached this projection.
@@ -271,12 +242,6 @@ impl Projection {
             );
             cfg.resolve_output(&mut result, false);
             continuation::check_wire(cfg, system, messages, defs, &mut result)?;
-            if result["fits"] != true && continuation::reduce(turn, messages, defs)? {
-                continue;
-            }
-            if result["fits"] != true && model::media::omit_original(messages) {
-                continue;
-            }
             if !self.wait.is_null() {
                 result["waitGate"] = self.wait.take();
             }
@@ -291,7 +256,10 @@ impl Projection {
             }
             let mut record = usage::Record::begin(turn, cfg, purpose, &result, retry)?;
             record.finish(turn, "rejected", &Value::Null);
-            if !self.omit_oldest(messages) {
+            {
+                if let Some(bytes)=result["excessBytes"].as_i64(){
+                    return Err(failed(format!("请求超出传输上限 {bytes} 字节，已保留全部工具结果，请缩小请求范围。")))
+                }
                 if !self.retained_ids.is_empty() {
                     return Err(failed(format!(
                         "上下文容量不足，超出 {} tokens，可解除保留的消息 {}。请减少保留内容后再发送。",
@@ -299,7 +267,7 @@ impl Projection {
                         self.retained_ids.join("、")
                     )));
                 }
-                return Err(failed(format!("上下文容量不足，无法发送：{result}")));
+                return Err(failed(format!("上下文容量不足，预计超出 {} tokens。已保留原文和摘要，请改用更大上下文的模型再发送。",result["excessTokens"].as_i64().unwrap_or_default())));
             }
         }
     }
@@ -381,34 +349,56 @@ fn load(
     cfg: &Config,
     conn: &Connection,
     history: &[Value],
-) -> Result<(Vec<Node>, Vec<Value>), RpcError> {
+) -> Result<(Vec<Node>, i64), RpcError> {
+    let tampered:bool=conn.query_row("SELECT EXISTS(SELECT 1 FROM summary_nodes n LEFT JOIN summary_originals o ON o.node=n.id
+      WHERE n.session_id=?1 AND n.member_id IS ?2 AND (o.node IS NULL OR n.summary_json IS NOT o.document OR
+      (n.source_proof IS NOT NULL AND n.source_proof IS NOT o.proof)))",params![turn.sid,turn.member()],|r|r.get(0))?;
+    if tampered {return Err(failed("摘要与保存的原件不一致，已停止发送"))}
+    let mut occupied_l1_floor: i64 = conn
+        .query_row(
+            "SELECT high FROM summary_legacy_ranges WHERE sid=?1 AND owner=?2 AND purpose='l1'",
+            params![turn.sid, turn.member().unwrap_or("")],
+            |r| r.get(0),
+        )
+        .optional()?
+        .unwrap_or(-1);
     let mut stmt=conn.prepare("SELECT id,covered_min_seq,covered_max_seq,level,token_cost,summary_json,source_proof,summary_prompt_version FROM summary_nodes
         WHERE session_id=?1 AND member_id IS ?2 AND level IN (1,2) ORDER BY level,start_seq")?;
     let mut stored = stmt.query(params![turn.sid, turn.member()])?;
     let mut nodes: Vec<Node> = vec![];
-    let mut stale = vec![];
     while let Some(r) = stored.next()? {
         let lo: i64 = r.get(1)?;
         let hi: i64 = r.get(2)?;
+        let level: i64 = r.get(3)?;
         if lo < 1 || hi < lo {
             continue;
         }
         let start = history.partition_point(|v| seq(v) < lo);
         let end = history.partition_point(|v| seq(v) <= hi);
         let evidence: Option<String> = r.get(6)?;
-        if evidence.is_none() {
-            stale.push(json!([lo, hi]));
+        if evidence.is_none() || matches!(r.get_ref(5)?, rusqlite::types::ValueRef::Null) {
+            // Invalidated/unusable L1 rows remain permanently occupied and MUST NOT be re-summarized.
+            if level == 1 {
+                occupied_l1_floor = occupied_l1_floor.max(hi);
+            }
             continue;
         }
+        history::check_summary(conn,&turn.sid,turn.member().unwrap_or_default(),r.get(0)?)?;
         if start >= end
             || seq(&history[start]) != lo
             || seq(&history[end - 1]) != hi
             || evidence != Some(proof(&history[start..end]))
         {
+            if level == 1 {
+                occupied_l1_floor = occupied_l1_floor.max(hi);
+            }
             continue;
         }
         let doc = parse(r.get(5)?);
         let Some(text) = doc["content"][0]["text"].as_str().filter(|s| !s.is_empty()) else {
+            if level == 1 {
+                occupied_l1_floor = occupied_l1_floor.max(hi);
+            }
             continue;
         };
         let mut identity = Value::Null;
@@ -463,6 +453,9 @@ fn load(
                 identity = recovered;
             }
         }
+        if doc["videoReferences"].is_string(){
+            identity["videoReferences"]=doc["videoReferences"].clone();
+        }
         nodes.push(Node {
             id: r.get(0)?,
             lo,
@@ -479,7 +472,7 @@ fn load(
             structured,
         });
     }
-    Ok((nodes, stale))
+    Ok((nodes, occupied_l1_floor))
 }
 
 fn check_nodes(conn: &Connection, turn: &Turn, ids: &[i64]) -> Result<(), RpcError> {
@@ -490,6 +483,9 @@ fn check_nodes(conn: &Connection, turn: &Turn, ids: &[i64]) -> Result<(), RpcErr
         params![turn.sid,turn.member(),json!(ids).to_string()],|r|r.get(0))?;
     if n != ids.len() {
         return Err(failed("摘要已失效"));
+    }
+    if turn.member().is_none() {
+        for id in ids { history::check_summary(conn,&turn.sid,"",*id)?; }
     }
     recall::validate_nodes(conn, turn, ids)
 }
@@ -535,9 +531,10 @@ async fn publish(
         check_nodes(&tx, turn, dependencies)?;
         if tx.query_row("SELECT EXISTS(SELECT 1 FROM summary_nodes WHERE session_id=?1 AND member_id IS ?2 AND level=?3 AND source_proof IS NOT NULL AND covered_min_seq<=?4 AND covered_max_seq>=?5)",
             params![sid,member,node.level,node.hi,node.lo],|r|r.get::<_,bool>(0))?{return Err(failed("已有同级摘要覆盖该区间"))}
-        tx.execute("DELETE FROM summary_nodes WHERE session_id=?1 AND member_id IS ?2 AND level=?3 AND covered_min_seq=?4 AND covered_max_seq=?5 AND source_proof IS NULL",
-            params![sid,member,node.level,node.lo,node.hi])?;
-        let mut doc = json!({"generation":node.generation,"role":"user","token_cost_includes_local_note":true,"content":[{"type":"text","text":node.text}]});
+        let mut doc = json!({"generation":node.generation,"dependencyIds":dependencies,"role":"user","token_cost_includes_local_note":true,"content":[{"type":"text","text":node.text}]});
+        if node.identity["videoReferences"].is_string(){
+            doc["videoReferences"]=node.identity["videoReferences"].clone();
+        }
         if node.structured {
             doc["perspective"] = node.identity["metadata"].clone()
         }
@@ -551,6 +548,7 @@ async fn publish(
                 params![node.id, source],
             )?;
         }
+        history::check_summary(&tx,sid,member.unwrap_or_default(),node.id)?;
         tx.execute(
             "UPDATE sessions SET tree_version=tree_version+1 WHERE id=?1",
             [sid],
@@ -634,6 +632,38 @@ fn summary_blocks(
     blocks
 }
 
+// Provider IDs can repeat across requests. Rebind only the wire pair,
+// after resolving the original result, keeping all stored IDs intact.
+fn unique_pairs(messages:&mut [Value],seen:&mut HashSet<String>,row:&Value)->Result<(),RpcError>{
+    let mut pairs=HashMap::new();
+    for message in messages {
+        for block in message["content"].as_array_mut().into_iter().flatten(){
+            if block["type"]=="tool_use"{
+                let id=required(block,"id")?.to_string();
+                if pairs.contains_key(&id){return Err(failed("同一消息内的工具编号重复，未发送"))}
+                let mut wire=id.clone();
+                if !seen.insert(wire.clone()){
+                    let mut n=0;
+                    loop{
+                        let hash=digest(&json!([row["id"],row["seq"],id,n]));
+                        wire=format!("call_{}",&hash[..32]);
+                        if seen.insert(wire.clone()){break}
+                        n+=1;
+                    }
+                }
+                pairs.insert(id,wire.clone());
+                block["id"]=json!(wire);
+            }else if block["type"]=="tool_result" {
+                let id=required(block,"tool_use_id")?;
+                let wire=pairs.remove(id).ok_or_else(||failed("找不到工具结果对应的调用，未发送"))?;
+                block["tool_use_id"]=json!(wire);
+            }
+        }
+    }
+    if !pairs.is_empty(){return Err(failed("工具结果不完整，未发送"))}
+    Ok(())
+}
+
 fn render(
     turn: &Turn,
     cfg: &Config,
@@ -683,15 +713,9 @@ fn render(
             continue;
         }
         for row in &rows[span.start..span.end] {
-            let mut row = row.clone();
-            if let Some(calls) = row["toolCalls"].as_array_mut() {
-                calls.retain(|call| {
-                    call["id"]
-                        .as_str()
-                        .is_none_or(|id| ids.insert(id.to_owned()))
-                })
-            }
-            for mut msg in model::render_row(turn, cfg, &row)? {
+            let mut projected=model::render_row(turn, cfg,row)?;
+            unique_pairs(&mut projected,&mut ids,row)?;
+            for mut msg in projected {
                 if !blocks.is_empty() {
                     if msg["role"] == "user" && msg["content"].is_array() {
                         blocks.append(msg["content"].as_array_mut().unwrap());
@@ -729,6 +753,55 @@ fn spans(tree: &Value, closed: &[Node]) -> Vec<Span> {
             attempted: false,
         })
         .collect()
+}
+
+// Separate previously claimed leaves from fresh work, without breaking a
+// tool exchange. A complete old shard may still be reused from its checkpoint.
+fn reservations(turn:&Turn,level:&str)->Result<HashMap<String,String>,RpcError>{
+    let conn=db(&turn.core)?;
+    let mut stmt=conn.prepare("SELECT source,attempt FROM summary_inputs WHERE session_id=? AND member=? AND purpose=? AND incomplete=0")?;
+    let mut used=stmt.query_map(params![turn.sid,turn.member().unwrap_or(""),level],|r|Ok((r.get(0)?,r.get(1)?)))?
+        .collect::<rusqlite::Result<HashMap<String,String>>>()?;
+    let mut legacy=conn.prepare(if level=="l1"{
+      "SELECT json_quote(id) FROM messages WHERE session_id=?1 AND seq<=(SELECT high FROM summary_legacy_ranges WHERE sid=?1 AND owner=?2 AND purpose='l1')"
+    }else{
+      "SELECT json_quote(id) FROM summary_nodes WHERE session_id=?1 AND id<=(SELECT high FROM summary_legacy_ranges WHERE sid=?1 AND owner=?2 AND purpose='l2')"
+    })?;
+    for id in legacy.query_map(params![turn.sid,turn.member().unwrap_or("")],|r|r.get::<_,String>(0))?{
+        used.entry(id?).or_default();
+    }
+    Ok(used)
+}
+fn separate_claims(tree:&mut Value,rows:&[Value],used:&HashMap<String,String>)->Result<(),RpcError>{
+    if used.is_empty(){return Ok(())}
+    let safe=plan("plan.safe",&json!({"history":summaries::shape(rows)}))?;
+    let safe:std::collections::HashSet<usize>=serde_json::from_value(safe["indexes"].clone())?;
+    let mut segments=vec![];
+    for s in tree["segments"].as_array().into_iter().flatten(){
+        if s["summary"]!=true || !s["reuse"].is_null(){segments.push(s.clone());continue}
+        let mut start=s["start"].as_u64().unwrap() as usize;
+        let end=s["end"].as_u64().unwrap() as usize;
+        let mut piece=s.clone();
+        // Treat each indivisible group as one unit. An old tool and its
+        // following result keep their shared boundary even after an edit.
+        let mut first=start;
+        let mut previous=None;
+        for i in start+1..=end {
+            if i!=end && !safe.contains(&i){continue}
+            let key=rows[first..i].iter().find_map(|row|used.get(&row["id"].to_string()));
+            if first!=start && key!=previous{
+                piece["start"]=json!(start);piece["end"]=json!(first);
+                segments.push(piece.clone());
+                start=first;
+            }
+            first=i;
+            previous=key;
+        }
+        piece["start"]=json!(start);piece["end"]=json!(end);
+        segments.push(piece);
+    }
+    tree["segments"]=json!(segments);
+    Ok(())
 }
 
 fn rollup_candidate(spans: &[Span], bands: &Value) -> RpcResult {
@@ -807,6 +880,7 @@ async fn roll_up(
     bands: &Value,
     progress: &mut Progress<'_>,
 ) -> Result<(), RpcError> {
+    let used=reservations(turn,"l2")?;
     let mut segment = 0;
     loop {
         turn.check()?;
@@ -819,6 +893,15 @@ async fn roll_up(
             .iter()
             .map(|s| s.node.as_ref().unwrap().clone())
             .collect();
+        if children.iter().any(|n|used.contains_key(&n.id.to_string())) &&
+           children.iter().any(|n|!used.contains_key(&n.id.to_string())){
+            for span in &mut spans[start..end] {
+                if span.node.as_ref().is_some_and(|n|used.contains_key(&n.id.to_string())){
+                    span.attempted=true;
+                }
+            }
+            continue;
+        }
         let (lo, hi) = (spans[start].start, spans[end - 1].end);
         let deps: Vec<_> = children.iter().map(|n| n.id).collect();
         let result = async {
@@ -915,15 +998,15 @@ async fn project_inner(
     background: bool,
     generate: bool,
 ) -> Result<Option<Projection>, RpcError> {
-    let (rows, mut available, stale) = {
+    let (rows, mut available, occupied_l1_floor) = {
         let conn = db(&turn.core)?;
         let rows = model::history(turn, &conn)?;
-        let (available, stale) = load(turn, cfg, &conn, &rows)?;
-        (rows, available, stale)
+        let (available, occupied_l1_floor) = load(turn, cfg, &conn, &rows)?;
+        (rows, available, occupied_l1_floor)
     };
     let history=rows.iter().map(|r|json!({"seq":r["seq"],"role":r["role"],"tools":r["toolCalls"].is_array(),"raw":raw_cost(r)})).collect::<Vec<_>>();
     let mut args = json!({"history":history,"window":cfg.window,"percent":cfg.template["compaction_threshold_percent"],
-        "closed":available.iter().map(Node::descriptor).collect::<Vec<_>>(),"stale":stale,"generate":false});
+        "closed":available.iter().map(Node::descriptor).collect::<Vec<_>>(),"stale":[],"generate":false});
     let bands = plan("plan.bands", &args)?;
     let chosen = plan("plan.closed", &args)?;
     let mut closed = vec![];
@@ -932,9 +1015,10 @@ async fn project_inner(
         node.covered = pick["covered"] == true;
         closed.push(node);
     }
+    let floor = chosen["coveredThrough"].as_i64().unwrap_or(-1).max(occupied_l1_floor);
     args["closed"] = json!(closed.iter().map(Node::descriptor).collect::<Vec<_>>());
-    args["floor"] = chosen["coveredThrough"].clone();
-    args["rebuild"] = chosen["rebuild"].clone();
+    args["floor"] = json!(floor);
+    args["rebuild"] = json!([]);
     let initial = plan("plan.tree", &args)?;
     let assignment = if background { String::new() } else { work::assignment(turn)? };
     let finish = |mut projection: Projection| {
@@ -1019,6 +1103,7 @@ async fn project_inner(
         args["proposals"] = json!(proposals);
         tree = plan("plan.tree", &args)?;
     }
+    separate_claims(&mut tree,&rows,&reservations(turn,"l1")?)?;
     let mut table = spans(&tree, &closed);
     let total = table
         .iter()
@@ -1127,23 +1212,11 @@ mod tests {
         let tail = messages[1..].to_vec();
         cfg.provider["base_url"] = json!("https://api.anthropic.com");
         cfg.window = before["inputTokens"].as_i64().unwrap();
-        let after = projection
-            .fit(
-                turn,
-                &cfg,
-                "system",
-                &mut messages,
-                &defs,
-                None,
-                "tool",
-                None,
-            )
-            .unwrap();
-        assert_eq!(after["level2"], 0);
-        assert_eq!(after["level1"], before["level1"]);
-        assert_eq!(after["imageCount"], 2);
+        let original = messages.clone();
+        let error = projection.fit(turn,&cfg,"system",&mut messages,&defs,None,"tool",None).unwrap_err();
+        assert!(error.message.contains("容量不足"),"{}",error.message);
+        assert_eq!(messages,original);
         assert_eq!(messages[1..], tail);
-        assert!(!projection.omit_oldest(&mut messages));
         cfg.images = false;
         let degraded = model::render_row(
             turn,
@@ -1264,11 +1337,8 @@ mod tests {
             assert_eq!(serialized.matches("P-54321").count(), 1);
             assert_eq!(serialized.contains("sourceRef="), id != 0);
         }
-        let mut view = render_with(level2);
-        let mut messages = view.messages.clone();
-        assert!(view.omit_oldest(&mut messages));
-        assert_eq!(json!(messages).to_string().matches("P-54321").count(), 1);
-        assert!(!json!(messages).to_string().contains("sourceRef="));
+        let view = render_with(level2);
+        assert!(json!(view.messages).to_string().contains("sourceRef="));
         p["retained"] = json!(false);
         p["expectedVersion"] = json!(1);
         recall::rpc(core, "context.retention.set", &p, None).unwrap();
@@ -1609,4 +1679,38 @@ mod tests {
         history[4] = row(5, "user", "问".repeat(341));
         check(&history, 201);
     }
+}
+
+#[test]
+fn reuse_of_provider_tool_id_preserves_both_pairs(){
+    let mut seen=HashSet::new();
+    for id in ["first","second"]{
+        let mut msgs=vec![
+            json!({"content":[{"type":"tool_use","id":"shared","name":"file"}]}),
+            json!({"content":[{"type":"tool_result","tool_use_id":"shared","content":id}]})
+        ];
+        unique_pairs(&mut msgs,&mut seen,&json!({"id":id})).unwrap();
+        assert_eq!(msgs[0]["content"][0]["id"],msgs[1]["content"][0]["tool_use_id"]);
+        assert_eq!(msgs[1]["content"][0]["content"],id);
+    }
+    assert_eq!(seen.len(),2);
+}
+
+#[test]
+fn old_reservation_only_separates_complete_exchanges(){
+    let rows=vec![
+        json!({"id":"one","seq":2,"role":"user"}),
+        json!({"id":"two","seq":3,"role":"assistant"}),
+        json!({"id":"next","seq":5,"role":"user"}),
+        json!({"id":"reply","seq":7,"role":"assistant"})];
+    let mut tree=json!({"segments":[{"summary":true,"start":0,"end":4,"reuse":null}]});
+    let used=HashMap::from([(json!("one").to_string(),"prior".into()),(json!("two").to_string(),"prior".into())]);
+    separate_claims(&mut tree,&rows,&used).unwrap();
+    let spans=spans(&tree,&[]);
+    assert_eq!(spans.iter().map(|s|(s.start,s.end)).collect::<Vec<_>>(),vec![(0,2),(2,4)]);
+    let mut mixed=json!({"segments":[{"summary":true,"start":0,"end":4,"reuse":null}]});
+    let mut rows=rows;
+    rows[1]["toolCalls"]=json!([{"id":"tool"}]);
+    separate_claims(&mut mixed,&rows,&HashMap::from([(json!("one").to_string(),"old".into())])).unwrap();
+    assert_eq!(mixed["segments"][1]["start"],2);
 }

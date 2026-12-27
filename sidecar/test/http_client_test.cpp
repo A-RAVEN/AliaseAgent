@@ -800,6 +800,11 @@ TEST_CASE("HTTP: pending tool fragments and the unfinished line share one buffer
 
 TEST_CASE("HTTP: request size is checked after JSON escaping", "[http_client][gateway_flow]") {
     ModelGateway gw(true);
+    int writer_calls = 0;
+    gw.bind_writer([&](int, const char*, uint64_t) {
+        ++writer_calls;
+        return true;
+    });
     const std::string system(8 * 1024 * 1024, '\x01');
     std::string error;
     const int result = gw.execute("sk-key", "http://127.0.0.1:1", "model", system.c_str(),
@@ -807,4 +812,65 @@ TEST_CASE("HTTP: request size is checked after JSON escaping", "[http_client][ga
         [&](int, const char* message, const char*, int, int) { error = message; });
     REQUIRE(result == -1);
     REQUIRE(error == "gateway request exceeded its byte budget");
+    REQUIRE(writer_calls == 0);
+}
+
+TEST_CASE("HTTP: writer(1) veto skips writer(2) and writer(2) failure still dispatches on_done", "[http_client][gateway_flow]") {
+    // Part 1: writer(1) returns false -> writer(2) must not be called
+    {
+        MockServer server;
+        server.set_response_body(
+            "data: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\"hi\"}}\n\n"
+            "data: {\"type\":\"message_stop\"}\n\n");
+        server.start("");
+        server.wait_ready();
+        ModelGateway gw(true);
+        gw.set_timeout(5);
+        int phase0 = 0, phase1 = 0, phase2 = 0, dones = 0, done_code = 0;
+        gw.bind_writer([&](int phase, const char*, uint64_t) {
+            if (phase == 0) { ++phase0; return true; }
+            if (phase == 1) { ++phase1; return false; }
+            ++phase2;
+            return true;
+        });
+        gw.execute("sk-key", server.base_url().c_str(), "model", "", VALID_MSG, "", "", "",
+            nullptr, nullptr, nullptr,
+            [&](int code, const char*, const char*, int, int) { ++dones; done_code = code; });
+        server.join();
+        REQUIRE(phase0 == 1);
+        REQUIRE(phase1 >= 1);
+        REQUIRE(phase2 == 0);
+        REQUIRE(dones == 1);
+        REQUIRE(done_code == -1);
+    }
+
+    // Part 2: writer(2) returns false -> must still dispatch on_done(-1) when not already dispatched
+    {
+        MockServer server;
+        server.set_response_body("{\"error\":{\"message\":\"boom\"}}");
+        server.set_content_type("application/json");
+        server.start("", 500);
+        server.wait_ready();
+        ModelGateway gw(true);
+        gw.set_timeout(5);
+        int phase2 = 0, dones = 0, done_code = 0;
+        std::string done_err;
+        gw.bind_writer([&](int phase, const char*, uint64_t) {
+            if (phase == 2) { ++phase2; return false; }
+            return true;
+        });
+        const int rc = gw.execute("sk-key", server.base_url().c_str(), "model", "", VALID_MSG, "", "", "",
+            nullptr, nullptr, nullptr,
+            [&](int code, const char* msg, const char*, int, int) {
+                ++dones;
+                done_code = code;
+                done_err = msg ? msg : "";
+            });
+        server.join();
+        REQUIRE(rc == -1);
+        REQUIRE(phase2 == 1);
+        REQUIRE(dones == 1);
+        REQUIRE(done_code == -1);
+        REQUIRE(done_err.find("http status") != std::string::npos);
+    }
 }

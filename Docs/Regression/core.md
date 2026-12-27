@@ -24,7 +24,10 @@
 | `group.send` | `{"groupId":"<G>","clientSendId":"<K>","text":"<已审题面>"}` |
 | `group.view` | `{"groupId":"<G>","memberId":"<A>"}` |
 | `message.query` | `{"sessionId":"<G>","privateMemberId":"<A>","anchor":"tail","pageSize":50}` |
-| `context.detail` | `{"sessionId":"<G>","memberId":"<A>","capturedAt":"<原请求时间>"}`。旧版仅支持最新请求，缺失历史按 C28 登记。 |
+| `context.history` | `{"sessionId":"<G>","memberId":"<A>","clientSendId":"<K>"}` 在本机逐页查事件。指定 `eventSeq` 查原件，按 `nextOffset` 继续同一条，`ordinal` 为请求内顺序。不得另存、导出或轮询采集。单独用 `view=summaries` 或 `view=revisions` 查看摘要和修订。 |
+| `context.legacy.preview` | `{}` 只读核对唯一开发版旧记录范围、在途和漂移，不能执行清理。 |
+| `context.legacy.review` | 仅用户本人主动请求，使用本次预览返回的 scopeId。命令只核对范围。仅用户本人在开发版窗口主动点击后才可打开默认取消的确认。此入口禁止 Agent 或脚本发起确认或删除真实记录。本次特定授权仅限全测前的独立离线维护，预览、冻结范围核对、拒绝漂移、事务、文件归属及防重见变更 6.3，日常不执行。合成测试覆盖范围漂移、跨群引用、共享文件及中断，不能抵扣本人清理结果。 |
+| `context.detail` | `{"sessionId":"<G>","memberId":"<A>","capturedAt":"<原请求时间>"}`。可按当次时间回看，`group.view` 另支持 `attemptId`。旧版缺失历史按 C28 登记。 |
 | `group.task.get` | `{"groupId":"<G>","clientSendId":"<K>"}` |
 | `group.work.get` | `{"groupId":"<G>","id":"<W>"}` |
 | `group.child.create` | `{"parentGroupId":"<G>","sourceMemberId":"<A>","clientRequestId":"<新建键>","title":"<本轮子群名>","ownerKind":"internal","members":[{"name":"复核","templateName":"<模板>"}]}` |
@@ -73,7 +76,7 @@
 | C25 | 用 `group.update` 分别切换反应、并行与轮数设置，空闲与繁忙时核对结果。 | 读回有效值与实际调度一致。禁止把已废弃限制恢复为隐藏上限。繁忙时拒绝的更新不得悄悄生效。 |
 | C26 | `message.query` 分别从尾、前页、锚点、游标和紧凑视图读取同一有长消息和工具活动的群。 | 按序号/稳定 ID 前后衔接，无重漏。公开、指定成员、`omitActivity` 与 `presentationFor` 只改变授权展示，不损原件。 |
 | C27 | 长文本含中文、表情、换行，按 `bytePaging`、`version`、`offset` 读页。用原记录的 `toolCallId`、`detailRef` 查询 `tool.detail`，再错配群。 | 字节边界正确，原件含尾部。陈旧引用、越权群均拒绝。预览和分页不是完整响应证明。 |
-| C28 | 发送含多段文本、附件与引用的对话，查 `group.view`、`context.detail`、`context.usage.list`，切群、重启后再按原请求查。 | 逐请求还原全部实际输入与输出，不把最新一份、压缩后重建或别群快照冒充历史。空、加载、旧版缺失和失败可区分。 |
+| C28 | 发送含多段文本、附件与引用的对话，查 `group.view`、`context.history`、`context.detail`、`context.usage.list`，切群、重启后再按原请求查。 | 逐请求还原全部实际输入与输出，不把最新一份、压缩后重建或别群快照冒充历史。空、加载、旧版缺失和失败可区分。 |
 | C29 | 旧版本升级只在原地允许的正常升级中查历史单聊、群、旧附件、子运行、成员归属、摘要、已移除成员。 | 与升级前同一原群的标识和可访问性一致。未保存的字段显示历史缺口、不补造。无可用旧版本样本则如实记范围，禁止造库或回滚。 |
 | C30 | 对自己新建的空测试结构核对删除保护。含子群、外部群主或在途工作时检查界面和只读关系。 | 不发可能删除真实聊天的探测请求。实际 `group.delete`、`session.delete` 及清空级联仅记录产品范围，用户本人专属操作不能由 Agent 执行。 |
 | C31 | `group.reading` 用 `state/preview/mode` 检查阅读偏好，浏览同一次公开交付和折叠过程。 | 默认正文只出现一次，展开仍可追作者、引用与工作事件；偏好不改变模型输入或工作权限。 |

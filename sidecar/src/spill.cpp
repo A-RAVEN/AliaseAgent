@@ -4,9 +4,13 @@
 #include <algorithm>
 #include <cctype>
 #include <cerrno>
+#include <cmath>
+#include <cstdint>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <limits>
+#include <sstream>
 #include <string>
 
 #include <nlohmann/json.hpp>
@@ -170,9 +174,26 @@ std::string fail(const std::string& reason) {
 long long int_field(const json& req, const char* key, long long fallback, long long minimum) {
     if (!req.contains(key)) return fallback;
     const json& v = req[key];
-    if (!v.is_number_integer() && !v.is_number_float()) return fallback;
-    const long long n = v.get<long long>();
-    return n < minimum ? fallback : n;
+    if (v.is_number_unsigned()) {
+        const uint64_t u = v.get<uint64_t>();
+        const uint64_t max_ll = static_cast<uint64_t>(std::numeric_limits<long long>::max());
+        const long long n = u > max_ll ? std::numeric_limits<long long>::max() : static_cast<long long>(u);
+        return n < minimum ? fallback : n;
+    }
+    if (v.is_number_integer()) {
+        const long long n = v.get<long long>();
+        return n < minimum ? fallback : n;
+    }
+    if (v.is_number_float()) {
+        const double d = v.get<double>();
+        if (!std::isfinite(d)) return fallback;
+        if (d < static_cast<double>(minimum)) return fallback;
+        if (d >= static_cast<double>(std::numeric_limits<long long>::max())) {
+            return std::numeric_limits<long long>::max();
+        }
+        return static_cast<long long>(d);
+    }
+    return fallback;
 }
 
 /// 该位置是不是一个码点的起点（续字节 `10xxxxxx` 不是）。
@@ -474,7 +495,11 @@ std::string read_request(const context::Context& ctx, const std::string& request
     const std::string ref = req["ref"].get<std::string>();
     const long long offset = int_field(req, "offset", 0, 0);
     const long long preview = int_field(req, "preview_chars", 1000, 1);
-    const long long limit = int_field(req, "limit", preview * 2, 1);
+    const long long default_limit =
+        preview > std::numeric_limits<long long>::max() / 2
+            ? std::numeric_limits<long long>::max()
+            : preview * 2;
+    const long long limit = int_field(req, "limit", default_limit, 1);
 
     // ① 根目录得能读（不可读时给一条与其它情况都不同的说法）
     const std::string root_dir = root();
@@ -504,34 +529,80 @@ std::string read_request(const context::Context& ctx, const std::string& request
     if (!path_is_file(want)) return fail("引用不存在：" + want);
     FILE* f = runtime_paths::open_file(want, "rb");
     if (!f) return fail("引用不存在：" + want);
-    std::string bytes;
-    {
-        char buf[65536];
-        size_t got = 0;
-        while ((got = std::fread(buf, 1, sizeof(buf), f)) > 0) bytes.append(buf, got);
-    }
-    std::fclose(f);
-    const long long total = static_cast<long long>(bytes.size());
 
-    // ④ 区间越界（严格：不许静默只返回能读到的部分）
-    if (offset > total || offset + limit > total) {
+    // 获取文件总字节数（不把整份大文件读进内存）
+    uint64_t u_total = 0;
+#ifdef _WIN32
+    if (_fseeki64(f, 0, SEEK_END) != 0) {
+        std::fclose(f);
+        return fail("无法读取引用长度：" + want);
+    }
+    const long long pos = _ftelli64(f);
+#else
+    if (fseeko(f, 0, SEEK_END) != 0) {
+        std::fclose(f);
+        return fail("无法读取引用长度：" + want);
+    }
+    const long long pos = static_cast<long long>(ftello(f));
+#endif
+    if (pos < 0) {
+        std::fclose(f);
+        return fail("无法读取引用长度：" + want);
+    }
+    u_total = static_cast<uint64_t>(pos);
+    const long long total = static_cast<long long>(u_total);
+
+    // ④ 区间越界（严格无符号无溢出校验：绝不静默截断或返回空成功）
+    const uint64_t u_offset = static_cast<uint64_t>(offset);
+    const uint64_t u_limit = static_cast<uint64_t>(limit);
+    if (u_offset > u_total || u_limit > u_total - u_offset) {
+        std::fclose(f);
         return fail("读取区间越界：offset=" + std::to_string(offset) + " limit=" +
                     std::to_string(limit) + " total_bytes=" + std::to_string(total));
     }
 
+    // 仅定位到 u_offset 并读取所需切片；若末尾小于总长则多读 1 字节用于校验 UTF-8 字符边界。
+    const bool need_lookahead = (u_offset + u_limit) < u_total;
+    const size_t want_read = static_cast<size_t>(u_limit) + (need_lookahead ? 1u : 0u);
+#ifdef _WIN32
+    if (_fseeki64(f, static_cast<long long>(u_offset), SEEK_SET) != 0) {
+        std::fclose(f);
+        return fail("无法定位引用偏移：" + want);
+    }
+#else
+    if (fseeko(f, static_cast<off_t>(u_offset), SEEK_SET) != 0) {
+        std::fclose(f);
+        return fail("无法定位引用偏移：" + want);
+    }
+#endif
+    std::string slice(want_read, '\0');
+    size_t got_total = 0;
+    while (got_total < want_read) {
+        const size_t n = std::fread(&slice[got_total], 1, want_read - got_total, f);
+        if (n == 0) break;
+        got_total += n;
+    }
+    std::fclose(f);
+    if (got_total < static_cast<size_t>(u_limit)) {
+        return fail("读取区间越界：offset=" + std::to_string(offset) + " limit=" +
+                    std::to_string(limit) + " total_bytes=" + std::to_string(u_offset + got_total));
+    }
+    slice.resize(got_total);
+
     // ⑤ 切点必须落在字符边界上（否则返回的会是半个字符）
-    if (offset > 0 && !is_char_start(bytes, static_cast<size_t>(offset))) {
+    if (u_offset > 0 && !slice.empty() && !is_char_start(slice, 0)) {
         return fail("切点落在多字节字符中间：offset=" + std::to_string(offset));
     }
-    if (offset + limit < total && !is_char_start(bytes, static_cast<size_t>(offset + limit))) {
+    if (need_lookahead && slice.size() > static_cast<size_t>(u_limit) &&
+        !is_char_start(slice, static_cast<size_t>(u_limit))) {
         return fail("区间末尾落在多字节字符中间：offset+limit=" +
-                    std::to_string(offset + limit));
+                    std::to_string(u_offset + u_limit));
     }
 
-    const std::string text = bytes.substr(static_cast<size_t>(offset), static_cast<size_t>(limit));
+    slice.resize(static_cast<size_t>(u_limit));
     return json{{"ok", true},
-                {"text", text},
-                {"bytes_read", static_cast<long long>(text.size())},
+                {"text", slice},
+                {"bytes_read", static_cast<long long>(slice.size())},
                 {"total_bytes", total}}
         .dump(-1, ' ', false, json::error_handler_t::replace);
 }
@@ -606,7 +677,11 @@ StreamShape shape_stream(context::Context& ctx, const std::string& raw, size_t p
   }
   const size_t total = w.bytes;
   const size_t chars = char_count(raw);
-  if (chars <= preview_chars * 2) {
+  const size_t threshold =
+      preview_chars > std::numeric_limits<size_t>::max() / 2
+          ? std::numeric_limits<size_t>::max()
+          : preview_chars * 2;
+  if (chars <= threshold) {
     // 内联全文：不出现任何"省略"字样（否则省略量会是 0 或负数）
     r.inline_text = sanitize_utf8(raw);
     r.truncated = false;
@@ -629,13 +704,12 @@ StreamShape shape_stream(context::Context& ctx, const std::string& raw, size_t p
                 {"head", head},
                 {"tail", tail}};
 
-  // 省略说明写在**头尾之间**：说清略去了多少、全文在哪、怎么读回。
-  char how[256];
-  std::snprintf(how, sizeof(how),
-                "[... %zu bytes omitted of %zu; full output: %s — read it back with "
-                "read_spill (ref, offset=%zu, limit=%zu)]",
-                omitted, total, w.path.c_str(), head.size(), omitted);
-  r.inline_text = sanitize_utf8(head) + "\n" + how + "\n" + sanitize_utf8(tail);
+  // 省略说明写在**头尾之间**：动态拼接避免长群聊路径被定长缓冲截断。
+  std::ostringstream how;
+  how << "[... " << omitted << " bytes omitted of " << total << "; full output: " << w.path
+      << " — read it back with read_spill (ref, offset=" << head.size() << ", limit=" << omitted
+      << ")]";
+  r.inline_text = sanitize_utf8(head) + "\n" + how.str() + "\n" + sanitize_utf8(tail);
   return r;
 }
 

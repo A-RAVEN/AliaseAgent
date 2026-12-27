@@ -239,3 +239,10 @@
 
 - **WHEN** 一条命令在 grace 期内持续产出输出
 - **THEN** 界面 SHALL 增量看到输出，而非等到命令结束才出现
+
+### S-3b55bd0c6504f2a5.7b3a90c2d75d2866 Non-ASCII PATH entries resolve cleanly during PowerShell discovery
+
+**Wide-character Windows environment lookup and leak-free subprocess setup** · 主规格
+
+- **WHEN** `resolve_powershell()` inspects `PATH` or `ProgramFiles` containing non-ASCII Unicode characters on Windows
+- **THEN** wide-character environment lookup resolves the paths without ANSI codepage corruption.

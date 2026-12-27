@@ -1,15 +1,14 @@
+import { useVirtualizer } from '@tanstack/react-virtual';
 import { usePrivateHistory } from './usePrivateHistory';
 import { mergeLatest } from '../chat/paging';
-import { VideoDraftCapabilities } from './VideoDraftCapabilities';
 import { CodexAccount } from '../components/CodexAccount';
 import { UsageDetails } from '../components/ContextRing';
-import { pendingPath, reconcileSent, useVideoDraft, type Clip } from './videoDraft';
-import { VideoPlayer, VideoPicker, VideoMode } from '../components/Video';
-import { pendingImageFromDataUrl, type PendingImage } from '../chat/attachments';
-import { readFileAsDataUrl } from '../avatars/upload';
+import { type Clip } from './videoDraft';
+import { VideoPlayer, VideoMode } from '../components/Video';
+import { type PendingImage } from '../chat/attachments';
 import './GroupView.css';
-import { ChatDraftInput } from '../components/ChatDraftInput';
 import { PanelSeparator } from '../components/PanelSeparator';
+import { GroupComposerBar } from './GroupComposerBar';
 // 群视图（change `agent-group-chat` 任务 8.3~8.7；change `group-chat-layout` 2.1~2.5 布局重构）。
 //
 // 真实应用里的组屏幕：**两行头部 + `[群聊 | 成员视图]` 双标签**。
@@ -26,7 +25,7 @@ import { ChatMarkdown } from '../components/ChatMarkdown';
 import { AddMemberDialog, AnnouncementEditor, GroupSettingsDialog, MemberToolSubset, projectMemberToolSubset, templateMemberTools } from './GroupEditors';
 import { ContextSources, KeepMessage, gatewayMember } from './ContextSources';
 import { SavedPrompt } from '../components/PromptLibrary';
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Settings } from 'lucide-react';
 
 import type {
@@ -38,6 +37,7 @@ import type {
 } from '../protocol';
 import type { GroupLane, GroupTimelineItem, MemberSnapshotState } from './model';
 import { memberPrivateSegments, type MemberLiveTool } from './memberPrivate';
+import {History} from "./History";
 import { BriefAnswer, useGroupReading } from './GroupReading';
 import { GroupProcessRow } from './GroupProcessRow';
 import { VideoProgress, VideoProcessDetail, useVideoProgress } from './videoProgress';
@@ -49,7 +49,6 @@ import { ThinkingCard } from '../components/ThinkingCard';
 import { ToolTurnGroup } from '../components/ToolTurnGroup';
 import { DraftStore } from '../chat/drafts';
 import type { SendTracker } from '../chat/sendTracker';
-import { shouldSendOnEnter } from '../chat/send';
 import type { ReadToolImage } from '../components/ToolCard';
 
 import {
@@ -69,7 +68,6 @@ import {
   parseMaxRoundsInput,
   ringDenominator,
   routingNotice,
-  validateSpeaker,
 } from './model';
 import { memberPanelControls, memberRunState } from './cards';
 import {
@@ -121,8 +119,9 @@ function fallbackAvatar(seed: string): AvatarData {
   return { dataUrl: null, source: 'identicon', seed };
 }
 
+export const VIRTUAL_TIMELINE_THRESHOLD = 40;
+
 export interface GroupComposerDraft { text: string; speaker: string; pinned?: boolean; images?: PendingImage[]; videos?: string[]; clips?:Record<string,Clip>; plainVideoText?:string; pendingVideoPath?:string; migrated?: boolean }
-const emptyGroupDraft: GroupComposerDraft = { text: '', speaker: '' };
 
 import { Participants } from './Participants';
 import { GroupLinks } from './GroupLinks';
@@ -248,9 +247,11 @@ export function GroupView({
     if (timelineRef.current) timelinePageAnchor.current=captureTimelineAnchor(timelineRef.current);
   });
   const all=display.mode==='all';
-  const [composerExpanded, setComposerExpanded] = useState(reading.composerExpanded);
   const draftInput = useRef<HTMLTextAreaElement>(null);
-  const [speakerError, setSpeakerError] = useState<string | null>(null);
+  const attachVideoRef = useRef<(id: string) => void>(() => {});
+  const onAttachVideo = useCallback((id: string) => {
+    attachVideoRef.current(id);
+  }, []);
   const [editor, setEditor] = useState<'member' | 'announcement' | 'settings' | 'retention' | null>(null);
   const [keepId,setKeepId] = useState('');
   const editorTrigger = useRef<HTMLElement | null>(null);
@@ -271,17 +272,6 @@ export function GroupView({
   }
   const [localDraftStore] = useState(() => new DraftStore<GroupComposerDraft>());
   const groupDraftStore = draftStore ?? localDraftStore;
-  const drafts = useSyncExternalStore(groupDraftStore.subscribe, groupDraftStore.getSnapshot);
-  const { text: draft, speaker, pinned, images = [], videos=[] } = drafts.get(group.id) ?? emptyGroupDraft;
-  const pendingMention = useRef<GroupComposerDraft | null>(null);
-  const setDraft = (text: string) =>
-    groupDraftStore.update(group.id, current => ({
-      ...current ?? emptyGroupDraft, text, plainVideoText:undefined,
-      pendingVideoPath:remote?undefined:pendingPath(text,current?.pendingVideoPath)?.path,
-      ...(current === pendingMention.current && { speaker: '' }),
-    }));
-  const setSpeaker = (value: string) =>
-    groupDraftStore.update(group.id, (current) => ({ ...current ?? emptyGroupDraft, speaker: value, pinned: false }));
   const [expandedPrivateGroups, setExpandedPrivateGroups] = useState(reading.groups);
   const [expandedPrivateTools, setExpandedPrivateTools] = useState(reading.tools);
   useLayoutEffect(() => {
@@ -312,7 +302,6 @@ export function GroupView({
     setJobsOpen(true);
     if (!editor) openEditor('settings',trigger);
   }
-  const sendingRef = useRef<symbol | null>(null);
   const [editing, setEditing] = useState<string | null>(null);
   const [readingEditor, setReadingEditor] = useState(false);
   const editorRevision = useRef<string | undefined>(undefined);
@@ -324,14 +313,6 @@ export function GroupView({
   const [busy, setBusy] = useState(false);
   // `group.send` 的**同步阶段**状态（design D10）：收到 `started` 即解除，不等链结束。
   const [sending, setSending] = useState(false);
-  const videoDraft=useVideoDraft(client,groupDraftStore,group.id,group.workspace,!!remote,drafts.get(group.id),sending);
-  useLayoutEffect(()=>{
-    if(sending||remote||!drafts.get(group.id)?.videos?.length)return;
-    const ids=new Set(timeline.flatMap(item=>item.role==='user'?item.videoIds??[]:[]));
-    const draft=drafts.get(group.id)!;
-    if(draft.videos!.some(id=>ids.has(id)))
-      groupDraftStore.update(group.id,current=>current?reconcileSent(current,ids):{text:'',speaker:''});
-  },[sending,remote,group.id,drafts,timeline,groupDraftStore]);
   // `forced_pass` / `forced_empty` 的可归因提示：只在**本次链结束事件**后存在，
   // 刷新后不再显示（没有对应公开行，design D7）。也不走 turn.failed。
   // 达每组轮数上限的提示（`stopReason = round_cap`；design D10 / D13）。
@@ -395,6 +376,56 @@ export function GroupView({
   const memberViewRef = useRef<HTMLDivElement | null>(null);
   const memberViewScrollRef = useRef(0);
   const membersScrollRef = useRef(reading.detailsOffset);
+  const [timelineHasHeight, setTimelineHasHeight] = useState(false);
+  const useVirtual =
+    (timelineHasHeight || Boolean(timelineRef.current?.clientHeight)) &&
+    publicRows.length >= VIRTUAL_TIMELINE_THRESHOLD;
+  const timelineSeqSummary = useMemo(() => {
+    let first = 0;
+    let last = 0;
+    let count = 0;
+    for (const row of publicRows) {
+      if (row.kind === 'message' && typeof row.message.seq === 'number' && row.message.seq > 0) {
+        if (first === 0) first = row.message.seq;
+        last = row.message.seq;
+        count += 1;
+      }
+    }
+    return { first, last, count };
+  }, [publicRows]);
+  const rowVirtualizer = useVirtualizer({
+    count: publicRows.length,
+    getScrollElement: () => timelineRef.current,
+    estimateSize: () => 96,
+    overscan: 8,
+    getItemKey: (index) => {
+      const row = publicRows[index];
+      return row.kind === 'process' ? group.id + row.key : row.key;
+    },
+    enabled: useVirtual,
+  });
+  const restoreTimelineAnchorWithVirtual = (scroller: HTMLElement, anchor: TimelineAnchor | null): boolean => {
+    if (restoreTimelineAnchor(scroller, anchor)) return true;
+    if (!anchor || !useVirtual) return false;
+    const targetIndex = publicRows.findIndex(
+      (row) => row.key === anchor.key || (anchor.processKey !== undefined && row.key === anchor.processKey),
+    );
+    if (targetIndex < 0) return false;
+    rowVirtualizer.scrollToIndex(targetIndex, { align: 'start' });
+    return true;
+  };
+  useLayoutEffect(() => {
+    const el = timelineRef.current;
+    const measured = Boolean(el?.clientHeight);
+    if (measured !== timelineHasHeight) setTimelineHasHeight(measured);
+    if (!el || typeof ResizeObserver === 'undefined') return;
+    const observer = new ResizeObserver(() => {
+      const next = Boolean(el.clientHeight);
+      setTimelineHasHeight((prev) => (prev === next ? prev : next));
+    });
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [panelState.tab, group.id]);
 
   const correctionTail = chain?.steps.map(step => [step.memberId, step.stepId, step.attemptId, step.status, step.resolution]);
   const timelineTail = publicRows.length || correctionTail?.length
@@ -406,6 +437,9 @@ export function GroupView({
     if (followTimeline.current) {
       const scroller = timelineRef.current;
       if (scroller?.clientHeight) {
+        if (useVirtual && publicRows.length > 0) {
+          rowVirtualizer.scrollToIndex(publicRows.length - 1, { align: 'end' });
+        }
         scroller.scrollTop = scroller.scrollHeight;
         timelineScrollRef.current = scroller.scrollTop;
       }
@@ -414,7 +448,6 @@ export function GroupView({
 
   const activeMembers = members.filter((member) => member.removedAt === null);
   const keepMembers = activeMembers.filter(gatewayMember);
-  const activeSpeaker = activeMembers.some(member => member.id === speaker) ? speaker : '';
   const externalOwner = group.externalParticipants?.find(p => p.id === group.ownerMemberId && p.revokedAt === null);
   const owner = externalOwner ?? activeMembers.find(member => member.id === group.ownerMemberId);
   const autoReplyMeaning = !activeMembers.length ? '先添加群成员'
@@ -708,151 +741,21 @@ export function GroupView({
   };
 
   const solo = activeMembers.length === 1 ? activeMembers[0] : undefined;
-  const capabilityKey = JSON.stringify([group.id, solo?.id, solo?.template, solo?.configRevision, sendBlocked]);
-  const [imageTarget, setImageTarget] = useState<string>();
-  const [switchFailure, setSwitchFailure] = useState('');
-  useLayoutEffect(() => {
-    setSending(false);
-    setSwitchFailure('');
-    sendingRef.current = null;
-    return () => { sendingRef.current = null; };
-  }, [capabilityKey]);
-  useEffect(() => {
-    setImageTarget(undefined);
-    if (!solo || sendBlocked || !sendTracker) return;
-    let live = true;
-    void client.request<{ imagesSupported: boolean }>('session.imageCapability', { sessionId: group.id })
-      .then(result => { if (live && result?.imagesSupported) setImageTarget(capabilityKey); })
-      .catch(() => { /* Recheck on reconnect or explicit send of a retained attachment. */ });
-    return () => { live = false; };
-  }, [client, capabilityKey, sendTracker, group.id, solo?.id]);
-  const changeSoloTemplate = async (templateName: string) => {
-    if (!solo || busy || sendBlocked) return;
-    setSwitchFailure('');
-    setBusy(true);
-    try {
-      await client.request('session.switchTemplate', {
-        sessionId: group.id, expectedMemberId: solo.id, templateName, expectedRevision: solo.configRevision,
-      });
-      await onReload();
-    } catch (error) {
-      setSwitchFailure('切换模板「' + templateName + '」失败，已保留原配置和草稿。' + String(error));
-    } finally {
-      setBusy(false);
-    }
-  };
-  const attach = async (files: File[]) => {
-    try {
-      const added = await Promise.all(files.map(async file =>
-        pendingImageFromDataUrl(file.name, await readFileAsDataUrl(file))));
-      groupDraftStore.update(group.id, current => ({
-        ...current ?? emptyGroupDraft, images: [...current?.images ?? [], ...added],
-      }));
-    } catch (error) { onError('读取图片失败。' + String(error)); }
-  };
-  useEffect(() => {
-    if (import.meta.env.MODE !== 'paired-acceptance' || editor || tab !== 'chat') return;
-    return client.onPairedAction?.((action, id) => {
-      if (id !== group.id || images.length || videos.length || speaker) return;
-      const check = '手机端续签核对。请简短确认收到，无需操作文件。';
-      if (action === 'prepareMessage' && !draft) setDraft(check);
-      if (action === 'sendMessage' && draft === check) void send();
-    });
-  });
-  const send = async () => {
-    // 防重入：Enter 与「发送」按钮可能在同一批事件里各触发一次。
-    if (sendingRef.current || sendBlocked || videoDraft.busy) return;
-    // 本地校验按开关分流（design D10）：开启态发言人可选（空 + 有文本 = 纯触发）；
-    // 关闭态含 `@` 允许空发言人（有效性由核心裁决，前端不复制 mention 解析规则）。
-    const snapshot = draft;
-    const original = drafts.get(group.id);
-    if (speaker && !activeSpeaker) {
-      setSpeakerError('点名的成员已离群，请取消点名或重新选择。');
-      return;
-    }
-    if (images.length && (!solo || !sendTracker)) {
-      setSpeakerError('此会话暂不能发送图片。请移除附件，或保留草稿。');
-      return;
-    }
-    const error = validateSpeaker({
-      speaker: activeSpeaker || null,
-      text: snapshot || (videos.length ? '[视频]' : images.length ? '[图片]' : ''),
-      viewMessages: [],
-      reactionsEnabled: activeMembers.length === 1 || (!externalOwner && group.reactionsEnabled),
-    });
-    // 选了发言人且不带文本时的两个退化前置门由核心裁决（本地没有该成员视图，
-    // 不能凭空调 viewMessages 之外的判断）；这里只拦截"必填项缺失"。
-    if (error && (error.code === 'no_speaker' || error.code === 'no_trigger')) {
-      setSpeakerError(error.message);
-      return;
-    }
-    setSpeakerError(null);
-    if (activeMembers.length === 0) {
-      onError('群里还没有成员：先添加第一位成员再发送');
-      return;
-    }
-    if (!owner) { onError('请先在群设置中指定群主'); return; }
-    const token = Symbol();
-    sendingRef.current = token;
-    const unlock = () => {
-      if (sendingRef.current !== token) return;
-      sendingRef.current = null;
-      setSending(false);
-    };
-    const consumeDraft = () => groupDraftStore.update(group.id, current =>
-      current === original ? { text: '', speaker: pinned ? speaker : '', pinned } : current ?? emptyGroupDraft);
-    setSending(true);
+  const onBeforeSend = useCallback(() => {
     setRoundCapNotice(null);
     // R.15：失败真因是一过性的，下次发送即清（若这次链也失败，会拿到新的 error）。
     setChainError(null);
-    try {
-      const params: Record<string, unknown> = {
-        groupId: group.id,
-        text: snapshot,
-      };
-      if(videos.length)params.videoIds=videos;
-      if (activeSpeaker && !solo) params.speaker = activeSpeaker;
-      if (images.length) {
-        const capability = await client.request<{ imagesSupported: boolean }>(
-          'session.imageCapability', { sessionId: group.id });
-        if (sendingRef.current !== token || groupDraftStore.getSnapshot().get(group.id) !== original) return;
-        if (!capability.imagesSupported) {
-          setImageTarget(undefined);
-          throw new Error('当前模板不支持图片，已保留草稿和附件。');
-        }
-        params.expectImagesSupported = true;
-      }
-      if (sendTracker) {
-        const submission = sendTracker.submit('group.send', group.id, params,
-          images.length ? images.map(image => ({ filename: image.name, base64: image.base64 })) : undefined);
-        // The tracker owns the submitted payload. Retain the one-off recipient
-        // until acceptance, without reusing it for the next message.
-        const waiting = params.speaker && !pinned ? { text: '', speaker } : null;
-        if (waiting) {
-          pendingMention.current = waiting;
-          groupDraftStore.update(group.id, current => current === original ? waiting : current ?? emptyGroupDraft);
-        } else consumeDraft();
-        queueMicrotask(unlock);
-        let accepted = false;
-        try {
-          accepted = await submission;
-        } finally {
-          if (waiting && pendingMention.current === waiting) pendingMention.current = null;
-          if (waiting && accepted && groupDraftStore.getSnapshot().get(group.id) === waiting) {
-            groupDraftStore.update(group.id, () => emptyGroupDraft);
-          }
-        }
-      } else {
-        await client.request('group.send', params);
-        consumeDraft();
-      }
-      await onReload();
-    } catch (sendError) {
-      if (sendingRef.current === token || !images.length) onError(`发送失败：${sendError instanceof Error ? sendError.message : String(sendError)}`);
-    } finally {
-      unlock();
-    }
-  };
+  }, []);
+  const handleToggleComposerExpanded = useCallback((expanded: boolean) => {
+    const scroller = timelineRef.current;
+    const anchor = scroller ? captureTimelineAnchor(scroller) : null;
+    reading.composerExpanded = expanded;
+    requestAnimationFrame(() => {
+      if (!scroller) return;
+      if (followTimeline.current) scroller.scrollTop = scroller.scrollHeight;
+      else restoreTimelineAnchorWithVirtual(scroller, anchor);
+    });
+  }, [reading, useVirtual, publicRows, rowVirtualizer]);
 
   /** 关抽屉并把焦点还给触发按钮（背景 / 关闭按钮 / Escape 三条路径共用）。 */
   const closeMembersDrawer = () => {
@@ -1122,11 +1025,26 @@ export function GroupView({
       return;
     }
     let frame=0;
+    let scrolledVirtual=false;
     const locate=()=>{
       cancelAnimationFrame(frame);
       frame=requestAnimationFrame(()=>{
         const node=scroll.querySelector<HTMLElement>('[data-seq="'+jump.seq+'"]');
-        if(!node || scroll.querySelector('[data-testid="group-process"][aria-busy=true]'))return;
+        if(!node){
+          if(useVirtual && !scrolledVirtual){
+            const targetIndex=publicRows.findIndex(row=>
+              (row.kind==='message' && row.message.seq===jump.seq) ||
+              (jumpSend!==undefined && row.kind==='process' && row.clientSendId===jumpSend));
+            if(targetIndex>=0){
+              scrolledVirtual=true;
+              timelinePageAnchor.current=null;
+              followTimeline.current=false;
+              rowVirtualizer.scrollToIndex(targetIndex,{align:'center'});
+            }
+          }
+          return;
+        }
+        if(scroll.querySelector('[data-testid="group-process"][aria-busy=true]'))return;
         timelinePageAnchor.current=null;
         followTimeline.current=false;
         node.scrollIntoView?.({block:'center',behavior:'instant'});
@@ -1214,7 +1132,15 @@ export function GroupView({
         }
         onError('当前记录中没有找到这次提问的过程');
         editorRequest.done();return;
-      } else if (request?.messageSeq) setJump({seq:request.messageSeq,display:request.display});
+      } else {
+        if (useVirtual) {
+          const processIndex = publicRows.findIndex(
+            (row) => row.kind === 'process' && row.clientSendId === revealSend,
+          );
+          if (processIndex >= 0) rowVirtualizer.scrollToIndex(processIndex, { align: 'center' });
+        }
+        if (request?.messageSeq) setJump({seq:request.messageSeq,display:request.display});
+      }
     } else if (!request?.display) focusEditor(target);
     if(request?.display && changingDisplay.current!==editorRequest) display.change(request.display,true);
     changingDisplay.current=null;
@@ -1238,7 +1164,7 @@ export function GroupView({
     if (!scroller) return;
     const anchor = timelineVisitAnchor.current;
     timelineVisitAnchor.current = null;
-    if (!restoreTimelineAnchor(scroller, anchor) && scroller.scrollTop !== timelineScrollRef.current) {
+    if (!restoreTimelineAnchorWithVirtual(scroller, anchor) && scroller.scrollTop !== timelineScrollRef.current) {
       scroller.scrollTop = phone && followTimeline.current ? scroller.scrollHeight : timelineScrollRef.current;
     }
   }, [tab, phone]);
@@ -1314,7 +1240,7 @@ export function GroupView({
     const scroller = timelineRef.current;
     if (loadingEarlier || tab !== 'chat' || !anchor || !scroller) return;
     timelinePageAnchor.current = null;
-    if (restoreTimelineAnchor(scroller, anchor)) {
+    if (restoreTimelineAnchorWithVirtual(scroller, anchor)) {
       timelineScrollRef.current = scroller.scrollTop;
     }
   }, [loadingEarlier, publicRows, tab]);
@@ -1324,7 +1250,7 @@ export function GroupView({
     if (!phone || tab !== 'chat' || membersOpen || !scroller || typeof ResizeObserver === 'undefined') return;
     const observer = new ResizeObserver(() => {
       if (followTimeline.current) scroller.scrollTop = scroller.scrollHeight;
-      else restoreTimelineAnchor(scroller, reading.anchor);
+      else restoreTimelineAnchorWithVirtual(scroller, reading.anchor);
     });
     observer.observe(scroller);
     return () => observer.disconnect();
@@ -1389,7 +1315,7 @@ export function GroupView({
         >
           {item.presentation?.partial && <div className="text-xs text-muted">部分工作已重新打开。这条答复仍适用于「{item.presentation.validTitles?.join("、")}」。</div>}
           {item.presentation?.reason==='unverified' && !item.presentation.pending && <div className="text-xs text-muted">尚未确认这条发言对应的交付，已保留原文。</div>}
-          {item.videoIds?.map(id=><VideoPlayer key={id} client={client} id={id} onAttach={videoDraft.attach}/>)}
+          {item.videoIds?.map(id=><VideoPlayer key={id} client={client} id={id} onAttach={onAttachVideo}/>)}
           <AudioReply client={client} groupId={group.id}>
           {isUser
             ? <ChatMarkdown preserveLineBreaks text={item.content} scope={{seq: item.seq ?? undefined}} />
@@ -1580,6 +1506,9 @@ export function GroupView({
             ref={timelineRef}
             className="min-h-0 flex-1 overflow-y-auto px-4 py-3"
             data-testid="group-timeline"
+            data-first-seq={timelineSeqSummary.first}
+            data-last-seq={timelineSeqSummary.last}
+            data-loaded-count={timelineSeqSummary.count}
             onScroll={event => {
               if (!event.currentTarget.clientHeight) return;
               const scroller = event.currentTarget;
@@ -1639,8 +1568,8 @@ export function GroupView({
                     : '可直接发给全群，或先点名一位成员。'}
                 </p>
               ))}
-            <ul className="space-y-2">
-              {publicRows.map((row) => {
+            {(() => {
+              const renderPublicRow = (row: (typeof publicRows)[number]) => {
                 if (row.kind === 'process') {
                   const video = row.clientSendId && progress.bySend.get(row.clientSendId);
                   const focus = video && videoFocus?.id === video.id && !historyOpen ? videoFocus : undefined;
@@ -1662,8 +1591,38 @@ export function GroupView({
                     memberName={members.find((member) => member.id === row.activity.memberId)?.name ?? '未知成员'} />;
                 }
                 return renderMessage(row.message,row.key);
-              })}
-            </ul>
+              };
+              if (useVirtual) {
+                return (
+                  <div
+                    className="relative w-full"
+                    data-testid="group-timeline-virtual"
+                    style={{ height: `${rowVirtualizer.getTotalSize()}px` }}
+                  >
+                    {rowVirtualizer.getVirtualItems().map((virtualRow) => {
+                      const row = publicRows[virtualRow.index];
+                      if (!row) return null;
+                      return (
+                        <div
+                          key={virtualRow.key}
+                          data-index={virtualRow.index}
+                          ref={rowVirtualizer.measureElement}
+                          className="absolute left-0 top-0 w-full pb-2"
+                          style={{ transform: `translateY(${virtualRow.start}px)` }}
+                        >
+                          <ul className="list-none">{renderPublicRow(row)}</ul>
+                        </div>
+                      );
+                    })}
+                  </div>
+                );
+              }
+              return (
+                <ul className="space-y-2">
+                  {publicRows.map((row) => renderPublicRow(row))}
+                </ul>
+              );
+            })()}
             {progress.error && <p className="text-xs text-warn" role="alert">暂时无法核实视频生成状态。
               <button type="button" onClick={progress.refresh}>重新查询</button></p>}
             {tab === 'chat' && noticesBySend.get('')}
@@ -1673,6 +1632,9 @@ export function GroupView({
             <button type="button" className="self-center rounded-card border border-line px-3 py-2 text-sm text-accent"
               onClick={() => {
                 const scroller = timelineRef.current;
+                if (useVirtual && publicRows.length > 0) {
+                  rowVirtualizer.scrollToIndex(publicRows.length - 1, { align: 'end' });
+                }
                 if (scroller) scroller.scrollTop = scroller.scrollHeight;
                 followTimeline.current = true;
                 reading.follow = true;
@@ -1684,144 +1646,38 @@ export function GroupView({
             </button>
           )}
 
-          <div className="group-composer border-t border-line px-4 py-2"
-            data-workspace-editor={tab === 'chat' && !(phone && membersOpen) ? 'groupComposer' : undefined}
-            data-workspace-id={group.id} data-dirty={!!draft || !!speaker || !!images.length || !!videos.length}
-            data-attachments={images.length+videos.length} data-pending={sending||videoDraft.busy}
-            data-sending={sending} data-draft-version={remote?undefined:videoDraft.version} data-videos={videos.join(',')} data-importing={videoDraft.busy&&!videoDraft.error}>
-            {videoDraft.busy&&<div role="status" className="flex gap-3 text-sm">
-              {videoDraft.error??'正在导入媒体…'}
-              <button type="button" onClick={videoDraft.cancel}>{!draft?'取消':images.length||videos.length?'保留已有附件，新路径作为文字':'仅发文字'}</button>
-            </div>}
-            {roundCapNotice !== null && (
-              <p className="mb-1 text-xs text-warn" data-testid="round-cap-notice">
-                {roundCapNotice}
-              </p>
-            )}
-            {speakerError && <p role="alert" className="mb-1 text-xs text-warn">{speakerError}</p>}
-            {switchFailure && <p role="alert" data-testid="switch-failure" className="text-xs text-danger">{switchFailure}</p>}
-            {videos.length>0&&<VideoDraftCapabilities client={client} groupId={group.id}
-              members={activeMembers} videoIds={videos}/>}
-            {videos.length>0&&<div className="flex gap-2 overflow-x-auto">
-              {videos.map(id=><div key={id} className="shrink-0">
-                <VideoPlayer client={client} id={id} remove={()=>videoDraft.detach(id,'remove')}/>
-                {drafts.get(group.id)?.clips?.[id]?.original&&<button type="button" className="block text-xs text-accent"
-                  disabled={videoDraft.busy||sending} onClick={()=>videoDraft.detach(id,'textOnly')}>仅发路径</button>}
-              </div>)}
-            </div>}
-            {images.length > 0 && <div className="mb-1 flex flex-wrap items-center gap-2 text-xs">
-              {images.map((image, index) => <button type="button" key={image.id + index}
-                aria-label={'移除图片 ' + image.name} className="flex items-center gap-1"
-                onClick={() => groupDraftStore.update(group.id, current => ({
-                  ...current ?? emptyGroupDraft, images: current?.images?.filter(item => item !== image),
-                }))}><img src={image.dataUrl} className="h-8 w-8 object-cover" alt={image.name} /> ×</button>)}
-            </div>}
-            <div className="group-composer-row">
-              <div className="group-composer-actions flex min-w-0 flex-wrap items-center gap-2">
-              <VideoPicker client={client} groupId={group.id} disabled={busy||sending||(videoDraft.busy&&!videoDraft.error)} onError={onError}
-                choose={videoDraft.choose}/>
-              {imageTarget === capabilityKey && <label className="inline-flex min-h-11 min-w-11 cursor-pointer items-center justify-center text-muted" title="添加图片">
-                <span aria-hidden="true">＋</span>
-                <input aria-label="添加图片" className="sr-only" type="file" accept="image/*" multiple disabled={busy || sending}
-                  onChange={event => { void attach(Array.from(event.target.files ?? [])); event.target.value = ''; }} />
-              </label>}
-              {solo ? <label className="group-speaker relative flex items-center gap-1 text-xs text-muted" title={solo.template}>
-                <span className="max-w-32 truncate">{solo.name === solo.template ? solo.name : `${solo.name} · ${solo.template}`}</span>
-                {templates.length > 0 && <select aria-label={solo.name + ' 切换模板'} data-testid="composer-template-select" value={solo.template}
-                  className="absolute inset-0 h-full w-full cursor-pointer opacity-0"
-                  disabled={sendBlocked || busy || sending || group.busy || ownerControlState.setOwnerDisabled}
-                  onChange={event => void changeSoloTemplate(event.target.value)}>
-                  {!templates.includes(solo.template) && <option disabled value={solo.template}>{solo.template}（不在列表）</option>}
-                  {templates.map(name => <option key={name} value={name}>{name}</option>)}
-                </select>}
-              </label> : <label className="group-speaker flex items-center gap-1 text-xs text-muted">
-                @
-                <select aria-label="请谁回复"
-                  data-testid="speaker-select"
-                  value={activeSpeaker}
-                  title={autoReplyMeaning}
-                  disabled={!activeMembers.length}
-                  onChange={(event) => {
-                    setSpeaker(event.target.value);
-                    setSpeakerError(null);
-                  }}
-                  className="h-7 min-w-0 rounded-card border border-line bg-surface px-1 text-xs"
-                >
-                  <option value="" title={autoReplyMeaning}>{externalOwner || !group.reactionsEnabled ? '请选择成员' : '自动选择'}</option>
-                  {activeMembers.map((member) => (
-                    <option key={member.id} value={member.id}>
-                      {member.name}
-                    </option>
-                  ))}
-                </select>
-              </label>}
-              {speaker && <>
-                {!solo && activeSpeaker && <button type="button" className="text-xs text-muted" aria-pressed={!!pinned}
-                  onClick={() => groupDraftStore.update(group.id, current => ({ ...current ?? emptyGroupDraft, pinned: !pinned }))}>
-                  {pinned ? '已固定' : '固定'}</button>}
-                <button type="button" aria-label="取消点名" onClick={() => { setSpeaker(''); setSpeakerError(null); }}>×</button>
-              </>}
-              </div>
-              {(composerExpanded || draft.length > 120 || draft.split('\n').length > 3) && <button type="button" data-testid="group-expand-composer" aria-controls="group-draft"
-                onPointerDown={event => {
-                  if (event.button === 0 && document.activeElement === draftInput.current) event.preventDefault();
-                }}
-                aria-expanded={composerExpanded} onClick={() => {
-                  const scroller = timelineRef.current;
-                  const anchor = scroller ? captureTimelineAnchor(scroller) : null;
-                  const expanded = !composerExpanded;
-                  reading.composerExpanded = expanded;
-                  setComposerExpanded(expanded);
-                  requestAnimationFrame(() => {
-                    if (!scroller) return;
-                    if (followTimeline.current) scroller.scrollTop = scroller.scrollHeight;
-                    else restoreTimelineAnchor(scroller, anchor);
-                  });
-                }} className="group-expand-composer rounded-card border border-line px-2 text-xs text-muted">
-                {composerExpanded ? '收起输入' : '展开输入'}
-              </button>}
-              <ChatDraftInput
-                inputRef={draftInput}
-                id="group-draft"
-                expanded={composerExpanded}
-                data-testid="group-input"
-                data-workspace-field="message"
-                value={draft}
-                disabled={activeMembers.length === 0}
-                onChange={(event) => { setDraft(event.target.value); videoDraft.input(event.target.value,event.nativeEvent); setSpeakerError(null); }}
-                onKeyDown={(event) => {
-                  if (
-                    !phone &&
-                    shouldSendOnEnter({
-                      key: event.key,
-                      shiftKey: event.shiftKey,
-                      keyCode: event.keyCode,
-                      nativeEvent: event.nativeEvent,
-                    })
-                  ) {
-                    event.preventDefault();
-                    void send();
-                  }
-                }}
-                placeholder={
-                  activeMembers.length === 0
-                    ? '先添加第一位成员'
-                    : '输入消息'
-                }
-                className="group-draft min-w-0 resize-none rounded-card border border-line bg-surface px-2 py-1 text-sm"
-              />
-              <button
-                type="button"
-                data-testid="group-send"
-                disabled={busy || sending || sendBlocked || videoDraft.busy || !owner}
-                onClick={() => void send()}
-                className="group-send rounded-card bg-accent px-3 py-2 text-sm font-semibold text-bg disabled:opacity-40"
-              >
-                {sending && !sendTracker ? '发送中…' : '发送'}
-              </button>
-            </div>
-            {sendProgress}
-          </div>
+          <GroupComposerBar
+            client={client}
+            group={group}
+            activeMembers={activeMembers}
+            solo={solo}
+            owner={owner}
+            externalOwner={externalOwner}
+            templates={templates}
+            timeline={timeline}
+            groupDraftStore={groupDraftStore}
+            sendTracker={sendTracker}
+            sendBlocked={sendBlocked}
+            sendProgress={sendProgress}
+            busy={busy}
+            setBusy={setBusy}
+            onSendingChange={setSending}
+            ownerSetDisabled={ownerControlState.setOwnerDisabled}
+            autoReplyMeaning={autoReplyMeaning}
+            roundCapNotice={roundCapNotice}
+            onBeforeSend={onBeforeSend}
+            onReload={onReload}
+            onError={onError}
+            remote={remote}
+            phone={phone}
+            tab={tab}
+            membersOpen={membersOpen}
+            editor={editor}
+            draftInputRef={draftInput}
+            attachVideoRef={attachVideoRef}
+            initialExpanded={reading.composerExpanded}
+            onToggleExpand={handleToggleComposerExpanded}
+          />
         </section>
 
         {/* 成员名单（右置；< xl 时同一份 DOM 变成右侧抽屉） */}
@@ -2223,7 +2079,7 @@ export function GroupView({
                 <h2 className="text-xs font-semibold text-muted">最近回复</h2>
                 {timeline.filter(item => item.author === selectedMember.id && item.seq !== null)
                   .slice(-1).map(item => <div key={item.seq}>
-                    {item.videoIds?.map(id=><VideoPlayer key={id} client={client} id={id} onAttach={videoDraft.attach}/>)}
+                    {item.videoIds?.map(id=><VideoPlayer key={id} client={client} id={id} onAttach={onAttachVideo}/>)}
                     <AudioReply client={client} groupId={group.id} memberId={selectedMember.id}>
                     <PublicImageMessage text={item.content} attachmentIds={item.attachmentIds ?? []} referenceMember={selectedMember.id}
                     scope={{ sessionId: group.id, publicSeq: item.seq! }} /></AudioReply></div>)}
@@ -2233,6 +2089,7 @@ export function GroupView({
               <h2 className="mb-2 text-xs font-semibold uppercase tracking-wide text-muted">
                 真实上下文与占用
               </h2>
+              {!remote && <History key={group.id+":"+selectedMember.id} client={client} sessionId={group.id} memberId={selectedMember.id} />}
               {gatewayMember(selectedMember) && <ContextSources avatars={memberAvatars} key={group.id+':'+selectedMember.id}
                 sessionId={group.id} memberId={selectedMember.id} client={client}
                 origin={sourceTarget?.memberId===selectedMember.id ? sourceTarget : null}
@@ -2280,8 +2137,8 @@ export function GroupView({
                     {'conversationTokens' in snapshotState.lastUsage
                       ? <ContextRing breakdown={snapshotState.lastUsage} />
                       : <UsageDetails detail={snapshotState.lastUsage} />}
-                    <p className="text-xs">重启后不保留上下文快照。</p>
-                  </> : '本次运行内没发过言（重启后为空是既定语义）。'}
+                    <p className="text-xs">这次请求没有可用的上下文原件，仅保留用量记录。</p>
+                  </> : '暂无已发送的模型请求。'}
                 </div>
               ) : (
                 <div className="rounded-card border border-line bg-surface px-3 py-2">

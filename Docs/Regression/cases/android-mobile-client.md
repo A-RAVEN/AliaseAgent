@@ -71,3 +71,18 @@
 
 - **WHEN** 扫码后查看应用设置、可导出的日志或恢复活动所用的数据
 - **THEN** 其中不含完整配对链接、一次性码或设备 Cookie；再次启动使用已保存的入口和 WebView 私有授权
+
+### S-4ae14f5ba8d9b8ee.f618c63c57ffb3cb Audio and video chooser requests are accepted while arbitrary file types remain blocked
+
+**Audio/video file picker support and WebView crash/recreation safety** · 主规格
+
+- **WHEN** WebView triggers `onShowFileChooser` with `acceptTypes = ["video/mp4", ".mp4", ".wav", ".flac", ".mp3"]`
+- **THEN** `ImageSelection` accepts the request as a media picker and validates returned `content://` URIs against supported audio/video MIME types
+- **AND** requests with `["*/*"]` or `["image/*", "text/plain"]` remain rejected.
+
+### S-02e8b21dd1a0c93c.d1270f5bc8b732db Crashed previousPage renderer is cleaned up cleanly
+
+**Audio/video file picker support and WebView crash/recreation safety** · 主规格
+
+- **WHEN** `onRenderProcessGone` fires for `previousPage` while switching computers
+- **THEN** `MainActivity` destroys and clears `previousPage` without leaving a dead WebView reference or crashing on subsequent restore.

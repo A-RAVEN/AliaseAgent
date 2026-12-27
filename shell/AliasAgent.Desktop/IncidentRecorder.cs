@@ -137,7 +137,7 @@ public sealed class IncidentRecorder
     }
 
     /// <summary>采集一次完整事件包。**恢复动作之前**必须 await 完它。</summary>
-    public Task<IncidentEvidence> CaptureAsync(IncidentContext context, CancellationToken cancellationToken)
+    public async Task<IncidentEvidence> CaptureAsync(IncidentContext context, CancellationToken cancellationToken)
     {
         var directory = CreateIncidentDirectory(context.DetectedAt);
         var timeline = new List<string>
@@ -153,8 +153,8 @@ public sealed class IncidentRecorder
         timeline.Add($"{DateTime.Now:HH:mm:ss.fff} 第 4 级（MiniDump）：" +
                      $"{(dumpResult.Ok ? "成功" : dumpResult.Skipped ? "跳过" : "失败")} —— {dumpResult.Detail}");
 
-        // ③ 壳侧快照：无条件。
-        var snapshot = WriteSnapshot(snapshotPath, context);
+        // ③ 壳侧快照：无条件（异步排水 netstat，不阻塞恢复路径）。
+        var snapshot = await WriteSnapshotAsync(snapshotPath, context, cancellationToken).ConfigureAwait(false);
         timeline.Add($"{DateTime.Now:HH:mm:ss.fff} 第 5 级（壳侧快照）：" +
                      $"{(snapshot.Ok ? "成功" : "失败")} —— {snapshot.Detail}");
 
@@ -174,7 +174,7 @@ public sealed class IncidentRecorder
         timeline.Add($"{DateTime.Now:HH:mm:ss.fff} incident.json 已写：{evidence.IncidentJsonPath}");
         Rotate(_paths.IncidentsRoot, _config.IncidentKeep, _log);
         _log($"[shell] 事件包已完整落盘：{evidence.Describe()}");
-        return Task.FromResult(evidence);
+        return evidence;
     }
 
     /// <summary>建事件包目录（时间戳命名；同秒冲突追加 -N）。</summary>
@@ -249,7 +249,12 @@ public sealed class IncidentRecorder
     }
 
     /// <summary>壳侧快照（D2 第 5 级）：netstat、线程状态、两份日志尾部、心跳读数。</summary>
-    public IncidentStepResult WriteSnapshot(string path, IncidentContext context)
+    public IncidentStepResult WriteSnapshot(string path, IncidentContext context) =>
+        WriteSnapshotAsync(path, context, CancellationToken.None).GetAwaiter().GetResult();
+
+    /// <summary>异步版壳侧快照：netstat 双流异步排水并带 5s 上限。</summary>
+    public async Task<IncidentStepResult> WriteSnapshotAsync(
+        string path, IncidentContext context, CancellationToken cancellationToken)
     {
         var builder = new StringBuilder();
         builder.AppendLine("# 壳侧快照（change core-health-watchdog D2 第 5 级）");
@@ -309,7 +314,7 @@ public sealed class IncidentRecorder
 
         builder.AppendLine();
         builder.AppendLine($"## netstat（筛 core 端口 {context.CorePort} 与 pid {context.CorePid}）");
-        builder.AppendLine(RunNetstat(context.CorePort, context.CorePid));
+        builder.AppendLine(await RunNetstatAsync(context.CorePort, context.CorePid, cancellationToken).ConfigureAwait(false));
 
         builder.AppendLine($"原生证据目标来源：{context.NativePidSource}");
         builder.AppendLine();
@@ -372,7 +377,7 @@ public sealed class IncidentRecorder
         }
     }
 
-    private static string RunNetstat(int port, int pid)
+    private static async Task<string> RunNetstatAsync(int port, int pid, CancellationToken cancellationToken)
     {
         try
         {
@@ -386,8 +391,22 @@ public sealed class IncidentRecorder
                 CreateNoWindow = true,
             });
             if (process == null) return "netstat 起不来";
-            var output = process.StandardOutput.ReadToEnd();
-            process.WaitForExit(5000);
+            using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+            timeoutCts.CancelAfter(TimeSpan.FromSeconds(5));
+            var stdoutTask = process.StandardOutput.ReadToEndAsync(timeoutCts.Token);
+            var stderrTask = process.StandardError.ReadToEndAsync(timeoutCts.Token);
+            try
+            {
+                await Task.WhenAll(stdoutTask, stderrTask, process.WaitForExitAsync(timeoutCts.Token))
+                    .ConfigureAwait(false);
+            }
+            catch (OperationCanceledException)
+            {
+                try { process.Kill(entireProcessTree: true); } catch { }
+                return cancellationToken.IsCancellationRequested ? "netstat 已取消" : "netstat 超时（5000ms）";
+            }
+
+            var output = await stdoutTask.ConfigureAwait(false);
             var lines = output.Split('\n')
                 .Where(line => line.Contains($":{port}", StringComparison.Ordinal) ||
                                line.TrimEnd().EndsWith($" {pid}", StringComparison.Ordinal))

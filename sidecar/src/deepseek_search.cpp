@@ -1,4 +1,5 @@
 #include "deepseek_search.h"
+#include "model_gateway.h"
 #include "logger.h"
 #include <nlohmann/json.hpp>
 #include <curl/curl.h>
@@ -357,6 +358,7 @@ public:
     http_code = 0;
     response_body.clear();
 
+    if (!ensure_curl_global_init()) return "curl_global_init 失败";
     CURL* curl = curl_easy_init();
     if (!curl) return "curl_easy_init 失败";
 

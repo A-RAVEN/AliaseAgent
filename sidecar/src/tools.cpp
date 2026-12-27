@@ -218,17 +218,46 @@ std::string resolve(const std::string& path) {
   return resolved;
 }
 
+static std::string normalize_boundary_path(std::string p) {
+  for (char& c : p) {
+    if (c == '\\') c = '/';
+  }
+  while (p.size() > 1 && p.back() == '/') {
+#ifdef _WIN32
+    if (p.size() == 3 && p[1] == ':') break;  // preserve drive root "E:/"
+#endif
+    p.pop_back();
+  }
+  return p;
+}
+
 bool is_within_workspace(const std::string& resolved) {
-  const std::string ws = workspace();
-  if (ws.empty()) return true; // no workspace set = allow all
+  const std::string raw_ws = workspace();
+  if (raw_ws.empty()) return true; // no workspace set = allow all
   if (resolved.empty()) return false;
 
-  // Workspace boundary: resolved path must start with workspace path
-  // followed by either end-of-string or a path separator
-  if (resolved.size() < ws.size()) return false;
-  if (resolved.compare(0, ws.size(), ws) != 0) return false;
-  if (resolved.size() == ws.size()) return true;
-  return resolved[ws.size()] == '/';
+  const std::string ws = normalize_boundary_path(raw_ws);
+  const std::string target = normalize_boundary_path(resolved);
+  if (ws.empty() || target.empty()) return false;
+
+  // Workspace boundary: target path must start with workspace path
+  // followed by either end-of-string or a path separator.
+  // On Windows, NTFS paths are case-insensitive; drive roots (e.g. "E:/")
+  // already end with '/', so any path starting with "E:/" is within it.
+  if (target.size() < ws.size()) return false;
+#ifdef _WIN32
+  for (size_t i = 0; i < ws.size(); ++i) {
+    if (std::tolower(static_cast<unsigned char>(target[i])) !=
+        std::tolower(static_cast<unsigned char>(ws[i]))) {
+      return false;
+    }
+  }
+#else
+  if (target.compare(0, ws.size(), ws) != 0) return false;
+#endif
+  if (target.size() == ws.size()) return true;
+  if (!ws.empty() && ws.back() == '/') return true;
+  return target[ws.size()] == '/';
 }
 
 // ---------------------------------------------------------------------------
@@ -259,12 +288,31 @@ std::string json_escape(const std::string& s) {
   return out;
 }
 
+static std::string safe_dump(const json& j) {
+  return j.dump(-1, ' ', false, json::error_handler_t::replace);
+}
+
 static std::string ok_result(const std::string& content) {
-  return "{\"ok\":true,\"content\":\"" + json_escape(content) + "\"}";
+  return safe_dump(json{{"ok", true}, {"content", content}});
 }
 
 static std::string error_result(const std::string& msg) {
-  return "{\"ok\":false,\"error\":\"" + json_escape(msg) + "\"}";
+  return safe_dump(json{{"ok", false}, {"error", msg}});
+}
+
+static bool read_optional_string(const json& req, const char* key,
+                                 const std::string& fallback, std::string& out,
+                                 std::string& err) {
+  if (!req.contains(key) || req[key].is_null()) {
+    out = fallback;
+    return true;
+  }
+  if (!req[key].is_string()) {
+    err = std::string(key) + " must be a string";
+    return false;
+  }
+  out = req[key].get<std::string>();
+  return true;
 }
 
 // ---------------------------------------------------------------------------
@@ -474,19 +522,22 @@ std::string read_file(const std::string& request_json) {
     // Support both plain path string and JSON object for backward compat
     if (!request_json.empty() && request_json[0] == '{') {
       auto req = json::parse(request_json);
-      path = req.value("path", "");
-      if (req.contains("offset") && req["offset"].is_number()) {
+      if (!req.is_object()) return error_result("Invalid request JSON: expected object");
+      std::string ferr;
+      if (!read_optional_string(req, "path", "", path, ferr)) return error_result(ferr);
+      if (req.contains("offset") && !req["offset"].is_null()) {
         if (!req["offset"].is_number_integer()) return error_result("offset must be an integer");
         if (req["offset"] < 1) return error_result("offset must be >= 1");
         offset = req["offset"].get<std::uint64_t>();
       }
-      if (req.contains("column")) {
+      if (req.contains("column") && !req["column"].is_null()) {
         if (!req["column"].is_number_integer() || req["column"] < 1) {
           return error_result("column must be an integer >= 1");
         }
         column = req["column"].get<std::uint64_t>();
       }
-      if (req.contains("limit") && req["limit"].is_number()) {
+      if (req.contains("limit") && !req["limit"].is_null()) {
+        if (!req["limit"].is_number_integer()) return error_result("limit must be an integer");
         if (req["limit"] < 1) return error_result("limit must be >= 1");
         limit = req["limit"] > 100000 ? 100000 : req["limit"].get<std::uint64_t>();
       }
@@ -497,6 +548,8 @@ std::string read_file(const std::string& request_json) {
   } catch (const json::parse_error&) {
     // If JSON parsing fails, treat as plain path
     path = request_json;
+  } catch (const json::exception& e) {
+    return error_result("Invalid request JSON: " + std::string(e.what()));
   }
 
   // Resolve the local path
@@ -876,10 +929,12 @@ std::string write_file(const std::string& request_json) {
   FileWriteOperation operation;
   try {
     auto req = json::parse(request_json);
+    if (!req.is_object()) return error_result("Invalid request JSON: expected object");
     if (auto error = resolve_write_operation(req, operation); !error.empty()) return error;
-    path = req.value("path", "");
-    content = req.value("content", "");
-  } catch (const json::parse_error& e) {
+    std::string ferr;
+    if (!read_optional_string(req, "path", "", path, ferr)) return error_result(ferr);
+    if (!read_optional_string(req, "content", "", content, ferr)) return error_result(ferr);
+  } catch (const json::exception& e) {
     return error_result("Invalid request JSON: " + std::string(e.what()));
   }
 
@@ -945,7 +1000,7 @@ std::string write_file(const std::string& request_json) {
   resp["created"] = created;
 
   LOG_INFO("write_file: " + resolved + " (" + std::to_string(content.size()) + " bytes, created=" + (created ? "true" : "false") + ")");
-  return resp.dump();
+  return safe_dump(resp);
 }
 
 // ---------------------------------------------------------------------------
@@ -1323,8 +1378,10 @@ std::string edit_file(const std::string& request_json) {
 
   try {
     auto req = json::parse(request_json);
+    if (!req.is_object()) return error_result("Invalid request JSON: expected object");
     if (auto error = resolve_write_operation(req, operation); !error.empty()) return error;
-    path = req.value("path", "");
+    std::string ferr;
+    if (!read_optional_string(req, "path", "", path, ferr)) return error_result(ferr);
     if (!req.contains("edits") || !req["edits"].is_array() || req["edits"].empty()) {
       return error_result("edits must contain at least one replacement");
     }
@@ -1335,12 +1392,17 @@ std::string edit_file(const std::string& request_json) {
         return error_result("edits entries must be objects");
       }
       EditPair p;
-      p.old_text = e.value("old_text", "");
-      p.new_text = e.value("new_text", "");
-      p.replace_all = e.value("replace_all", false);
+      if (!read_optional_string(e, "old_text", "", p.old_text, ferr)) return error_result(ferr);
+      if (!read_optional_string(e, "new_text", "", p.new_text, ferr)) return error_result(ferr);
+      if (e.contains("replace_all") && !e["replace_all"].is_null()) {
+        if (!e["replace_all"].is_boolean()) return error_result("replace_all must be a boolean");
+        p.replace_all = e["replace_all"].get<bool>();
+      } else {
+        p.replace_all = false;
+      }
       pairs.push_back(std::move(p));
     }
-  } catch (const json::parse_error& e) {
+  } catch (const json::exception& e) {
     return error_result("Invalid request JSON: " + std::string(e.what()));
   }
 
@@ -1455,7 +1517,7 @@ std::string edit_file(const std::string& request_json) {
       resp["error"] = "old_text not found in file";
       resp["pair"] = i;
       resp["diagnosis"] = std::move(*diagnosis);
-      return resp.dump();
+      return safe_dump(resp);
     }
     if (tier == MatchTier::Normalized) {
       any_normalized = true;
@@ -1591,7 +1653,7 @@ std::string list_dir(const std::string& path) {
   }
 
   // Enumerate
-  std::ostringstream entries;
+  json entries = json::array();
 
 #ifdef _WIN32
   const std::wstring wide_search = utf8_to_wide(resolved + "\\*");
@@ -1603,15 +1665,13 @@ std::string list_dir(const std::string& path) {
   if (h == INVALID_HANDLE_VALUE) {
     return error_result("Cannot read directory: " + path);
   }
-  bool first = true;
   do {
     const std::string name = wide_to_utf8(fd.cFileName);
     if (name == "." || name == "..") continue;
-    if (!first) entries << ",";
-    first = false;
-    entries << "{\"name\":\"" << json_escape(name) << "\",\"type\":\""
-            << ((fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) ? "directory" : "file")
-            << "\"}";
+    entries.push_back({
+        {"name", name},
+        {"type", (fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) ? "directory" : "file"},
+    });
   } while (FindNextFileW(h, &fd));
   FindClose(h);
 #else
@@ -1619,21 +1679,19 @@ std::string list_dir(const std::string& path) {
   if (!d) {
     return error_result("Cannot read directory: " + path);
   }
-  bool first = true;
   struct dirent* entry;
   while ((entry = readdir(d)) != nullptr) {
     if (std::strcmp(entry->d_name, ".") == 0 || std::strcmp(entry->d_name, "..") == 0) continue;
-    if (!first) entries << ",";
-    first = false;
     std::string full_path = resolved + "/" + entry->d_name;
-    entries << "{\"name\":\"" << json_escape(entry->d_name) << "\",\"type\":\""
-            << (is_dir(full_path) ? "directory" : "file")
-            << "\"}";
+    entries.push_back({
+        {"name", std::string(entry->d_name)},
+        {"type", is_dir(full_path) ? "directory" : "file"},
+    });
   }
   closedir(d);
 #endif
 
-  std::string entries_json = "[" + entries.str() + "]";
+  std::string entries_json = safe_dump(entries);
   std::string result = ok_result(entries_json);
   LOG_INFO("list_dir: " + resolved + " (" + result + ")");
   return result;
@@ -1800,13 +1858,18 @@ std::string glob_file(const std::string& request_json) {
   int max_results = 200;
   try {
     auto req = json::parse(request_json);
-    if (req.contains("root") && !req["root"].is_string()) return error_result("root must be a directory path");
-    requested_root = req.value("root", ".");
-    pattern = req.value("pattern", "");
-    if (req.contains("max_results") && req["max_results"].is_number()) {
+    if (!req.is_object()) return error_result("Invalid request JSON: expected object");
+    if (req.contains("root") && !req["root"].is_null() && !req["root"].is_string()) {
+      return error_result("root must be a directory path");
+    }
+    std::string ferr;
+    if (!read_optional_string(req, "root", ".", requested_root, ferr)) return error_result("root must be a directory path");
+    if (!read_optional_string(req, "pattern", "", pattern, ferr)) return error_result(ferr);
+    if (req.contains("max_results") && !req["max_results"].is_null()) {
+      if (!req["max_results"].is_number()) return error_result("max_results must be a number");
       max_results = req["max_results"].get<int>();
     }
-  } catch (const json::parse_error& e) {
+  } catch (const json::exception& e) {
     return error_result("Invalid request JSON: " + std::string(e.what()));
   }
 
@@ -1871,7 +1934,7 @@ std::string glob_file(const std::string& request_json) {
     json resp;
     resp["ok"] = false;
     resp["error"] = "search failed: " + err;
-    return resp.dump();
+    return safe_dump(resp);
   }
 
   size_t count = paths.size();
@@ -1885,7 +1948,7 @@ std::string glob_file(const std::string& request_json) {
 
   LOG_INFO("glob_file: pattern=" + pattern + " matched=" + std::to_string(count) +
            " truncated=" + (truncated ? "true" : "false"));
-  return resp.dump();
+  return safe_dump(resp);
 }
 
 // ---------------------------------------------------------------------------
@@ -1975,17 +2038,23 @@ std::string grep_file(const std::string& request_json) {
   int max_results = 100;
   try {
     auto req = json::parse(request_json);
-    if (req.contains("root") && !req["root"].is_string()) return error_result("root must be a directory path");
-    requested_root = req.value("root", ".");
-    pattern = req.value("pattern", "");
-    glob = req.value("glob", "");
-    if (req.contains("ignore_case") && req["ignore_case"].is_boolean()) {
+    if (!req.is_object()) return error_result("Invalid request JSON: expected object");
+    if (req.contains("root") && !req["root"].is_null() && !req["root"].is_string()) {
+      return error_result("root must be a directory path");
+    }
+    std::string ferr;
+    if (!read_optional_string(req, "root", ".", requested_root, ferr)) return error_result("root must be a directory path");
+    if (!read_optional_string(req, "pattern", "", pattern, ferr)) return error_result(ferr);
+    if (!read_optional_string(req, "glob", "", glob, ferr)) return error_result(ferr);
+    if (req.contains("ignore_case") && !req["ignore_case"].is_null()) {
+      if (!req["ignore_case"].is_boolean()) return error_result("ignore_case must be a boolean");
       ignore_case = req["ignore_case"].get<bool>();
     }
-    if (req.contains("max_results") && req["max_results"].is_number()) {
+    if (req.contains("max_results") && !req["max_results"].is_null()) {
+      if (!req["max_results"].is_number()) return error_result("max_results must be a number");
       max_results = req["max_results"].get<int>();
     }
-  } catch (const json::parse_error& e) {
+  } catch (const json::exception& e) {
     return error_result("Invalid request JSON: " + std::string(e.what()));
   }
 
@@ -2050,7 +2119,7 @@ std::string grep_file(const std::string& request_json) {
       } catch (...) {
         continue;  // lenient — skip unparseable lines
       }
-      if (!msg.is_object() || !msg.contains("type")) continue;
+      if (!msg.is_object() || !msg.contains("type") || !msg["type"].is_string()) continue;
       std::string type = msg["type"].get<std::string>();
       if (type == "match") {
         if (matches.size() < static_cast<size_t>(max_results)) {
@@ -2094,7 +2163,7 @@ std::string grep_file(const std::string& request_json) {
       resp["error"] = regex_error
           ? ("invalid regex: " + res.stderr_data)
           : ("search failed: " + (res.stderr_data.empty() ? "unknown ripgrep error" : res.stderr_data));
-      return resp.dump();
+      return safe_dump(resp);
     }
   }
 
@@ -2105,7 +2174,7 @@ std::string grep_file(const std::string& request_json) {
   if (truncated) resp["truncated"] = true;
   LOG_INFO("grep_file: pattern=" + pattern + " matches=" + std::to_string(matches.size()) +
            " truncated=" + (truncated ? "true" : "false"));
-  return resp.dump();
+  return safe_dump(resp);
 }
 
 // ---------------------------------------------------------------------------
@@ -2148,12 +2217,16 @@ std::string read_image(const std::string& request_json) {
   try {
     if (!request_json.empty() && request_json[0] == '{') {
       auto req = json::parse(request_json);
-      path = req.value("path", "");
+      if (!req.is_object()) return error_result("Invalid request JSON: expected object");
+      std::string ferr;
+      if (!read_optional_string(req, "path", "", path, ferr)) return error_result(ferr);
     } else {
       path = request_json;
     }
   } catch (const json::parse_error&) {
     path = request_json;
+  } catch (const json::exception& e) {
+    return error_result("Invalid request JSON: " + std::string(e.what()));
   }
   if (path.empty()) return error_result("Missing required parameter: path");
 
@@ -2298,8 +2371,10 @@ std::string read_clipboard_image(const std::string& request_json) {
   std::string dest_dir;
   try {
     auto req = json::parse(request_json);
-    dest_dir = req.value("dest_dir", "");
-  } catch (const json::parse_error&) {
+    if (!req.is_object()) return error_result("Invalid request JSON: expected object");
+    std::string ferr;
+    if (!read_optional_string(req, "dest_dir", "", dest_dir, ferr)) return error_result(ferr);
+  } catch (const json::exception&) {
     return error_result("Invalid request JSON");
   }
   if (dest_dir.empty()) return error_result("Missing required parameter: dest_dir");

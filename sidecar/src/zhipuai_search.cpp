@@ -1,4 +1,5 @@
 #include "zhipuai_search.h"
+#include "model_gateway.h"
 #include "search_provider.h"
 #include "logger.h"
 #include "tools.h"
@@ -123,6 +124,10 @@ ProviderResult ZhipuAISearch::search(
   std::string body_str = body.dump();
 
   // ---- Create curl handle ----
+  if (!ensure_curl_global_init()) {
+    result.error = {"ZhipuAI: curl_global_init failed", false};
+    return result;
+  }
   CURL* curl = curl_easy_init();
   if (!curl) {
     result.error = {"ZhipuAI: curl_easy_init failed", false};
@@ -174,9 +179,10 @@ ProviderResult ZhipuAISearch::search(
     // or nested {"error":{"code":"...","message":"..."}} format. Try both.
     try {
       auto err_json = json::parse(ctx.body);
-      if (err_json.contains("error") && err_json["error"].contains("message")) {
+      if (err_json.is_object() && err_json.contains("error") && err_json["error"].is_object() &&
+          err_json["error"].contains("message") && err_json["error"]["message"].is_string()) {
         err += " — " + err_json["error"]["message"].get<std::string>();
-      } else if (err_json.contains("message") && err_json["message"].is_string()) {
+      } else if (err_json.is_object() && err_json.contains("message") && err_json["message"].is_string()) {
         err += " — " + err_json["message"].get<std::string>();
       }
     } catch (...) {}
@@ -193,19 +199,24 @@ ProviderResult ZhipuAISearch::search(
   LOG_INFO("ZhipuAI: response HTTP " + std::to_string(http_code) + " body_len=" + std::to_string(ctx.body.size()));
   try {
     auto resp = json::parse(ctx.body);
+    if (!resp.is_object()) {
+      result.error = {"ZhipuAI: invalid JSON response", false};
+      goto cooldown;
+    }
 
     // Log top-level id/created for tracing (not exposed to upper layers)
-    if (resp.contains("id")) {
+    if (resp.contains("id") && resp["id"].is_string()) {
       LOG_INFO("ZhipuAI: request id=" + resp["id"].get<std::string>());
     }
 
     // Parse search_result[] — the only result source (no synthesized answer)
     if (resp.contains("search_result") && resp["search_result"].is_array()) {
       for (auto& item : resp["search_result"]) {
+        if (!item.is_object()) continue;
         SearchResult r;
-        if (item.contains("title")) r.title = item["title"].get<std::string>();
-        if (item.contains("link")) r.url = item["link"].get<std::string>();
-        if (item.contains("content")) r.content = item["content"].get<std::string>();
+        if (item.contains("title") && item["title"].is_string()) r.title = item["title"].get<std::string>();
+        if (item.contains("link") && item["link"].is_string()) r.url = item["link"].get<std::string>();
+        if (item.contains("content") && item["content"].is_string()) r.content = item["content"].get<std::string>();
         // Include results that have at least title+link OR non-empty content
         if (!r.content.empty() || (!r.title.empty() && !r.url.empty())) {
           result.results.push_back(std::move(r));
@@ -215,7 +226,7 @@ ProviderResult ZhipuAISearch::search(
 
     LOG_INFO("ZhipuAI search: " + std::to_string(result.results.size()) + " results");
 
-  } catch (const json::parse_error& e) {
+  } catch (const json::exception& e) {
     LOG_ERR("ZhipuAI: failed to parse response JSON — " + std::string(e.what()));
     LOG_ERR("ZhipuAI: raw body prefix=" + ctx.body.substr(0, 512));
     result.error = {"ZhipuAI: invalid JSON response", false};

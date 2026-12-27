@@ -198,19 +198,19 @@
 - **WHEN** the curl fallback fetches a 500KB HTML page
 - **THEN** the full response body SHALL be received and processed without truncation
 
-### S-19783508d116b9fe.c94e9cddea0e2680 Chunked response bounded by timeout
+### S-1d75cca89e56ddaf.fc119a7bf61612c2 Chunked or compressed response exceeding 10MB decompressed limit is aborted
 
 **Curl fallback size protection** · 主规格
 
-- **WHEN** the curl fallback fetches a chunked response (no Content-Length) that streams indefinitely
-- **THEN** the 15-second timeout SHALL terminate the transfer
+- **WHEN** the curl fallback fetches a chunked or compressed response (no truthful Content-Length) that yields more than 10MB of decompressed bytes
+- **THEN** `fetch_write_callback` SHALL abort the transfer and `web_fetch` SHALL return a size-rejection error naming the 10MB limit and requested URL instead of buffering unbounded memory
 
-### S-4799f11225a38550.67d8de5956519b8e 体积被拒时的说明要指名上限与网址
+### S-4799f11225a38550.d04960f7af448c99 体积被拒时的说明要指名上限与网址
 
 **Curl fallback size protection** · 主规格
 
-- **WHEN** 响应因为 Content-Length 超过 10MB 而被拒
-- **THEN** 错误说明 SHALL 含上限（10MB）、服务端声明的体积、以及本次请求的网址；只回 `Fetch failed: <libcurl 英文原文>` SHALL 算不满足本场景
+- **WHEN** 响应因为 Content-Length 或流式解压体积超过 10MB 而被拒
+- **THEN** 错误说明 SHALL 含上限（10MB）、服务端声明的体积（未知时注明未知）、以及本次请求的网址；只回 `Fetch failed: <libcurl 英文原文>` SHALL 算不满足本场景
 
 ### S-8b0cace0506d27b1.04ac2327b34663be 正文超预览阈值时交付 spill 引用而不是硬切
 
@@ -295,3 +295,17 @@
 
 - **WHEN** 渲染一轮长正文 `web_fetch` 的结果卡片
 - **THEN** 卡片内容项拿到的文本 SHALL 与发给模型的正文为同一字符串（同为预览加引用行形态）；卡片结果行的 200 字符折叠摘要按第 5 项处理——它显示的是这份字符串的开头，不另取第二份正文
+
+### S-e0f52dbcb0114b63.7855f704ece27688 Userinfo SSRF bypass, backslash authority, and IPv6 loopback/unspecified literals are blocked unconditionally
+
+**Unconditional strict SSRF URL parsing, attribute-aware HTML stripping, and wide Windows paths** · 主规格
+
+- **WHEN** `web_fetch` is given `http://example.com@127.0.0.1/`, `http://127.0.0.1\@example.com/`, `http://[::1]/`, or `http://[::]/` (whether or not Python is available)
+- **THEN** pre-flight validation blocks the request before any network or subprocess connection is attempted.
+
+### S-10bec556a70079c3.3a85a46c7ade3ce4 Attributed script and style tags are stripped cleanly
+
+**Unconditional strict SSRF URL parsing, attribute-aware HTML stripping, and wide Windows paths** · 主规格
+
+- **WHEN** HTML contains `<script type="text/javascript">secret()</script>` or `<style media="screen">.a{color:red}</style>`
+- **THEN** `strip_html_tags` removes the entire script/style block content and preserves surrounding visible text.

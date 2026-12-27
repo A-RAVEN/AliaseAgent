@@ -43,3 +43,17 @@
 
 - **WHEN** 一次搜索同时发给两个后端，其中一个失败
 - **THEN** 返回里那个后端 SHALL 带自己的错误说明，另一个后端的结果 SHALL 照常返回
+
+### S-dd8ee438d69bc77b.7da64f1b701ba514 Malformed OpenAI SSE field types and space-free data prefix are handled safely
+
+**Exception-safe OpenAI SSE transport and non-blocking search dispatch** · 主规格
+
+- **WHEN** an OpenAI SSE chunk arrives as `data:{"choices":[{"delta":{"content":123}}]}` or `data:{"choices":[{"delta":{"content":"ok"}}]}`
+- **THEN** the space-free `"data:"` line is parsed, invalid field types do not throw into libcurl, and `curl_slist` headers are freed when the request completes.
+
+### S-9c0a804b5f251aaa.8e9042b29773f219 Timed-out search provider does not lock out concurrent callers
+
+**Exception-safe OpenAI SSE transport and non-blocking search dispatch** · 主规格
+
+- **WHEN** one search provider blocks until timeout inside `dispatch_web_search`
+- **THEN** `g_dispatch_mutex` is not held during provider execution or `std::future` teardown, allowing concurrent search dispatches to proceed without blocking for 60 seconds.

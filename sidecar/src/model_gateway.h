@@ -41,6 +41,8 @@ public:
 
   /// Set the network inactivity timeout in seconds (default 120).
   void set_timeout(long seconds);
+  using BodyWriter = std::function<bool(int, const char*, uint64_t)>;
+  void bind_writer(BodyWriter writer);
   void observe_upload(StreamCallback callback);
 
   /// Cancel the in-flight request (if any). Thread-safe; returns immediately.
@@ -68,5 +70,8 @@ public:
 /// 抠不出任何东西时返回空串 —— 调用方据此说明"服务端没有给出更多信息"，不许编。
 /// 纯函数：不联网。
 std::string describe_api_error_reason(const std::string& raw_body);
+
+/// Ensure libcurl process-global state is initialized exactly once (thread-safe).
+bool ensure_curl_global_init();
 
 #endif

@@ -161,8 +161,11 @@ mod tests {
                 format!("{other} 说：{}", bodies[1 - own])
             );
             let mut record = usage::Record::begin(&turn, &cfg, "main", &json!({}), None).unwrap();
-            record.uploaded(&turn, "fixture".into(), 1);
-            capture(&turn, &cfg, &system, &messages, &defs, &record);
+            use sha2::Digest;
+            let body=serde_json::to_vec(&json!({"system":system,"messages":messages,"tools":defs})).unwrap();
+            history::Origin::turn(&turn,&record.id).put(&*db(core).unwrap(),"request",None,&body).unwrap();
+            record.uploaded(&turn, format!("{:x}",sha2::Sha256::digest(&body)),body.len());
+            capture(&turn, &cfg, &system, &messages, &defs, &record).unwrap();
             record.finish(&turn, "completed", &Value::Null);
             turn.finish();
             let view = store::handle(core, "group.view", &json!({"groupId":sid,"memberId":id}))

@@ -88,6 +88,8 @@ class Context {
 
   // ---- 在途计数与生命周期 -------------------------------------------------
   void enter();
+  /// 原子/持锁进入：若已开始销毁则返回 false（闭合 resolve_handle -> Lease TOCTOU）。
+  bool try_enter();
   void leave();
   int in_flight() const;
   void mark_disposing();

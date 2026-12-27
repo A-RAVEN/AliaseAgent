@@ -43,7 +43,6 @@ class MainActivity : Activity() {
     private companion object {
         const val SCAN_REQUEST = 41
         const val IMAGE_REQUEST = 42
-        const val IMAGE_REQUEST_ACTIVE = "image_request_active"
     }
 
     private val preferences by lazy { getSharedPreferences("connection", MODE_PRIVATE) }
@@ -58,6 +57,7 @@ class MainActivity : Activity() {
     private var previousPage: WebView? = null
     private var imageResult: ValueCallback<Array<Uri>>? = null
     private var imageRequestActive = false
+    private var imageRequestKind: ImageSelection.Kind? = null
     private var scriptDialog: AlertDialog? = null
     private var origin: String? = null
     private var pendingInvite: String? = null
@@ -72,7 +72,10 @@ class MainActivity : Activity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        imageRequestActive = savedInstanceState?.getBoolean(IMAGE_REQUEST_ACTIVE) == true
+        // A recreated Activity has no surviving WebView ValueCallback, so never restore
+        // a stale imageRequestActive flag that would permanently block future pickers.
+        imageRequestActive = false
+        imageRequestKind = null
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setBackgroundColor(Color.rgb(17, 21, 33))
@@ -159,10 +162,12 @@ class MainActivity : Activity() {
         super.onActivityResult(requestCode, resultCode, data)
         if (requestCode == IMAGE_REQUEST) {
             imageRequestActive = false
+            val kind = imageRequestKind
+            imageRequestKind = null
             val callback = imageResult
             imageResult = null
             if (callback != null) {
-                val selection = if (resultCode == RESULT_OK) selectedImages(data) else null
+                val selection = if (resultCode == RESULT_OK && kind != null) selectedImages(data, kind) else null
                 callback.onReceiveValue(selection)
             }
             return
@@ -194,22 +199,25 @@ class MainActivity : Activity() {
 
     private fun cancelPageInteractions() {
         scriptDialog?.cancel()
+        imageRequestActive = false
+        imageRequestKind = null
         val callback = imageResult
         imageResult = null
         callback?.onReceiveValue(null)
     }
 
-    private fun selectedImages(data: Intent?): Array<Uri>? {
+    private fun selectedImages(data: Intent?, kind: ImageSelection.Kind): Array<Uri>? {
         val clip = data?.clipData
         val uris = if (clip == null) listOfNotNull(data?.data)
         else List(clip.itemCount) { clip.getItemAt(it).uri }.filterNotNull()
-        // Only return system-picker results with an explicit read grant and an image MIME type.
+        // Only return system-picker results with an explicit read grant and a MIME type
+        // matching the requested selection kind (image vs audio/video media).
         return uris.takeIf { selection ->
             selection.isNotEmpty() && selection.all { uri ->
                 uri.scheme == "content" &&
                     checkUriPermission(uri, Process.myPid(), Process.myUid(),
                         Intent.FLAG_GRANT_READ_URI_PERMISSION) == PackageManager.PERMISSION_GRANTED &&
-                    runCatching { ImageSelection.acceptsResult(uri.scheme, contentResolver.getType(uri)) }
+                    runCatching { ImageSelection.acceptsResult(kind, uri.scheme, contentResolver.getType(uri)) }
                         .getOrDefault(false)
             }
         }?.toTypedArray()
@@ -295,25 +303,36 @@ class MainActivity : Activity() {
             fileChooserParams: FileChooserParams,
         ): Boolean {
             val mode = fileChooserParams.mode
-            if (!isActive(webView) || !hasWindowFocus() || imageRequestActive ||
-                !ImageSelection.acceptsRequest(fileChooserParams.acceptTypes, mode)) {
+            val kind = ImageSelection.classifyRequest(fileChooserParams.acceptTypes, mode)
+            if (!isActive(webView) || !hasWindowFocus() || imageRequestActive || kind == null) {
                 filePathCallback.onReceiveValue(null)
                 return true
             }
             val intent = Intent(Intent.ACTION_GET_CONTENT).apply {
                 addCategory(Intent.CATEGORY_OPENABLE)
-                type = "image/*"
+                if (kind == ImageSelection.Kind.IMAGE) {
+                    type = "image/*"
+                } else {
+                    type = "*/*"
+                    putExtra(Intent.EXTRA_MIME_TYPES, arrayOf("video/mp4", "audio/*"))
+                }
                 putExtra(Intent.EXTRA_ALLOW_MULTIPLE, mode == FileChooserParams.MODE_OPEN_MULTIPLE)
             }
             imageResult = filePathCallback
             imageRequestActive = true
+            imageRequestKind = kind
             try {
                 startActivityForResult(intent, IMAGE_REQUEST)
             } catch (_: ActivityNotFoundException) {
                 imageRequestActive = false
+                imageRequestKind = null
                 imageResult = null
                 filePathCallback.onReceiveValue(null)
-                Toast.makeText(this@MainActivity, "未找到可选择图片的应用", Toast.LENGTH_SHORT).show()
+                Toast.makeText(
+                    this@MainActivity,
+                    if (kind == ImageSelection.Kind.IMAGE) "未找到可选择图片的应用" else "未找到可选择音视频的应用",
+                    Toast.LENGTH_SHORT,
+                ).show()
             }
             return true
         }
@@ -454,7 +473,12 @@ class MainActivity : Activity() {
             }
         }
         override fun onRenderProcessGone(view: WebView, detail: RenderProcessGoneDetail): Boolean {
-            if (browser === view) showFailure("聊天页面已关闭", "重新连接即可打开原电脑。")
+            if (previousPage === view) {
+                previousPage = null
+                view.destroy()
+            } else if (browser === view) {
+                showFailure("聊天页面已关闭", "重新连接即可打开原电脑。")
+            }
             return true
         }
     }
@@ -522,7 +546,6 @@ class MainActivity : Activity() {
     }
     override fun onSaveInstanceState(outState: Bundle) {
         super.onSaveInstanceState(outState)
-        outState.putBoolean(IMAGE_REQUEST_ACTIVE, imageRequestActive)
     }
     override fun onDestroy() {
         previousPage?.destroy()

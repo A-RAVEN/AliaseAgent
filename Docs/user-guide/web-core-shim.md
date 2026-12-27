@@ -271,6 +271,7 @@ web 客户端本身是独立子项目，回退到最少形态就是恢复 `web/s
 | `group.work.resolve` | `{"groupId": "G", "id": "W1", "requestId": "req2"}` | 核心重启后仅在核对旧操作已停止时解除执行占用，保留任务归属。 |
 | `group.work.policy` | `{"groupId": "G"}` | 省略 exemptions 查询，空数组关闭调查豁免，null 恢复继承。 |
 | `group.work.trust` | `{"groupId": "G", "binding": "mcp:...", "trusted": false}` | 按 policy 返回的精确绑定设置全应用 MCP 豁免，影响所有继承群。 |
+| `group.reading` | `{"groupId": "G", "action": "state\|preview\|enable\|disable\|mode\|get\|generate\|retry", ...}` | 群聊阅读方式与独立摘要管理：`mode` 切 `default`/`all`/`brief`，`enable` 需明确确认发送范围与费用，`get`/`generate`/`retry` 按原发送标识与公开序号读回或重试摘要，不重跑工作。 |
 | `group.list` | 无 | `{groups:[{...session, reactionsEnabled, maxRounds, workspace, busy, runningMemberId, members:[{id,name,template,removedAt,overrides,effective}]}]}`；含已移除成员；`maxRounds` 是整数或 null；`workspace` 是组的工作路径设置值（字符串或 null）；`busy` 是布尔、`runningMemberId` 是当前运行成员或 null（成员间隙为 null），供断线重连后恢复「链在跑」 |
 | `group.delete` | `{groupId}` | `{groupId, deleted:true}`；先停反应链、再取消并销毁成员实例，成员/消息/摘要随外键级联删除 |
 | `group.member.add` | `{groupId, name, templateName, overrides?}` | `{groupId, member}`；重名/空名/未知模板/非法覆盖层都可归因拒绝 |

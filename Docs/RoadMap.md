@@ -4,22 +4,83 @@
 > **可以勾选的待办条目只有一份，在根目录 `TODO.md`** —— 这里不复制清单，避免两处真相打架。
 > 每个阶段做完，回来改本节的状态行，并在 `TODO.md` 里勾掉对应条目。
 
-## 对话无损保存、禁止重复摘要与全量重测（提案）
+## 2026-12-26 全仓审计后的统一执行顺序（阶段 A → E）
 
-[同一 change](../openspec/changes/preserve-lossless-agent-history/proposal.md) 先完成逐事件原件、摘要永久保留、禁止重复生成和跨重启回看。只有确证系统故障导致摘要未完成才可续缺段。验证升级和冻结范围后，由用户本人一次性清理开发版全部旧群和对话，再按[常设全量手册](Regression/README.md)重测全产品。新增规格用例随变更同步，后续全测不再重搜项目。此次清理不作为日常全测步骤。
+> 基线 `d6a2430` 及当前未提交的 `preserve-lossless-agent-history` WIP。本次为全仓只读静态审计，均核实生产可达路径，未运行产品或改动既有聊天与归档证据；可勾选待办另按需落入 `TODO.md`，确认缺陷详目落入 `Docs/known-bugs.md`。2026-12-26 用户明确同意按下列 A → B → C → D → E 顺序推进，并将「无损历史核心能力收口」与「整仓 3,552 项全产品大回归」解耦（不降低全产品回归判据，改为在修完跨端 P0 崩溃/死锁后的阶段 D 独立执行）。下方「对话无损保存…」「2026-12-26 群聊工作简化」「2026-12-25 活跃变更」三节分别对应本节的**阶段 A / 阶段 D**、**阶段 B**、**阶段 B / 阶段 D 收尾**。
 
-## 2026-12-26 群聊工作简化
+### 阶段 A · 已完成并归档（2026-12-26）：`preserve-lossless-agent-history` WIP 止血与核心验证
+
+> **状态**：**已完成、独立复审 PASS 并归档**（`openspec/changes/archive/2026-12-26-preserve-lossless-agent-history`）。全部 WIP 审计缺陷已修复并通过开发版真实路径验证（原件与已移除成员历史回看、真实 L1→L2 二级摘要及重启复用；独立后审 `3648ea8c` PASS）；整仓 3,552 项全产品回归按既定安排解耦至**阶段 D**。
+
+**为什么排第一**：开发版库 `%USERPROFILE%\.aliasagent-dev\aliasagent.db` 已升级到 SQLite v37（不可回退到 `master` 的 v36），且工作区挂着 68+ 未提交文件。若不先修当前 WIP 的触发器双倍写、ACP 凭据明文、spill 漏存与未开 WAL 逐块刷盘，后续在开发版每跑一次验证都会持续写入脏数据并被刷盘拖慢。
+
+- **仓库与门禁止血**：还原已归档文件 [execution.md](../openspec/changes/archive/2026-12-21-add-async-video-generation/execution.md) 工作区中的误触乱码；在 [web-core-shim.md](user-guide/web-core-shim.md) 补齐 `group.reading` 文档行，使 `python scripts/check_native_sources.py` 恢复通过。
+- **触发器与 v37 原地升级正确性**：为 [history.sql](../rust/core-host/src/native/store/history.sql) 的 `history_before_edit` 增加 `WHEN OLD.seq IS NOT NULL`，在 [ledger.rs](../rust/core-host/src/native/chat/ledger.rs)（`accept`）将外部/独立参与者的 `author` 直接随初始 `INSERT INTO messages` 写入（消除 `assign_inserted_seq` 之后二次 `UPDATE author` 导致的幽灵修订，同时让 `history_external_label` 自然生效），并在初始化时显式 `DROP TRIGGER IF EXISTS` 后重建且在 `version >= 36` 路径下无条件补齐新索引（避免对已升级到 v37 的 dev 库静默空转）。
+- **ACP 凭据防明文落库**：修复 [external.rs](../rust/core-host/src/native/chat/external.rs)（`ExchangeHistory::inbound`）与 [acp.rs](../rust/core-host/src/native/chat/external/acp.rs)，识别 ACP `session/update` 中的 `mcp_register_*` 调用（含 `mcp__aliasagent__` 等前缀），防止 `headers`/`env` 凭据未经 DPAPI 加密直接存入 `history_bytes`。
+- **原件完整性与并行批边界**：让 [model.rs](../rust/core-host/src/native/chat/model.rs)（`deliver` 及并行只读工具批次）与 [history.rs](../rust/core-host/src/native/chat/history.rs)（`command`）覆盖 `web_fetch`（`*-content.txt`）与 `load_skill`（`*-skill.txt`）的 spill 原件，同步补齐 [legacy/review.rs](../rust/core-host/src/native/chat/legacy/review.rs)（`recognized`）防止误报 `unverifiedFiles` 阻塞清理；修复并行只读批遇前项出错提前 `?` 返回导致后续已完成调用永久停在 `unresolved`，并在 `deliver_stored` 重读非附件图片时校验元数据。
+- **失效摘要死循环拒压**：对齐 [fold/checkpoint.rs](../rust/core-host/src/native/chat/fold/checkpoint.rs)（`reserve`）与 [fold.rs](../rust/core-host/src/native/chat/fold.rs) / [compaction_plan.rs](../rust/core-host/src/compaction_plan.rs)，禁止每轮将已失效但永久不可重压的节点（`source_proof IS NULL`）重复排入 `stale`/`rebuild` 产生无限 `rejected` 尝试与报错。
+- **已移除成员历史权限与前端边界**：对齐 [history.rs](../rust/core-host/src/native/chat/history.rs)（`read`）、[ledger.rs](../rust/core-host/src/native/chat/ledger.rs)（`detail`）、[usage.rs](../rust/core-host/src/native/chat/usage.rs)（`list`）的 `removed_at IS NULL` 校验与 [GroupView.tsx](../web/src/group/GroupView.tsx) 的 `<History>`（及 `message.query`、`methods.json`），消除查看已移除成员历史、快照详情与用量必报 `-32602` 的矛盾；为 [History.tsx](../web/src/group/History.tsx)（`Original.load`）补卸载/折叠取消与大二进制载荷分页防卡死。
+- **SQLite 事务、索引与存储成本**：在 [database.rs](../rust/core-host/src/native/store/database.rs)（`open`）配置 `PRAGMA journal_mode = WAL`、`synchronous = NORMAL`、`busy_timeout`，消除 `Origin::writer` 在 SSE `write_callback` 中逐块抢全局 `core.db` 锁单独事务刷盘（及含 `mcp_register` 时锁内同步 DPAPI 加密）的阻塞；补齐 `work_audit(work)` 索引、消除 [files.rs](../rust/core-host/src/native/resources/files.rs)（`allow_attachment`）对 `messages` 的 `instr` 全表扫描、为 `fold/checkpoint.rs` 查询补分区键、优化 `snapshot_at` 逐条全量解压且遇单条损坏即阻断读旧快照的问题、移出 [video_jobs.rs](../rust/core-host/src/native/video_jobs.rs)（`conn`）的每次查库 DDL，并将大 spill/附件读写移出 Tokio 工作线程与 `turn.state.chain` 锁；评估控制 `dispatch`/`request`/`snapshot` 与未压缩 `history_materials` 的二次方存储增长。
+- **网关写入回调、确认边界与核心验收**：修复 [model_gateway.cpp](../sidecar/src/model_gateway.cpp) 新 `writer` 回调的 0 字节 veto 不中止传输、`writer(1)` 否决后仍调 `writer(2)`、`writer(2)` 失败漏调 `on_done`、超 48 MiB 预算前先落库等问题，并补全 [MainForm.cs](../shell/AliasAgent.Desktop/MainForm.cs)（`BindReview`）中 `WaitForPipeDrain` 不可取消及窗体销毁异常边界；完成本 change 自身的工程回归、写入成本核对与核心真实路径验收（含 `8.3` 真实 L1→L2 二级摘要与重启验证），达到待归档状态。
+
+### 阶段 B · 已收口（2026-12-26，保留未通过活跃变更）：消除规格冲突与旧队列收口
+
+> **状态**：**已完成本轮收口**。已被替代的 12/12 僵尸变更 `verify-group-work-before-completion` 与 `fix-member-mcp-registration` 已按 `--skip-specs` 归档移出活跃目录（保留历史证据）；`simplify-group-tools-from-chat-evidence` 原题复测 `6.2` 仅 B 项通过、A 与 C1 仍失败，故如实保留未通过与活跃态；`reliable-group-work-dispatch`、`fix-mcp-and-template-tool-selection`、`correct-context-calibration-and-threshold-fallback` 与 `generate-music-from-references` 均如实保持开放；`preserve-lossless-agent-history` 已合并 7 份增量并安全归档。
+
+**为什么排在阶段 A 之后、阶段 C 之前**：`preserve-lossless-agent-history` 包含 1 份新规格（`agent-conversation-history`）与 6 份修改主规格，其中 3 份（`agent-group-chat` 四重、`agent-management-cli` 二重、`context-compaction` 二重）与其他活跃 change 重叠；全部 8 个活跃 change 合计在 6 份主规格上存在重叠（另含 `group-task-authorization`、`mcp-client`、`tool-call-guidance`）。必须在同步主 spec 归档前先把旧队列理清，否则会造成规格互相覆盖；而把工作区 68+ 文件和旧队列安全收口后，主线才具备干净基线继续立项。
+
+- **按事实收口僵尸与停滞 change**：对已被 12 月 25 日审计撤回且被 `simplify-group-tools-from-chat-evidence` 推翻的 `verify-group-work-before-completion`（12/12）与 `fix-member-mcp-registration`（12/12）标明被替代并收口移出活跃目录（保留历史证据不删）；明确无外部后端的 `generate-music-from-references`（0/9）保持挂起不阻塞主线；统一 `.agent/` 与 `.claude/skills/` 重复副本。
+- **收尾 `simplify-group-tools-from-chat-evidence` 并对齐重叠项**：完成其剩余的 `6.2`（A/B/C1 补验）与 `6.3`（独立后审），优先归档并同步 10 份主 spec，同时按 [overlap.md](../openspec/changes/simplify-group-tools-from-chat-evidence/overlap.md) 收敛 `reliable-group-work-dispatch`（8–9）与 `fix-mcp-and-template-tool-selection`（14–17）中被替换的旧契约并闭环剩余有效需求。
+- **归档 `preserve-lossless-agent-history`**：基于最新主 spec 逐段合并 7 份增量，完成独立后审与归档，让 68+ 核心代码文件落入干净主线。
+
+### 阶段 C · 已完成并归档（2026-12-26，C1 + C2）：独立小 change 修复 C++ Sidecar / 桌面壳 / Web / Android P0 硬 Bug
+
+> **状态**：**C1 与 C2 均已完成、通过独立前审与独立后审并归档**（`openspec/changes/archive/2026-12-26-harden-sidecar-ffi-and-runtime-safety` 与 `openspec/changes/archive/2026-12-26-harden-desktop-shell-web-and-mobile-contracts`；全量 106 份主规格校验通过、`sync_regression_cases.py --check` 同步 2,946 条用例、`check_native_sources.py` 通过）。
+> - **C1 实证**：Catch2 56/56（3,764 assertions）、Rust `gateway::tests` 2/2 + 5/5 `--ignored` 真实 DLL；开发版原地更新 Release `sidecar.dll`（`49c29a2f...`）并完成 GBK `grep_file` 崩→修前后真实验证（`ALERTS=0`，截图 `build/history-review/stage-c1-gbk-accept.png`）；独立后审 `b3ad618c` PASS。
+> - **C2 实证**：Desktop Shell xUnit 37/37（含 STA 托盘点击延迟释放、后台线程告警 UI 编组、64 KiB 上限、多线程 `SafeJobHandle` 并发释放、核心退出句柄清理）、Rust 移动端 `group.task.get(publicOnly:true)`/`videoAnalysis.setDefault` 与 CLI 目录 13/13、Web Vitest 68/68（742/742 用例）+ `vite build`、Android JVM `ImageSelectionTest` 4/4；开发版原地构建 `shell/dist/AliasAgent.Desktop.exe` 并验证真实 GUI 截图（`build/history-review/stage-c2-dev-accept.png`）、实时 `workspace.inspect`（`firstSeq/lastSeq/loadedCount`）、实时 `group.task.get(publicOnly:true)` 与礼停 `core.shutdown`（`exit=0, ALERTS=0`, 16706 释放）；独立后审 `9361d4ac` PASS。
+> - **明确限制**：本次无人值守 PC-only 环境未提供真机 Android 手机，Android 端媒体选择器与 WebView 崩溃恢复仅覆盖本地 JVM 单测，真机 GUI 仍为待验。
+
+**为什么排在阶段 D 全产品大回归之前**：当前存在跨 FFI 直接崩进程、浏览器超时永久死锁、桌面壳忙时误判失联强杀、移动端必报 `-32601` 与 Android 音视频静默拦截等确定性故障。必须先按模块开聚焦的独立 change 把这些硬 Bug 修掉，避免带着已知崩溃和死锁去跑大批量全测。
+
+- **C++ Sidecar 崩溃、死锁、安全与路径**：
+  - 跨 FFI 异常安全（Critical）：为 [context_api.cpp](../sidecar/src/context_api.cpp) 缺失的 `glob_file`、`grep_file`、`read_image`、`read_clipboard_image`、`list_dir` 统一套用 `guarded(...)`；在 [tools.cpp](../sidecar/src/tools.cpp) 捕获 `nlohmann::json::exception`（不再只抓 `parse_error`），并在 `grep_file`/`glob_file` 等处 `dump()` 传入 `error_handler_t::replace`，根治模型传 `null` 可选参或搜索命中 GBK/非 UTF-8 文件时触发 `std::terminate` 崩溃。
+  - 浏览器 worker 死锁与句柄安全（High）：修正 [browser.cpp](../sidecar/src/browser.cpp) 的 `stop_worker()`，先终止后代进程树与 worker 再 `g_stderr_thread.join()`；为 `start_worker()` 的 `CreateProcessW` 补充 `PROC_THREAD_ATTRIBUTE_HANDLE_LIST` 避免跨线程继承子进程管道；为 `shutdown_worker_atexit()` 与 `browser_available()` 探针全局状态补同步保护。
+  - 联网工具崩溃、SSRF 与泄漏（High/Medium）：修复 [openai_transport.cpp](../sidecar/src/openai_transport.cpp) 的 `parse_openai_event` 捕获 `json::exception` 与类型校验（避免异常逃逸进 libcurl）、兼容无空格 `"data:"`、修复 `create_openai_curl_handle` 每次请求泄漏 `curl_slist`；修复 [web_fetch.cpp](../sidecar/src/web_fetch.cpp) 的 URL 主机解析（阻断 `user@host` 绕过 SSRF 预检、修复 IPv6 `[...]` 被 `:` 截断与 `is_blocked_ipv6` 漏判 `::/128`）、限制 curl 回退解压后体积、修复 `strip_html_tags` 漏删带属性 `<script>`/`<style>` 及 `_popen` 选 Python 逻辑；修复 [search_provider.cpp](../sidecar/src/search_provider.cpp) 的 `dispatch_web_search`（消除 `std::future` 析构持全局锁阻塞 60s、补 `error_handler_t::replace` 及 ZhipuAI/SearXNG 字段类型校验）；确保 `web_search`/`web_fetch` 路径初始化 `curl_global_init`，避免 [gateway.rs](../rust/core-host/src/gateway.rs) 频繁 `FreeLibrary`。
+  - Spill、工作区判定与宽字符路径（Medium/Low）：移除 [spill.cpp](../sidecar/src/spill.cpp)（`shape_stream`）256 字节定长缓冲以防群聊长路径截断 `read_spill` 提示，修复 `read_request` 有符号 64 位溢出 UB 与整文件读入内存；修复 [tools.cpp](../sidecar/src/tools.cpp)（`is_within_workspace`）在 Windows 上的大小写敏感与盘符根（如 `E:/`）误拒；替换 [command_tool.cpp](../sidecar/src/command_tool.cpp)、`browser.cpp`、`web_fetch.cpp` 的 `*A` Win32 API 为宽字符实现；修补 `model_gateway.cpp` 无尾换行末帧未刷出与崩溃转储持锁、`subprocess.cpp` 部分建管失败泄漏与无超时 `Sleep(1)`、`context_api.cpp` 裸 C API `resolve_handle` TOCTOU 及 `ModelGateway` 回调清理。
+- **Windows 桌面壳、Web 与 Android 稳定性、协议对齐与性能**：
+  - 桌面壳稳定性：修复 [CoreReadinessProbe.cs](../shell/AliasAgent.Desktop/CoreReadinessProbe.cs)（`AttemptOnceAsync`）与 [CoreShutdownSender.cs](../shell/AliasAgent.Desktop/CoreShutdownSender.cs)（`RequestAsync`，并加响应上限），按 JSON-RPC `id` 匹配响应并跳过服务端推送的 `agent.event`；将 [CoreOutputDrain.cs](../shell/AliasAgent.Desktop/CoreOutputDrain.cs) 的 `ReportDropsIfDueLocked` 写盘移出 `_gate` 锁外；将 [ShellApplication.cs](../shell/AliasAgent.Desktop/ShellApplication.cs) 的 `onConnectionOutage` 托盘提示切回 UI 线程，修复 `RefreshTrayMenu` 每次泄漏旧 `ContextMenuStrip` 及 `CoreLauncher` 保留 `Process` 句柄；改造 [IncidentRecorder.cs](../shell/AliasAgent.Desktop/IncidentRecorder.cs)（`RunNetstat`）异步排水防阻塞恢复；为 [JobObject.cs](../shell/AliasAgent.Desktop/JobObject.cs) 句柄增加 `SafeHandle`/同步保护。
+  - 移动端与跨端协议对齐：对齐 [rpc.rs](../rust/core-host/src/native/rpc.rs)（`check_mobile`）与 [GroupProcessRow.tsx](../web/src/group/GroupProcessRow.tsx) / [ProvidersPage.tsx](../web/src/components/ProvidersPage.tsx) 对 `group.task.get` 和 `videoAnalysis.setDefault` 的支持或门控；放开 Android [ImageSelection.kt](../android/app/src/main/java/com/aliasagent/mobile/ImageSelection.kt)（`acceptsRequest`）对音视频上传的支持，修复 [MainActivity.kt](../android/app/src/main/java/com/aliasagent/mobile/MainActivity.kt) 的 `onRenderProcessGone` 漏处理 `previousPage` 与 `imageRequestActive` 重建卡死边界；同步 [protocol.ts](../web/src/protocol.ts) 遗漏的 16 个 `GROUP_RPC_METHODS` 并评估为 `RpcClient.request` 增加超时。
+  - Web 渲染性能与泄漏：修复 [ReferenceHtmlPreview.tsx](../web/src/components/ReferenceHtmlPreview.tsx) 在 `<StrictMode>` 下 `{ once: true }` 失效并泄漏 Worker；将 [GroupView.tsx](../web/src/group/GroupView.tsx) 的草稿输入订阅与时间线隔离、引入列表虚拟化并稳定 [ChatMarkdown.tsx](../web/src/components/ChatMarkdown.tsx) 的 `remarkPlugins` 引用，消除每次按键全量重绘与重解析；为 [App.tsx](../web/src/App.tsx) 的 `attachmentDataUrls` 与 [sendTracker.ts](../web/src/chat/sendTracker.ts) 增加清理/淘汰策略，补齐桌面端 `initialize()` 失败重试与请求代际守卫；修复 [usePrivateHistory.ts](../web/src/group/usePrivateHistory.ts) 被新群消息中断翻页的问题。
+
+### 阶段 D · 干净基线上的全产品真实回归与剩余校准项
+
+**为什么排在阶段 C 之后**：等无损历史稳定落地、旧 change 规格收口且跨端崩溃/死锁全部修复后，再在同一开发版基线上按 [常设全量手册](Regression/README.md) 推进全产品真实回归，避免反复踩已知崩溃浪费实测成本；同步跟进 `correct-context-calibration-and-threshold-fallback`（26–27）在上游身份可证实后的闭环。
+
+### 阶段 E · 规则体系纠偏、一次性脚手架拆除与长期架构减负
+
+**为什么放最后**：结构性重构与治理清理不抢主线修复，等主线回归稳定后再集中减负。
+
+- **拆除一次性清理脚手架**：全量清理与升级回归结束后，移除 `legacy-maintenance` 跨三端常驻代码（~1,578 行）及 dev 库 202 个清理后未卸的永久触发器。
+- **消除规则矛盾与历史残留**：删除 [CLAUDE.md](../CLAUDE.md) 与 [AGENTS.md](../AGENTS.md)/[TESTING.md](TESTING.md) 冲突的 `--profile daily` 规则及 `AGENTS.md` 过期的 Rust 阶段 1 条目；修正或移除 [.claude/hooks/ensure-adversarial-verify.sh](../.claude/hooks/ensure-adversarial-verify.sh) 中与 `CLAUDE.md` 直接相反的 `refuted=true` 注入；清理 `CLAUDE.md`、`TODO.md`、[known-bugs.md](known-bugs.md) 与 10 份主 spec 中残留的已删 Flutter/Dart 路径，收敛多处复制的规则段并修剪 `known-bugs.md` 已解决项。
+- **构建与仓库卫生**：将 `rust/` 下 6 个独立 crate 合并为单一 Cargo workspace；将 [build_windows_release.ps1](../scripts/build_windows_release.ps1) 与 [rebuild_sidecar.ps1](../scripts/rebuild_sidecar.ps1) 硬编码的 `'Visual Studio 18 2026'` 改为 `vswhere.exe` 自动探测；核查 [global.json](../global.json) 预览版 `.NET 11.0.100` 锁定；提取 11 份 `web/e2e/*.mjs` 重复的 `msedge.exe` 查找逻辑、移除 3 处硬编码随机目录 `aliasagent-advanced-preview-n6Bk4l`、修复 [setup_searxng.bat](../scripts/setup_searxng.bat) 路径转义并补 `.gitattributes` 统一换行符；清理本地根目录及 `test/` 残留陈旧二进制与日志，并停止将原始大尺寸证据 PNG 直接提交进 Git 历史。
+- **渐进拆解巨型文件**：在后续触及时按职责边界拆解 `web/e2e/group.mjs`、`rust/core-host/src/native/chat/model.rs`、`fold.rs`、`group.rs`、`web/src/group/GroupView.tsx`、`App.tsx` 与 `sidecar/src/tools.cpp`，收拢分散的 SQLite DDL 与跨 runner 脱敏逻辑。
+
+## 对话无损保存、禁止重复摘要与全量重测（阶段 A 已归档 / 阶段 D 待执行）
+
+[同一 change](../openspec/changes/archive/2026-12-26-preserve-lossless-agent-history/proposal.md) 在**阶段 A** 已完成逐事件原件、摘要永久保留、禁止重复生成、跨重启回看、WIP 审计缺陷修复及本变更核心真实验收（含真实二级摘要），已通过独立后审并归档，只有确证系统故障导致摘要未完成才可续缺段。开发版冻结的 50 个旧群已按用户单次授权一次性清理完成；整仓 3,552 项全产品大回归按用户 2026-12-26 拍板解耦至**阶段 D**（待在干净基线上按[常设全量手册](Regression/README.md)执行）。新增规格用例随变更同步，后续全测不再重搜项目。此次清理不作为日常全测步骤。
+
+## 2026-12-26 群聊工作简化（阶段 B）
 
 [简化群聊工具与任务](../openspec/changes/simplify-group-tools-from-chat-evidence/proposal.md)已做开发版实测。复验并行采样、换人和在途撤回成立，续做已修复投递，但复测、换人后的交付及重复通报仍有问题，[原群复核](../openspec/changes/simplify-group-tools-from-chat-evidence/execution.md)未通过。新派工用一句话说明工作，认领跨轮保留，负责人可放弃，群主决定完成或撤回。执行授权按本次安排核发。旧验收记录继续可查。与下方旧派工、验收及 MCP 增量的衔接见[冲突表](../openspec/changes/simplify-group-tools-from-chat-evidence/overlap.md)。
 
-## 2026-12-25 活跃变更
+## 2026-12-25 活跃变更（阶段 B / 阶段 D 收尾）
 
 > [12 月 25 日项目专项审查](audit-2026-12-25.md)撤回受影响范围的通用放行结论，历史样本与未验项保留原样。涉及群聊验收、工具接入、媒体、计量、发布和验收脚本。下文各阶段的历史完成标记不能替代这些范围的复审。
 
-1. **先修[群任务验收](../openspec/changes/archive/2026-12-25-distinguish-work-results-from-auxiliary-attempts/proposal.md)**。十人审计留下十份报告，七项因辅助操作失败被拒收。沿用[原验收规则](../openspec/changes/verify-group-work-before-completion/proposal.md)对关键失败的拦截，按必要结果、实际交付和未决影响逐项判断。既允许换法完成，也防止仅添加文字要求就让全部操作失败的工作通过。 原群新增任务已正式确认，修复已归档，保留原审计失败记录。
+1. **先修[群任务验收](../openspec/changes/archive/2026-12-25-distinguish-work-results-from-auxiliary-attempts/proposal.md)**。十人审计留下十份报告，七项因辅助操作失败被拒收。沿用[原验收规则](../openspec/changes/archive/2026-12-26-verify-group-work-before-completion/proposal.md)对关键失败的拦截，按必要结果、实际交付和未决影响逐项判断。既允许换法完成，也防止仅添加文字要求就让全部操作失败的工作通过。 原群新增任务已正式确认，修复已归档，保留原审计失败记录。
 2. **稳定[群成员列表刷新](../openspec/changes/archive/2026-12-25-stabilize-group-member-list-refresh/proposal.md)**。这项可以独立实施。同群后台更新不再把全员切回加载状态，名单不跳动。仍及时显示运行、错误和重试，避免旧状态误启用取消。与上一项同版时共用一次真实群协作取证。 已归档，最终四人并行原群实测 277 帧位置稳定。
 3. **修复[发布与验收检查](../openspec/changes/archive/2026-12-25-repair-release-and-acceptance-checks/proposal.md)**。先保证解码器清单一致、群聊测试不漏报失败、CLI 扩展不阻断后续检查，区分历史夹具与真实开发版证据。后续变更需要这些检查提供可信结果。 已完成离线候选库存、检查器范围及开发版 CLI 验收。未运行或发布候选，旧夹具不计产品验收。
-4. **统一[MCP 与模板工具选择](../openspec/changes/fix-mcp-and-template-tool-selection/proposal.md)**。保留[原接入实测](../openspec/changes/fix-member-mcp-registration/execution.md)。核对启动身份、真实读取效果、全局超时变更和模板保存后的工具目录，避免错误来源或权限变化影响后续派工和媒体使用。 12 月 26 日[进度](../openspec/changes/fix-mcp-and-template-tool-selection/execution.md)中音频模板已核实，两个单人群均未执行到服务接入，保留未通过。
+4. **统一[MCP 与模板工具选择](../openspec/changes/fix-mcp-and-template-tool-selection/proposal.md)**。保留[原接入实测](../openspec/changes/archive/2026-12-26-fix-member-mcp-registration/execution.md)。核对启动身份、真实读取效果、全局超时变更和模板保存后的工具目录，避免错误来源或权限变化影响后续派工和媒体使用。 12 月 26 日[进度](../openspec/changes/fix-mcp-and-template-tool-selection/execution.md)中音频模板已核实，两个单人群均未执行到服务接入，保留未通过。
    - **同阶段收尾[群主派工与失败恢复](../openspec/changes/reliable-group-work-dispatch/tasks.md)**。纠正批次必须对应原项，自领后发布失败仍要如实处理。[实测 1971](../openspec/changes/reliable-group-work-dispatch/execution.md)中派错验收服务的问题保留未通过状态，沿用原题和原判据。 [E 组 2991](../openspec/changes/reliable-group-work-dispatch/execution.md)已派出并通过新服务读到原文，正式目标与实读服务不符，未交付，尚未放行。
 5. **修复[音视频和音乐分析](../openspec/changes/archive/2026-12-25-preserve-media-analysis-ranges-and-channels/proposal.md)**。按实际轨道、声道和采样时间核实分析与回听，覆盖长段、跨页、不同起点和首帧前无画面的情况。先让参考素材的范围可信，再推进创作。 已验证 28 秒完整回听、跨段对位、起音尾差、延迟轨与首帧缺失，目录和按拍翻页补丁另经回归。
 6. **修复[上下文计量与阈值回退](../openspec/changes/correct-context-calibration-and-threshold-fallback/proposal.md)**。用可证实的计量语义替代本地别名判断，修复旧配置读取。保持按模型窗口百分比触发，未知用量不参与校准。 [12 月 26 日实测](../openspec/changes/correct-context-calibration-and-threshold-fallback/execution.md)验证阈值与实际出站。两次网关回报均未确认总量，上游身份未绑定，预测只作对照，本项未放行。

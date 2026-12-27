@@ -24,8 +24,6 @@ namespace {
 
 std::once_flag g_log_once;
 std::once_flag g_debug_infra_once;
-std::once_flag g_gateway_curl_once;
-CURLcode g_gateway_curl_init = CURLE_FAILED_INIT;
 
 void ensure_log() {
   std::call_once(g_log_once, []() {
@@ -84,10 +82,7 @@ SIDECAR_API int send_message(
 
 SIDECAR_API void* create_gateway_transport(void) {
   try {
-    std::call_once(g_gateway_curl_once, []() {
-      g_gateway_curl_init = curl_global_init(CURL_GLOBAL_DEFAULT);
-    });
-    if (g_gateway_curl_init != CURLE_OK) return nullptr;
+    if (!ensure_curl_global_init()) return nullptr;
     return new ModelGateway(true);
   } catch (...) {
     return nullptr;
@@ -96,6 +91,14 @@ SIDECAR_API void* create_gateway_transport(void) {
 
 SIDECAR_API void destroy_gateway_transport(void* gateway) {
   delete static_cast<ModelGateway*>(gateway);
+}
+
+SIDECAR_API void bind_gateway_body_writer(void* gateway, GatewayBodyWriter writer, void* user_data) {
+  if (!gateway || !writer) return;
+  static_cast<ModelGateway*>(gateway)->bind_writer(
+      [writer,user_data](int phase,const char* data,uint64_t size) {
+        return writer(user_data,phase,data,size) != 0;
+      });
 }
 
 SIDECAR_API void observe_gateway_upload(void* gateway, GatewayStreamCallback callback, void* user_data) {

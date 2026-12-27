@@ -43,7 +43,7 @@ pub(in crate::native::chat) fn history_at(
     limit: Option<i64>,
 ) -> Result<Vec<Value>, RpcError> {
     let mut query=conn.prepare("SELECT m.id,m.seq,m.role,m.content,m.tool_calls,m.thinking_json,m.author,m.visibility,
-        m.attachments,m.created_at,coalesce(g.name,CASE WHEN e.source='@caller' THEN '应用外参与者（非用户授权） '||e.name||' ['||e.id||']' ELSE '外部参与者 '||e.name END),m.display_parts,g.legacy_until_seq FROM messages m
+        m.attachments,m.created_at,coalesce((SELECT label FROM history_labels WHERE message=m.id),g.name,CASE WHEN e.source='@caller' THEN '应用外参与者（非用户授权） '||e.name||' ['||e.id||']' ELSE '外部参与者 '||e.name END),m.display_parts,g.legacy_until_seq FROM messages m
         LEFT JOIN group_members g ON g.group_session_id=m.session_id AND g.id=m.author
         LEFT JOIN external_participants e ON e.target=m.session_id AND e.id=m.author
         WHERE m.session_id=?1 AND (m.visibility='public' OR (m.author=?2 AND m.visibility='private-to-author'))
@@ -128,6 +128,7 @@ mod tests {
         db.execute_batch("
             CREATE TABLE messages(id TEXT,seq INTEGER,session_id TEXT,role TEXT,content TEXT,tool_calls TEXT,
                 thinking_json TEXT,author TEXT,visibility TEXT,attachments TEXT,created_at INTEGER DEFAULT 0,display_parts TEXT);
+            CREATE TABLE history_labels(message TEXT PRIMARY KEY,label TEXT);
             CREATE TABLE external_participants(target TEXT,id TEXT,name TEXT,source TEXT);
             CREATE TABLE group_members(group_session_id TEXT,id TEXT,name TEXT,history_after_seq INTEGER,legacy_until_seq INTEGER);
             INSERT INTO group_members VALUES('g','other','同名🐈',NULL,NULL);
@@ -246,17 +247,22 @@ pub(super) fn visible_image(turn: &Turn, id: &str) -> RpcResult {
         .ok_or_else(||invalid("图片不存在或超出本轮可见范围"))?;
     image(&path)
 }
-fn result_image(turn: &Turn, cfg:&Config, path: &str) -> RpcResult {
-    if let Some(id) = path.strip_prefix("attachment:") {
-        if turn.member().is_some() {
-            super::media::guard_reference(turn,cfg,"read_image",id)?;
-            let mut block=visible_image(turn,id)?;
-            block["_imageAccess"]=json!({"id":id,"execution":turn.work_execution});
-            return Ok(block);
-        }
-        return visible_image(turn, id);
+pub(in crate::native::chat) fn attachment_block(core:&Core,path:&str)->RpcResult{
+    image(&attachment(core,path)?)
+}
+pub(super) fn result_image_for_file_verified(turn: &Turn, path: &str, expected: &Value) -> RpcResult {
+    let file = resources::ordinary_image(&turn.core.root, Path::new(path))?;
+    let (bytes, metadata) = checked_image(&file)?;
+    if expected["bytes"].is_number()
+        && (metadata["bytes"] != expected["bytes"]
+            || (expected["media_type"].is_string() && metadata["mediaType"] != expected["media_type"])
+            || (expected["width"].is_number() && metadata["width"] != expected["width"])
+            || (expected["height"].is_number() && metadata["height"] != expected["height"]))
+    {
+        return Err(invalid("图片在读取时发生变化"));
     }
-    image(&resources::ordinary_image(&turn.core.root, Path::new(path))?)
+    let mime = &metadata["mediaType"];
+    Ok(json!({"type":"image","source":{"type":"base64","media_type":mime,"data":STANDARD.encode(bytes)}}))
 }
 #[test]
 fn long_result_replays_without_invented_omissions() {
@@ -297,9 +303,9 @@ pub(in crate::native::chat) fn render_row(
     {
         if reference_only { continue; }
         let block = if cfg.images {
-            attachment(&turn.core, path)
-                .and_then(|p| image(&p))
-                .unwrap_or_else(|_| json!({"type":"text","text":"[历史图片附件不可用]"}))
+            let reference=digest(&json!([row["id"],path]));
+            history::original(&*db(&turn.core)?,&turn.sid,"",&reference)?
+                .ok_or_else(||invalid("旧图片没有可验证的历史版本，已停止发送"))?
         } else {
             json!({"type":"text","text":format!("当前模型不支持图片输入，附件：{path}")})
         };
@@ -340,19 +346,22 @@ pub(in crate::native::chat) fn render_row(
             json!({})
         } else { call["input"].clone() };
         content.push(json!({"type":"tool_use","id":id,"name":name,"input":input}));
-        let mut text = result_text(call);
+        let text = result_text(call);
         let body = if cfg.images
             && name == "read_image"
             && call["status"] == "done"
             && let Some(path) = call["image"]["path"].as_str()
         {
-            match result_image(turn, cfg, path) {
-                Ok(block) => json!([{"type":"text","text":text},block]),
-                Err(_) => {
-                    text.push_str("\n[历史图片不可用]");
-                    json!(text)
-                }
+            if let Some(id)=path.strip_prefix("attachment:") && turn.member().is_some(){
+                super::media::guard_reference(turn,cfg,"read_image",id)?;
             }
+            let reference=required(&call["image"],"version")?;
+            let mut block=history::original(&*db(&turn.core)?,&turn.sid,turn.member().unwrap_or(""),reference)?
+                .ok_or_else(||invalid("找不到原始图片版本，已停止发送"))?;
+            if let Some(id)=path.strip_prefix("attachment:"){
+                block["_imageAccess"]=json!({"id":id,"execution":turn.work_execution});
+            }
+            json!([{"type":"text","text":text},block])
         } else {
             json!(text)
         };

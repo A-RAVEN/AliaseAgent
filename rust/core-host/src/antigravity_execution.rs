@@ -85,13 +85,18 @@ impl Wire {
 
 async fn forward(sink: &ExecSink, line: &[u8], wire: &mut Wire) -> Result<(), &'static str> {
     let Ok(message) = serde_json::from_slice::<Value>(line) else {
+        if line.iter().copied().find(|b|!b.is_ascii_whitespace())==Some(b'{'){
+            for part in line.chunks(256*1024){
+                sink.emit(json!({"kind":"diagnostic","code":"acp_incomplete","frame":STANDARD.encode(part)})).await?;
+            }
+        }
         return sink
             .emit(json!({"kind":"diagnostic","code":"acp_non_json"}))
             .await;
     };
     wire.observe(&message);
     if line.len() <= 512 * 1024 {
-        sink.emit(json!({"kind":"message","message":message})).await
+        sink.emit(json!({"kind":"message","message":message,"frame":STANDARD.encode(&line)})).await
     } else {
         let mut chunks = line.chunks(256 * 1024).peekable();
         while let Some(chunk) = chunks.next() {
@@ -181,8 +186,10 @@ pub async fn run(payload: Value, mut input: ExecInput, sink: ExecSink) -> Result
                     _=>return Err("acp_unknown_action"),
                 },
                 bytes=bounded.read_until(b'\n', &mut line)=>{
-                    if bytes.map_err(|_|"acp_stdout_failed")?==0{return Ok(true)}
-                    if line.len()>MAX{return Err("acp_frame_limit")}
+                    if bytes.is_err() || line.len()>MAX{
+                        return Err(if bytes.is_err(){"acp_stdout_failed"}else{"acp_frame_limit"})
+                    }
+                    if bytes.unwrap()==0{return Ok(true)}
                     timeout(Duration::from_secs(30),forward(&sink,&line,&mut wire)).await
                         .map_err(|_|"acp_event_backpressure")??;
                     line.clear();
@@ -192,18 +199,39 @@ pub async fn run(payload: Value, mut input: ExecInput, sink: ExecSink) -> Result
     }
     .await;
     drop(stdin);
-    if matches!(result, Ok(true)) {
-        let _ = timeout(
+    // A cancelled read_until leaves its bytes in line. Keep that buffer
+    // and the existing BufReader across EOF, including a racing closeInput.
+    let mut drained=Ok(());
+    if result.is_ok() {
+        if matches!(result,Ok(false)){let _=child.start_kill();}
+        drained = timeout(
             Duration::from_millis(l.shutdown_timeout_ms.clamp(100, 60_000)),
-            child.wait(),
-        )
-        .await;
+            async {
+                loop {
+                    let count=(&mut reader).take((MAX+1-line.len()) as u64).read_until(b'\n',&mut line).await;
+                    if count.is_err() || line.len()>MAX {return Err("acp_close_failed")}
+                    if !line.is_empty(){forward(&sink,&line,&mut wire).await?; line.clear();}
+                    if count.unwrap()==0 {break}
+                }
+                child.wait().await.map_err(|_|"acp_wait_failed")?;
+                Ok::<(),&'static str>(())
+            },
+        ).await.unwrap_or(Err("acp_close_timeout"));
     }
     let cleanup = job.terminate_and_wait().await;
+    if !line.is_empty() && line.iter().copied().find(|b|!b.is_ascii_whitespace())==Some(b'{'){
+        for part in line.chunks(256*1024){
+            if sink.emit(json!({"kind":"diagnostic","code":"acp_incomplete","frame":STANDARD.encode(part)})).await.is_err(){
+                drained=Err("acp_tail_failed");
+                break;
+            }
+        }
+    }
     let status = timeout(Duration::from_secs(5), child.wait()).await;
     drain.abort();
     cleanup?;
     result?;
+    drained?;
     let code = status
         .map_err(|_| "acp_reap_timeout")?
         .map_err(|_| "acp_wait_failed")?

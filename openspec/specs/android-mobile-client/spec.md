@@ -2,7 +2,6 @@
 
 ## Purpose
 明确 Android 客户端的安装、配对、连接恢复和移动操作边界，确保手机只访问已获授权的桌面资源。
-
 ## Requirements
 ### Requirement: 通过 APK 安装与首次扫码
 
@@ -59,3 +58,16 @@
 #### Scenario: 保留可诊断信息
 - **WHEN** 扫码后查看应用设置、可导出的日志或恢复活动所用的数据
 - **THEN** 其中不含完整配对链接、一次性码或设备 Cookie；再次启动使用已保存的入口和 WebView 私有授权
+
+### Requirement: Audio/video file picker support and WebView crash/recreation safety
+Android `ImageSelection` and `MainActivity` SHALL accept WebView file chooser requests for supported audio and video uploads (`video/mp4`, `.mp4`, `.wav`, `.flac`, `.mp3`, `audio/*`, `video/*`) in addition to `image/*`, while continuing to reject `*/*`, empty type lists, and non-media types or `content://` results whose MIME type does not match the requested media category. `MainActivity.onRenderProcessGone` SHALL destroy and clear `previousPage` if the backgrounded page's renderer terminates, and `MainActivity` SHALL reset `imageRequestActive` whenever no active `imageResult` callback exists so Activity recreation or cancellation cannot permanently block file selection.
+
+#### Scenario: Audio and video chooser requests are accepted while arbitrary file types remain blocked
+- **WHEN** WebView triggers `onShowFileChooser` with `acceptTypes = ["video/mp4", ".mp4", ".wav", ".flac", ".mp3"]`
+- **THEN** `ImageSelection` accepts the request as a media picker and validates returned `content://` URIs against supported audio/video MIME types
+- **AND** requests with `["*/*"]` or `["image/*", "text/plain"]` remain rejected.
+
+#### Scenario: Crashed previousPage renderer is cleaned up cleanly
+- **WHEN** `onRenderProcessGone` fires for `previousPage` while switching computers
+- **THEN** `MainActivity` destroys and clears `previousPage` without leaving a dead WebView reference or crashing on subsequent restore.
+

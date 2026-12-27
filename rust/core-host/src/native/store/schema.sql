@@ -268,15 +268,7 @@ CREATE TRIGGER IF NOT EXISTS invalidate_summary_on_DELETE AFTER DELETE ON messag
            AND (member_id IS NULL OR OLD.visibility != 'private-to-author' OR member_id = OLD.author);
   END;
 
-CREATE TRIGGER IF NOT EXISTS invalidate_summary_on_rename AFTER UPDATE OF name ON group_members
-WHEN OLD.name != NEW.name
-BEGIN
-  UPDATE summary_nodes SET source_proof = NULL
-  WHERE source_proof IS NOT NULL AND session_id = NEW.group_session_id
-    AND member_id != NEW.id AND EXISTS (
-      SELECT 1 FROM messages WHERE session_id = NEW.group_session_id AND author = NEW.id
-      AND visibility = 'public' AND seq BETWEEN covered_min_seq AND covered_max_seq);
-END;
+-- A display name changes neither the sender identity nor the stored source.
 -- Group work is independent of group_tasks (send receipts).
 CREATE TABLE IF NOT EXISTS group_work (
   id TEXT PRIMARY KEY, sid TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,

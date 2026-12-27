@@ -1,5 +1,6 @@
 #include "runtime_paths.h"
 #include "web_fetch.h"
+#include "model_gateway.h"
 #include "context.h"
 #include "logger.h"
 #include "spill.h"
@@ -11,8 +12,10 @@
 #include <cstring>
 #include <algorithm>
 #include <cctype>
+#include <cmath>
 #include <cstdio>
 #include <cstdlib>
+#include <limits>
 #include <chrono>
 #include <thread>
 
@@ -42,9 +45,23 @@ long long int_field(const json& req, const char* key, long long fallback,
                     long long minimum = 1) {
   if (!req.contains(key)) return fallback;
   const json& v = req[key];
-  if (!v.is_number_integer() && !v.is_number_float()) return fallback;
-  const long long n = v.get<long long>();
-  return n < minimum ? fallback : n;
+  if (v.is_number_unsigned()) {
+    const auto u = v.get<std::uint64_t>();
+    if (u > static_cast<std::uint64_t>(std::numeric_limits<long long>::max())) return fallback;
+    const long long n = static_cast<long long>(u);
+    return n < minimum ? fallback : n;
+  }
+  if (v.is_number_integer()) {
+    const long long n = v.get<long long>();
+    return n < minimum ? fallback : n;
+  }
+  if (v.is_number_float()) {
+    const double d = v.get<double>();
+    if (!std::isfinite(d) || d < static_cast<double>(minimum) ||
+        d >= static_cast<double>(std::numeric_limits<long long>::max())) return fallback;
+    return static_cast<long long>(d);
+  }
+  return fallback;
 }
 
 }  // namespace
@@ -102,8 +119,8 @@ static const char* PYTHON_BINARIES[] = {"python", "python3", nullptr};
 static const char* PYTHON_BINARIES[] = {"python3", "python", nullptr};
 #endif
 
-/// 实际探测体：只在这里碰 PATH 上的解释器，返回是否找到可用的 Python。
-bool probe_python_binaries() {
+/// 实际探测体：只在这里碰 PATH 上的解释器，返回可用的 Python 命令名（找不到返回空）。
+static std::string probe_python_binary_name() {
   for (int i = 0; PYTHON_BINARIES[i] != nullptr; ++i) {
     std::string cmd = std::string(PYTHON_BINARIES[i]) + " --version";
 #ifdef _WIN32
@@ -113,33 +130,31 @@ bool probe_python_binaries() {
 #endif
     if (fp) {
       char buf[128] = {0};
-      if (fgets(buf, sizeof(buf), fp) && buf[0] != '\0') {
-        int ret = -1;
+      bool got = fgets(buf, sizeof(buf), fp) && buf[0] != '\0';
+      int ret = -1;
 #ifdef _WIN32
-        ret = _pclose(fp);
+      ret = _pclose(fp);
 #else
-        ret = pclose(fp);
+      ret = pclose(fp);
 #endif
-        if (ret == 0) {
-          LOG_INFO("Python detected: " + std::string(buf));
-          return true;
-        }
-      } else {
-#ifdef _WIN32
-        _pclose(fp);
-#else
-        pclose(fp);
-#endif
+      if (got && ret == 0) {
+        LOG_INFO("Python detected: " + std::string(buf));
+        return PYTHON_BINARIES[i];
       }
     }
   }
   LOG_INFO("Python not found on PATH — web_fetch will use curl fallback");
-  return false;
+  return std::string();
+}
+
+bool probe_python_binaries() {
+  return !probe_python_binary_name().empty();
 }
 
 bool web_fetch_run_python_probe(PythonProbeState& state) {
   std::call_once(state.once, [&state]() {
-    state.available.store(probe_python_binaries(), std::memory_order_release);
+    state.python_bin = probe_python_binary_name();
+    state.available.store(!state.python_bin.empty(), std::memory_order_release);
   });
   return state.available.load(std::memory_order_acquire);
 }
@@ -156,16 +171,17 @@ static void detect_python() { web_fetch_run_python_probe(g_python_probe); }
 /// Searches: ../scripts/ (dev layout), ../share/aliasagent/scripts/ (installed layout)
 static std::string resolve_script_path() {
   if (auto file = runtime_paths::release_file("scripts/fetch_worker.py")) return *file;
+  std::string dir;
 #ifdef _WIN32
-  char dll_path[MAX_PATH] = {0};
+  wchar_t dll_path[MAX_PATH] = {0};
   HMODULE hModule = nullptr;
   // Get handle to this DLL — use a static variable address trick
   static int dummy = 0;
-  GetModuleHandleExA(
+  GetModuleHandleExW(
     GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
-    (LPCSTR)&dummy, &hModule);
-  if (hModule) {
-    GetModuleFileNameA(hModule, dll_path, sizeof(dll_path));
+    reinterpret_cast<LPCWSTR>(&dummy), &hModule);
+  if (hModule && GetModuleFileNameW(hModule, dll_path, MAX_PATH) > 0) {
+    dir = subprocess::wide_to_utf8(dll_path);
   }
 #else
   char dll_path[4096] = {0};
@@ -186,11 +202,10 @@ static std::string resolve_script_path() {
     }
     fclose(maps);
   }
+  if (dll_path[0] != '\0') dir = dll_path;
 #endif
 
-  std::string dir;
-  if (dll_path[0] != '\0') {
-    dir = dll_path;
+  if (!dir.empty()) {
     size_t last_sep = dir.find_last_of("\\/");
     if (last_sep != std::string::npos) {
       dir = dir.substr(0, last_sep);
@@ -207,8 +222,7 @@ static std::string resolve_script_path() {
 
   for (const auto* suffix : candidates) {
     std::string candidate = dir + suffix;
-    FILE* test = fopen(candidate.c_str(), "r");
-    if (test) {
+    if (FILE* test = runtime_paths::open_file(candidate, "r")) {
       fclose(test);
       LOG_INFO("Found fetch_worker.py at: " + candidate);
       return candidate;
@@ -221,8 +235,7 @@ static std::string resolve_script_path() {
     "../scripts/fetch_worker.py",
   };
   for (const auto* c : cwd_candidates) {
-    FILE* test = fopen(c, "r");
-    if (test) {
+    if (FILE* test = runtime_paths::open_file(c, "r")) {
       fclose(test);
       LOG_INFO("Found fetch_worker.py at (CWD): " + std::string(c));
       return c;
@@ -315,32 +328,15 @@ static bool is_hostname_ssrf_blocked(const std::string& hostname) {
 /// so the caller can fall back to curl.
 static std::string run_crawl4ai_subprocess(const std::string& url,
                                             const std::string& script_path) {
-  // Detect Python binary
-  const char* python_bin = nullptr;
-  for (int i = 0; PYTHON_BINARIES[i] != nullptr; ++i) {
-    std::string cmd = std::string(PYTHON_BINARIES[i]) + " --version";
-#ifdef _WIN32
-    FILE* test = _popen(cmd.c_str(), "r");
-#else
-    FILE* test = popen(cmd.c_str(), "r");
-#endif
-    if (test) {
-#ifdef _WIN32
-      _pclose(test);
-#else
-      pclose(test);
-#endif
-      python_bin = PYTHON_BINARIES[i];
-      break;
-    }
-  }
-  if (!python_bin) {
+  detect_python();
+  if (!g_python_probe.available.load(std::memory_order_acquire) ||
+      g_python_probe.python_bin.empty()) {
     LOG_WARN("web_fetch: Python not available at subprocess call time");
     return "";
   }
 
   std::vector<std::string> argv;
-  argv.push_back(python_bin);
+  argv.push_back(g_python_probe.python_bin);
   argv.push_back(script_path);
 
   json req;
@@ -440,13 +436,13 @@ bool is_blocked_ipv4(uint32_t ip_host_order) {
 
 /// Check if an IPv6 address is in the blocklist.
 bool is_blocked_ipv6(const unsigned char* bytes) {
-  // ::1/128 (loopback) — first 15 bytes 0x00, last byte 0x01
+  // ::/128 (unspecified) and ::1/128 (loopback) — first 15 bytes 0x00, last byte 0x00 or 0x01
   {
-    bool is_loopback = true;
+    bool first_15_zero = true;
     for (int i = 0; i < 15; ++i) {
-      if (bytes[i] != 0x00) { is_loopback = false; break; }
+      if (bytes[i] != 0x00) { first_15_zero = false; break; }
     }
-    if (is_loopback && bytes[15] == 0x01) return true;
+    if (first_15_zero && (bytes[15] == 0x00 || bytes[15] == 0x01)) return true;
   }
 
   // ::ffff:0:0/96 (IPv4-mapped IPv6) — first 10 bytes 0x00, bytes 10-11 = 0xFF 0xFF
@@ -544,10 +540,133 @@ static curl_socket_t opensocket_callback(void* clientp, curlsocktype purpose,
 
 size_t fetch_write_callback(char* ptr, size_t size, size_t nmemb, void* userdata) {
   auto* ctx = static_cast<FetchWriteCtx*>(userdata);
-  size_t total = size * nmemb;
+  if (size != 0 && nmemb > (static_cast<size_t>(-1) / size)) {
+    ctx->overflow = true;
+    return 0;
+  }
+  const size_t total = size * nmemb;
+  const size_t limit = static_cast<size_t>(kMaxResponseBytes);
+  if (total > limit || ctx->accumulated > limit - total) {
+    ctx->overflow = true;
+    return 0;  // abort transfer with CURLE_WRITE_ERROR
+  }
   ctx->body.append(ptr, total);
   ctx->accumulated += total;
   return total;
+}
+
+bool parse_fetch_url_host(const std::string& url, std::string& host_out,
+                          std::string& error_out) {
+  host_out.clear();
+  error_out.clear();
+
+  std::string url_lower = url;
+  for (auto& c : url_lower) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+
+  size_t scheme_len = 0;
+  if (url_lower.rfind("http://", 0) == 0) {
+    scheme_len = 7;
+  } else if (url_lower.rfind("https://", 0) == 0) {
+    scheme_len = 8;
+  } else {
+    error_out = "Fetch failed: URL scheme not allowed";
+    return false;
+  }
+
+  // Authority runs from after "://" until '/', '?', '#', or end-of-string.
+  size_t auth_end = url_lower.find_first_of("/?#", scheme_len);
+  if (auth_end == std::string::npos) auth_end = url_lower.size();
+  std::string authority = url_lower.substr(scheme_len, auth_end - scheme_len);
+
+  // Reject backslashes, whitespace, and control characters in authority:
+  // WHATWG URL parsers (Chromium/crawl4ai) strip \t/\r/\n and disagree on '\'.
+  if (authority.empty()) {
+    error_out = "Fetch failed: malformed URL";
+    return false;
+  }
+  for (char c : authority) {
+    const unsigned char uc = static_cast<unsigned char>(c);
+    if (c == '\\' || uc <= 0x20 || uc == 0x7F) {
+      error_out = "Fetch failed: malformed URL";
+      return false;
+    }
+  }
+
+  // Strip userinfo@ using the LAST '@' so "example.com@127.0.0.1" resolves to "127.0.0.1".
+  size_t at = authority.rfind('@');
+  std::string hostport = (at == std::string::npos) ? authority : authority.substr(at + 1);
+  if (hostport.empty()) {
+    error_out = "Fetch failed: malformed URL";
+    return false;
+  }
+
+  if (hostport.front() == '[') {
+    // Bracketed IPv6 literal: [::1] or [::1]:8080
+    size_t close = hostport.find(']');
+    if (close == std::string::npos || close <= 1) {
+      error_out = "Fetch failed: malformed URL";
+      return false;
+    }
+    host_out = hostport.substr(1, close - 1);
+    if (close + 1 < hostport.size()) {
+      if (hostport[close + 1] != ':') {
+        error_out = "Fetch failed: malformed URL";
+        return false;
+      }
+      for (size_t i = close + 2; i < hostport.size(); ++i) {
+        if (!std::isdigit(static_cast<unsigned char>(hostport[i]))) {
+          error_out = "Fetch failed: malformed URL";
+          return false;
+        }
+      }
+    }
+  } else {
+    size_t colon = hostport.find(':');
+    if (colon != std::string::npos) {
+      // Reject unbracketed multi-colon hosts and non-numeric ports.
+      if (hostport.find(':', colon + 1) != std::string::npos) {
+        error_out = "Fetch failed: malformed URL";
+        return false;
+      }
+      for (size_t i = colon + 1; i < hostport.size(); ++i) {
+        if (!std::isdigit(static_cast<unsigned char>(hostport[i]))) {
+          error_out = "Fetch failed: malformed URL";
+          return false;
+        }
+      }
+      host_out = hostport.substr(0, colon);
+    } else {
+      host_out = hostport;
+    }
+  }
+
+  // Strip trailing DNS root dot if present (e.g., "localhost.").
+  while (!host_out.empty() && host_out.back() == '.') host_out.pop_back();
+  if (host_out.empty()) {
+    error_out = "Fetch failed: malformed URL";
+    return false;
+  }
+  return true;
+}
+
+static bool is_literal_ip_ssrf_blocked(const std::string& hostname) {
+  struct in_addr ip4;
+#ifdef _WIN32
+  if (InetPtonA(AF_INET, hostname.c_str(), &ip4) == 1) {
+#else
+  if (inet_pton(AF_INET, hostname.c_str(), &ip4) == 1) {
+#endif
+    return is_blocked_ipv4(ntohl(ip4.s_addr));
+  }
+  struct in6_addr ip6;
+#ifdef _WIN32
+  if (InetPtonA(AF_INET6, hostname.c_str(), &ip6) == 1) {
+#else
+  if (inet_pton(AF_INET6, hostname.c_str(), &ip6) == 1) {
+#endif
+    return is_blocked_ipv6(ip6.s6_addr);
+  }
+  return false;
 }
 
 // ============================================================================
@@ -558,6 +677,7 @@ std::string strip_html_tags(const std::string& html) {
   std::string result;
   result.reserve(html.size());
   bool in_tag = false;
+  bool tag_name_done = false;
   bool in_script_style = false;
   std::string tag_name;
   bool last_was_space = false;
@@ -567,6 +687,7 @@ std::string strip_html_tags(const std::string& html) {
 
     if (c == '<') {
       in_tag = true;
+      tag_name_done = false;
       tag_name.clear();
       continue;
     }
@@ -583,11 +704,12 @@ std::string strip_html_tags(const std::string& html) {
           in_script_style = false;
         }
         tag_name.clear();
-      } else if (c == ' ' || c == '\t' || c == '\n' || c == '\r') {
-        // Tag name ended, attributes starting — still in tag
-        // Mark the tag name as complete so we know what tag it is
-      } else if (tag_name.empty() ||
-                 (!tag_name.empty() && tag_name.find(' ') == std::string::npos)) {
+        tag_name_done = false;
+      } else if (c == ' ' || c == '\t' || c == '\n' || c == '\r' ||
+                 (c == '/' && !tag_name.empty())) {
+        // Tag name ended, attributes or self-closing slash starting — still in tag
+        tag_name_done = true;
+      } else if (!tag_name_done) {
         tag_name += c;
       }
       continue;
@@ -685,28 +807,18 @@ std::string web_fetch_impl(const std::string& request_json) {
     // extract_mode is deprecated — crawl4ai always produces markdown, curl produces tag-stripped text
     // Keep parameter parsing for backward compat but ignore the value
 
-    // ---- URL pre-flight checks (task 3.2) ----
+    // ---- URL pre-flight checks (unconditional before both crawl4ai and curl) ----
 
-    // Case-insensitive scheme validation — lowercase before compare
-    std::string url_lower = url;
-    for (auto& c : url_lower) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
-
-    if (url_lower.rfind("http://", 0) != 0 && url_lower.rfind("https://", 0) != 0) {
-      return "{\"ok\":false,\"error\":\"Fetch failed: URL scheme not allowed\"}";
+    std::string hostname;
+    std::string parse_err;
+    if (!parse_fetch_url_host(url, hostname, parse_err)) {
+      return std::string("{\"ok\":false,\"error\":\"") + tools::json_escape(parse_err) + "\"}";
     }
 
-    // Reject localhost hostname (case-insensitive)
-    // Extract hostname: after "://" and before next '/' or ':'
-    size_t host_start = url_lower.find("://");
-    if (host_start != std::string::npos) {
-      host_start += 3;
-      size_t host_end = url_lower.find_first_of("/:@", host_start);
-      if (host_end == std::string::npos) host_end = url_lower.size();
-      std::string hostname = url_lower.substr(host_start, host_end - host_start);
-
-      if (hostname == "localhost") {
-        return "{\"ok\":false,\"error\":\"Fetch failed: internal address not allowed\"}";
-      }
+    const bool is_localhost = (hostname == "localhost") ||
+        (hostname.size() > 10 && hostname.compare(hostname.size() - 10, 10, ".localhost") == 0);
+    if (is_localhost || is_literal_ip_ssrf_blocked(hostname)) {
+      return "{\"ok\":false,\"error\":\"Fetch failed: internal address not allowed\"}";
     }
 
     LOG_INFO("web_fetch: url=" + url);
@@ -716,25 +828,8 @@ std::string web_fetch_impl(const std::string& request_json) {
     detect_python();  // lazy-init at first web_fetch call
 
     if (g_python_probe.available.load(std::memory_order_acquire)) {
-      // SSRF pre-spawn check: validate resolved IPs before spawning subprocess
-      // Extract hostname (already done above for localhost, redo for IP check)
-      std::string ssrf_hostname;
-      size_t hs = url_lower.find("://");
-      if (hs != std::string::npos) {
-        hs += 3;
-        // Strip IPv6 bracket notation [::1] → ::1
-        std::string raw_host;
-        size_t he = url_lower.find_first_of("/:@", hs);
-        if (he == std::string::npos) he = url_lower.size();
-        raw_host = url_lower.substr(hs, he - hs);
-        if (!raw_host.empty() && raw_host.front() == '[' && raw_host.back() == ']') {
-          ssrf_hostname = raw_host.substr(1, raw_host.size() - 2);
-        } else {
-          ssrf_hostname = raw_host;
-        }
-      }
-
-      if (!ssrf_hostname.empty() && is_hostname_ssrf_blocked(ssrf_hostname)) {
+      // SSRF pre-spawn DNS check before launching subprocess
+      if (is_hostname_ssrf_blocked(hostname)) {
         return "{\"ok\":false,\"error\":\"Fetch failed: internal address not allowed\"}";
       }
 
@@ -772,6 +867,9 @@ std::string web_fetch_impl(const std::string& request_json) {
 
     // ---- Setup curl (fallback) ----
 
+    if (!ensure_curl_global_init()) {
+      return "{\"ok\":false,\"error\":\"Fetch failed: curl global init error\"}";
+    }
     CURL* curl = curl_easy_init();
     if (!curl) {
       return "{\"ok\":false,\"error\":\"Fetch failed: curl init error\"}";
@@ -804,13 +902,17 @@ std::string web_fetch_impl(const std::string& request_json) {
     if (res != CURLE_OK) {
       std::string curl_err = curl_easy_strerror(res);
       // 体积被拒 / 跳转过多：由抽出来的函数拼说明（见 web_fetch.h 的声明）。
-      // 以前这一支落到末尾那句通用的 `Fetch failed: <libcurl 英文原文>` —— 既没有上限
-      // 数字、也没有网址，用户与模型都没法判断是"这个页面太大"还是"网络坏了"。
-      if (res == CURLE_FILESIZE_EXCEEDED || res == CURLE_TOO_MANY_REDIRECTS) {
+      // 流式解压超过 10MB 时 fetch_write_callback 返回 0 触发 CURLE_WRITE_ERROR +
+      // write_ctx.overflow，同样映射到 describe_fetch_size_rejection。
+      if (res == CURLE_FILESIZE_EXCEEDED || res == CURLE_TOO_MANY_REDIRECTS ||
+          (res == CURLE_WRITE_ERROR && write_ctx.overflow)) {
         long long declared = -1;
-        curl_easy_getinfo(curl, CURLINFO_CONTENT_LENGTH_DOWNLOAD_T, &declared);
+        if (!write_ctx.overflow) {
+          curl_easy_getinfo(curl, CURLINFO_CONTENT_LENGTH_DOWNLOAD_T, &declared);
+        }
         curl_easy_cleanup(curl);
-        const std::string msg = describe_fetch_size_rejection(res, declared, url);
+        const int mapped_code = write_ctx.overflow ? CURLE_FILESIZE_EXCEEDED : res;
+        const std::string msg = describe_fetch_size_rejection(mapped_code, declared, url);
         LOG_WARN(msg);
         return std::string("{\"ok\":false,\"error\":\"") + tools::json_escape(msg) + "\"}";
       }

@@ -144,38 +144,62 @@ public sealed class CoreReadinessProbe
 
             var buffer = new byte[8192];
             using var messageStream = new MemoryStream();
-            WebSocketReceiveResult result;
-            do
+            while (true)
             {
-                result = await socket.ReceiveAsync(buffer, timeoutCts.Token).ConfigureAwait(false);
-                if (result.MessageType == WebSocketMessageType.Close) return Finish(AttemptOutcome.NotReady, "PeerClosed");
-                if (messageStream.Length + result.Count > 65536) return Finish(AttemptOutcome.NotReady, "OversizedResponse");
-                messageStream.Write(buffer, 0, result.Count);
-            } while (!result.EndOfMessage);
+                messageStream.Position = 0;
+                messageStream.SetLength(0);
+                WebSocketReceiveResult result;
+                do
+                {
+                    result = await socket.ReceiveAsync(buffer, timeoutCts.Token).ConfigureAwait(false);
+                    if (result.MessageType == WebSocketMessageType.Close) return Finish(AttemptOutcome.NotReady, "PeerClosed");
+                    if (messageStream.Length + result.Count > 65536) return Finish(AttemptOutcome.NotReady, "OversizedResponse");
+                    messageStream.Write(buffer, 0, result.Count);
+                } while (!result.EndOfMessage);
 
-            var text = Encoding.UTF8.GetString(messageStream.ToArray());
-            using var document = JsonDocument.Parse(text);
-            var root = document.RootElement;
-            if (root.TryGetProperty("error", out _))
-            {
-                _log("[shell] core.ping 回了 JSON-RPC 错误");
-                return Finish(AttemptOutcome.JsonRpcError, "JsonRpcError");
+                if (result.MessageType != WebSocketMessageType.Text) continue;
+
+                var text = Encoding.UTF8.GetString(messageStream.GetBuffer(), 0, (int)messageStream.Length);
+                using var document = JsonDocument.Parse(text);
+                var root = document.RootElement;
+                if (root.ValueKind != JsonValueKind.Object) continue;
+
+                // Skip server-pushed notifications (no id, or id not matching our request id=1).
+                if (!root.TryGetProperty("id", out var idProp) || idProp.ValueKind == JsonValueKind.Null)
+                {
+                    if (root.TryGetProperty("error", out _))
+                    {
+                        _log("[shell] core.ping 回了 JSON-RPC 错误");
+                        return Finish(AttemptOutcome.JsonRpcError, "JsonRpcError");
+                    }
+                    continue;
+                }
+                if (idProp.ValueKind != JsonValueKind.Number || !idProp.TryGetInt32(out var receivedId) || receivedId != 1)
+                {
+                    continue;
+                }
+
+                if (root.TryGetProperty("error", out _))
+                {
+                    _log("[shell] core.ping 回了 JSON-RPC 错误");
+                    return Finish(AttemptOutcome.JsonRpcError, "JsonRpcError");
+                }
+
+                if (root.TryGetProperty("result", out var payload) &&
+                    payload.ValueKind == JsonValueKind.Object &&
+                    payload.TryGetProperty("ok", out var ok) &&
+                    ok.ValueKind == JsonValueKind.True)
+                {
+                    if (verify != null)
+                        return verify(payload) ? Finish(AttemptOutcome.Ready) : Finish(AttemptOutcome.WrongCore, "AttachmentMismatch");
+                    if (MatchesLaunch(payload, _expectedLaunchId)) return Finish(AttemptOutcome.Ready);
+                    _log($"[shell] 端口 {port} 已由其他核心占用，拒绝连接。");
+                    return Finish(AttemptOutcome.WrongCore, "LaunchIdMismatch");
+                }
+
+                _log("[shell] core.ping 响应没有 result.ok=true");
+                return Finish(AttemptOutcome.NotReady, "UnexpectedResponse");
             }
-
-            if (root.TryGetProperty("result", out var payload) &&
-                payload.ValueKind == JsonValueKind.Object &&
-                payload.TryGetProperty("ok", out var ok) &&
-                ok.ValueKind == JsonValueKind.True)
-            {
-                if (verify != null)
-                    return verify(payload) ? Finish(AttemptOutcome.Ready) : Finish(AttemptOutcome.WrongCore, "AttachmentMismatch");
-                if (MatchesLaunch(payload, _expectedLaunchId)) return Finish(AttemptOutcome.Ready);
-                _log($"[shell] 端口 {port} 已由其他核心占用，拒绝连接。");
-                return Finish(AttemptOutcome.WrongCore, "LaunchIdMismatch");
-            }
-
-            _log("[shell] core.ping 响应没有 result.ok=true");
-            return Finish(AttemptOutcome.NotReady, "UnexpectedResponse");
         }
         catch (Exception error)
         {

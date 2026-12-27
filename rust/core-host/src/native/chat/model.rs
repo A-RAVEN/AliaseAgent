@@ -423,6 +423,7 @@ impl Attempt {
             matches!(v["name"].as_str(),Some("group_send"|"group_route"|"group_react"))) {
             work::dispatch::resume_active(turn,&mut self.recovery.closing);
         }
+        for error in &errors { history::event(turn,"tool.refused",error)?; }
         let row = ledger::assistant(turn, reply, true, &errors)?;
         self.messages.extend(render_row(turn, cfg, &row)?);
         turn.event("assistant.message", row);
@@ -603,6 +604,9 @@ pub(super) async fn request(
     validate_source: impl FnOnce() -> Result<(), RpcError>,
 ) -> Result<Output, RpcError> {
     let summary = !record.main;
+    let sensitive=definitions.as_array().into_iter().flatten()
+        .any(|d|d["name"].as_str().is_some_and(crate::native::mcp::registration_name));
+    let mut registration=false;
     let mut usage = Value::Null;
     let result = async {
         turn.check()?;
@@ -623,7 +627,15 @@ pub(super) async fn request(
         if !outgoing.1.is_empty(){
             record.media_dispatch(turn,outgoing.1)?;
         }
-        let mut stream = slot.start_with_upload(GatewayRequest {
+        let origin=history::Origin::turn(turn,&record.id);
+        if sensitive {origin.restrict(&turn.core)?;}
+        origin.put(&*db(&turn.core)?,"dispatch",None,&serde_json::to_vec(&json!({
+            "purpose":record.data["purpose"],"mode":turn.mode(),"triggerSeq":turn.lease["triggerSeq"],
+            "workExecution":turn.work_execution,"model":cfg.model,"tools":definitions,
+            "clientSendId":turn.task(),"retryOf":record.data["retryOf"],
+            "projection":media::snapshot(messages),"budget":record.data["budget"]
+        }))?)?;
+        let mut stream = slot.start_recorded(GatewayRequest {
             api_key: cfg.provider["api_key"].as_str().unwrap_or_default().into(),
             base_url: cfg.provider["base_url"].as_str().map(str::to_owned),
             model: cfg.model.clone(),
@@ -641,7 +653,7 @@ pub(super) async fn request(
             } else {
                 cfg.effort.clone()
             }),
-        },true)?;
+        },origin.writer(&turn.core))?;
         let mut response = Response::default();
         let mut watch = turn.core.health.watch();
         let period = std::time::Duration::from_millis(turn.core.health.heartbeat_ms);
@@ -662,6 +674,15 @@ pub(super) async fn request(
             let Some(ev) = ev else {
                 break Err(failed("gateway_missing_terminal"));
             };
+            if matches!(&ev,GatewayEvent::Done{..}|GatewayEvent::Uploaded{..}|GatewayEvent::ToolCall{..}) {
+                let kind=match &ev{GatewayEvent::Uploaded{..}=>"uploaded", GatewayEvent::Done{..}=>"terminal",_=>"tool.requested"};
+                let parsed=if let GatewayEvent::ToolCall{json}=&ev{serde_json::from_str::<Value>(json).ok()}else{None};
+                if parsed.as_ref().is_some_and(|v|v["name"].as_str().is_some_and(crate::native::mcp::registration_name)){
+                    registration=true;
+                    origin.restrict(&turn.core)?;
+                }
+                origin.put(&*db(&turn.core)?,kind,parsed.as_ref().and_then(|v|v["id"].as_str()),&serde_json::to_vec(&ev)?)?;
+            }
             if let GatewayEvent::Uploaded{sha256,bytes}=ev {
                 if !summary {
                     let offered:Vec<_>=definitions.as_array().into_iter().flatten()
@@ -676,7 +697,8 @@ pub(super) async fn request(
                     if !delivered.is_empty(){record.data["participationEvents"]=json!(delivered);}
                 }
                 record.uploaded(turn,sha256,bytes);
-                if !summary {capture(turn,cfg,system,messages,definitions,record);}
+                record.ensure_saved()?;
+                if !summary {capture(turn,cfg,system,messages,definitions,record)?;}
                 continue;
             }
             if let GatewayEvent::Done{usage:raw,code,stop_reason,..}=&ev{
@@ -713,6 +735,13 @@ pub(super) async fn request(
         Err(_) => "failed",
     };
     record.finish(turn, state, &usage);
+    if sensitive && result.is_ok() && !registration{
+        db(&turn.core)?.execute("DELETE FROM history_restricted WHERE sid=? AND owner=? AND attempt=?",
+            params![turn.sid,turn.member().unwrap_or(""),record.id])?;
+    }
+    record.ensure_saved()?;
+    history::Origin::turn(turn,&record.id).put(&*db(&turn.core)?,"finished",None,
+        &serde_json::to_vec(&json!({"state":state,"error":result.as_ref().err().map(|e|&e.message)}))?)?;
     result
 }
 
@@ -1372,7 +1401,13 @@ fn tool_groups(calls: &[Value], limit: usize) -> Vec<(usize, usize)> {
     crate::execution::plan_tool_groups(&names, &read_only, limit)
 }
 
-pub(super) fn deliver(turn: &Turn, mut call: Value, output: RpcResult) -> RpcResult {
+pub(super) fn deliver(turn: &Turn, call: Value, output: RpcResult) -> RpcResult {
+    let value=match &output { Ok(r)=>r.clone(),Err(e)=>json!({"ok":false,"error":e.message}) };
+    if value["spill"].is_object(){history::command(turn,required(&call,"id")?,&value)?;}
+    history::event(turn,"tool.output",&json!({"id":call["id"],"name":call["name"],"result":value}))?;
+    deliver_stored(turn,call,output)
+}
+fn deliver_stored(turn:&Turn,mut call:Value,output:RpcResult)->RpcResult{
     super::super::mcp::redact_call(&mut call);
     let cancelled = output.as_ref().is_err_and(|err| err.message == "cancelled");
     let value = output.unwrap_or_else(|err| json!({"ok":false,"error":err.message}));
@@ -1416,7 +1451,12 @@ pub(super) fn deliver(turn: &Turn, mut call: Value, output: RpcResult) -> RpcRes
     if call["name"] == "read_image"
         && let Some(path) = value["image"]["path"].as_str()
     {
-        call["image"] = json!({"path":path});
+        let reference=digest(&json!([turn.run_id,turn.response_id,call["id"],path]));
+        let block=if value["readImageBlock"].is_object(){value["readImageBlock"].clone()}else{
+            projection::result_image_for_file_verified(turn,path,&value["image"])?
+        };
+        history::material(&*db(&turn.core)?,&turn.sid,turn.member().unwrap_or(""),&reference,&block)?;
+        call["image"] = json!({"path":path,"version":reference});
     }
     if matches!(call["name"].as_str(),Some("generate_video"|"video_status"|"video_cancel")) && value["job_id"].is_string(){
         call["videoJobId"]=value["job_id"].clone();
@@ -1441,7 +1481,7 @@ fn capture(
     messages: &[Value],
     defs: &Value,
     record: &usage::Record,
-) {
+) -> Result<(),RpcError> {
     let budget = &record.data["budget"];
     let stamp = chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Micros, true);
     let safe=media::snapshot(messages);
@@ -1454,23 +1494,14 @@ fn capture(
         "videoReserveTokens":budget["videoReserveTokens"],
         "requestedMaxTokens":budget["requestedMaxTokens"],"reservedOutputTokens":budget["reservedOutputTokens"],"estimatedInputTokens":budget["inputTokens"],
         "calibrationTokens":budget["adjustment"],"calibrationSource":budget["decision"],"reason":"pending","actualInputTokens":null}});
+    history::save_snapshot(turn,&snapshot)?;
     turn.state
         .latest
         .lock()
         .unwrap()
         .insert(turn.member().unwrap_or("").into(), snapshot.clone());
     turn.event("context.snapshot", snapshot);
-}
-
-// Keep the space recovered by omitting history on an overflow retry.
-fn limit_retry_output(budget: &mut Value, previous: Option<i64>) {
-    if let (Some(prior), Some(next)) = (previous, budget["requestedMaxTokens"].as_i64()) {
-        budget["requestedMaxTokens"] = json!(next.min(prior));
-        if budget["reservedOutputTokens"].as_i64().is_some_and(|n| n > prior) {
-            budget["reservedOutputTokens"] = json!(prior);
-            budget["outputSource"] = json!("retryLimit");
-        }
-    }
+    Ok(())
 }
 
 // This is the only mixed batch with a work operation. Validate the complete
@@ -1487,17 +1518,35 @@ fn query_pair(turn:&Turn,calls:&[Value])->bool{
         && calls.iter().any(|v|v["name"]=="group_read" && v["input"]==json!({}))
 }
 
+fn record_dispatch(turn: &Turn, call: &Value) -> Result<(), RpcError> {
+    let mut dispatched=call.clone();
+    crate::native::mcp::redact_call(&mut dispatched);
+    history::event(turn,"tool.dispatch",&dispatched)
+}
+
 fn query_results(turn:&Turn,calls:&[Value])->Result<Vec<Value>,RpcError>{
     turn.check()?;
     if !query_pair(turn,calls){return Err(invalid("invalid_query_pair"))}
     let list=usize::from(calls[0]["name"]!="group_work");
     let read=1-list;
+    record_dispatch(turn,&calls[list])?;
     let first=work::manage(turn,&calls[list]);
     let ok=first.is_ok();
     let mut saved=vec![Value::Null;2];
     saved[list]=deliver(turn,calls[list].clone(),first)?;
-    let next=if ok { turn.check().and_then(|_|speech::call(turn,&calls[read])) }
+    let ready=if ok { turn.check() }
         else {Err(invalid("工作列表查询失败，未推进群消息位置"))};
+    let next=match ready {
+        Ok(()) => {
+            record_dispatch(turn,&calls[read])?;
+            speech::call(turn,&calls[read])
+        }
+        Err(error) => {
+            history::event(turn,"tool.refused",&json!({"id":calls[read]["id"],
+                "name":calls[read]["name"],"error":error.message}))?;
+            Err(error)
+        }
+    };
     saved[read]=deliver(turn,calls[read].clone(),next)?;
     Ok(saved)
 }
@@ -1622,11 +1671,11 @@ pub(super) async fn execute(
         attempt.messages = std::mem::take(&mut attempt.projection.messages);
     }
     let mut corrections = 0;
-    let mut rejected = None;
-    let mut retry: Option<String> = None;
+
+
     let mut previous_corrections = 0;
     let mut first = true;
-    let mut retry_ceiling = None;
+
     loop {
         let initial = std::mem::take(&mut first);
         turn.check()?;
@@ -1698,21 +1747,21 @@ pub(super) async fn execute(
         }
         media::attach_results(turn,&mut attempt.messages);
         media::fit_media(cfg, &system, &defs, &mut attempt.messages)?;
-        let mut budget = attempt.projection.fit(
+        let budget = attempt.projection.fit(
             turn,
             cfg,
             &system,
             &mut attempt.messages,
             &defs,
-            rejected,
+            None,
             purpose,
-            retry.as_deref(),
+            None,
         )?;
-        limit_retry_output(&mut budget, retry_ceiling.take());
-        let mut record = usage::Record::begin(turn, cfg, purpose, &budget, retry.as_deref())?;
+
+        let mut record = usage::Record::begin(turn, cfg, purpose, &budget, None)?;
         let response = request(turn, cfg, &system, &attempt.messages, &defs, &mut record,
             || attempt.projection.check(turn)).await;
-        let sent_media=media::release(&mut attempt.messages);
+        media::release(&mut attempt.messages);
 
         let Output {
             mut reply,
@@ -1721,22 +1770,12 @@ pub(super) async fn execute(
             reason,
         } = match confirm_response(turn, &attempt.projection, attempt.reviews, closing, response) {
             Ok(o) => o,
-            Err(e) if !sent_media && retry.is_none() && !turn.cancelled() && fold::overflow(&e.message) => {
-                retry_ceiling = budget["requestedMaxTokens"].as_i64();
-                retry = Some(record.id);
-                rejected = budget["inputTokens"].as_i64();
-                if !attempt.projection.omit_oldest(&mut attempt.messages) {
-                    return Err(e);
-                }
-                continue;
-            }
             Err(e) => return Err(e),
         };
         scoped.response_id = Some(record.id);
         let turn = &scoped;
         group::acknowledge_notices(turn, &notices, &attempt.messages).await;
-        rejected = None;
-        retry = None;
+
         meter.input += reply.input;
         meter.output += reply.output;
         meter.requests += 1;
@@ -1821,13 +1860,7 @@ pub(super) async fn execute(
                 }
             }
             if end - start > 1 {
-                let outputs = futures_util::future::join_all(
-                    calls[start..end].iter().map(|call| tool(turn, cfg, call)),
-                )
-                .await;
-                for (call, output) in calls[start..end].iter_mut().zip(outputs) {
-                    saved.push(deliver(turn, call.take(), output)?);
-                }
+                run_parallel_readonly(turn, cfg, &mut calls[start..end], &mut saved).await?;
                 continue;
             }
             let mut call = calls[start].take();
@@ -1849,6 +1882,7 @@ pub(super) async fn execute(
                 call["sourceBudgetBytes"] = json!(left.min(8192));
             }
             let is_control = structured && call["name"] == ctl;
+            record_dispatch(turn,&call)?;
             let output = if turn.speech.is_some()
                 && matches!(call["name"].as_str(), Some("group_send" | "group_read"))
             {
@@ -1912,6 +1946,9 @@ pub(super) async fn execute(
                 } else { decision };
                 match decision {
                     Ok(mut decision) => {
+                        history::event(turn,"control.accepted",&json!({"id":call["id"],"input":call["input"],
+                            "name":call["name"],"pass":decision.pass,"text":decision.text,
+                            "routes":decision.routes,"thinking":reply.thinking}))?;
                         ledger::record_tool(turn, &call, "done")?;
                         attempt.ack = call["input"]["answered_seq"].as_i64().filter(|seq| {
                             matches!(attempt.experiment.as_str(), "D" | "S" | "T" | "P")
@@ -2019,6 +2056,59 @@ pub(super) async fn execute(
             attempt.correct(&mut corrections,&err)?;
         }
     }
+}
+
+async fn run_parallel_readonly(
+    turn: &Turn,
+    cfg: &Config,
+    calls: &mut [Value],
+    saved: &mut Vec<Value>,
+) -> Result<(), RpcError> {
+    let outputs = futures_util::future::join_all(calls.iter().map(|call| async {
+        record_dispatch(turn, call)?;
+        let result = tool(turn, cfg, call).await;
+        let value = match &result {
+            Ok(r) => r.clone(),
+            Err(e) => json!({"ok":false,"error":e.message}),
+        };
+        if value["spill"].is_object() {
+            let turn_cloned = turn.clone();
+            let call_id = required(call, "id")?.to_owned();
+            let val_cloned = value.clone();
+            tokio::task::spawn_blocking(move || history::command(&turn_cloned, &call_id, &val_cloned))
+                .await
+                .map_err(|_| failed("保存工具输出原件失败"))??;
+        }
+        history::event(
+            turn,
+            "tool.output",
+            &json!({"id":call["id"],"name":call["name"],"result":value}),
+        )?;
+        Ok::<_, RpcError>(result)
+    }))
+    .await;
+    let mut first_err: Option<RpcError> = None;
+    for (call, output) in calls.iter_mut().zip(outputs) {
+        match output {
+            Ok(res) => match deliver_stored(turn, call.take(), res) {
+                Ok(stored) => saved.push(stored),
+                Err(err) => {
+                    if first_err.is_none() {
+                        first_err = Some(err);
+                    }
+                }
+            },
+            Err(err) => {
+                if first_err.is_none() {
+                    first_err = Some(err);
+                }
+            }
+        }
+    }
+    if let Some(err) = first_err {
+        return Err(err);
+    }
+    Ok(())
 }
 
 #[cfg(test)]
@@ -2202,8 +2292,6 @@ mod tests {
         budget["inputTokens"] = json!(7000);
         cfg.resolve_output(&mut budget, false);
         assert_eq!(budget["requestedMaxTokens"], 1192);
-        limit_retry_output(&mut budget, Some(409));
-        assert_eq!(budget["requestedMaxTokens"], 409);
         cfg.resolve_output(&mut budget, true);
         assert!(budget["requestedMaxTokens"].is_null());
         cfg.model = "other".into();
@@ -2611,6 +2699,52 @@ mod dispatch_tests {
     }
 
     #[tokio::test]
+    async fn work_catalog_describes_only_the_members_own_locked_cross_group_capabilities() {
+        let scratch = Scratch::new();
+        let core = crate::native::fixture::core(&scratch.0);
+        let sid = tracked_group(&core);
+        let mut settings = store::load_config(&core).unwrap();
+        settings["agent_types"]["general"]["tools"]=json!(["group_create_child","group_external_send","group_external_read","group_external_decide","spawn_subagent"]);
+        std::fs::write(&core.config,settings.to_string()).unwrap();
+        let mut t=work_turn(&core,&sid,"B");
+        t.lease["mode"]=json!("member");
+        let cfg=Config::load(&core,&sid,Some("B")).unwrap();
+        for (subset,create,send) in [
+            (json!(["group_create_child"]),true,false),
+            (json!(["group_external_send"]),false,true),
+            (json!(["spawn_subagent"]),false,false),
+            (json!(["group_external_read","group_external_decide"]),false,false),
+            (json!(["group_external_send","group_create_child"]),true,true),
+        ] {
+            db(&core).unwrap().execute("UPDATE group_members SET overrides_json=? WHERE id='B'",
+                [json!({"toolsSubset":subset}).to_string()]).unwrap();
+            let defs=catalog(&mut t,&cfg);
+            let defs=defs.as_array().unwrap();
+            let desc=defs.iter().find(|d|d["name"]=="group_work").unwrap()["description"].as_str().unwrap();
+            assert_eq!(desc.contains("创建子群"),create,"{desc}");
+            assert_eq!(desc.contains("跨群发送"),send,"{desc}");
+            assert_eq!(desc.contains("跨群读取"),subset.as_array().unwrap().contains(&json!("group_external_read")));
+            assert_eq!(desc.contains("跨群处理工作"),subset.as_array().unwrap().contains(&json!("group_external_decide")));
+            assert!(!defs.iter().any(|d| d["name"]=="group_create_child" || d["name"]=="group_external_send"));
+        }
+        t.delegated_by=Some(std::sync::Arc::new(t.clone()));
+        let delegated=catalog(&mut t,&cfg).to_string();
+        assert!(!delegated.contains("创建子群") && !delegated.contains("跨群发送"));
+        t.finish();
+        let mut t=work_turn(&core,&sid,"B");
+        t.lease["mode"]=json!("member");
+        let cfg=Config::load(&core,&sid,Some("B")).unwrap();
+        let owner=work_turn(&core,&sid,"A");
+        let jobs=work_call(&owner,"post",publish_input("查阅")).unwrap();
+        work_call(&t,"take",json!({"action":"claim","id":jobs[0]["id"]})).unwrap();
+        let active=catalog(&mut t,&cfg);
+        for name in ["group_create_child","group_external_send"] {
+            assert!(active.as_array().unwrap().iter().any(|d|d["name"]==name));
+        }
+        assert!(!active.as_array().unwrap().iter().any(|d|d["name"]=="group_external_read"));
+    }
+
+    #[tokio::test]
     async fn route_options_and_command_labels_follow_live_grants() {
         let scratch = Scratch::new();
         let core = crate::native::fixture::core(&scratch.0);
@@ -2657,6 +2791,43 @@ mod dispatch_tests {
     }
 
     #[tokio::test]
+    async fn paired_query_does_not_advance_after_query_or_dispatch_failure() {
+        let root=Scratch::new();
+        let core=crate::native::fixture::core(&root.0);
+        let sid=tracked_group(&core);
+        let mut t=work_turn(&core,&sid,"A");
+        t.lease["mode"]=json!("owner");
+        let floor=std::sync::Arc::new(tokio::sync::Mutex::new(()));
+        t.speech=Some(std::sync::Arc::new(speech::Speech::new(floor.clone(),speech::reserve(floor).await,0)));
+        let msg=ledger::progress(&t,"unread".into(),Value::Null).unwrap();
+        let pair=||[json!({"name":"group_read","input":{},"id":new_id()}),
+            json!({"name":"group_work","input":{"action":"list"},"id":new_id()})];
+        let calls=pair();
+        db(&core).unwrap().execute_batch("CREATE TEMP VIEW group_work AS SELECT 1 AS unavailable;").unwrap();
+        let errors=query_results(&t,&calls).unwrap();
+        assert!(errors.iter().all(|v|v["status"]=="error"));
+        db(&core).unwrap().execute_batch("DROP VIEW temp.group_work;").unwrap();
+        let page=history::read(&core,&json!({"sessionId":sid,"memberId":"A"})).unwrap();
+        let events=page["events"].as_array().unwrap();
+        assert!(events.iter().any(|e|e["callId"]==calls[0]["id"] && e["kind"]=="tool.refused"));
+        assert!(!events.iter().any(|e|e["callId"]==calls[0]["id"] && e["kind"]=="tool.dispatch"));
+        db(&core).unwrap().execute_batch("CREATE TEMP TRIGGER reject_read BEFORE INSERT ON history_events
+            WHEN NEW.kind='tool.dispatch' AND (SELECT count(*) FROM history_events WHERE kind='tool.dispatch')=2
+            BEGIN SELECT RAISE(ABORT,'dispatch rejected'); END;").unwrap();
+        let next=pair();
+        assert!(query_results(&t,&next).is_err());
+        db(&core).unwrap().execute_batch("DROP TRIGGER reject_read;").unwrap();
+        let page=history::read(&core,&json!({"sessionId":sid,"memberId":"A"})).unwrap();
+        let events=page["events"].as_array().unwrap();
+        assert!(events.iter().any(|e|e["callId"]==next[1]["id"] && e["kind"]=="tool.result"));
+        assert!(!events.iter().any(|e|e["callId"]==next[0]["id"]));
+        let replay=speech::call(&t,&pair()[0]).unwrap();
+        let body:Value=serde_json::from_str(replay["content"].as_str().unwrap()).unwrap();
+        assert_eq!(body["messages"].as_array().unwrap().last().unwrap()["seq"],msg["seq"]);
+        t.finish();
+    }
+
+    #[tokio::test]
     async fn owner_omitted_pass_and_read_pair_are_narrow_exceptions() {
         let scratch=Scratch::new();
         let core=crate::native::fixture::core(&scratch.0);
@@ -2694,6 +2865,17 @@ mod dispatch_tests {
             assert!(refused_catalog(&t,&cfg,&Attempt::default(),&defs,&mut pair).unwrap().is_none());
             let results=query_results(&t,&pair).unwrap();
             assert_eq!(results.len(),2);
+            let page=history::read(&core,&json!({"sessionId":sid,"memberId":"A","limit":100})).unwrap();
+            assert_eq!(page["unresolved"],0);
+            let executed=page["events"].as_array().unwrap().iter()
+                .filter(|e|pair.iter().any(|call|call["id"]==e["callId"]))
+                .map(|e|(&e["kind"],&e["callId"])).collect::<Vec<_>>();
+            let list=&pair[usize::from(reverse)]["id"];
+            let read=&pair[usize::from(!reverse)]["id"];
+            assert_eq!(json!(executed),json!([
+                ["tool.dispatch",list],["tool.output",list],["tool.result",list],
+                ["tool.dispatch",read],["tool.output",read],["tool.result",read]
+            ]));
             for (row,call) in results.iter().zip(&pair) {
                 assert_eq!(row["id"],call["id"]);
                 assert_eq!(row["status"],"done");
@@ -2706,6 +2888,37 @@ mod dispatch_tests {
             assert_eq!(replay["content"],read["result"]);
         }
         t.finish();
+    }
+
+    #[tokio::test]
+    async fn parallel_readonly_batch_partial_failure_leaves_zero_unresolved_for_siblings() {
+        let root = Scratch::new();
+        let core = crate::native::fixture::core(&root.0);
+        let sid = tracked_group(&core);
+        let turn = work_turn(&core, &sid, "A");
+        let cfg = Config::load(&core, &sid, Some("A")).unwrap();
+        let mut calls = [
+            json!({"id":"par-fail-1","name":"get_current_time","toolName":"get_current_time","input":{},"runId":turn.run_id}),
+            json!({"id":"par-ok-2","name":"get_current_time","toolName":"get_current_time","input":{},"runId":turn.run_id}),
+        ];
+        // Abort tool.output persistence ONLY for the first sibling; second sibling still completes and delivers its tool.result.
+        db(&core).unwrap().execute_batch(
+            "CREATE TEMP TRIGGER fail_first_output BEFORE INSERT ON history_events
+             WHEN NEW.kind='tool.output' AND NEW.call_id='par-fail-1'
+             BEGIN SELECT RAISE(ABORT, 'simulated first sibling failure'); END;"
+        ).unwrap();
+        let mut saved = vec![];
+        let err = run_parallel_readonly(&turn, &cfg, &mut calls, &mut saved).await.unwrap_err();
+        assert!(err.message.contains("simulated first sibling failure"));
+        db(&core).unwrap().execute_batch("DROP TRIGGER fail_first_output;").unwrap();
+        assert_eq!(saved.len(), 1);
+        assert_eq!(saved[0]["id"], "par-ok-2");
+        let page = history::read(&core, &json!({"sessionId":sid,"memberId":"A","limit":100})).unwrap();
+        let events = page["events"].as_array().unwrap();
+        assert!(events.iter().any(|e| e["callId"] == "par-ok-2" && e["kind"] == "tool.result"));
+        // Only the deliberately aborted par-fail-1 remains unresolved; executed sibling par-ok-2 was NOT skipped.
+        assert_eq!(page["unresolved"], 1);
+        turn.finish();
     }
 
     #[tokio::test]

@@ -190,3 +190,17 @@
 
 - **WHEN** job 结束后再读同一 spill 文件全文
 - **THEN** SHALL 等于该 job 的完整输出字节（与同步落盘同一套写入规则）
+
+### S-ecd5729ce9002b06.9eaa51952e5a20ed Long group spill path preserves full read_spill hint
+
+**Unbounded spill guidance paths, overflow-safe out-of-range rejection, and streaming range reads** · 主规格
+
+- **WHEN** a spill file path exceeds 256 bytes (such as a group-scoped session directory under a long user profile path)
+- **THEN** the generated `how` hint contains the complete, untruncated file path and offset parameters.
+
+### S-26403dd28aaf21d9.dec0a52cfa07811e Overflowing offset or limit is rejected as out-of-range without UB
+
+**Unbounded spill guidance paths, overflow-safe out-of-range rejection, and streaming range reads** · 主规格
+
+- **WHEN** `read_spill` is called with `offset` near `INT64_MAX` and a positive `limit`, or `preview_chars` near `INT64_MAX`
+- **THEN** bounds arithmetic uses overflow-safe unsigned checks and returns `ok: false` with an explicit out-of-range error without undefined behavior, silent clamping, or loading the entire file into memory.

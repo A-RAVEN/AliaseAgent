@@ -46,32 +46,34 @@ enum Output {
     Message(Vec<u8>, Vec<OwnedSemaphorePermit>),
     Diagnostic(&'static str),
     Failed(&'static str),
+    Prefix(Vec<u8>, Vec<OwnedSemaphorePermit>),
 }
 
 async fn read_line(
     reader: &mut (impl AsyncBufRead + Unpin),
-) -> Result<Option<(Vec<u8>, Vec<OwnedSemaphorePermit>)>, &'static str> {
-    let mut line = Vec::new();
-    let mut permits = Vec::new();
+    line:&mut Vec<u8>,
+    permits:&mut Vec<OwnedSemaphorePermit>,
+) -> Result<bool, &'static str> {
     loop {
         let buffer = reader.fill_buf().await.map_err(|_| "codex_stdout_failed")?;
         if buffer.is_empty() {
-            return Ok((!line.is_empty()).then_some((line, permits)));
+            return Ok(!line.is_empty());
         }
         let end = buffer.iter().position(|byte| *byte == b'\n');
         let count = end.map_or(buffer.len(), |index| index + 1);
         if line.len() + count > MAX_LINE {
+            line.extend_from_slice(&buffer[..count]);
             return Err("codex_frame_limit");
         }
         let permit = OUTPUT_MEMORY
             .clone()
             .try_acquire_many_owned(count as u32)
-            .map_err(|_| "codex_stdout_pressure")?;
+            .map_err(|_| {line.extend_from_slice(&buffer[..count]); "codex_stdout_pressure"})?;
         permits.push(permit);
         line.extend_from_slice(&buffer[..count]);
         reader.consume(count);
         if end.is_some() {
-            return Ok(Some((line, permits)));
+            return Ok(true);
         }
     }
 }
@@ -80,10 +82,14 @@ async fn read_output(reader: impl AsyncBufRead + Unpin, output: mpsc::Sender<Out
     let mut reader = reader;
     let mut warned = false;
     loop {
-        let (line, permits) = match read_line(&mut reader).await {
-            Ok(Some(line)) => line,
-            Ok(None) => return,
+        let (mut line,mut permits)=(Vec::new(),Vec::new());
+        match read_line(&mut reader,&mut line,&mut permits).await {
+            Ok(true) => (),
+            Ok(false) => return,
             Err(code) => {
+                if line.iter().copied().find(|c|!c.is_ascii_whitespace())==Some(b'{') {
+                    let _=output.send(Output::Prefix(line,permits)).await;
+                }
                 let _ = output.send(Output::Failed(code)).await;
                 return;
             }
@@ -309,9 +315,9 @@ async fn emit_output(sink: &ExecSink, output: Output) -> Result<(), &'static str
                     .ok()
                     .filter(is_rpc_object);
                 if let Some(message) = message {
-                    emit(sink, json!({"kind":"message","message":message})).await
+                    emit(sink, json!({"kind":"message","message":message,"frame":STANDARD.encode(&line)})).await
                 } else {
-                    Ok(())
+                    emit(sink,json!({"kind":"diagnostic","code":"codex_invalid_frame","frame":STANDARD.encode(&line)})).await
                 }
             } else {
                 let count = line.len().div_ceil(CHUNK);
@@ -322,6 +328,12 @@ async fn emit_output(sink: &ExecSink, output: Output) -> Result<(), &'static str
             }
         }
         Output::Diagnostic(code) => emit(sink, json!({"kind":"diagnostic","code":code})).await,
+        Output::Prefix(line,_permits) => {
+            for chunk in line.chunks(CHUNK){
+                emit(sink,json!({"kind":"diagnostic","code":"codex_incomplete","frame":STANDARD.encode(chunk)})).await?;
+            }
+            Ok(())
+        }
         Output::Failed(code) => Err(code),
     }
 }
@@ -431,7 +443,7 @@ pub async fn run(
                     }
                     None => stdout_open = false,
                 },
-                _ = wait_deadline(close_deadline), if close_deadline.is_some() => return Ok(None),
+                _ = wait_deadline(close_deadline), if close_deadline.is_some() => return Err("codex_close_timeout"),
             }
         }
     }.await;
@@ -450,8 +462,9 @@ pub async fn run(
     };
 
     let result = async {
-        if matches!(outcome, Ok(Some(_))) {
-            // All output preceding EOF belongs to this process generation.
+        {
+            // Job termination also releases the pipe on cancellation and timeout.
+            // Drain the queued frames and any final unterminated line in all cases.
             timeout(OUTPUT_DEADLINE, async {
                 while let Some(event) = output.recv().await {
                     emit_output(&sink, event).await?;

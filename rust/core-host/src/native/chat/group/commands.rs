@@ -62,6 +62,20 @@ pub(in crate::native::chat) async fn watch_job(
                 _ => break Err(failed("后台命令终态无法核实，保留执行审计")),
             }
         };
+        let saved_spill = match &terminal {
+            Ok(v) if v["spill"].is_object() => {
+                let turn_cloned = turn.clone();
+                let call_cloned = call.clone();
+                let v_cloned = v.clone();
+                tokio::task::spawn_blocking(move || {
+                    history::command(&turn_cloned, &call_cloned, &v_cloned)
+                })
+                .await
+                .map_err(|_| failed("后台命令原件保存失败"))
+                .and_then(|r| r)
+            }
+            _ => Ok(()),
+        };
         let mut chain = turn.state.chain.lock().await;
         chain.job_stops.remove(&id);
         let live = chain.run.is_some()
@@ -69,6 +83,8 @@ pub(in crate::native::chat) async fn watch_job(
             && chain.requests.get(&request).is_some_and(|r| !r.settled);
         let result = async {
             let v = terminal?;
+            saved_spill?;
+            history::event(&turn,"command.finished",&json!({"id":call,"job":id,"result":v}))?;
             let wake = live
                 && v["status"] != "killed"
                 && !cancelled
@@ -552,7 +568,8 @@ mod tests {
             assert_eq!(start["status"], "running");
             let cancel =
                 work_call(&turn, "stop", json!({"action":"withdraw","id":job["id"]})).unwrap();
-            assert_eq!(cancel["state"], "stopping");
+            assert_eq!(cancel["state"], "withdrawn");
+            assert!(work::snapshot(&turn).unwrap().is_none());
             watch_job(
                 turn.clone(),
                 admission,
@@ -583,7 +600,9 @@ mod tests {
                         |r| r.get(0),
                     )
                     .unwrap();
-                assert_eq!(status, "failed");
+                assert_eq!(status, "cancelled");
+                let reason:String=conn.query_row("SELECT reason FROM group_work WHERE id=?",[job["id"].as_str().unwrap()],|r|r.get(0)).unwrap();
+                assert_eq!(reason,"withdrawn");
                 let notice:String=conn.query_row("SELECT content FROM messages WHERE id=? AND author='A' AND visibility='private-to-author'",[format!("job-settled-{id}")],|r|r.get(0)).unwrap();
                 assert!(notice.contains("killed"));
                 let activity: String = conn

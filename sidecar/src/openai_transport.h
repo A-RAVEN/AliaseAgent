@@ -95,16 +95,57 @@ size_t openai_write_callback(char* ptr, size_t size, size_t nmemb, void* userdat
 // Curl handle setup for OpenAI transport
 // ============================================================================
 
+/// RAII owner for an OpenAI curl easy handle and its HTTP header list.
+struct OpenAICurlHandle {
+  CURL* curl = nullptr;
+  struct curl_slist* headers = nullptr;
+
+  OpenAICurlHandle() = default;
+  OpenAICurlHandle(CURL* c, struct curl_slist* h) : curl(c), headers(h) {}
+  OpenAICurlHandle(const OpenAICurlHandle&) = delete;
+  OpenAICurlHandle& operator=(const OpenAICurlHandle&) = delete;
+  OpenAICurlHandle(OpenAICurlHandle&& other) noexcept
+      : curl(other.curl), headers(other.headers) {
+    other.curl = nullptr;
+    other.headers = nullptr;
+  }
+  OpenAICurlHandle& operator=(OpenAICurlHandle&& other) noexcept {
+    if (this != &other) {
+      reset();
+      curl = other.curl;
+      headers = other.headers;
+      other.curl = nullptr;
+      other.headers = nullptr;
+    }
+    return *this;
+  }
+  ~OpenAICurlHandle() { reset(); }
+
+  void reset() {
+    if (curl) {
+      curl_easy_cleanup(curl);
+      curl = nullptr;
+    }
+    if (headers) {
+      curl_slist_free_all(headers);
+      headers = nullptr;
+    }
+  }
+
+  CURL* get() const { return curl; }
+  explicit operator bool() const { return curl != nullptr; }
+};
+
 /// Create and configure a curl handle for OpenAI-compatible API requests.
 /// Sets: POST, headers (Authorization: Bearer, Content-Type: application/json),
 /// SSL_VERIFYPEER, ACCEPT_ENCODING, CONNECTTIMEOUT, TIMEOUT, User-Agent.
-/// Caller owns the returned handle (must curl_easy_cleanup).
+/// Returned RAII wrapper owns both the CURL handle and its curl_slist headers.
 /// @param url Full URL (e.g., "https://open.bigmodel.cn/api/paas/v4/chat/completions")
 /// @param api_key Bearer token
 /// @param body_str Request body JSON
 /// @param timeout_sec Total timeout in seconds
 /// @param connect_timeout_sec Connection timeout in seconds
-CURL* create_openai_curl_handle(
+OpenAICurlHandle create_openai_curl_handle(
   const std::string& url,
   const std::string& api_key,
   const std::string& body_str,

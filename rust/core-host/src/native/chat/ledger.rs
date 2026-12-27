@@ -103,6 +103,17 @@ pub(super) fn accept(
     target: Target<'_>,
 ) -> Result<Option<i64>, RpcError> {
     let group = !matches!(target, Target::Single(_));
+    let mut prepared_blocks = Vec::with_capacity(paths.len());
+    if text.is_some() {
+        for path in paths {
+            prepared_blocks.push((path.as_str(), model::projection::attachment_block(core, path)?));
+        }
+    }
+    let external_author = if let Target::External(_, d) = target {
+        Some(required(d, "participantId")?.to_owned())
+    } else {
+        None
+    };
     let mut conn = db(core)?;
     let tx = conn.transaction()?;
     if is_group(&tx, sid)? != group {
@@ -128,15 +139,16 @@ pub(super) fn accept(
             links.extend(ids.iter().map(|id| json!({"id":id,"type":"video"})));
         }
         tx.execute(
-            "INSERT INTO messages(id,session_id,role,content,created_at,attachments,display_parts)
-            VALUES(?1,?2,'user',?3,?4,?5,?6)",
+            "INSERT INTO messages(id,session_id,role,content,created_at,attachments,display_parts,author)
+            VALUES(?1,?2,'user',?3,?4,?5,?6,?7)",
             params![
                 id,
                 sid,
                 text,
                 now,
                 (!links.is_empty()).then(|| json!(links).to_string()),
-                (!paths.is_empty()).then(|| json!({"imagesSupportedAtSend":images}).to_string())
+                (!paths.is_empty()).then(|| json!({"imagesSupportedAtSend":images}).to_string()),
+                external_author.as_deref()
             ],
         )?;
         if let Target::Videos(ids,scope)=target{
@@ -148,6 +160,9 @@ pub(super) fn accept(
             }
         }
         let n = assign_inserted_seq(&tx)?;
+        for (path, block) in &prepared_blocks {
+            history::material(&tx,sid,"",&digest(&json!([id,path])),block)?;
+        }
         if !child && !matches!(target, Target::External(..)) && !text.trim().is_empty() {
             let short: String = text
                 .trim()
@@ -170,17 +185,12 @@ pub(super) fn accept(
             params![sid, now],
         )?;
         seq = Some(n);
-        let mut event = json!({"id":id,"sessionId":sid,"role":"user","content":text,"seq":n,"createdAt":now,"attachments":paths,"visibility":"public","author":null,"toolCalls":null,"thinking":null,"tokenCount":null,"outputTokenCount":null});
+        let mut event = json!({"id":id,"sessionId":sid,"role":"user","content":text,"seq":n,"createdAt":now,"attachments":paths,"visibility":"public","author":external_author,"toolCalls":null,"thinking":null,"tokenCount":null,"outputTokenCount":null});
         if let Target::Videos(ids,_)=target{event["videoIds"]=json!(ids);}
         if !paths.is_empty() {
             event["imagesSupportedAtSend"] = json!(images)
         }
         if let Target::External(_, d) = target {
-            tx.execute(
-                "UPDATE messages SET author=? WHERE id=?",
-                params![required(d, "participantId")?, id],
-            )?;
-            event["author"] = d["participantId"].clone();
             event["requestId"] = d["requestId"].clone();
         }
         message = Some(event);
@@ -315,6 +325,10 @@ fn store_reply(
             reply.presentation.is_object().then_some(&reply.presentation),
         )?
     }
+    history::Origin::for_action(turn).put(&tx,
+        if private {"message.private"} else {"message.public"},None,
+        &serde_json::to_vec(&json!({"id":id,"seq":n,"thinking":reply.thinking,"content":reply.text,
+            "toolCalls":tools,"presentation":reply.presentation,"attachments":links}))?)?;
     let reported=terminal && !private && calls.is_empty() && (!reply.text.trim().is_empty() || !reply.attachments.is_empty())
         && work::report(&tx,turn,n)?;
     let auto_events = if terminal && !private && member.is_some() && calls.is_empty() {
@@ -481,6 +495,7 @@ pub(super) fn record_tool(turn: &Turn, call: &Value, status: &str) -> Result<(),
     super::super::mcp::redact_call(&mut data);
     data["toolName"] = json!(name);
     data["status"] = json!(status);
+    history::event(turn,if start {"tool.started"}else{"tool.result"},&data)?;
     if let Some(member) = turn.member() {
         let mut conn = db(&turn.core)?;
         let tx = conn.transaction()?;
@@ -692,7 +707,7 @@ mod tests {
     }
 }
 
-pub(super) fn detail(core: &Core, p: &Value) -> RpcResult {
+pub(super) fn detail(core: &Core, p: &Value, allow_removed: bool) -> RpcResult {
     let sid = required(p, "sessionId")?;
     let member = opt(p, "memberId")?;
     let conn = db(core)?;
@@ -706,10 +721,29 @@ pub(super) fn detail(core: &Core, p: &Value) -> RpcResult {
     } else {
         member
     };
-    if is_group(&conn,sid)?!=member.is_some() || (member.is_some() && !conn.query_row("SELECT EXISTS(SELECT 1 FROM group_members WHERE group_session_id=?1 AND id=?2 AND removed_at IS NULL)",params![sid,member],|r|r.get::<_,bool>(0))?) {return Err(invalid("会话与快照归属不匹配"))}
+    let member_ok = if let Some(mid) = member {
+        if allow_removed {
+            conn.query_row(
+                "SELECT EXISTS(SELECT 1 FROM group_members WHERE group_session_id=?1 AND id=?2)",
+                params![sid, mid],
+                |r| r.get::<_, bool>(0),
+            )?
+        } else {
+            conn.query_row(
+                "SELECT EXISTS(SELECT 1 FROM group_members WHERE group_session_id=?1 AND id=?2 AND removed_at IS NULL)",
+                params![sid, mid],
+                |r| r.get::<_, bool>(0),
+            )?
+        }
+    } else {
+        true
+    };
+    if is_group(&conn, sid)? != member.is_some() || !member_ok {
+        return Err(invalid("会话与快照归属不匹配"));
+    }
     let at = required(p, "capturedAt")?;
-    let snap = snapshot(sid, member)
-        .filter(|s| s["capturedAt"] == at)
-        .ok_or_else(|| invalid("此快照已更新，请打开最新快照"))?;
+    let snap=history::snapshot_at(&conn,sid,member.unwrap_or_default(),None,Some(at))?
+        .or_else(||snapshot(sid,member).filter(|s|s["capturedAt"]==at))
+        .ok_or_else(||invalid("未找到该次请求原件"))?;
     Ok(json!({"system":snap["system"],"messages":snap["messages"],"tools":snap["tools"]}))
 }

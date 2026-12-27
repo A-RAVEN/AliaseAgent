@@ -471,31 +471,10 @@ fn heartbeat(core: &Core) {
     });
 }
 
-pub async fn serve(args: Vec<OsString>) -> io::Result<()> {
-    let (root, program, config, profile, generation, port) = identity(args)?;
-    let _lock = lock_root(&root, &profile)?;
-
-    eprintln!(
-        "[rust-worker] pid={} profile={profile} port={port} lock acquired",
-        std::process::id()
-    );
-    let db = store::open(&root, &config).map_err(io::Error::other)?;
-    let (tx, out) = mpsc::channel::<output::Frame>(output::SLOTS);
-    let (input, mut rx) = mpsc::channel(64);
-    let (done, drained) = tokio::sync::oneshot::channel();
-    let attachment = if profile == "dev"
-        && env::var("ALIASAGENT_STANDALONE_DEV").as_deref() == Ok("1")
-        && !program.join("release-manifest.json").try_exists()?
-        && program.join("rust/core-host/Cargo.toml").is_file()
-    {
-        Some(Arc::new(desktop::Attachment::publish(
-            &root, &config, &program, port,
-        )?))
-    } else {
-        None
-    };
-    let core = Core {
-        desktop: attachment.as_ref().map(Arc::downgrade).unwrap_or_default(),
+fn build_core(root:PathBuf,program:PathBuf,config:PathBuf,profile:String,generation:String,port:u16,
+    db:rusqlite::Connection,tx:mpsc::Sender<output::Frame>,desktop:std::sync::Weak<desktop::Attachment>)->io::Result<Core>{
+    Ok(Core {
+        desktop,
         health: health::Health::read(
             &fs::read(&config)
                 .ok()
@@ -523,7 +502,76 @@ pub async fn serve(args: Vec<OsString>) -> io::Result<()> {
         resources: Default::default(),
         codex_auth: Default::default(),
         contexts: Default::default(),
+    })
+}
+
+#[cfg(all(windows, debug_assertions, feature="legacy-maintenance"))]
+pub fn maintain_legacy(action: &str) -> Result<Value,RpcError> {
+    use rusqlite::{Connection,OpenFlags};
+    let refuse=||RpcError::invalid("仅限本仓库开发版的已冻结数据，拒绝本次维护");
+    let apply=match action {"preview"=>false, "clear-frozen"=>true,_=>return Err(refuse())};
+    let expected=if apply{
+        let mut line=String::new();
+        io::stdin().read_line(&mut line)?;
+        let id=line.trim();
+        if id.len()!=64 || !id.bytes().all(|c|c.is_ascii_hexdigit()) {return Err(refuse())}
+        Some(id.to_owned())
+    }else{None};
+    let program=Path::new(env!("CARGO_MANIFEST_DIR")).parent().and_then(Path::parent).ok_or_else(refuse)?.to_owned();
+    let host=program.join("rust/core-host/target/debug/aliasagent-core.exe");
+    if env::current_exe()?.canonicalize()?!=host.canonicalize()? || program.join("release-manifest.json").try_exists()? ||
+       !program.join("shell/dist/AliasAgent.Desktop.exe").is_file() || env::var_os("ALIASAGENT_PROFILE").is_some_and(|p|p!="dev"){
+        return Err(refuse())
+    }
+    let home=env::home_dir().ok_or_else(refuse)?;
+    let root=home.join(".aliasagent-dev");
+    let config=root.join("config.json");
+    let path=root.join("aliasagent.db");
+    if !path.is_file() || !config.is_file() || !root.join("core.lock").is_file() ||
+       env::var_os("USERPROFILE").map(PathBuf::from)!=Some(home.clone()){return Err(refuse())}
+    isolation::prepare(&root,&program,&config,"dev",&home)?;
+    let lock=OpenOptions::new().read(true).write(true).open(root.join("core.lock"))?;
+    isolation::single_link(&lock,&root.join("core.lock"))?;
+    lock.try_lock().map_err(|_|RpcError::invalid("开发版仍在运行，未做任何更改"))?;
+    let flags=if apply {OpenFlags::SQLITE_OPEN_READ_WRITE} else {OpenFlags::SQLITE_OPEN_READ_ONLY};
+    let db=Connection::open_with_flags(path,flags|OpenFlags::SQLITE_OPEN_NO_MUTEX|OpenFlags::SQLITE_OPEN_NOFOLLOW)?;
+    db.pragma_update(None,"foreign_keys",true)?;
+    if db.query_row("PRAGMA user_version",[],|r|r.get::<_,i64>(0))?!=store::VERSION ||
+       !db.query_row("PRAGMA foreign_keys",[],|r|r.get::<_,bool>(0))? ||
+       db.query_row("PRAGMA quick_check",[],|r|r.get::<_,String>(0))?!="ok" {return Err(refuse())}
+    let (tx,_sink)=mpsc::channel(1);
+    let core=build_core(root,program,config,"dev".into(),new_id(),0,db,tx,Default::default())?;
+    let result=chat::legacy::maintain(&core,expected.as_deref())?;
+    drop(core);
+    drop(lock);
+    Ok(result)
+}
+
+pub async fn serve(args: Vec<OsString>) -> io::Result<()> {
+    let (root, program, config, profile, generation, port) = identity(args)?;
+    let _lock = lock_root(&root, &profile)?;
+
+    eprintln!(
+        "[rust-worker] pid={} profile={profile} port={port} lock acquired",
+        std::process::id()
+    );
+    let db = store::open(&root, &config).map_err(io::Error::other)?;
+    let (tx, out) = mpsc::channel::<output::Frame>(output::SLOTS);
+    let (input, mut rx) = mpsc::channel(64);
+    let (done, drained) = tokio::sync::oneshot::channel();
+    let attachment = if profile == "dev"
+        && env::var("ALIASAGENT_STANDALONE_DEV").as_deref() == Ok("1")
+        && !program.join("release-manifest.json").try_exists()?
+        && program.join("rust/core-host/Cargo.toml").is_file()
+    {
+        Some(Arc::new(desktop::Attachment::publish(
+            &root, &config, &program, port,
+        )?))
+    } else {
+        None
     };
+    let core = build_core(root,program,config,profile,generation,port,db,tx,attachment.as_ref().map(Arc::downgrade).unwrap_or_default())?;
+    chat::legacy::initialize(&core).map_err(io::Error::other)?;
     std::thread::spawn(move || {
         let stdin = io::stdin();
         let mut stdin = stdin.lock();

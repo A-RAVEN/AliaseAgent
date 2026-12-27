@@ -71,6 +71,8 @@ public sealed class WebSocketCoreShutdownSender : ICoreShutdownSender
         }
     }
 
+    private const int MaxResponseBytes = 65536;
+
     private static async Task<JsonDocument> RequestAsync(
         ClientWebSocket socket, string method, int id, CancellationToken cancellationToken)
     {
@@ -80,14 +82,41 @@ public sealed class WebSocketCoreShutdownSender : ICoreShutdownSender
 
         var buffer = new byte[8192];
         using var message = new MemoryStream();
-        WebSocketReceiveResult result;
-        do
+        while (true)
         {
-            result = await socket.ReceiveAsync(buffer, cancellationToken).ConfigureAwait(false);
-            if (result.MessageType == WebSocketMessageType.Close)
-                throw new WebSocketException($"核心断开连接：{method}");
-            message.Write(buffer, 0, result.Count);
-        } while (!result.EndOfMessage);
-        return JsonDocument.Parse(message.ToArray());
+            message.Position = 0;
+            message.SetLength(0);
+            WebSocketReceiveResult result;
+            do
+            {
+                result = await socket.ReceiveAsync(buffer, cancellationToken).ConfigureAwait(false);
+                if (result.MessageType == WebSocketMessageType.Close)
+                    throw new WebSocketException($"核心断开连接：{method}");
+                if (message.Length + result.Count > MaxResponseBytes)
+                    throw new InvalidDataException($"响应体积超过上限（{MaxResponseBytes} 字节）：{method}");
+                message.Write(buffer, 0, result.Count);
+            } while (!result.EndOfMessage);
+
+            if (result.MessageType != WebSocketMessageType.Text) continue;
+
+            var doc = JsonDocument.Parse(message.GetBuffer().AsMemory(0, (int)message.Length));
+            var root = doc.RootElement;
+            if (root.ValueKind != JsonValueKind.Object)
+            {
+                doc.Dispose();
+                continue;
+            }
+            if (!root.TryGetProperty("id", out var idProp) || idProp.ValueKind == JsonValueKind.Null)
+            {
+                if (root.TryGetProperty("error", out _)) return doc;
+                doc.Dispose();
+                continue;
+            }
+            if (idProp.ValueKind == JsonValueKind.Number && idProp.TryGetInt32(out var receivedId) && receivedId == id)
+            {
+                return doc;
+            }
+            doc.Dispose();
+        }
     }
 }

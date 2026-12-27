@@ -92,6 +92,9 @@ std::wstring build_command_line_wide(const std::vector<std::string>& argv);
 /// （非法 UTF-8）返回空串，调用方按"用不了"处理。
 std::wstring utf8_to_wide(const std::string& s);
 
+/// UTF-16 → UTF-8。宽字符 Win32 API 返回路径/环境变量时统一转回 UTF-8。
+std::string wide_to_utf8(const std::wstring& w);
+
 /// 最近一次"起进程失败"的 `GetLastError()`，以及当时有没有传自定义环境块。
 /// 仅供测试与排错：正式的失败原因还没有出口（见 `Docs/known-bugs.md`）。
 extern thread_local DWORD g_last_start_error;

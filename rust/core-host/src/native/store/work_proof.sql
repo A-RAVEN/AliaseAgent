@@ -1,5 +1,7 @@
 -- The outcome of an exempt call is independent of its permission decision.
 CREATE INDEX IF NOT EXISTS work_audit_execution ON work_audit(execution,seq);
+CREATE INDEX IF NOT EXISTS work_audit_work ON work_audit(work);
+CREATE INDEX IF NOT EXISTS work_grants_work ON work_grants(work,claim_seq);
 CREATE TABLE IF NOT EXISTS work_goals(
   work TEXT PRIMARY KEY REFERENCES group_work(id) ON DELETE CASCADE, goals TEXT NOT NULL
 );

@@ -340,532 +340,497 @@
 
 ### S-e82e15340f72063f.8d70744c49467723 十一个群聊方法可调用
 
-**群聊 RPC 面** · 主规格 / preserve-lossless-agent-history (MODIFIED)
+**群聊 RPC 面** · 主规格
 
 - **WHEN** 客户端依次调用建组、改组、查链、列组、加成员、改成员、发消息、取成员视图、移除成员、删组、切换工作路径
 - **THEN** 每个方法返回结构化结果或可归因错误，通道不崩溃
 
 ### S-31adebae7d7828ed.915b604744df8584 列组带成员、组设置与覆盖层可观察字段
 
-**群聊 RPC 面** · 主规格 / preserve-lossless-agent-history (MODIFIED)
+**群聊 RPC 面** · 主规格
 
 - **WHEN** 成员设置了工具子集与追加提示词后客户端调用 `group.list`
 - **THEN** 该组项返回 `reactionsEnabled`、`maxRounds`、`busy`、`runningMemberId`，该成员项同时返回 `overrides` 与 `effective`（生效工具清单、生效思考强度）
 
 ### S-81e8966463208e96.2a581826c54a8915 改组开关
 
-**群聊 RPC 面** · 主规格 / preserve-lossless-agent-history (MODIFIED)
+**群聊 RPC 面** · 主规格
 
 - **WHEN** 客户端调用 `group.update` 把 `reactionsEnabled` 改为 `false`
 - **THEN** 返回更新后的会话（`reactionsEnabled = false`），再次 `group.list` 读到同一个值
 
 ### S-1368e7aae0eefe59.da4e5d29761c4c89 改组上限与恢复默认
 
-**群聊 RPC 面** · 主规格 / preserve-lossless-agent-history (MODIFIED)
+**群聊 RPC 面** · 主规格
 
 - **WHEN** 客户端调用 `group.update` 传 `maxRounds = 6`，再传 `maxRounds = null`
 - **THEN** 第一次读回 6；第二次读回 null（= 用产品默认），`group.list` 与 `session.list` 都一致
 
 ### S-31469bf95d580433.ef737309b05b3268 改组参数非法或组不存在
 
-**群聊 RPC 面** · 主规格 / preserve-lossless-agent-history (MODIFIED)
+**群聊 RPC 面** · 主规格
 
 - **WHEN** 客户端调用 `group.update` 时一个字段都没给、`reactionsEnabled` 非布尔、`maxRounds` 非整数/越界（0、51、负数）、或 `groupId` 不存在
 - **THEN** 前三类返回 `-32602`（指明字段），组不存在返回带 `groupId` 的可归因错误；组设置不被改动
 
 ### S-3c0b96418d9bcbce.f1d5ad079108922e 组项带忙碌状态
 
-**群聊 RPC 面** · 主规格 / preserve-lossless-agent-history (MODIFIED)
+**群聊 RPC 面** · 主规格
 
 - **WHEN** 一条反应链正在跑时客户端调用 `group.list`
 - **THEN** 该组项 `busy = true`，`runningMemberId` 是当前正在运行的成员 id（链在成员间隙时可为 null）；链结束后 `busy = false`
 
 ### S-b02eb926a075423f.767752d046c5c780 改成员重建实例
 
-**群聊 RPC 面** · 主规格 / preserve-lossless-agent-history (MODIFIED)
+**群聊 RPC 面** · 主规格
 
 - **WHEN** 客户端用 `group.member.update` 修改某成员的工具子集
 - **THEN** 成员 id 不变，其旧实例被销毁、按新配置重建，下一次发言的请求使用新工具清单
 
-### S-aebeb340c7418bd0.4d14d3d5acaa6317 方法清单同步
+### S-aebeb340c7418bd0.03700714a6471952 方法清单同步
 
-**群聊 RPC 面** · 主规格 / preserve-lossless-agent-history (MODIFIED)
+**群聊 RPC 面** · 主规格
 
 - **WHEN** 核心启动注册群聊 RPC
-- **THEN** `kCoreRpcMethodNames` 与实现一致（漏注册抛错），且网页文档的 RPC 表列出全部群聊方法（含 `group.chain` / `group.setWorkspace`）
+- **THEN** 核心 RPC 注册表、CLI 离线方法目录与实现一致（漏注册抛错），且网页文档的 RPC 表列出全部群聊方法（含 `group.chain` / `group.setWorkspace`）
 
 ### S-2844b3433a24a88f.1e8fbed36315f277 查链：空闲、运行中与终态
 
-**群聊 RPC 面** · 主规格 / preserve-lossless-agent-history (MODIFIED)
+**群聊 RPC 面** · 主规格
 
 - **WHEN** 依次在没有链、链运行中、链结束后调用 `group.chain`
 - **THEN** 分别返回 `status = idle`（steps 空、rounds 0）；`status = running`（stopReason null，steps 累积）；终态 `status` 与 `stopReason` 合法，steps 完整
 
 ### S-3acc654e792b5d2d.7fbef02891551d69 发送在链结束前返回
 
-**群聊 RPC 面** · 主规格 / preserve-lossless-agent-history (MODIFIED)
+**群聊 RPC 面** · 主规格
 
 - **WHEN** 客户端发一条会触发多轮反应的消息
 - **THEN** `group.send` 在第一次模型调用完成前就返回 `status = started` 与 `triggerSeq`；此时 `group.chain` 为 `running`；链结束后才有 `stopReason`
 
 ### S-97e0cc2c562ebf54.b1f070ff921ee2c1 省略发言者触发反应链
 
-**群聊 RPC 面** · 主规格 / preserve-lossless-agent-history (MODIFIED)
+**群聊 RPC 面** · 主规格
 
 - **WHEN** 组的自发反应开启，客户端调用 `group.send` 时省略 `speaker`、只带文本
 - **THEN** 调用立即返回 `started`；随后 `group.chain` 显示链在跑，公开时间线按反应展开，终态 `stopReason` 合法
 
 ### S-aa398892f18e7f46.c16e1da8dad3b402 没有可反应成员时链直接结束
 
-**群聊 RPC 面** · 主规格 / preserve-lossless-agent-history (MODIFIED)
+**群聊 RPC 面** · 主规格
 
 - **WHEN** 组的自发反应开启、组里没有任何可反应成员，客户端带文本发送
 - **THEN** 用户消息照常写入一条，`group.send` 返回 `started`；`group.chain` 很快进入 `completed`，`steps = []`、`rounds = 0`、`stopReason = no_members`，不返回错误、不写占位消息
 
-### S-413e88966d9c5d8f.ed09c62a8fba169b 取成员视图返回本次运行内最后一次真实发出的上下文
+### S-c601387c6ed1456f.3459e2c3fff03a90 取成员视图返回最后一次真实发出的上下文
 
 **群聊 RPC 面** · 主规格
 
-- **WHEN** 成员「甲」本次运行内发过一轮，客户端调用 `group.view(甲)`
+- **WHEN** 成员甲发过请求，重启后客户端调用 group.view 指定甲
 - **THEN** 返回的快照 `messages` 与该轮实际发出的投影逐字一致（含归属前缀），`windowTokens` 是「甲」自己实例的窗口
-
-### S-e9af05d4ec7020e5.fc8f30cee1d9fbd0 没发过的成员返回空
-
-**群聊 RPC 面** · 主规格
-
-- **WHEN** 成员「乙」加入后还没发过言（或应用已重启），客户端调用 `group.view(乙)`
-- **THEN** 返回空结果，界面显示占位，而不是一份用历史拼出来的上下文
 
 ### S-e9af05d4ec7020e5.1ddf691542057814 没发过的成员返回空
 
-**群聊 RPC 面** · preserve-lossless-agent-history (MODIFIED)
+**群聊 RPC 面** · 主规格
 
 - **WHEN** 成员乙从未有模型请求且无旧记录缺口，客户端调用 group.view 指定乙
 - **THEN** 返回空结果，界面显示占位，而不是一份用历史拼出来的上下文
 
 ### S-f3fc8fd7ce5e13bb.6cc99a65876b83b0 取成员视图失败可归因
 
-**群聊 RPC 面** · 主规格 / preserve-lossless-agent-history (MODIFIED)
+**群聊 RPC 面** · 主规格
 
 - **WHEN** 客户端对某成员调用 `group.view` 且读取失败
 - **THEN** 返回带成员 id 与原因的错误；界面据此显示“读取失败 + 重试”，不得把失败当成空快照
 
 ### S-04ea62923882b4c5.15e4f0b456758efe 失败可归因
 
-**群聊 RPC 面** · 主规格 / preserve-lossless-agent-history (MODIFIED)
+**群聊 RPC 面** · 主规格
 
 - **WHEN** 客户端对不存在的组或成员调用群聊方法
 - **THEN** 返回带原因与对象 id 的 JSON-RPC 错误
 
 ### S-f31d344ddca88cd6.82b44c957716d542 会话列表按 kind 分流且不消失
 
-**web 组视图** · 主规格 / preserve-lossless-agent-history (MODIFIED)
+**web 组视图** · 主规格
 
 - **WHEN** 用户在 web 端打开一个组会话
 - **THEN** 主区进入组视图（公开时间线 + 右侧成员名单），而左侧会话列表仍然可见、仍可点击其它会话，不会因为打开群聊而消失
 
 ### S-0dd913a00c221107.e2e8212d1747be63 打开群聊看到时间线与右侧成员名单
 
-**web 组视图** · 主规格 / preserve-lossless-agent-history (MODIFIED)
+**web 组视图** · 主规格
 
 - **WHEN** 用户打开一个含两个成员的组
 - **THEN** 「群聊」标签显示公开时间线，成员「甲」「乙」的名单位于时间线右侧，每张成员卡片带头像、名字、工作状态徽标、占用环与齿轮按钮；页面底部不再有「成员私有分栏」，时间线垂直空间不被它挤占
 
 ### S-af4c655f8987b978.bd48450a9c509803 用户消息靠右且头像在右
 
-**web 组视图** · 主规格 / preserve-lossless-agent-history (MODIFIED)
+**web 组视图** · 主规格
 
 - **WHEN** 用户在群聊里发一条消息，时间线渲染出来
 - **THEN** 该条是绿气泡、整体贴在主列右侧，用户头像位于这一行的最右端；MUST NOT 出现全宽卡片或左侧的名字标签
 
 ### S-f1f6a24bf20a3652.a99e462fd94dc4b4 成员消息靠左带头像与名字
 
-**web 组视图** · 主规格 / preserve-lossless-agent-history (MODIFIED)
+**web 组视图** · 主规格
 
 - **WHEN** 成员「甲」公开回复一条
 - **THEN** 该条贴在主列左侧：头像在最左、名字在气泡上方、气泡在右；头像用「甲」的身份图案（该模板没有上传头像时）
 
 ### S-bd0bc46e34f3bb25.e42e8f5500819d99 多成员靠头像与名字区分
 
-**web 组视图** · 主规格 / preserve-lossless-agent-history (MODIFIED)
+**web 组视图** · 主规格
 
 - **WHEN** 组里「甲」「乙」两个成员先后发言，且他们所属模板都没有上传头像
 - **THEN** 两条消息的头像图案不同（两个成员 id 不同），名字分别是「甲」「乙」；MUST NOT 只靠名字文字区分
 
 ### S-47e71f8ef43fce2f.7e32cb76380ae64b 同模板同上传图时靠名字区分
 
-**web 组视图** · 主规格 / preserve-lossless-agent-history (MODIFIED)
+**web 组视图** · 主规格
 
 - **WHEN** 组里「甲」「乙」共用同一个有上传头像的模板，两人先后发言
 - **THEN** 两人的头像都是那张上传图（相同属预期），两条消息仍靠各自的名字归属清楚、位置一致（都在左列）；MUST NOT 出现"无法判断这条是谁说的"
 
 ### S-793cf4b51e5b701b.07ef1b20ea4f0f96 成员头像随模板上传覆盖
 
-**web 组视图** · 主规格 / preserve-lossless-agent-history (MODIFIED)
+**web 组视图** · 主规格
 
 - **WHEN** 成员「甲」所属模板设置了 `avatar_path`
 - **THEN** 「甲」的气泡与成员卡片都显示该图片（`<img>` 的 `src` 是 `attachment.read` 取回的 data URL，不是文件绝对路径）；把「甲」换到另一个没有头像的模板后，显示回到「甲」的身份图案
 
 ### S-8e382497d3ace85f.40c38d260453fea9 头像文件丢失回落身份图案
 
-**web 组视图** · 主规格 / preserve-lossless-agent-history (MODIFIED)
+**web 组视图** · 主规格
 
 - **WHEN** 成员模板的 `avatar_path` 指向的文件已被删除
 - **THEN** 该成员的气泡与卡片显示身份图案，`data-avatar-source="identicon"` 可在 DOM 上读到，时间线正常渲染且没有错误横幅
 
 ### S-31ecea82d71a0b73.57cceaa356fc1ea2 成员卡片显示工作状态徽标
 
-**web 组视图** · 主规格 / preserve-lossless-agent-history (MODIFIED)
+**web 组视图** · 主规格
 
 - **WHEN** 反应链正在让「甲」流式，而「乙」空闲
 - **THEN** 「甲」卡片的状态徽标是绿点带脉冲并带可读的「正在反应…」文本，「乙」的是灰点；链结束后两者都变灰点；界面不出现「链在跑但全员空闲」的假象（`runningMemberId` 在成员间隙为 null 时按空闲显示）
 
 ### S-9fe4c7a4f4fcc390.ce5969971b10e198 成员卡片占用环只画环
 
-**web 组视图** · 主规格 / preserve-lossless-agent-history (MODIFIED)
+**web 组视图** · 主规格
 
 - **WHEN** 成员「甲」有 `group.view` 快照且带 breakdown
 - **THEN** 卡片上的环是 donut 描边环（有宽度、中心空心），没有常驻图例与环旁数字，也没有复用完整环的 `context-ring` 标识；悬停或聚焦该环后出现详情浮层，浮层里的「对话 / 窗口 token」与三瓣数字与该成员快照一致，分母是「甲」自己实例的窗口；环的"外径 / 容器边长"比例与成员视图里 120px 的完整环一致（比例差 ≤ 1px）
 
-### S-30930b0e5510f8df.4bf0e885952151d8 紧凑环不抢完整环的标识
-
-**web 组视图** · 主规格
-
-- **WHEN** 一个组里的成员都没有 `group.view` 快照（本次运行内没发过言），页面停在「成员视图」标签
-- **THEN** 成员卡片仍显示紧凑环（`member-ring-<id>`）或它的占位，但全页 `context-ring` 的数量为 0——既有「没有快照不画完整环」的判据仍然成立
-
 ### S-30930b0e5510f8df.7d98b27103a7695e 紧凑环不抢完整环的标识
 
-**web 组视图** · preserve-lossless-agent-history (MODIFIED)
+**web 组视图** · 主规格
 
 - **WHEN** 一个组里的成员都没有 `group.view` 快照（从未发出请求），页面停在「成员视图」标签
 - **THEN** 成员卡片仍显示紧凑环（`member-ring-<id>`）或它的占位，但全页 `context-ring` 的数量为 0——既有「没有快照不画完整环」的判据仍然成立
 
 ### S-5312562794f4ce2d.474c04b201ac68ce 三段为零仍画轨道环
 
-**web 组视图** · 主规格 / preserve-lossless-agent-history (MODIFIED)
+**web 组视图** · 主规格
 
 - **WHEN** 某成员的快照 `ok` 且 breakdown 存在，但三段 token 全为 0
 - **THEN** 卡片上仍渲染一圈轨道环（不是空白盒），悬停浮层里的数字为 0 / 窗口值，不把"零占用"画成"没有环"
 
-### S-ff3268e0c8a38525.609b28d76669bbdf 快照缺失时卡片不画空环
-
-**web 组视图** · 主规格
-
-- **WHEN** 成员「乙」本次运行内没发过言（快照 `empty`），或读取失败（`error`），或仍在加载
-- **THEN** 卡片显示对应状态的占位并标出该状态，MUST NOT 渲染一个空环把它画成 0 占用
-
 ### S-ff3268e0c8a38525.a275dcb364d10de9 快照缺失时卡片不画空环
 
-**web 组视图** · preserve-lossless-agent-history (MODIFIED)
+**web 组视图** · 主规格
 
 - **WHEN** 成员「乙」从未发出请求（快照 `empty`），或读取失败（`error`），或仍在加载
 - **THEN** 卡片显示对应状态的占位并标出该状态，MUST NOT 渲染一个空环把它画成 0 占用
 
 ### S-0520884d58f76d0a.ebdc152448151ab5 齿轮收纳成员编辑入口
 
-**web 组视图** · 主规格 / preserve-lossless-agent-history (MODIFIED)
+**web 组视图** · 主规格
 
 - **WHEN** 用户看「甲」的成员卡片
 - **THEN** 卡面上只有头像、名字、状态徽标、占用环与齿轮按钮；生效工具长列表与思考强度文字不在卡面上；点齿轮可直接移除符合条件的成员，进入编辑后能看到并操作模板下拉、工具子集、提示词追加、思考强度、生效结果、保存与移除
 
 ### S-5fabe95ead41151f.3cb07ccf4aa27bc8 在齿轮面板里改工具子集与思考强度
 
-**web 组视图** · 主规格 / preserve-lossless-agent-history (MODIFIED)
+**web 组视图** · 主规格
 
 - **WHEN** 用户在「甲」的齿轮面板里把工具子集收紧到只剩一个工具、思考强度改为 high 并保存
 - **THEN** 面板里立刻可见新的生效工具与思考强度（保存后不自动收起面板），`group.member.update` 的 payload 带该子集与强度，成员实例按新配置重建
 
 ### S-72de24aa95e0d2a7.9c314630f8f81a10 齿轮面板里改模板后头像跟着换
 
-**web 组视图** · 主规格 / preserve-lossless-agent-history (MODIFIED)
+**web 组视图** · 主规格
 
 - **WHEN** 用户在「甲」的齿轮面板里把模板从「无头像的模板」换成「有头像的模板」并保存
 - **THEN** `group.member.update` 的 payload 带新模板名 `templateName`，重拉后「甲」的头像变为新模板的上传图（该模板确实有上传头像时；模板无上传图时回到「甲」的身份图案）
 
 ### S-e4029a6dea174cbe.81c23b752549ab25 已移除成员的卡片
 
-**web 组视图** · 主规格 / preserve-lossless-agent-history (MODIFIED)
+**web 组视图** · 主规格
 
 - **WHEN** 成员「甲」已被移除（`removedAt` 非空），用户点它的齿轮
 - **THEN** 它的卡片仍显示头像、名字和「（已移除）」，只读面板保留移除前的生效结果，无保存、转让、移除等写入口
 
-### S-5c853361691e377e.701b189786e76857 已移除成员仍可在成员视图查看且保持选中
+### S-5c853361691e377e.e0aa7d935c241022 已移除成员仍可在成员视图查看且保持选中
 
-**web 组视图** · 主规格 / preserve-lossless-agent-history (MODIFIED)
+**web 组视图** · 主规格
 
-- **WHEN** 一个组里有已移除的成员「甲」，用户在成员视图选中它后又触发一次成员表刷新
-- **THEN** 成员选择器仍列出「甲（已移除）」，且「甲」仍是当前选中项；选中它能看到它的历史私有行，不丢行也不因为 `removedAt` 非空自动跳走
+- **WHEN** 一个组里有已移除的成员「甲」，用户在成员视图选中它后又触发一次成员表刷新，并展开其历史请求与工具记录
+- **THEN** 成员选择器仍列出「甲（已移除）」，且「甲」仍是当前选中项；选中它能看到它的历史私有行，且在本地桌面视图下可只读加载其既有历史原件，不报越权错误、不丢行也不因为 `removedAt` 非空自动跳走
 
 ### S-ae336da739eb457f.712c2da9a3edcbad 成员视图标签展示选中成员的上下文与占用环
 
-**web 组视图** · 主规格 / preserve-lossless-agent-history (MODIFIED)
+**web 组视图** · 主规格
 
 - **WHEN** 用户在「成员视图」标签选择成员「甲」并展开诊断
 - **THEN** 页面显示「甲」的私有过程行、`group.view(甲)` 的 `system` / `messages` / `tools` 原始 JSON（可滚可复制）与占用环；环的分母是「甲」自己实例的窗口，不是共享分母或别的成员的窗口
 
-### S-8db84464930629ab.2c7b6a26f8c165e0 快照读取失败不伪装成没发过言
-
-**web 组视图** · 主规格
-
-- **WHEN** 成员「甲」有真实发言，但 `group.view(甲)` 本次请求抛错
-- **THEN** 成员视图显示 `member-snapshot-error` 与可点击的「重试」；MUST NOT 显示「本次运行内没发过言」，也 MUST NOT 画空环
-
 ### S-8db84464930629ab.05a45d9146a79714 快照读取失败不伪装成没发过言
 
-**web 组视图** · preserve-lossless-agent-history (MODIFIED)
+**web 组视图** · 主规格
 
 - **WHEN** 成员「甲」有真实发言，但 `group.view(甲)` 本次请求抛错
 - **THEN** 成员视图显示 `member-snapshot-error` 与可点击的「重试」；MUST NOT 显示「从未发出请求」，也 MUST NOT 画空环
 
-### S-301746e89aa5d7be.eafa266e1c42f7ab 快照空态与加载态可区分
-
-**web 组视图** · 主规格
-
-- **WHEN** 成员「乙」本次运行内确实没发过言，或该成员快照仍在加载
-- **THEN** 没发过言时显示 `member-no-snapshot` 占位；加载中显示 `member-snapshot-loading`；两者都不显示成对方的文案
-
 ### S-301746e89aa5d7be.197ad6c27ce16471 快照空态与加载态可区分
 
-**web 组视图** · preserve-lossless-agent-history (MODIFIED)
+**web 组视图** · 主规格
 
 - **WHEN** 成员「乙」从未发出请求，或该成员快照仍在加载
 - **THEN** 从未发出请求时显示 `member-no-snapshot` 占位；加载中显示 `member-snapshot-loading`；两者都不显示成对方的文案
 
-### S-c03c6e661bc2bfba.c90890532313c975 没发过言的成员显示占位
+### S-c866273522050dd4.a21afc437baa5cba 从未发出请求的成员显示占位
 
 **web 组视图** · 主规格
 
-- **WHEN** 某个成员还没发过言（或应用重启后），用户在该成员视图里选中它
+- **WHEN** 某个成员从未发出模型请求，用户在该成员视图里选中它
 - **THEN** 真实上下文区域显示显式占位、环不渲染（与既有“没有快照不画环”一致），不把空数据画成 0
 
 ### S-c80e82245c3d3ee5.cc01af96c257f2bb 底部分栏不再挤占主聊天
 
-**web 组视图** · 主规格 / preserve-lossless-agent-history (MODIFIED)
+**web 组视图** · 主规格
 
 - **WHEN** 用户打开一个有多个成员的群聊
 - **THEN** 页面不存在底部「成员私有分栏」容器；公开时间线一直延伸到发送区上方，成员私有内容只在「成员视图」标签内出现
 
 ### S-5ffb30bc2f785d62.f25f997d28652cab 双标签切换不改会话列表与状态
 
-**web 组视图** · 主规格 / preserve-lossless-agent-history (MODIFIED)
+**web 组视图** · 主规格
 
 - **WHEN** 用户在「群聊」与「成员视图」之间来回切换
 - **THEN** 主区显示对应标签的内容，左侧会话列表与当前选中的群会话保持不变，不重新拉取会话列表、不丢失标签页外的链状态、草稿与时间线滚动位置
 
 ### S-cbe6c5df04689ab4.ce89c7ebe156bb70 私有行空态与加载更早
 
-**web 组视图** · 主规格 / preserve-lossless-agent-history (MODIFIED)
+**web 组视图** · 主规格
 
 - **WHEN** 选中成员的私有行只存在于更早的消息页，当前页没有
 - **THEN** 成员视图显示「本次已加载页里没有私有行」与「加载更早的消息」；点击后取回更早页，该成员的私有行出现在成员视图里
 
 ### S-21b01dca78dc89f9.bc17e1099f1f74ef 未知作者私有行有去处
 
-**web 组视图** · 主规格 / preserve-lossless-agent-history (MODIFIED)
+**web 组视图** · 主规格
 
 - **WHEN** 当前页出现一条 `visibility = private-to-author`、但 `author` 不在 `group.list` 成员表里的行
 - **THEN** 成员视图的「未知作者（数据异常）」只读横幅列出该行（或至少它的行数），该行不被静默丢弃，也不被伪造成一个正常成员
 
 ### S-7a04f1ddbf0e11e8.9065491c6dd1ab5d breakdown 缺失不画空环
 
-**web 组视图** · 主规格 / preserve-lossless-agent-history (MODIFIED)
+**web 组视图** · 主规格
 
 - **WHEN** 某个成员有快照但 `breakdown` 为 `null`
 - **THEN** 成员视图显示 `member-no-breakdown` 的显式说明，且不渲染 `context-ring`，不把缺失数据画成 0
 
 ### S-f68e2a00ca92b27b.ba27164f319db0e2 窄屏成员名单收起为抽屉且流式成员名可见
 
-**web 组视图** · 主规格 / preserve-lossless-agent-history (MODIFIED)
+**web 组视图** · 主规格
 
 - **WHEN** 浏览器宽度低于既有 `xl` 断点，用户打开一个群聊，且链正在让「甲」流式
 - **THEN** 成员名单默认收起，头部出现「成员」按钮；`reaction-active` 文案包含正在流式的成员名「甲」；点开「成员」后成员名单以右侧抽屉出现，关闭后消失；双标签与发送区仍可用，页面没有横向溢出，会话列表仍可见
 
 ### S-ab92f6a58a661630.ee21c24826f26ad1 抽屉背景不盖住头部标签
 
-**web 组视图** · 主规格 / preserve-lossless-agent-history (MODIFIED)
+**web 组视图** · 主规格
 
 - **WHEN** 720px 打开成员抽屉，然后点头部「成员视图」标签
 - **THEN** 点击按真实命中生效（不是落到背景），标签切到「成员视图」、抽屉关闭；再点「群聊」时抽屉仍关闭
 
 ### S-c34074db46ac14bc.9dcf5b1fbe5d06b2 抽屉跨断点可收
 
-**web 组视图** · 主规格 / preserve-lossless-agent-history (MODIFIED)
+**web 组视图** · 主规格
 
 - **WHEN** 用户在 720px 打开成员抽屉，然后把视口拉宽到 1280px，再缩回 720px
 - **THEN** 拉宽后成员名单变为静态右列，背景/关闭按钮/「成员」切换按钮不可见，不残留 absolute 浮层；缩回窄屏时抽屉保持关闭
 
 ### S-7fc0485050c5cd73.e98db4eb17be7533 抽屉可访问
 
-**web 组视图** · 主规格 / preserve-lossless-agent-history (MODIFIED)
+**web 组视图** · 主规格
 
 - **WHEN** 用户打开成员抽屉后按 Escape，或检查抽屉语义
 - **THEN** Escape 关闭抽屉，焦点回到「成员」按钮；抽屉有 `role="dialog"` 与 `aria-modal`，监听器在卸载/换群后不累积
 
 ### S-2a05d80f0a6de6c8.168fd8e6600a4f6e 成员视图标签下成员按钮不空转
 
-**web 组视图** · 主规格 / preserve-lossless-agent-history (MODIFIED)
+**web 组视图** · 主规格
 
 - **WHEN** 用户切到「成员视图」标签
 - **THEN** 群聊头部的「成员」切换按钮不存在或不可用，`aria-expanded` 不谎报抽屉已开；再切回「群聊」时抽屉是关闭的
 
 ### S-2306031259e871dd.5ca5a181ddf0f41e 成员视图与名单滚动位置恢复
 
-**web 组视图** · 主规格 / preserve-lossless-agent-history (MODIFIED)
+**web 组视图** · 主规格
 
 - **WHEN** 用户把成员视图或成员名单滚到中段（容器确实可滚，`scrollHeight > clientHeight` 且 `scrollTop > 0`），然后切标签或开关抽屉再回来
 - **THEN** 对应容器的 `scrollTop` 恢复到离开时的位置，不被重置到顶部；切换成员不作为该判据
 
 ### S-869d09a2ff726c0a.ad2f91b2c91ad0bd 换群不重放旧链提示
 
-**web 组视图** · 主规格 / preserve-lossless-agent-history (MODIFIED)
+**web 组视图** · 主规格
 
 - **WHEN** A 组链结束并显示过提示，用户切到 B 组再切回 A 组；等 A 的 `group.chain` 响应与两帧渲染后再断言
 - **THEN** A 的旧提示不再重放；A 组视图挂载后新的链结束仍显示提示；不承诺离开期间结束的链在回来时补提示，换群也不依赖 `key` 重建
 
 ### S-54a3d2248eaa7ec2.3ec7e31a109e8408 群聊数据未就绪显示占位
 
-**web 组视图** · 主规格 / preserve-lossless-agent-history (MODIFIED)
+**web 组视图** · 主规格
 
 - **WHEN** 用户从一个群聊切到另一个群聊，新群的 `group.list` / 消息尚未返回
 - **THEN** 主区显示群聊加载占位，不显示上一个群的标题、成员或消息；数据到达后再显示新群内容
 
 ### S-4b4b17d8e24d8b2a.1764665f3deb8431 群聊重载失败保留已加载内容
 
-**web 组视图** · 主规格 / preserve-lossless-agent-history (MODIFIED)
+**web 组视图** · 主规格
 
 - **WHEN** 群聊已成功显示时间线与成员，随后一次 `onReload`（例如切开关后的重拉）的 `group.list` / `message.query` 失败
 - **THEN** 时间线、成员、游标与快照仍保留，页面显示错误条，不退回 `group-loading`；链状态与流式成员清空，取消按钮不被旧链误启用；只有首屏首次失败才占位
 
 ### S-da782c459a974546.a0062e01cd67219e 成员视图里链结束的提示有未读标记
 
-**web 组视图** · 主规格 / preserve-lossless-agent-history (MODIFIED)
+**web 组视图** · 主规格
 
 - **WHEN** 用户停留在「成员视图」标签，链以 `round_cap` 或 `forced_pass` / `forced_empty` 结束
 - **THEN** 「群聊」标签显示未读点（`data-unread="true"`）；切回群聊后看到对应提示，提示不再隐藏在隐藏面板里
 
 ### S-61ac3596e431eb0b.bf360454bd41d145 建组/加成员/编辑覆盖层/点名发送都可在界面上完成
 
-**web 组视图** · 主规格 / preserve-lossless-agent-history (MODIFIED)
+**web 组视图** · 主规格
 
 - **WHEN** 用户从组视图建组、加两个成员、点开其中一个成员卡片的齿轮把它的工具子集收紧、点名该成员发言
 - **THEN** 四件事都经 `group.*` RPC 完成，齿轮面板里显示该成员的生效工具清单与已发出的发言
 
 ### S-de1ac2540b42e19c.64f239ea94300341 新建组默认开启自发反应
 
-**web 组视图** · 主规格 / preserve-lossless-agent-history (MODIFIED)
+**web 组视图** · 主规格
 
 - **WHEN** 用户新建一个组并进入组视图
 - **THEN** `group.list` 返回的 `reactionsEnabled` 为 `true`，单人直答隐藏不生效的反应控件，适用的多人群显示实际值
 
 ### S-e2cc922fe86eb9c1.7d76502d51a8c4f3 切换自发反应开关
 
-**web 组视图** · 主规格 / preserve-lossless-agent-history (MODIFIED)
+**web 组视图** · 主规格
 
 - **WHEN** 用户在支持自动反应的多人群设置里关闭「自发反应」开关
 - **THEN** 界面发出 `group.update`（参数 `reactionsEnabled` 为 `false`），重拉后开关显示关闭
 
 ### S-3d0b7d15433c8e11.008b8aa52da70883 修改轮数上限
 
-**web 组视图** · 主规格 / preserve-lossless-agent-history (MODIFIED)
+**web 组视图** · 主规格
 
 - **WHEN** 用户展开高级设置，在「反应轮数上限」输入框里填 6 并保存，随后清空再保存
 - **THEN** 第一次 `group.update` 的 payload 带 `maxRounds = 6`；第二次带 `maxRounds = null`（恢复默认）；重拉后输入框分别显示 6 与默认值占位
 
 ### S-8d5e9be1fc183fda.96a69f7e4a8e4366 开关开启时不选发言人即可发送
 
-**web 组视图** · 主规格 / preserve-lossless-agent-history (MODIFIED)
+**web 组视图** · 主规格
 
 - **WHEN** 当前群允许自动路由且自发反应开启，用户不选发言人、只输入一条消息并发送
 - **THEN** `group.send` 的 payload 里没有 `speaker`（或为空）；界面在收到 `started` 后立即解除“发送中”，时间线随后逐个出现成员的公开回复
 
 ### S-a9520fc2c745bfe8.0cdb3e51dbd2ad96 发送态在 started 后解除
 
-**web 组视图** · 主规格 / preserve-lossless-agent-history (MODIFIED)
+**web 组视图** · 主规格
 
 - **WHEN** 客户端发一条会触发多轮反应的消息，链尚未结束
 - **THEN** 收到 `status = started` 后界面不再显示“发送中”；链活动指示与取消按钮仍可用（由 `group.chain` / 事件 / `busy` 驱动）
 
 ### S-af17239dc23065ce.3ffd5047e9227a19 链运行中发送按钮仍可用
 
-**web 组视图** · 主规格 / preserve-lossless-agent-history (MODIFIED)
+**web 组视图** · 主规格
 
 - **WHEN** 链正在跑，用户输入一条新消息并点发送
 - **THEN** 发送按钮不因链在跑被禁用/拦截；`group.send` 返回 `started`，新用户消息写入并出现在时间线，执行器吸收它
 
 ### S-1c3da3752303c47b.53a890a145adcd73 不再有发送未开始的 busy 提示
 
-**web 组视图** · 主规格 / preserve-lossless-agent-history (MODIFIED)
+**web 组视图** · 主规格
 
 - **WHEN** 客户端在链运行中发送
 - **THEN** 界面不显示「发送未开始 / 组忙」之类的拒绝提示；只有参数/上下文错误（如关闭态无 speaker 且无 @）才显示可归因错误
 
 ### S-667fb546ad21bae5.2c9d3d26965b7a51 反应链逐步展开
 
-**web 组视图** · 主规格 / preserve-lossless-agent-history (MODIFIED)
+**web 组视图** · 主规格
 
 - **WHEN** 一条用户消息触发反应链，成员依次公开回复并分别调用工具
 - **THEN** 时间线逐条新增公开回复，每个成员的私有工具行在其成员视图数据里可见；链进行中页面显示活动指示与正在流式的成员名（该成员的卡片状态徽标是运行中，DOM 里有可读的「正在反应…」文本，头部也有名字）
 
 ### S-254ff29f0c55e3b2.b45e889340eed368 达到轮数上限的提示
 
-**web 组视图** · 主规格 / preserve-lossless-agent-history (MODIFIED)
+**web 组视图** · 主规格
 
 - **WHEN** 链以 `stopReason = round_cap` 结束
 - **THEN** 页面显示「已达轮数上限」提示；链状态与 `group.chain` 一致，后续点名仍可发送
 
 ### S-43658c959cc768c5.40e6fe99df998629 取消停链
 
-**web 组视图** · 主规格 / preserve-lossless-agent-history (MODIFIED)
+**web 组视图** · 主规格
 
 - **WHEN** 反应链进行中用户点「取消」
 - **THEN** 界面发出 `agent.cancel`（组会话 id），链停止，不再出现新的公开回复
 
 ### S-a2c61d5de3d9545a.c02d162ae2a8b72a 断线重连后仍能取消
 
-**web 组视图** · 主规格 / preserve-lossless-agent-history (MODIFIED)
+**web 组视图** · 主规格
 
 - **WHEN** 反应链进行中 WS 断线重连，本地发送状态已丢失
 - **THEN** 重拉 `group.chain` 得到 `status = running`（或 `group.list` 的 `busy = true`），「取消」按钮仍可用；点击发出 `agent.cancel` 并停链
 
 ### S-d736a31029821f49.461f29ce91e9754d 关闭态含 @ 时空发言人可发送
 
-**web 组视图** · 主规格 / preserve-lossless-agent-history (MODIFIED)
+**web 组视图** · 主规格
 
 - **WHEN** 自发反应关闭，用户不选发言人、输入一条含 `@乙` 的文本并发送
 - **THEN** 前端放行该发送（不因缺 speaker 本地拦截），核心按 `@mention` 只跑「乙」；若核心判定 `@` 无效则返回可归因错误
 
 ### S-55f270ef3dfe51c8.af86cc908d120bcf 被点名者不回应只提示本次结果
 
-**web 组视图** · 主规格 / preserve-lossless-agent-history (MODIFIED)
+**web 组视图** · 主规格
 
 - **WHEN** 链结束后 `group.chain` 的 `steps` 里有 `forced_pass` / `forced_empty`
 - **THEN** 页面显示可归因提示，且不新增任何公开行；刷新页面后该提示不再出现（历史里没有它）
 
 ### S-3a31d845c38f55d6.2b5578f817e16634 每成员占用环各用自己窗口
 
-**web 组视图** · 主规格 / preserve-lossless-agent-history (MODIFIED)
+**web 组视图** · 主规格
 
 - **WHEN** 「甲」与「乙」的模型窗口分别是 1000000 与 200000
 - **THEN** 在成员视图分别选中两人时，两个环的分母分别是各自实例的窗口（`member-window` 分别显示 1000000 / 200000），各按自己的 breakdown 绘制，不共用一个分母；成员卡片上的紧凑环同样各用自己窗口
 
 ### S-2ba2170db4a48ea3.263e05a6d75ac19e 事件按 payload 归位
 
-**web 组视图** · 主规格 / preserve-lossless-agent-history (MODIFIED)
+**web 组视图** · 主规格
 
 - **WHEN** 两个成员先后发言
 - **THEN** 每个成员的流式/工具/消息事件按 `memberId` 落到该成员的成员视图数据，公开回复按 `groupId` 落到时间线（e2e 断言 payload 字段，不只看 DOM 选中的成员）
 
 ### S-c9c11c2422ac87df.fd2f9532490f23da 加载页内的行都有归属去处
 
-**web 组视图** · 主规格 / preserve-lossless-agent-history (MODIFIED)
+**web 组视图** · 主规格
 
 - **WHEN** 客户端加载一页消息
 - **THEN** 每条行都能按 `author` / `visibility` 落到公开时间线或某个成员的成员视图数据（含已移除成员）；不在成员表的私有行落到只读「未知作者」横幅，不丢行、不重复显示
 
 ### S-1d1444b075a01519.6bd55af430f5f5b0 手机上查看群资料
 
-**web 组视图** · 主规格 / preserve-lossless-agent-history (MODIFIED)
+**web 组视图** · 主规格
 
 - **WHEN** 用户点群名，再点成员区的加号
 - **THEN** 群资料页依次展示群工作路径、群公告和成员，现有添加成员对话框可操作；关闭对话框仍在群资料页，继续返回回到同一群聊
@@ -1628,126 +1593,119 @@
 
 ### S-2cedbb622972eaa7.eb722d2d2948a3a4 多人群开启自发反应时由群主主持
 
-**群主与发言路由** · 主规格 / preserve-lossless-agent-history (MODIFIED) / simplify-group-tools-from-chat-evidence (MODIFIED)
+**群主与发言路由** · 主规格 / simplify-group-tools-from-chat-evidence (MODIFIED)
 
 - **WHEN** 用户把成员「甲」设为群主（`group.update {ownerMemberId: 甲}`），随后一条只与经济相关的消息触发反应
 - **THEN** 先由甲的**成员实例**（与它发言同一个实例）跑一轮合并轮；若它 `members: ["丙"]` 且 `pass=true`，只有「丙」起跑，「乙」零调用零预算；`routingDecisions` 记 `{ownerMemberId: 甲, selectedMemberIds: [丙], fallback: false, model: 甲的生效模型}`
 
 ### S-bed559e2564f77a4.a66736df87a801c0 群主每轮都可以自己发言
 
-**群主与发言路由** · 主规格 / preserve-lossless-agent-history (MODIFIED) / simplify-group-tools-from-chat-evidence (MODIFIED)
+**群主与发言路由** · 主规格 / simplify-group-tools-from-chat-evidence (MODIFIED)
 
 - **WHEN** 合并轮返回 `pass=false` 且 `message` 非空
 - **THEN** 群主这一轮作为普通成员产生一条公开回复行（与 `group_react` 的 `pass=false` 同口径），公开时间线可见；同轮的 `members` 照常生效
 
 ### S-a1bbc3516a91e6ca.afb9f925545fa188 群主把自己写进 members 被忽略
 
-**群主与发言路由** · 主规格 / preserve-lossless-agent-history (MODIFIED) / simplify-group-tools-from-chat-evidence (MODIFIED)
+**群主与发言路由** · 主规格 / simplify-group-tools-from-chat-evidence (MODIFIED)
 
 - **WHEN** 群主返回 `members: ["甲", "丙"]`（甲是群主自己）且 `pass=true`
 - **THEN** 「甲」从安排列表里被剔除并写一行核心日志；`selectedMemberIds` 记 `[丙]`；群主本轮不发言（只由 `pass=true` 决定）
 
 ### S-186200ac4420b921.91ca87088636ab9d 群主被 @ 点名时必须发言
 
-**群主与发言路由** · 主规格 / preserve-lossless-agent-history (MODIFIED) / simplify-group-tools-from-chat-evidence (MODIFIED)
+**群主与发言路由** · 主规格 / simplify-group-tools-from-chat-evidence (MODIFIED)
 
 - **WHEN** 用户消息 `@甲` 点名身为群主的「甲」
 - **THEN** 「甲」的合并轮按 mention 强制语义要求发言（`pass=false` 且正文或合法附件非空；`pass=true` 按 `forced_pass` 记失败），同时照常给出 `members`；`members` 里的其他成员照常起跑
 
 ### S-bf1a6dd065a96ce4.a0fbb0365cae2596 wave 屏障——群主等代表说完再总结
 
-**群主与发言路由** · 主规格 / preserve-lossless-agent-history (MODIFIED) / simplify-group-tools-from-chat-evidence (MODIFIED)
+**群主与发言路由** · 主规格 / simplify-group-tools-from-chat-evidence (MODIFIED)
 
 - **WHEN** 群主一轮点名 `members: ["乙", "丙"]`，乙、丙各自起跑
 - **THEN** 群主**自己的下一轮**等乙、丙都到达任一终态 step 状态（`kReactionStepStatuses` 封闭词表，含失败 / 取消 / 各沉默形态）后才起跑；乙、丙之间互不等待；中途新的公开消息不打断这一波
 
 ### S-67b7cea1cba3ae33.e72044ff3cd31603 @ 其他成员不被 wave 阻塞
 
-**群主与发言路由** · 主规格 / preserve-lossless-agent-history (MODIFIED) / simplify-group-tools-from-chat-evidence (MODIFIED)
+**群主与发言路由** · 主规格 / simplify-group-tools-from-chat-evidence (MODIFIED)
 
 - **WHEN** 群主刚点名乙、丙，用户又 `@乙` 发了一条消息
 - **THEN** 「乙」立即按 mention 强制轮起跑（不等待 wave）；群主下一轮仍按 wave 收尾后再起跑
 
 ### S-7c93bbbaa33b6c79.ce3ef500be662436 群主轮计入预算并被上限截停
 
-**群主与发言路由** · 主规格 / preserve-lossless-agent-history (MODIFIED) / simplify-group-tools-from-chat-evidence (MODIFIED)
+**群主与发言路由** · 主规格 / simplify-group-tools-from-chat-evidence (MODIFIED)
 
 - **WHEN** 有群主的并行组 `maxRounds = 1`，一条触发让群主点名两名成员
 - **THEN** 群主轮计 1 份预算、被点名成员各自起跑（按并行口径各计 1）；预算耗尽只停新启动，在途跑完；群主继续点名不会突破上限（`stopReason = round_cap`）
 
 ### S-95bcce76beb34494.f85dd2243a850b95 群主纠正成功或发生运行错误
 
-**群主与发言路由** · 主规格 / preserve-lossless-agent-history (MODIFIED) / simplify-group-tools-from-chat-evidence (MODIFIED)
+**群主与发言路由** · 主规格 / simplify-group-tools-from-chat-evidence (MODIFIED)
 
 - **WHEN** 群主合并轮连续 4 次返回非法 `group_route`，第 5 次合法；或群主实例不可用 / provider 错误
 - **THEN** 前四次非法调用各收到一行 is_error 结果，第五次合法调用正常收尾；外部失败时记录 failed 和可归因的 error，无路由决定、公开错误行或派发；未恢复的错误导致本次失败
 
-### S-2be1370375630dad.014b3a06ae7bbcca 群主轮选空且不发言 ⇒ 自然收敛
-
-**群主与发言路由** · 主规格
-
-- **WHEN** 合并轮返回 `pass=true` 且 `members=[]`，且没有在途成员，没有待处理工作或未恢复失败
-- **THEN** 无成员起跑（除 mention），链以 `stopReason = all_passed` 收尾；`routingDecisions` 记 `selectedMemberIds: []`、`fallback: false`，`reason` 说明「群主判断无人需要回应」
-
 ### S-2be1370375630dad.c029b7843f1836bf 群主轮选空且不发言 ⇒ 自然收敛
 
-**群主与发言路由** · preserve-lossless-agent-history (MODIFIED) / simplify-group-tools-from-chat-evidence (MODIFIED)
+**群主与发言路由** · 主规格 / simplify-group-tools-from-chat-evidence (MODIFIED)
 
 - **WHEN** 合并轮返回 `pass=true` 且 `members=[]`，且没有在途成员，没有在途操作或未恢复失败
 - **THEN** 无成员起跑（除 mention），链以 `stopReason = all_passed` 收尾；`routingDecisions` 记 `selectedMemberIds: []`、`fallback: false`，`reason` 说明「群主判断无人需要回应」
 
 ### S-ace069d91197f9d8.ede31ea1ad5b026e 群主点名后自己先发言
 
-**群主与发言路由** · 主规格 / preserve-lossless-agent-history (MODIFIED) / simplify-group-tools-from-chat-evidence (MODIFIED)
+**群主与发言路由** · 主规格 / simplify-group-tools-from-chat-evidence (MODIFIED)
 
 - **WHEN** 合并轮 `pass=false`（有公开回复）且 `members: ["丙"]`
 - **THEN** 群主的公开回复照常落库，但**不推进触发**；「丙」按 `members` 起跑；群主自己的下一轮仍受 wave 约束（等丙终态）
 
 ### S-e30578f251c2c863.254299b0c0b358e1 mention 必应在群主点名之上（首个反应轮）
 
-**群主与发言路由** · 主规格 / preserve-lossless-agent-history (MODIFIED) / simplify-group-tools-from-chat-evidence (MODIFIED)
+**群主与发言路由** · 主规格 / simplify-group-tools-from-chat-evidence (MODIFIED)
 
 - **WHEN** 用户消息 `@乙`（本次发送用户文本点名）但群主 `members` 只给了「丙」
 - **THEN** 首个反应轮「乙」无条件起跑且排最前（mention 强制），「丙」按群主点名起跑；群主无权否决点名；后续反应轮不再因该次点名强制「乙」
 
 ### S-1cd962fcda029318.7256feb49e614c01 定向轮不经过群主轮
 
-**群主与发言路由** · 主规格 / preserve-lossless-agent-history (MODIFIED) / simplify-group-tools-from-chat-evidence (MODIFIED)
+**群主与发言路由** · 主规格 / simplify-group-tools-from-chat-evidence (MODIFIED)
 
 - **WHEN** 客户端带 `speaker` 点名「甲」发送（或安静态 `@mention` 定向）
 - **THEN** 不执行群主合并轮，「甲」直接起跑；`routingDecisions` 不新增记录
 
 ### S-50be2ca305993369.0bb8141e29e0162d 先转让再移除
 
-**群主与发言路由** · 主规格 / preserve-lossless-agent-history (MODIFIED) / simplify-group-tools-from-chat-evidence (MODIFIED)
+**群主与发言路由** · 主规格 / simplify-group-tools-from-chat-evidence (MODIFIED)
 
 - **WHEN** 用户直接移除群主甲，或转让与移除目标成员乙并发发生
 - **THEN** 直接移除失败且不停止原链。并发写入后始终保留一名有效群主，失败操作不改变成员、权限或上下文
 
-### S-8e58e15a0eff1bcf.1ee177595dcbd367 换群主模板即换编排大脑（并丢失实例上下文）
+### S-8dad0ede29ad5dd4.fd2a90d3a81c6d0b 换群主模板仍保留原身份历史
 
-**群主与发言路由** · 主规格 / simplify-group-tools-from-chat-evidence (MODIFIED)
+**群主与发言路由** · 主规格
 
 - **WHEN** 用户给群主「甲」换模板（或改覆盖层提示词）并保存
-- **THEN** 该编辑按既有「链中编辑成员先停链再执行」级联处理；甲的成员实例被重建，此前积累的实例上下文（含压缩摘要）丢失；下一条链的群主轮从空实例上下文、按甲的新生效配置执行
+- **THEN** 该编辑按既有停链级联处理，新实例按新配置执行，保留所有历史及摘要，禁止将换模板作为重新摘要的理由
 
 ### S-6e1cd155a6431ba1.7bd4704958974ab2 旧群缺少群主
 
-**群主与发言路由** · 主规格 / preserve-lossless-agent-history (MODIFIED) / simplify-group-tools-from-chat-evidence (MODIFIED)
+**群主与发言路由** · 主规格 / simplify-group-tools-from-chat-evidence (MODIFIED)
 
 - **WHEN** 旧多人群没有有效群主且收到发送请求
 - **THEN** 返回 owner_required，保留查阅和选主入口，不写入新消息、不调用模型、不授予任何成员发布权
 
 ### S-aa48719bb6f9ce03.190aaad3586f47d7 归因形状不变
 
-**群主与发言路由** · 主规格 / preserve-lossless-agent-history (MODIFIED) / simplify-group-tools-from-chat-evidence (MODIFIED)
+**群主与发言路由** · 主规格 / simplify-group-tools-from-chat-evidence (MODIFIED)
 
 - **WHEN** 捕获任意一次群主轮的 `routingDecisions` 项
 - **THEN** 键集合恰为 `{triggerSeq, ownerMemberId, selectedMemberIds, fallback, reason, model, inputTokens, outputTokens}`；`selectedMemberIds` 是过滤自点名后的有序名单；`inputTokens`/`outputTokens` 是群主合并轮增量
 
 ### S-aafcb27da5ee0bb3.95471920c1a9f1c5 外部主持不产生隐藏的选人调用
 
-**群主与发言路由** · 主规格 / preserve-lossless-agent-history (MODIFIED) / simplify-group-tools-from-chat-evidence (MODIFIED)
+**群主与发言路由** · 主规格 / simplify-group-tools-from-chat-evidence (MODIFIED)
 
 - **WHEN** A 在来源群显式指定子群 B 和 C 处理一次委托
 - **THEN** 目标链只调度 B 和 C，各自在目标群运行，A 无目标群模型请求。两人都不能以自己被点名为由获得发布或执行权限
@@ -2949,37 +2907,16 @@
 - **WHEN** 旧群摘要处于忙碌或含一个或多个运行成员，后续群列表或消息重载失败
 - **THEN** 保留仍有效的已加载内容并显示错误，不能仅凭旧摘要启用取消或继续宣称成员运行。同群新的有效运行事件仍可更新状态。仅单人快照失败不得影响其余有效的运行信号
 
-### S-c601387c6ed1456f.3459e2c3fff03a90 取成员视图返回最后一次真实发出的上下文
-
-**群聊 RPC 面** · preserve-lossless-agent-history (MODIFIED)
-
-- **WHEN** 成员甲发过请求，重启后客户端调用 group.view 指定甲
-- **THEN** 返回的快照 `messages` 与该轮实际发出的投影逐字一致（含归属前缀），`windowTokens` 是「甲」自己实例的窗口
-
-### S-c866273522050dd4.a21afc437baa5cba 从未发出请求的成员显示占位
-
-**web 组视图** · preserve-lossless-agent-history (MODIFIED)
-
-- **WHEN** 某个成员从未发出模型请求，用户在该成员视图里选中它
-- **THEN** 真实上下文区域显示显式占位、环不渲染（与既有“没有快照不画环”一致），不把空数据画成 0
-
-### S-8dad0ede29ad5dd4.fd2a90d3a81c6d0b 换群主模板仍保留原身份历史
-
-**群主与发言路由** · preserve-lossless-agent-history (MODIFIED)
-
-- **WHEN** 用户给群主「甲」换模板（或改覆盖层提示词）并保存
-- **THEN** 该编辑按既有停链级联处理，新实例按新配置执行，保留所有历史及摘要，禁止将换模板作为重新摘要的理由
-
 ### S-e251dd616b64f815.cede5c59eb008259 发言直接结束循环
 
-**成员私有事件覆盖所有群控制操作** · preserve-lossless-agent-history (ADDED)
+**成员私有事件覆盖所有群控制操作** · 主规格
 
 - **WHEN** 成员通过发言或路由工具终止该轮，或选择沉默
 - **THEN** 每次提交及其参数、可得思考块、处理结果和未发布或公开消息关联可查。公开聊天不额外显示私有内容
 
 ### S-20bdda0e8aa71a54.aaf618684ed9265e 并发、撤回与跨群
 
-**成员私有事件覆盖所有群控制操作** · preserve-lossless-agent-history (ADDED)
+**成员私有事件覆盖所有群控制操作** · 主规格
 
 - **WHEN** 多成员并行、任务授权改变或子群延迟回复
 - **THEN** 按执行身份、工作、尝试和跨群请求逐项核对先后与投递，不向另一群泄露私有记录
@@ -3051,6 +2988,13 @@
 - **WHEN** 群主在本步骤已经认领工作，后来发起的正式发布被拒
 - **THEN** 不得声称新工作已经派出或据此交接。已有工作的授权、执行、交付和如实结束仍可用，不放开同轮发布
 
+### S-8e58e15a0eff1bcf.1ee177595dcbd367 换群主模板即换编排大脑（并丢失实例上下文）
+
+**群主与发言路由** · simplify-group-tools-from-chat-evidence (MODIFIED)
+
+- **WHEN** 用户给群主「甲」换模板（或改覆盖层提示词）并保存
+- **THEN** 该编辑按既有「链中编辑成员先停链再执行」级联处理；甲的成员实例被重建，此前积累的实例上下文（含压缩摘要）丢失；下一条链的群主轮从空实例上下文、按甲的新生效配置执行
+
 ### S-a2a73a659965dc26.07358663b0a01d13 群主参数声明与实际校验一致
 
 **group_route 合并轮工具与危险区守卫** · simplify-group-tools-from-chat-evidence (MODIFIED)
@@ -3093,24 +3037,3 @@
 
 - **WHEN** 多项工作共用答复，有操作出错、影响未知、投递未成功，或后续产生新版本
 - **THEN** 按原请求、作者、执行、版本和投递关联原文，保留成功部分及未解决的影响。已恢复尝试留在详情。旧版本不能覆盖新结果，关联不明保留候选原文，过期摘要失效。不得按标题、承诺或对话结束推断完成或失败
-
-### S-76e83cd11d58ca2e.8b93bf86882dd842 注册失败却声称已读取
-
-**正式工作执行与交付依据** · verify-group-work-before-completion (ADDED)
-
-- **WHEN** 注册或读取失败，成员声称已读取，群主决定结束任务
-- **THEN** 保留实际错误、发言及群主决定，不能生成读取成功或附件已交付的事实
-
-### S-5e147690c348b8d7.7e829630cc8968b1 部分操作成功或失败后恢复
-
-**正式工作执行与交付依据** · verify-group-work-before-completion (ADDED)
-
-- **WHEN** 操作只完成一部分，或有同一资源后续恢复的实际证据
-- **THEN** 按执行和资源保留每次结果，后续操作不覆盖其他对象的错误，未知影响仍需核实。没有执行要求的文字答复按真实公开投递记录
-
-### S-48f157830b29b3f3.ad1d1f2d70aa76ae 私有记录及历史
-
-**群主按权限收到执行依据** · verify-group-work-before-completion (ADDED)
-
-- **WHEN** 群主查看工作，存在旧验收说明、私有工具参数或入群前历史
-- **THEN** 旧说明与约束按原权限留作历史，不披露私有参数。接任者仅凭必要的编号、状态和版本完成或撤回不可见的早期任务

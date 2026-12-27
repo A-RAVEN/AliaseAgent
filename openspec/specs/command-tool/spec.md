@@ -212,3 +212,11 @@ TBD - created by archiving change add-command-tool. Update Purpose after archive
 #### Scenario: grace 内可见进度
 - **WHEN** 一条命令在 grace 期内持续产出输出
 - **THEN** 界面 SHALL 增量看到输出，而非等到命令结束才出现
+
+### Requirement: Wide-character Windows environment lookup and leak-free subprocess setup
+`command_tool.cpp::resolve_powershell()` SHALL use `GetEnvironmentVariableW` with UTF-8 conversion instead of `GetEnvironmentVariableA` so non-ASCII Windows environment paths resolve cleanly, and `subprocess.cpp` SHALL close all partially created pipe handles/fds on error and bound poll sleep intervals cleanly.
+
+#### Scenario: Non-ASCII PATH entries resolve cleanly during PowerShell discovery
+- **WHEN** `resolve_powershell()` inspects `PATH` or `ProgramFiles` containing non-ASCII Unicode characters on Windows
+- **THEN** wide-character environment lookup resolves the paths without ANSI codepage corruption.
+

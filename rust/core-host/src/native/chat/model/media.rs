@@ -446,8 +446,7 @@ impl Delivery {
     }
 }
 
-/// Keep new video pages intact. Their cursors describe the exact prefix
-/// delivered, so only older still images can be omitted at this stage.
+/// Refuse the request intact if a required media block cannot fit.
 pub fn fit_pictures(messages: &mut [Value], limit: usize) -> Result<(), RpcError> {
     let mut count = 0;
     let mut bytes = 0;
@@ -459,13 +458,12 @@ pub fn fit_pictures(messages: &mut [Value], limit: usize) -> Result<(), RpcError
             bytes += b["source"]["data"].as_str().map_or(0, str::len);
         }
     });
+    let mut too_wide = false;
     if count >= 15 {
-        let mut position = 0;
         visit(messages, |b| {
             if b["type"] != "image" {
                 return;
             }
-            position += 1;
             if b.get("_video").is_some() {
                 return;
             }
@@ -479,60 +477,13 @@ pub fn fit_pictures(messages: &mut [Value], limit: usize) -> Result<(), RpcError
                     dim["width"].as_u64().unwrap_or(0),
                     dim["height"].as_u64().unwrap_or(0),
                 );
-                if w.max(h) > 4096 {
-                    bytes -= data.len();
-                    *b = json!({"type":"text","text":format!("[图片已省略：历史图 {position}（{w}x{h} 像素，本次请求图片数 ≥15 时单边上限 4096）]")});
-                }
+                too_wide |= w.max(h)>4096;
             }
         });
     }
-    if bytes > limit {
-        let mut position = 0;
-        visit(messages, |b| {
-            if b["type"] != "image" {
-                return;
-            }
-            position += 1;
-            if bytes > limit && b.get("_video").is_none() {
-                bytes -= b["source"]["data"].as_str().map_or(0, str::len);
-                *b = json!({"type":"text","text":format!("[图片已省略：历史图 {position}（本次请求的媒体负载超过 {limit} 字节上限）]")});
-            }
-        });
-    }
-    if bytes > limit {
-        // Only original attachments can fall back. Never lose a tool page
-        // while claiming its cursor was delivered.
-        for msg in messages.iter_mut().rev() {
-            for block in msg["content"].as_array_mut().into_iter().flatten().rev() {
-                if bytes <= limit { break; }
-                if block["type"] == "video" && block["_video"]["tool"].is_null() {
-                    bytes -= block["source"]["data"].as_str().map_or(0, str::len);
-                    let id = block["_video"]["videoId"].as_str().unwrap_or("");
-                    *block = json!({"type":"text","text":format!("本次消息过大，未发送原片 {id}，可按权限查看概览或连续帧。")});
-                }
-            }
-        }
-    }
-    if bytes > limit {
-        return Err(invalid("本次视频画面超出可用预算，未发送"));
-    }
+    if too_wide {return Err(invalid("本次请求包含至少 15 张图片，单边不能超过 4096 像素。请缩小图片后再发送。"));}
+    if bytes > limit {return Err(invalid(format!("媒体超出请求容量 {} 字节，请缩短选段或缩小图片后再发送。", bytes-limit)));}
     Ok(())
-}
-
-// A new original can be revisited by its reference. Never drop a tool
-// result here: it already reports the delivered range to the caller.
-pub fn omit_original(messages: &mut [Value]) -> bool {
-    for msg in messages.iter_mut().rev() {
-        for block in msg["content"].as_array_mut().into_iter().flatten().rev() {
-            if block["type"] == "video" && block["_video"]["tool"].is_null()
-                && let Some(id) = block["_video"]["videoId"].as_str()
-            {
-                *block = json!({"type":"text","text":format!("上下文空间不足，未发送原片 {id}，可按权限查看概览或连续帧。")});
-                return true;
-            }
-        }
-    }
-    false
 }
 
 #[cfg(test)]
@@ -729,7 +680,7 @@ async fn analyze(
             return Err(invalid("视觉委托已变更，未发送"));
         }
         record.media_dispatch(turn, blocks.iter().map(|b| b["_video"].clone()).collect())?;
-        let mut stream = slot.start_with_upload(request, true)?;
+        let mut stream = slot.start_recorded(request, history::Origin::turn(turn,&record.id).writer(&turn.core))?;
         let mut text = String::new();
         let mut stop = turn.stop.clone();
         loop {
@@ -737,10 +688,15 @@ async fn analyze(
                 _=stop.changed()=>{stream.cancel();return Err(failed("cancelled"))},
                 v=stream.next()=>v
             };
+            if let Some(event @ (GatewayEvent::Done{..}|GatewayEvent::Uploaded{..}|GatewayEvent::ToolCall{..}))=&ev {
+                let kind=match event {GatewayEvent::Done{..}=>"terminal",GatewayEvent::Uploaded{..}=>"uploaded",_=>"tool.requested"};
+                history::Origin::turn(turn,&record.id).put(&*db(&turn.core)?,kind,None,&serde_json::to_vec(event)?)?;
+            }
             match ev {
                 Some(GatewayEvent::Chunk { text: s }) => text.push_str(&s),
                 Some(GatewayEvent::Uploaded { sha256, bytes }) => {
-                    record.uploaded(turn, sha256, bytes)
+                    record.uploaded(turn, sha256, bytes);
+                    record.ensure_saved()?;
                 }
                 Some(GatewayEvent::Thinking { .. }) => {}
                 Some(GatewayEvent::Done { code, usage, stop_reason, .. }) => {
@@ -777,6 +733,8 @@ async fn analyze(
         },
         &raw,
     );
+    record.ensure_saved()?;
+    history::Origin::turn(turn,&record.id).put(&*db(&turn.core)?,"finished",None,&serde_json::to_vec(&record.data)?)?;
     page["delegate"] = json!({"target":expected,"attemptId":record.id,"imageTokens":budget["imageTokens"],"uploaded":record.data["uploaded"]});
     result
 }
@@ -862,6 +820,7 @@ pub async fn tool(turn: &Turn, cfg: &Config, call: &Value) -> RpcResult {
             let block=json!({"type":"audio","source":{"type":"base64","media_type":"audio/wav","data":STANDARD.encode(&bytes)},
              "_grant":turn.work_execution,"_video":{"videoId":id,"audioId":id,"tool":name,"mode":"audio","delivery":"extracted","bytes":bytes.len(),"callId":key,"reserve":reserve,"startMs":range["startMs"],"endMs":range["endMs"]}});
             guard_reference(turn,cfg,name,id)?;
+            history::event(turn,"media.extracted",&json!({"id":key,"blocks":[block]}))?;
             turn.video.lock().unwrap().pending.insert(key.into(),vec![block]);
             range
         }else{tokio::select!{_=stop.changed()=>return Err(failed("cancelled")),r=audio::analyze(&turn.core,&v,p)=>r?}};
@@ -901,6 +860,7 @@ pub async fn tool(turn: &Turn, cfg: &Config, call: &Value) -> RpcResult {
                 "视频片段超过本次请求容量或剩余上下文，未发送，可缩短范围或读取连续帧",
             ));
         }
+        history::event(turn,"media.extracted",&json!({"id":key,"blocks":[block]}))?;
         turn.video.lock().unwrap().pending.insert(key.into(), vec![block]);
         return Ok(
             json!({"ok":true,"content":format!("已提取原生视频片段，待提交 {info}"),"videoRead":info}),
@@ -978,6 +938,7 @@ pub async fn tool(turn: &Turn, cfg: &Config, call: &Value) -> RpcResult {
             json!({"ok":true,"content":page.to_string(),"videoRead":page,"videoImages":images}),
         );
     }
+    history::event(turn,"media.extracted",&json!({"id":key,"blocks":blocks}))?;
     turn.video
         .lock()
         .unwrap()

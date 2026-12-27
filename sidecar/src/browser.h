@@ -2,6 +2,7 @@
 #define BROWSER_H
 
 #include <string>
+#include <vector>
 
 namespace context {
 class Context;
@@ -77,6 +78,11 @@ void reset_session(bool was_started = false);
 /// machine where AssignProcessToJobObject happens to succeed (where closing the
 /// job would otherwise mask whether the sweep itself works).
 int sweep_descendants_for_tests(unsigned long root_pid);
+
+/// Test hook: start a custom child process under the persistent worker's pipe
+/// & stderr drain setup and verify stop_worker() terminates it before joining
+/// stderr (proving a hung child that ignores stdin EOF cannot deadlock teardown).
+bool stop_hung_child_for_tests(const std::vector<std::string>& argv);
 
 /// Dispose hook (change add-context-handles): close `ctx`'s browser session.
 /// If the worker is already dead, only local state is cleared -- cleanup never

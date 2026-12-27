@@ -61,7 +61,7 @@ async fn acp_host_pipes_cancel_and_reap() {
     );
     let mut kinds = vec![];
     for expected in [
-        "started", "message", "message", "message", "message", "message", "exit", "complete",
+        "started", "message", "message", "message", "message", "message", "message", "exit", "complete",
     ] {
         let frame = timeout(Duration::from_secs(20), rx.recv())
             .await
@@ -96,6 +96,11 @@ async fn acp_host_pipes_cancel_and_reap() {
             6 => {
                 assert_eq!(m["result"]["stopReason"], "cancelled");
                 send("closeInput", json!({}));
+                continue;
+            }
+            7 => {
+                assert_eq!(m["method"], "session/update");
+                assert_eq!(m["params"]["update"]["content"]["text"],"closing");
                 continue;
             }
             _ => continue,

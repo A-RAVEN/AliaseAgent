@@ -19,6 +19,148 @@ use bridge::Guard;
 pub(crate) use bridge::mcp;
 use delivery::Delivery;
 
+// Bound only while exchanging conversation messages. Account management,
+// process setup, stderr and unrelated thread traffic are outside this scope.
+struct ExchangeHistory {
+    core: Core,
+    origin: history::Origin,
+    scope: String,
+    request: u64,
+    acp: bool,
+    detached: history::Origin,
+    remote: Option<String>,
+    pending: Vec<(String, Vec<u8>)>,
+    interrupt: Option<u64>,
+    tail_failed: Arc<std::sync::atomic::AtomicBool>,
+}
+impl ExchangeHistory {
+    fn new(turn: &Turn, scope: &str, request: u64, acp: bool) -> Self {
+        let origin = history::Origin::for_action(turn);
+        Self {
+            core: turn.core.clone(),
+            detached: origin.unbound(),
+            origin,
+            scope: scope.into(),
+            request,
+            acp,
+            remote: None,
+            pending: vec![],
+            interrupt: None,
+            tail_failed: Arc::default(),
+        }
+    }
+    fn fragment(&self, bytes: &[u8]) -> Result<(), RpcError> {
+        self.detached
+            .put(&*db(&self.core)?, "external.unbound", None, bytes)
+    }
+    fn inbound(&mut self, msg: &Value, bytes: &[u8]) -> Result<(), RpcError> {
+        if serde_json::from_slice::<Value>(bytes).ok().as_ref() != Some(msg) {
+            return Err(failed("外部执行器原件与解析结果不一致"));
+        }
+        let p = &msg["params"];
+        let matches = if msg["method"].is_null() {
+            if msg["id"] == self.request && !self.acp {
+                self.remote = msg["result"]["turn"]["id"].as_str().map(str::to_owned);
+                for (id, raw) in std::mem::take(&mut self.pending) {
+                    if self.remote.as_deref() == Some(id.as_str()) {
+                        let v: Value = serde_json::from_slice(&raw)?;
+                        self.inbound(&v, &raw)?;
+                    }
+                }
+            }
+            msg["id"] == self.request || self.interrupt.is_some_and(|id| msg["id"] == id)
+        } else if self.acp {
+            p["sessionId"] == self.scope
+        } else {
+            if p["threadId"].as_str().is_some_and(|s| s != self.scope) {
+                return Ok(());
+            }
+            let remote = p["turnId"].as_str().or_else(|| p["turn"]["id"].as_str());
+            if let Some(id) = remote {
+                if self.remote.is_none() {
+                    self.fragment(bytes)?;
+                    self.pending.push((id.to_owned(), bytes.to_vec()));
+                    return Ok(());
+                }
+                if self.remote.as_deref() != Some(id) {
+                    return self.fragment(bytes);
+                }
+                true
+            } else {
+                p["threadId"] == self.scope
+            }
+        };
+        if matches {
+            let acp_registration = self.acp
+                && (msg["method"] == "session/request_permission"
+                    || (msg["method"] == "session/update"
+                        && (acp_events::bridge_tool(&p["update"]).is_some_and(|(name, _)| {
+                            crate::native::mcp::registration_name(name)
+                        }) || p["update"]["title"]
+                            .as_str()
+                            .is_some_and(crate::native::mcp::registration_name))));
+            if p["item"]["tool"]
+                .as_str()
+                .is_some_and(crate::native::mcp::registration_name)
+                || acp_registration
+            {
+                self.origin.restrict(&self.core)?;
+            }
+            self.origin
+                .put(&*db(&self.core)?, "external.in", None, bytes)?;
+        }
+        Ok(())
+    }
+    fn tail(&mut self, frame: &Value) -> Result<(), RpcError> {
+        use base64::{Engine, engine::general_purpose::STANDARD};
+        if let Some(encoded) = frame["frame"].as_str().or_else(|| frame["data"].as_str()) {
+            let bytes = STANDARD
+                .decode(encoded)
+                .map_err(|_| failed("外部尾帧编码无效"))?;
+            if frame["kind"] == "message" {
+                self.inbound(&frame["message"], &bytes)?;
+            } else {
+                self.fragment(&bytes)?;
+            }
+        }
+        Ok(())
+    }
+    fn outgoing(&self, msg: &Value) -> Result<(), RpcError> {
+        // Both execution hosts serialize the accepted JSON object and append LF.
+        let mut bytes = serde_json::to_vec(msg).map_err(|_| failed("外部消息序列化失败"))?;
+        bytes.push(b'\n');
+        self.origin
+            .put(&*db(&self.core)?, "external.intent", None, &bytes)
+    }
+}
+
+// A terminal host error, lost acknowledgement or incomplete drain is not a
+// successful exchange. Continue reading already queued frames after a failed send.
+async fn finish_output(
+    run: &mut Run,
+    history: &mut Option<ExchangeHistory>,
+    grace: std::time::Duration,
+    mut clean: bool,
+) {
+    clean &= run.send("closeInput", json!({})).is_ok();
+    let drained = tokio::time::timeout(grace + std::time::Duration::from_secs(6), async {
+        while let Some(frame) = run.next().await? {
+            if let Some(h) = history.as_mut() {
+                h.tail(&frame)?;
+            }
+        }
+        Ok::<(), RpcError>(())
+    })
+    .await;
+    if !clean || !matches!(drained, Ok(Ok(()))) {
+        if let Some(h) = history.as_ref() {
+            h.tail_failed
+                .store(true, std::sync::atomic::Ordering::Release);
+        }
+        eprintln!("[native] external shutdown incomplete");
+    }
+}
+
 pub(crate) fn catalog_cache(core: &Core) -> Result<PathBuf, RpcError> {
     let (home, _) = storage::layout(core, None)?;
     Ok(home.join("models_cache.json"))
@@ -203,7 +345,11 @@ async fn setup(
         if turn.member().is_some() {
             let result = server.catalog(&opened, turn.mode() == "owner").await;
             if let Err(e) = result {
-                if retry || e.data.as_ref().is_some_and(|data| data["directoryIncomplete"] == true) {
+                if retry
+                    || e.data
+                        .as_ref()
+                        .is_some_and(|data| data["directoryIncomplete"] == true)
+                {
                     drop(guard);
                     server.close().await;
                     return Err(e);
@@ -299,13 +445,27 @@ async fn turns(
         let reply = match server {
             Runner::Codex(server) => {
                 let params = turn_params(turn, cfg, thread, &input)?;
+                *turn.active_attempt.lock().unwrap() = Some(new_id());
+                history::event(
+                    turn,
+                    "external.request",
+                    &json!({"method":"turn/start","params":params}),
+                )?;
+                server.history = Some(ExchangeHistory::new(
+                    turn,
+                    thread,
+                    server.next_request_id(),
+                    false,
+                ));
                 let response = tokio::select! {biased;
                     _=stop.changed()=>return Err(failed("cancelled")),
                     msg=server.request("turn/start",params)=>msg?,
                 };
+                history::event(turn, "external.started", &response)?;
                 let id = required(&response["turn"], "id")?;
                 meter.requests += 1;
-                pump(server, guard, turn, thread, id, meter).await?
+                let result = pump(server, guard, turn, thread, id, meter).await;
+                result?
             }
             Runner::Antigravity(client) => {
                 client.prompt(turn, guard, meter, thread, &input).await?
@@ -320,27 +480,52 @@ async fn turns(
             decision.output = meter.output;
             return Ok(decision);
         }
-        if work::dispatch::stopped(turn) || (work::dispatch::pending(turn) && (guard.blocked() || guard.closing()))
-            || (reply.text.trim().is_empty() && work::dispatch::silent(turn)?) {
-            return Ok(Reply{pass:true,natural:true,..Default::default()});
+        if work::dispatch::stopped(turn)
+            || (work::dispatch::pending(turn) && (guard.blocked() || guard.closing()))
+            || (reply.text.trim().is_empty() && work::dispatch::silent(turn)?)
+        {
+            return Ok(Reply {
+                pass: true,
+                natural: true,
+                ..Default::default()
+            });
         }
-        if guard.blocked() { return Err(failed(model::recovery::BLOCKED)); }
+        if guard.blocked() {
+            return Err(failed(model::recovery::BLOCKED));
+        }
         let rejected = guard.needs_followup();
-        if guard.corrections()==0 && (work::command_pending(turn)?
-            || (!rejected && !closing && reply.text.trim().is_empty() && model::optional_end(turn)?)) {
-            return Ok(Reply{pass:true,natural:true,..Default::default()});
+        if guard.corrections() == 0
+            && (work::command_pending(turn)?
+                || (!rejected
+                    && !closing
+                    && reply.text.trim().is_empty()
+                    && model::optional_end(turn)?))
+        {
+            return Ok(Reply {
+                pass: true,
+                natural: true,
+                ..Default::default()
+            });
         }
-        if closing { return Err(failed(model::recovery::BLOCKED)); }
+        if closing {
+            return Err(failed(model::recovery::BLOCKED));
+        }
         if rejected && guard.corrections() == before {
-            input = if work::dispatch::pending(turn) { work::dispatch::hint(turn).into() }
-                else {format!("请用可用工具继续或用 {expected} 说明限制。")};
+            input = if work::dispatch::pending(turn) {
+                work::dispatch::hint(turn).into()
+            } else {
+                format!("请用可用工具继续或用 {expected} 说明限制。")
+            };
             continue;
         }
         if guard.missed(before) {
             return Err(failed("protocol_corrections_exhausted"));
         }
-        input = if work::dispatch::pending(turn) { work::dispatch::hint(turn).into() }
-            else { format!("请用 {expected} 提交本轮结果。") };
+        input = if work::dispatch::pending(turn) {
+            work::dispatch::hint(turn).into()
+        } else {
+            format!("请用 {expected} 提交本轮结果。")
+        };
     }
 }
 
@@ -408,7 +593,15 @@ async fn deliver(
         Runner::Codex(c) => c.migration.take(),
         _ => None,
     };
+    let tail_failed = match &server {
+        Runner::Codex(s) => s.history.as_ref(),
+        Runner::Antigravity(s) => s.history.as_ref(),
+    }
+    .map(|h| h.tail_failed.clone());
     server.close().await;
+    if tail_failed.is_some_and(|flag| flag.load(std::sync::atomic::Ordering::Acquire)) {
+        return Err(failed("外部执行器尾帧未完整保存，停止后续操作"));
+    }
     turn.check()?;
     let reply = outcome?;
     delivery.save(turn, cfg, &thread)?;
@@ -554,4 +747,51 @@ mod tests {
         assert!(check_catalog(std::slice::from_ref(&row), true).is_ok());
         assert!(check_catalog(&[row.clone(), row], true).is_err());
     }
+}
+
+#[tokio::test]
+async fn early_turn_notification_and_late_frames_stay_distinct() {
+    use crate::native::{
+        chat::tests::{Scratch, tracked_group, work_turn},
+        fixture,
+    };
+    let root = Scratch::new();
+    let core = fixture::core(&root.0);
+    let sid = tracked_group(&core);
+    let turn = work_turn(&core, &sid, "A");
+    *turn.active_attempt.lock().unwrap() = Some("unit".to_owned());
+    let mut record = ExchangeHistory::new(&turn, "thread", 12, false);
+    let early=b" {\"method\":\"item/started\",\"params\":{\"threadId\":\"thread\",\"turnId\":\"bound\"}}\r\n";
+    let late =
+        b"{\"method\":\"item/started\",\"params\":{\"threadId\":\"thread\",\"turnId\":\"old\"}}\n";
+    for raw in [
+        early.as_slice(),
+        late.as_slice(),
+        br#"{"id":12,"result":{"turn":{"id":"bound"}}}"#,
+        late,
+        br#"{"method":"turn/completed","params":{"turn":{"id":"bound"}}}"#,
+    ] {
+        record
+            .inbound(&serde_json::from_slice(raw).unwrap(), raw)
+            .unwrap();
+    }
+    record.interrupt = Some(13);
+    use base64::Engine;
+    record
+        .tail(&json!({"kind":"message","message":{"id":13,"result":{}},
+       "frame":base64::engine::general_purpose::STANDARD.encode(b"{\"id\":13,\"result\":{}}\n")}))
+        .unwrap();
+    let q = json!({"sessionId":sid,"memberId":"A","attemptId":"unit"});
+    let rows = history::read(&core, &q).unwrap();
+    assert_eq!(rows["events"].as_array().unwrap().len(), 4);
+    let mut q = q;
+    q["eventSeq"] = rows["events"][0]["seq"].clone();
+    assert_eq!(
+        history::read(&core, &q).unwrap()["events"][0]["text"]
+            .as_str()
+            .unwrap()
+            .as_bytes(),
+        early
+    );
+    turn.finish();
 }

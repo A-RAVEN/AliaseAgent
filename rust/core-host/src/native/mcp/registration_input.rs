@@ -16,7 +16,17 @@ pub(in crate::native) fn capability(name: &str) -> &str {
 }
 
 pub(in crate::native) fn registration_name(name: &str) -> bool {
-    capability(name.strip_prefix("mcp:aliasagent/").unwrap_or(name)) == "mcp_register"
+    let stripped = [
+        "mcp:aliasagent/",
+        "mcp__aliasagent__",
+        "mcp_aliasagent_",
+        "aliasagent/",
+        "aliasagent.",
+    ]
+    .iter()
+    .find_map(|prefix| name.strip_prefix(prefix))
+    .unwrap_or(name);
+    capability(stripped) == "mcp_register"
 }
 
 pub(in crate::native) fn expand(defs: &mut Value) {

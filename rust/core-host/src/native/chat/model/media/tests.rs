@@ -466,18 +466,18 @@ fn original_video_uses_remaining_message_capacity() {
     let mut messages = vec![json!({"role":"user","content":[orig]})];
     fit_pictures(&mut messages, encoded).unwrap();
     assert_eq!(messages[0]["content"][0]["type"], "video");
-    fit_pictures(&mut messages, encoded - 1).unwrap();
-    assert!(messages[0]["content"][0]["text"].as_str().unwrap().contains("未发送原片"));
+    assert!(fit_pictures(&mut messages, encoded - 1).is_err());
+    assert_eq!(messages[0]["content"][0],orig);
     let mut page = vec![json!({"role":"user","content":[{"type":"video",
         "_video":{"tool":"read_video"},"source":{"data":"YQ=="}}]})];
     assert!(fit_pictures(&mut page, 3).is_err());
     let mut pictures = vec![json!({"role":"user","content":[{"type":"image","source":{"data":"YQ=="}}]})];
-    fit_pictures(&mut pictures, 3).unwrap();
-    assert_eq!(pictures[0]["content"][0]["type"], "text");
+    assert!(fit_pictures(&mut pictures, 3).is_err());
+    assert_eq!(pictures[0]["content"][0]["type"], "image");
 }
 
 #[tokio::test]
-async fn original_video_falls_back_when_duration_exceeds_context() {
+async fn oversize_video_is_never_silently_replaced() {
     let fixture = crate::native::chat::tests::SingleDisplay::new().await;
     let t = &fixture.turn;
     let mut cfg = Config::load(&t.core, &t.sid, None).unwrap();
@@ -485,12 +485,13 @@ async fn original_video_falls_back_when_duration_exceeds_context() {
     cfg.provider["models"] = json!([{"id":cfg.model,"max_output_tokens":393216}]);
     let block = native_block("vid_long", &[1; 8], 0, 120_000_000).unwrap();
     let mut messages = vec![json!({"role":"user","content":[block]})];
-    let b = fold::Projection::default().fit(t, &cfg, "", &mut messages, &json!([]), None, "main", None).unwrap();
-    assert_eq!(b["fits"], true);
-    assert!(messages[0]["content"][0]["text"].as_str().unwrap().contains("未发送原片 vid_long"));
-    messages[0]["content"][0] = block;
-    messages[0]["content"][0]["_video"]["tool"] = json!("read_video");
-    assert!(!omit_original(&mut messages));
+    for tool in [Value::Null,json!("read_video")] {
+        messages[0]["content"][0]["_video"]["tool"]=tool;
+        let original=messages.clone();
+        let error=fold::Projection::default().fit(t, &cfg, "", &mut messages, &json!([]), None, "main", None).unwrap_err();
+        assert!(error.message.contains("容量不足"));
+        assert_eq!(messages,original);
+    }
     t.finish();
     forget(&t.sid);
 }
@@ -503,8 +504,8 @@ fn video_mixed_image_budget() {
     let mut messages = vec![
         json!({"role":"user","content":[picture,picture,{"type":"tool_result","content":[frame]}]}),
     ];
-    fit_pictures(&mut messages, 8).unwrap();
-    assert_eq!(messages[0]["content"][0]["type"], "text");
+    assert!(fit_pictures(&mut messages, 8).is_err());
+    assert_eq!(messages[0]["content"][0],picture);
     assert_eq!(messages[0]["content"][1], picture);
     assert_eq!(messages[0]["content"][2]["content"][0], frame);
     let mut png = vec![0; 24];
@@ -513,16 +514,11 @@ fn video_mixed_image_budget() {
     png[16..20].copy_from_slice(&5000u32.to_be_bytes());
     png[20..24].copy_from_slice(&2u32.to_be_bytes());
     let mut content = vec![picture; 14];
-    content[2]["source"]["data"] = json!(STANDARD.encode(png));
+    content[2]["source"]["data"] = json!(STANDARD.encode(&png));
     content.push(frame);
     let mut wide = vec![json!({"role":"user","content":content})];
-    fit_pictures(&mut wide, 1024).unwrap();
-    assert!(
-        wide[0]["content"][2]["text"]
-            .as_str()
-            .unwrap()
-            .contains("4096")
-    );
+    assert!(fit_pictures(&mut wide, 1024).unwrap_err().message.contains("4096"));
+    assert_eq!(wide[0]["content"][2]["source"]["data"],STANDARD.encode(png));
     assert_eq!(wide[0]["content"][14]["type"], "image");
 }
 

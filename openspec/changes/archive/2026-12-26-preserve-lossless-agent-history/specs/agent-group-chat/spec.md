@@ -2,7 +2,7 @@
 
 ### Requirement: 群聊 RPC 面
 
-核心 SHALL 提供 `group.create` / `group.update` / `group.chain` / `group.list` / `group.delete` / `group.member.add` / `group.member.remove` / `group.member.update` / `group.send`（发言者可选）/ `group.view`（带成员 id）/ `group.setWorkspace`（切换共享工作路径）。这些方法名 SHALL 全部同步进 `kCoreRpcMethodNames`。失败 SHALL 返回可归因的 JSON-RPC 错误（指明组/成员/原因），MUST NOT 静默失败或崩溃。
+核心 SHALL 提供 `group.create` / `group.update` / `group.chain` / `group.list` / `group.delete` / `group.member.add` / `group.member.remove` / `group.member.update` / `group.send`（发言者可选）/ `group.view`（带成员 id）/ `group.setWorkspace`（切换共享工作路径）。这些方法名 SHALL 全部同步进核心 RPC 与 CLI 方法目录。失败 SHALL 返回可归因的 JSON-RPC 错误（指明组/成员/原因），MUST NOT 静默失败或崩溃。
 
 `group.create` SHALL 接受可选的 `workspace`（工作路径；省略 / 空白 = 未设置、用缺省，见 `web-core-shim` 的「工作路径 RPC」）、`reactionsEnabled`（布尔；省略 = 新建组默认开启）与 `maxRounds`（整数 1..100；省略 / null = 用产品默认）。
 
@@ -61,7 +61,7 @@
 #### Scenario: 方法清单同步
 
 - **WHEN** 核心启动注册群聊 RPC
-- **THEN** `kCoreRpcMethodNames` 与实现一致（漏注册抛错），且网页文档的 RPC 表列出全部群聊方法（含 `group.chain` / `group.setWorkspace`）
+- **THEN** 核心 RPC 注册表、CLI 离线方法目录与实现一致（漏注册抛错），且网页文档的 RPC 表列出全部群聊方法（含 `group.chain` / `group.setWorkspace`）
 
 #### Scenario: 查链：空闲、运行中与终态
 
@@ -119,7 +119,7 @@ web 客户端 SHALL 在**真实应用**里提供可达的组视图（不是只�
    - 底部的「成员私有分栏」MUST NOT 存在；公开时间线 MUST NOT 被成员私有内容挤占垂直空间。
 2. **「成员视图」标签**：
    - 成员选择器，列出全部成员（含已移除成员，标「（已移除）」）。已选成员只要仍在成员表里（包括 `removedAt` 非空的软删成员）SHALL 保持选中，使历史私有行可查；只有成员 id 从成员表消失时才回退到第一个未移除成员，没有未移除成员时选第一个成员，没有成员时显示空态；
-   - 选中成员的私有过程行（栏头口径「仅该成员可见」；已移除成员的历史私有行仍有去处）；私有行为空时 SHALL 显示「本次已加载页里没有私有行」并给出「加载更早的消息」入口（有更早页时），MUST NOT 让用户误以为该成员从未有过私有过程；
+   - 选中成员的私有过程行（栏头口径「仅该成员可见」；已移除成员的历史私有行与历史请求记录仍有去处，本地管理通道下可只读查询，MUST NOT 将已移除成员的合法历史回查判为越权报错）；私有行为空时 SHALL 显示「本次已加载页里没有私有行」并给出「加载更早的消息」入口（有更早页时），MUST NOT 让用户误以为该成员从未有过私有过程；
    - 不在成员表里的作者（脏数据）SHALL 以只读「未知作者（数据异常）」横幅列出其私有行与行数，MUST NOT 静默丢行；
    - 选中成员的真实上下文状态 SHALL 区分 `loading` / `ok` / `empty` / `error`：`error` 显示可重试提示（重试只重拉该成员），MUST NOT 复用「从未发出请求」的文案；`empty` 才显示没发过言的占位；`ok` 在展开诊断后显示 `group.view` 返回的 `system` / `messages` / `tools` 原始 JSON（复用既有真实上下文视图组件）；
    - 选中成员的占用环（按该成员视图的 breakdown 与**该成员自己的窗口**，复用既有环组件与三瓣口径）；没有 breakdown 时 SHALL 显式说明、不画空环。
@@ -141,7 +141,7 @@ web 客户端 SHALL 在**真实应用**里提供可达的组视图（不是只�
 
 **关闭态的发送例外**：多人群要求点名时，文本里含 `@` 允许空发言人（`@` 是否有效由核心裁决，前端 SHALL NOT 复制 mention 解析规则）；文本不含 `@` 且没有 speaker 时前端 SHALL 拒绝并给出可归因提示（旧本地校验），最终以核心错误为准。`forced_pass` / `forced_empty` 的提示 SHALL 在链结束后从 `group.chain` 的 `steps` 读取，**刷新后不再显示**（没有对应公开行）；文档写明这个已知限制。
 
-用户消息与全部成员的公开回复 SHALL 可见并带归属。旧界面框架 侧本期 SHALL NOT 被要求提供组界面：组会话在 旧界面框架 的会话列表里可见，但打开时 SHALL 显示「请在 web 组视图打开」的占位，不进入单 Agent 对话界面。
+用户消息与全部成员的公开回复 SHALL 可见并带归属。组会话与单聊共用现行桌面 WebView2 / Web 组视图入口，不维护旧界面框架占位。
 
 #### Scenario: 会话列表按 kind 分流且不消失
 
@@ -230,8 +230,8 @@ web 客户端 SHALL 在**真实应用**里提供可达的组视图（不是只�
 
 #### Scenario: 已移除成员仍可在成员视图查看且保持选中
 
-- **WHEN** 一个组里有已移除的成员「甲」，用户在成员视图选中它后又触发一次成员表刷新
-- **THEN** 成员选择器仍列出「甲（已移除）」，且「甲」仍是当前选中项；选中它能看到它的历史私有行，不丢行也不因为 `removedAt` 非空自动跳走
+- **WHEN** 一个组里有已移除的成员「甲」，用户在成员视图选中它后又触发一次成员表刷新，并展开其历史请求与工具记录
+- **THEN** 成员选择器仍列出「甲（已移除）」，且「甲」仍是当前选中项；选中它能看到它的历史私有行，且在本地桌面视图下可只读加载其既有历史原件，不报越权错误、不丢行也不因为 `removedAt` 非空自动跳走
 
 #### Scenario: 成员视图标签展示选中成员的上下文与占用环
 

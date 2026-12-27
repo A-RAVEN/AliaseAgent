@@ -25,7 +25,10 @@ export interface TrackedSend {
   reasonCode?: string;
   retryConfirmed?: true;
   pendingUploads?: { filename: string; base64: string }[];
+  updatedAt?: number;
 }
+
+export const MAX_TERMINAL_RECORDS = 100;
 
 export function sendIsTerminal(send: TrackedSend): boolean {
   return ['completed', 'failed', 'interrupted', 'cancelled'].includes(send.phase);
@@ -58,6 +61,7 @@ export class SendTracker {
     } catch {
       // In-memory tracking still works when storage is unavailable.
     }
+    this.pruneTerminalRecords();
     this.snapshot = [...this.records.values()];
   }
 
@@ -120,18 +124,49 @@ export class SendTracker {
   };
 
   private update(record: TrackedSend) {
-    this.records.set(record.clientSendId, record);
-    this.snapshot = [...this.records.values()];
+    const nextRecord: TrackedSend = sendIsTerminal(record)
+      ? { ...record, updatedAt: record.updatedAt ?? Date.now() }
+      : record;
+    this.records.set(nextRecord.clientSendId, nextRecord);
     if (this.storageKey) {
       try {
-        const key = this.storageRecordKey(record.clientSendId);
-        if (sendIsTerminal(record)) localStorage.setItem(key, JSON.stringify({ ...record, params: {} }));
-        else localStorage.setItem(key, JSON.stringify(record));
+        const key = this.storageRecordKey(nextRecord.clientSendId);
+        if (sendIsTerminal(nextRecord)) localStorage.setItem(key, JSON.stringify({ ...nextRecord, params: {} }));
+        else localStorage.setItem(key, JSON.stringify(nextRecord));
       } catch {
         // The live operation remains tracked even if browser storage is full.
       }
     }
+    if (sendIsTerminal(nextRecord)) {
+      this.pruneTerminalRecords();
+    }
+    this.snapshot = [...this.records.values()];
     for (const listener of this.listeners) listener();
+  }
+
+  private pruneTerminalRecords(maxTerminal = MAX_TERMINAL_RECORDS) {
+    const terminals: { id: string; order: number; updatedAt: number }[] = [];
+    let order = 0;
+    for (const [id, rec] of this.records) {
+      if (sendIsTerminal(rec)) {
+        terminals.push({ id, order, updatedAt: rec.updatedAt ?? 0 });
+      }
+      order++;
+    }
+    if (terminals.length <= maxTerminal) return;
+    terminals.sort((a, b) => (a.updatedAt - b.updatedAt) || (a.order - b.order));
+    const excess = terminals.length - maxTerminal;
+    for (let i = 0; i < excess; i++) {
+      const id = terminals[i].id;
+      this.records.delete(id);
+      if (this.storageKey) {
+        try {
+          localStorage.removeItem(this.storageRecordKey(id));
+        } catch {
+          // Best-effort storage cleanup.
+        }
+      }
+    }
   }
 
   private storageRecordKey(id: string): string {

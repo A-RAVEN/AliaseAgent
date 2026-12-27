@@ -540,9 +540,8 @@ async fn attachments_reject_outside_paths_and_do_not_reveal_another_members_priv
     turn.lease["visibilitySeq"] = json!(2);
     let image = model::tool(&turn, &cfg, &call).await.unwrap();
     assert_eq!(image["readImageBlock"]["source"]["media_type"], "image/gif");
-    let mut saved=call.clone();
-    saved["status"]=json!("done");
-    saved["image"]=image["image"].clone();
+    let saved=model::deliver(&turn,call.clone(),Ok(image)).unwrap();
+    assert!(saved["image"]["version"].is_string());
     let projection=model::render_row(&turn,&cfg,&json!({"role":"assistant","toolCalls":[saved.clone()]})).unwrap();
     let wire=model::media::outgoing(&turn,&projection).unwrap().0;
     assert!(wire.contains("image/gif") && !wire.contains("_imageAccess"));
@@ -2868,10 +2867,13 @@ async fn long_result_delivery_is_exact_scoped_and_recoverable() {
     let full=v.to_string();
     let call=json!({"name":"group_read","id":"first","input":{},"runId":a.run_id,"result":full,"status":"done"});
     let row=ledger::assistant(&a,&Reply::default(),true,&[call.clone()]).unwrap();
-    let mut messages=model::render_row(&a,&cfg,&row).unwrap();
+    let messages=model::render_row(&a,&cfg,&row).unwrap();
     assert_eq!(messages[1]["content"][0]["content"],full);
-    assert!(continuation::reduce(&a,&mut messages,&json!([continuation::definition()])).unwrap());
-    let mut page:Value=serde_json::from_str(messages[1]["content"][0]["content"].as_str().unwrap()).unwrap();
+    let mut small=cfg.clone();
+    small.window=512;
+    let initial=continuation::bridge(&a,&small,&call,full.clone()).unwrap();
+    let mut page:Value=serde_json::from_str(&initial).unwrap();
+    assert_eq!(messages[1]["content"][0]["content"],full);
     let mut joined=page["text"].as_str().unwrap().to_owned();
     let mut request=json!({"id":"read","name":"read_tool_result","input":{"reference":page["reference"],"offset":0,"limit":1031}});
     assert!(continuation::read(&b,&cfg,&request).is_err());
@@ -2918,8 +2920,13 @@ async fn long_result_bridge_without_known_window_and_service_binding() {
     let mut call=json!({"name":name,"id":"receipt","result":json!({"tool":"read_tool_result","reference":"external","text":"x".repeat(8001)}).to_string(),"input":{},"status":"done"});
     continuation::stamp(&mut call,&cfg);
     let row=ledger::assistant(&turn,&Reply::default(),true,&[call]).unwrap();
-    let mut messages=model::render_row(&turn,&cfg,&row).unwrap();
-    assert!(continuation::reduce(&turn,&mut messages,&json!([continuation::definition()])).unwrap());
+    let messages=model::render_row(&turn,&cfg,&row).unwrap();
+    cfg.window=512;
+    let original=&row["toolCalls"][0];
+    let raw=original["result"].as_str().unwrap();
+    assert_eq!(messages[1]["content"][0]["content"],raw);
+    let page=continuation::bridge(&turn,&cfg,original,raw.to_owned()).unwrap();
+    assert!(page.len()<raw.len());
     let scope:String=db(&core).unwrap().query_row("SELECT scope FROM tool_deliveries WHERE call_id='receipt'",[],|r|r.get(0)).unwrap();
     assert_eq!(serde_json::from_str::<Value>(&scope).unwrap()["binding"],"original-binding");
 }

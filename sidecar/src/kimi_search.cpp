@@ -107,10 +107,10 @@ bool KimiSearch::perform_request(
     model_, messages_json, tools_json, tool_choice_json, extra_json
   );
 
-  CURL* curl = create_openai_curl_handle(
+  OpenAICurlHandle handle = create_openai_curl_handle(
     base_url_, api_key_, body, KIMI_TIMEOUT_SEC, KIMI_CONNECT_TIMEOUT_SEC
   );
-  if (!curl) {
+  if (!handle) {
     error_msg = "Kimi: curl_easy_init failed";
     return false;
   }
@@ -126,11 +126,16 @@ bool KimiSearch::perform_request(
   ctx.callbacks.on_tool_call = [&captured_args, &captured_tool_id](const std::string& tc_json) {
     try {
       auto tc = json::parse(tc_json);
-      captured_args = tc["function"]["arguments"].get<std::string>();
-      captured_tool_id = tc.value("id", "");
+      if (tc.is_object() && tc.contains("function") && tc["function"].is_object() &&
+          tc["function"].contains("arguments") && tc["function"]["arguments"].is_string()) {
+        captured_args = tc["function"]["arguments"].get<std::string>();
+      }
+      if (tc.is_object() && tc.contains("id") && tc["id"].is_string()) {
+        captured_tool_id = tc["id"].get<std::string>();
+      }
       LOG_INFO("Kimi: tool_call captured — id=" + captured_tool_id +
                " args_len=" + std::to_string(captured_args.size()));
-    } catch (const json::parse_error& e) {
+    } catch (const json::exception& e) {
       LOG_ERR("Kimi: failed to parse tool_call JSON — " + std::string(e.what()));
     }
   };
@@ -140,13 +145,13 @@ bool KimiSearch::perform_request(
     LOG_ERR("Kimi SSE error: " + err);
   };
 
-  curl_easy_setopt(curl, CURLOPT_WRITEDATA, &ctx);
+  curl_easy_setopt(handle.get(), CURLOPT_WRITEDATA, &ctx);
 
   LOG_INFO("Kimi: POST " + base_url_);
 
-  CURLcode cres = curl_easy_perform(curl);
-  curl_easy_getinfo(curl, CURLINFO_RESPONSE_CODE, &http_code);
-  curl_easy_cleanup(curl);
+  CURLcode cres = curl_easy_perform(handle.get());
+  curl_easy_getinfo(handle.get(), CURLINFO_RESPONSE_CODE, &http_code);
+  handle.reset();
 
   if (cres != CURLE_OK) {
     error_msg = "Kimi: connection error — " + std::string(curl_easy_strerror(cres));

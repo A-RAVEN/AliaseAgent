@@ -460,3 +460,11 @@ web 模板页 SHALL 保留既有 provider 下拉（列出全部 provider，含 C
 
 - **WHEN** 用户选记忆风格或浏览服务列表
 - **THEN** 默认说明整理者、接收方、资料范围、生效时机和服务实际状态，跨服务风险保存前可见。版本、层级、原始提示、命令和超时收进详情。未探测不显示可用
+
+### Requirement: Complete group RPC method registry and optional bounded RPC request timeout
+`web/src/protocol.ts::GROUP_RPC_METHODS` SHALL stay synchronized with all `group.*` RPC methods registered by the core, and `RpcClient.request` SHALL support an optional `timeoutMs` parameter that rejects timed-out pending calls and cleans up timers on settlement or socket close without imposing arbitrary timeouts on unbounded streaming or upload calls.
+
+#### Scenario: GROUP_RPC_METHODS includes all core group RPC endpoints and RpcClient honors optional timeoutMs
+- **WHEN** callers inspect `GROUP_RPC_METHODS` or invoke `RpcClient.request(method, params, { timeoutMs: 50 })` against an unresponsive socket
+- **THEN** all core `group.*` methods are present in `GROUP_RPC_METHODS` and the timed-out request rejects cleanly after `timeoutMs` while removing its pending entry.
+

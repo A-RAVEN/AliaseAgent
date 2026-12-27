@@ -262,7 +262,7 @@ public sealed class CoreLauncher
                 CaptureShutdownTimeout(null, "desktop");
             report.Exited = true;
             report.ExitCode = TryGetExitCode(process);
-            await FinishDrainAsync().ConfigureAwait(false);
+            await DisposeExitedProcessAsync(process).ConfigureAwait(false);
             return report;
         }
 
@@ -295,7 +295,7 @@ public sealed class CoreLauncher
             report.Exited = true;
             report.ExitCode = TryGetExitCode(process);
             _log($"[shell] 核心已礼停退出（pid={SafePid(process)}，exit={report.ExitCode}）");
-            await FinishDrainAsync().ConfigureAwait(false);
+            await DisposeExitedProcessAsync(process).ConfigureAwait(false);
             return report;
         }
 
@@ -318,7 +318,7 @@ public sealed class CoreLauncher
             report.Exited = true;
             report.ExitCode = TryGetExitCode(process);
             _log($"[shell] 进程树已终止（pid={SafePid(process)}）");
-            await FinishDrainAsync().ConfigureAwait(false);
+            await DisposeExitedProcessAsync(process).ConfigureAwait(false);
             return report;
         }
 
@@ -328,6 +328,31 @@ public sealed class CoreLauncher
              $"杀树确认上限={_killTimeout.TotalMilliseconds}ms）：按极端兜底退出");
         await FinishDrainAsync().ConfigureAwait(false);
         return report;
+    }
+
+    private async Task DisposeExitedProcessAsync(Process process)
+    {
+        if (_pumps.Count > 0)
+        {
+            try
+            {
+                await Task.WhenAny(Task.WhenAll(_pumps), Task.Delay(1000)).ConfigureAwait(false);
+            }
+            catch
+            {
+                // 读流收尾失败不影响进程释放。
+            }
+        }
+        await FinishDrainAsync().ConfigureAwait(false);
+        if (ReferenceEquals(Process, process)) Process = null;
+        try
+        {
+            process.Dispose();
+        }
+        catch
+        {
+            // 已释放。
+        }
     }
 
     // Do not trust stale PIDs from files in the profile.

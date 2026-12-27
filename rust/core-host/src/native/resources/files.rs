@@ -318,7 +318,7 @@ pub(crate) fn allow_attachment(core: &Core, device: &str, path: &str) -> Result<
         return Ok(());
     }
     let db = core.db.lock().unwrap();
-    let mut stmt = db.prepare("SELECT attachments FROM messages WHERE instr(attachments,?)>0")?;
+    let mut stmt = db.prepare("SELECT attachments FROM messages WHERE attachments IS NOT NULL AND instr(attachments,?)>0")?;
     let mut rows = stmt.query([json!(path).to_string()])?;
     while let Some(row) = rows.next()? {
         if attached(&parse_json(row.get(0)?), path) {

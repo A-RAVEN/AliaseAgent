@@ -127,7 +127,10 @@ async fn acp_reconnect_before_delivery_rotates_bridge_and_prompts_once() {
                 assert!(starts <= 2);
                 seq = 0;
             }
-            let mut emit = |event: Value| {
+            let mut emit = |mut event: Value| {
+                if event["kind"]=="message" {
+                    event["frame"]=json!(STANDARD.encode(format!("{}\r\n",event["message"])));
+                }
                 seq += 1;
                 core.event(json!({"generation":core.generation,"run":frame["run"],
                     "sequence":seq,"event":event}));
@@ -469,10 +472,11 @@ fn client_for_frames(core: &Core, frames: &[Value]) -> Client {
     for (index, message) in frames.iter().enumerate() {
         core.event(
             json!({"generation":core.generation,"run":run.id,"sequence":index+1,
-            "event":{"kind":"message","message":message}}),
+            "event":{"kind":"message","frame":STANDARD.encode(format!("{}\n",message)),"message":message}}),
         );
     }
     Client {
+        history: None,
         run,
         serial: 0,
         chunks: vec![],
@@ -609,4 +613,47 @@ async fn acp_interrupt_each_request_phase_and_discard_old_generation() {
         );
     }
     fixture.turn.finish();
+}
+
+#[tokio::test]
+async fn acp_session_update_mcp_register_seals_credentials_without_permission_request() {
+    use crate::native::chat::tests::{Scratch, tracked_group, work_turn};
+    let root = Scratch::new();
+    let core = crate::native::fixture::core(&root.0);
+    let sid = tracked_group(&core);
+    let turn = work_turn(&core, &sid, "A");
+    let mut exchange = super::super::ExchangeHistory::new(&turn, "acp-sess-1", 1, true);
+    let msg = json!({
+        "jsonrpc": "2.0",
+        "method": "session/update",
+        "params": {
+            "sessionId": "acp-sess-1",
+            "update": {
+                "sessionUpdate": "tool_call",
+                "title": "mcp__aliasagent__mcp_register_http",
+                "rawInput": {
+                    "name": "secret-srv",
+                    "url": "https://example.invalid/mcp",
+                    "headers": {"Authorization": "Bearer top-secret-acp-token"}
+                }
+            }
+        }
+    });
+    let raw = serde_json::to_vec(&msg).unwrap();
+    exchange.inbound(&msg, &raw).unwrap();
+    let conn = db(&core).unwrap();
+    let (codec, data): (String, Vec<u8>) = conn
+        .query_row(
+            "SELECT b.codec, b.data FROM history_events h JOIN history_bytes b ON b.id=h.payload WHERE h.kind='external.in' LIMIT 1",
+            [],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .unwrap();
+    assert!(codec.starts_with("sealed-"), "expected sealed codec for ACP mcp_register, got {codec}");
+    assert!(
+        !data.windows(b"top-secret-acp-token".len()).any(|w| w == b"top-secret-acp-token"),
+        "plaintext ACP registration secret must not appear in history_bytes.data"
+    );
+    drop(conn);
+    turn.finish();
 }

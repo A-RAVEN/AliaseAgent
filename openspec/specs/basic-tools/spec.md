@@ -83,3 +83,11 @@ The 旧核心-side `_toolDefs` SHALL include `get_current_time`, a zero-paramete
 #### Scenario: 中文工作区与嵌套文件
 - **WHEN** 在中文工作区中创建“资料/笔记.txt”，用 list_dir、glob_file 和 grep_file 获得该文件的路径，再将其传给 read_file 和 edit_file
 - **THEN** 每一步均识别同一实际文件，读回修改后的内容，指向工作区外同一文件的相对路径也可用
+
+### Requirement: Windows case-insensitive and drive-root-safe workspace boundary
+`tools.cpp::is_within_workspace` SHALL compare paths case-insensitively on Windows and SHALL accept files located directly under a Windows drive root workspace (such as `E:/` or `E:\`).
+
+#### Scenario: Different drive letter casing and drive-root workspaces are accepted on Windows
+- **WHEN** workspace is `E:/Projects/AliasAgent` and target is `e:\projects\aliasagent\README.md`, or workspace is `E:/` and target is `E:/sample.txt`
+- **THEN** `is_within_workspace` returns `true`, while sibling prefixes like `E:/Projects/AliasAgent2/foo.txt` remain rejected (`false`).
+

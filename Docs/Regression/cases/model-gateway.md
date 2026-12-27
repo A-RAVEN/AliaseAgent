@@ -309,3 +309,10 @@
 
 - **WHEN** 旧接口端点返回 4xx 但正文为空或不含可读原因
 - **THEN** 错误文本 SHALL 只报状态码并注明"没有更多信息"，SHALL NOT 编一个原因
+
+### S-efad248d292bf6bd.c4728f56b54ad6d5 SSE stream ending without trailing newline still delivers final event
+
+**EOF trailing SSE frame flush, RAII callback teardown, and lock-safe crash dump** · 主规格
+
+- **WHEN** a `/v1/messages` response stream ends with `data: {"type":"message_stop"}` without a terminating `\n`
+- **THEN** `model_gateway` flushes the buffered line at EOF and dispatches the final event cleanly.

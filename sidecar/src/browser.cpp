@@ -37,51 +37,45 @@ static const long AVAILABLE_TIMEOUT_SEC = 60L;
 static const int AVAILABLE_PROBE_ATTEMPTS = 2;
 
 // ============================================================================
-// Python availability (cached lazily, mirrors web_fetch's detect_python)
+// Python availability (cached once via std::call_once with verified binary)
 // ============================================================================
 
-static bool g_python_available = false;
-static bool g_python_checked = false;
+static std::once_flag g_python_once;
+static std::string g_python_bin;
 #ifdef _WIN32
 static const char* PYTHON_BINARIES[] = {"python", "python3", nullptr};
 #else
 static const char* PYTHON_BINARIES[] = {"python3", "python", nullptr};
 #endif
 
-static void detect_python() {
-  if (g_python_checked) return;
-  g_python_checked = true;
-  for (int i = 0; PYTHON_BINARIES[i] != nullptr; ++i) {
-    std::string cmd = std::string(PYTHON_BINARIES[i]) + " --version";
+static const std::string& detect_python_bin() {
+  std::call_once(g_python_once, []() {
+    for (int i = 0; PYTHON_BINARIES[i] != nullptr; ++i) {
+      std::string cmd = std::string(PYTHON_BINARIES[i]) + " --version";
 #ifdef _WIN32
-    FILE* fp = _popen(cmd.c_str(), "r");
+      FILE* fp = _popen(cmd.c_str(), "r");
 #else
-    FILE* fp = popen(cmd.c_str(), "r");
+      FILE* fp = popen(cmd.c_str(), "r");
 #endif
-    if (fp) {
-      char buf[128] = {0};
-      if (fgets(buf, sizeof(buf), fp) && buf[0] != '\0') {
+      if (fp) {
+        char buf[128] = {0};
+        bool got = fgets(buf, sizeof(buf), fp) && buf[0] != '\0';
         int ret = -1;
 #ifdef _WIN32
         ret = _pclose(fp);
 #else
         ret = pclose(fp);
 #endif
-        if (ret == 0) {
-          g_python_available = true;
+        if (got && ret == 0) {
+          g_python_bin = PYTHON_BINARIES[i];
           LOG_INFO("browser: python detected: " + std::string(buf));
           return;
         }
-      } else {
-#ifdef _WIN32
-        _pclose(fp);
-#else
-        pclose(fp);
-#endif
       }
     }
-  }
-  LOG_WARN("browser: python not found on PATH");
+    LOG_WARN("browser: python not found on PATH");
+  });
+  return g_python_bin;
 }
 
 // ============================================================================
@@ -90,14 +84,17 @@ static void detect_python() {
 
 static std::string resolve_script_path() {
   if (auto file = runtime_paths::release_file("scripts/browser_worker.py")) return *file;
+  std::string dir;
 #ifdef _WIN32
-  char dll_path[MAX_PATH] = {0};
+  wchar_t dll_path[MAX_PATH] = {0};
   HMODULE hModule = nullptr;
   static int dummy = 0;
-  GetModuleHandleExA(
+  GetModuleHandleExW(
     GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
-    (LPCSTR)&dummy, &hModule);
-  if (hModule) GetModuleFileNameA(hModule, dll_path, sizeof(dll_path));
+    reinterpret_cast<LPCWSTR>(&dummy), &hModule);
+  if (hModule && GetModuleFileNameW(hModule, dll_path, MAX_PATH) > 0) {
+    dir = subprocess::wide_to_utf8(dll_path);
+  }
 #else
   char dll_path[4096] = {0};
   FILE* maps = fopen("/proc/self/maps", "r");
@@ -116,10 +113,9 @@ static std::string resolve_script_path() {
     }
     fclose(maps);
   }
+  if (dll_path[0] != '\0') dir = dll_path;
 #endif
-  std::string dir;
-  if (dll_path[0] != '\0') {
-    dir = dll_path;
+  if (!dir.empty()) {
     size_t last_sep = dir.find_last_of("\\/");
     if (last_sep != std::string::npos) dir = dir.substr(0, last_sep);
   }
@@ -131,21 +127,17 @@ static std::string resolve_script_path() {
   };
   for (const auto* suffix : suffixes) {
     std::string candidate = dir + suffix;
-#ifdef _WIN32
-    if (GetFileAttributesA(candidate.c_str()) != INVALID_FILE_ATTRIBUTES) return candidate;
-#else
-    FILE* f = fopen(candidate.c_str(), "r");
-    if (f) { fclose(f); return candidate; }
-#endif
+    if (FILE* f = runtime_paths::open_file(candidate, "r")) {
+      fclose(f);
+      return candidate;
+    }
   }
   const char* cwd_suffixes[] = {"scripts/browser_worker.py", "../scripts/browser_worker.py"};
   for (const char* c : cwd_suffixes) {
-#ifdef _WIN32
-    if (GetFileAttributesA(c) != INVALID_FILE_ATTRIBUTES) return c;
-#else
-    FILE* f = fopen(c, "r");
-    if (f) { fclose(f); return c; }
-#endif
+    if (FILE* f = runtime_paths::open_file(c, "r")) {
+      fclose(f);
+      return c;
+    }
   }
   LOG_WARN("browser: browser_worker.py not found");
   return "scripts/browser_worker.py";  // best guess; launch will fail if missing
@@ -179,6 +171,8 @@ static std::mutex g_cmd_mutex;
 // load-induced cold-launch timeout the worker collapsed to false; caching it
 // would permanently under-declare the tool (the 12.2 mistake this guards
 // against). So g_probe_known is set only when the worker confirmed available.
+// Dedicated mutex for availability probe cache (never nested with g_lifecycle_mutex).
+static std::mutex g_probe_mutex;
 static bool g_probe_known = false;
 static bool g_probe_available = false;
 static std::string g_probe_channel;
@@ -247,32 +241,40 @@ static void terminate_descendant_processes(DWORD root_pid) {
   terminate_descendant_processes_impl(root_pid, nullptr);
 }
 
+// Caller must hold g_lifecycle_mutex (and optionally g_cmd_mutex).
+// Never acquires g_lifecycle_mutex or g_cmd_mutex itself.
 static void stop_worker() {
   g_alive = false;
   if (g_stdin_wr) { CloseHandle(g_stdin_wr); g_stdin_wr = nullptr; }  // EOF -> worker exits
-  if (g_stderr_thread.joinable()) g_stderr_thread.join();
   if (g_proc) {
-    // D7：先扫整棵后代树（Edge 子/孙进程）。in_job=false 时这是一条路径唯一有效的
-    // 回收；in_job=true 时 job 本来能杀，但先扫一遍是幂等兜底（外部强杀 worker 后
-    // job 里的 Edge 也可能已经脱离）。
-    terminate_descendant_processes(GetProcessId(g_proc));
-    if (g_in_job) { TerminateJobObject(g_job, 1); }
-    else { TerminateProcess(g_proc, 1); }
+    // Give the worker a brief grace window to exit on stdin EOF, then terminate
+    // the entire descendant tree and the worker process BEFORE joining
+    // g_stderr_thread so a hung child holding stderr open can never deadlock
+    // stop_worker(). Keep g_proc open until AFTER join() because stderr_drain
+    // queries worker_running().
+    if (WaitForSingleObject(g_proc, 150) != WAIT_OBJECT_0) {
+      terminate_descendant_processes(GetProcessId(g_proc));
+      if (g_in_job && g_job) { TerminateJobObject(g_job, 1); }
+      else { TerminateProcess(g_proc, 1); }
+      WaitForSingleObject(g_proc, 2000);
+    } else {
+      terminate_descendant_processes(GetProcessId(g_proc));
+    }
   }
-  if (g_proc) { WaitForSingleObject(g_proc, 2000); CloseHandle(g_proc); g_proc = nullptr; }
+  if (g_stderr_thread.joinable()) g_stderr_thread.join();
+  if (g_proc) { CloseHandle(g_proc); g_proc = nullptr; }
   if (g_stdout_rd) { CloseHandle(g_stdout_rd); g_stdout_rd = nullptr; }
   if (g_stderr_rd) { CloseHandle(g_stderr_rd); g_stderr_rd = nullptr; }
   if (g_job) { CloseHandle(g_job); g_job = nullptr; }
   g_in_job = false;
 }
 
-// Process-exit cleanup for the persistent worker: if the long-lived stderr drain
-// thread is never joined, its std::thread static destructor at DLL-unload calls
-// std::terminate (or, if the worker's headless Edge lingers, blocks the process
-// exit). The atexit handler closes the worker's stdin (worker exits) and joins
-// the drain thread so the process terminates cleanly (measured: a browser sidecar
-// test hung on exit without this).
-static void shutdown_worker_atexit() { stop_worker(); }
+// Process-exit cleanup for the persistent worker: acquire g_lifecycle_mutex so
+// teardown is serialized with any concurrent worker lifecycle operation.
+static void shutdown_worker_atexit() {
+  std::lock_guard<std::mutex> life(g_lifecycle_mutex);
+  stop_worker();
+}
 
 static void stderr_drain(HANDLE hPipe) {
   char buf[4096];
@@ -327,71 +329,81 @@ static bool read_response(std::string& out) {
   }
 }
 
-static bool start_worker() {
+static bool start_worker_argv(const std::vector<std::string>& worker_argv) {
   stop_worker();
   LOG_INFO("browser: starting persistent worker");
 
   HANDLE hStdinRd = nullptr, hStdinWr = nullptr;
   HANDLE hStdOutRd = nullptr, hStdOutWr = nullptr;
   HANDLE hStdErrRd = nullptr, hStdErrWr = nullptr;
+  HANDLE hJob = nullptr;
+  auto close_all = [&]() {
+    if (hStdinRd) CloseHandle(hStdinRd);
+    if (hStdinWr) CloseHandle(hStdinWr);
+    if (hStdOutRd) CloseHandle(hStdOutRd);
+    if (hStdOutWr) CloseHandle(hStdOutWr);
+    if (hStdErrRd) CloseHandle(hStdErrRd);
+    if (hStdErrWr) CloseHandle(hStdErrWr);
+    if (hJob) CloseHandle(hJob);
+  };
+
   SECURITY_ATTRIBUTES sa = {sizeof(sa), nullptr, TRUE};
   if (!CreatePipe(&hStdinRd, &hStdinWr, &sa, 0) ||
       !CreatePipe(&hStdOutRd, &hStdOutWr, &sa, 0) ||
       !CreatePipe(&hStdErrRd, &hStdErrWr, &sa, 0)) {
     LOG_WARN("browser: pipe creation failed");
+    close_all();
     return false;
   }
   SetHandleInformation(hStdinWr, HANDLE_FLAG_INHERIT, 0);
   SetHandleInformation(hStdOutRd, HANDLE_FLAG_INHERIT, 0);
   SetHandleInformation(hStdErrRd, HANDLE_FLAG_INHERIT, 0);
 
-  STARTUPINFOW si = {};
-  si.cb = sizeof(si);
-  si.hStdInput = hStdinRd;
-  si.hStdOutput = hStdOutWr;
-  si.hStdError = hStdErrWr;
-  si.dwFlags |= STARTF_USESTDHANDLES;
+  STARTUPINFOEXW siex = {};
+  siex.StartupInfo.cb = sizeof(siex);
+  siex.StartupInfo.hStdInput = hStdinRd;
+  siex.StartupInfo.hStdOutput = hStdOutWr;
+  siex.StartupInfo.hStdError = hStdErrWr;
+  siex.StartupInfo.dwFlags |= STARTF_USESTDHANDLES;
 
-  HANDLE hJob = CreateJobObjectA(nullptr, nullptr);
+  std::vector<char> attr_buf;
+  LPPROC_THREAD_ATTRIBUTE_LIST attr_list = nullptr;
+  HANDLE inherit_handles[3] = {hStdinRd, hStdOutWr, hStdErrWr};
+  SIZE_T attr_size = 0;
+  InitializeProcThreadAttributeList(nullptr, 1, 0, &attr_size);
+  if (attr_size > 0) {
+    attr_buf.resize(attr_size);
+    auto candidate = reinterpret_cast<LPPROC_THREAD_ATTRIBUTE_LIST>(attr_buf.data());
+    if (InitializeProcThreadAttributeList(candidate, 1, 0, &attr_size)) {
+      if (UpdateProcThreadAttribute(candidate, 0, PROC_THREAD_ATTRIBUTE_HANDLE_LIST,
+                                    inherit_handles, sizeof(inherit_handles), nullptr, nullptr)) {
+        attr_list = candidate;
+        siex.lpAttributeList = attr_list;
+      } else {
+        DeleteProcThreadAttributeList(candidate);
+      }
+    }
+  }
+
+  hJob = CreateJobObjectW(nullptr, nullptr);
   if (hJob) {
     JOBOBJECT_EXTENDED_LIMIT_INFORMATION jeli = {};
     jeli.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
     SetInformationJobObject(hJob, JobObjectExtendedLimitInformation, &jeli, sizeof(jeli));
   }
 
-  std::string python_bin;
-  for (int i = 0; PYTHON_BINARIES[i] != nullptr; ++i) {
-    std::string cmd = std::string(PYTHON_BINARIES[i]) + " --version";
-    FILE* fp = _popen(cmd.c_str(), "r");
-    if (fp) {
-      char b[128] = {0};
-      bool ok = fgets(b, sizeof(b), fp) && b[0] != '\0';
-      int ret = _pclose(fp);
-      if (ok && ret == 0) { python_bin = PYTHON_BINARIES[i]; break; }
-    }
-  }
-  if (python_bin.empty()) {
-    LOG_WARN("browser: python not available");
-    CloseHandle(hStdinRd); CloseHandle(hStdinWr);
-    CloseHandle(hStdOutRd); CloseHandle(hStdOutWr);
-    CloseHandle(hStdErrRd); CloseHandle(hStdErrWr);
-    if (hJob) CloseHandle(hJob);
-    return false;
-  }
-
-  std::string script = resolve_script_path();
-  std::vector<std::string> worker_argv{python_bin, script};
   auto cmd_buf = subprocess::build_command_line_wide(worker_argv);
   PROCESS_INFORMATION pi = {};
+  DWORD flags = CREATE_NO_WINDOW | (attr_list ? EXTENDED_STARTUPINFO_PRESENT : 0);
   BOOL ok = CreateProcessW(nullptr, cmd_buf.data(), nullptr, nullptr, TRUE,
-                           CREATE_NO_WINDOW, nullptr, nullptr, &si, &pi);
-  CloseHandle(hStdinRd);
-  CloseHandle(hStdOutWr);
-  CloseHandle(hStdErrWr);
+                           flags, nullptr, nullptr, &siex.StartupInfo, &pi);
+  if (attr_list) DeleteProcThreadAttributeList(attr_list);
+  CloseHandle(hStdinRd); hStdinRd = nullptr;
+  CloseHandle(hStdOutWr); hStdOutWr = nullptr;
+  CloseHandle(hStdErrWr); hStdErrWr = nullptr;
   if (!ok) {
     LOG_WARN("browser: failed to create worker process");
-    CloseHandle(hStdinWr); CloseHandle(hStdOutRd); CloseHandle(hStdErrRd);
-    if (hJob) CloseHandle(hJob);
+    close_all();
     return false;
   }
   bool in_job = false;
@@ -407,21 +419,26 @@ static bool start_worker() {
   g_alive = true;
   // Important: the child owns hStdInWr / hStdOutRd / hStdErrWr (closed above).
   g_stderr_thread = std::thread(stderr_drain, hStdErrRd);
-  // Ensure the persistent worker + drain thread are torn down at process exit,
-  // otherwise the joinable std::thread static destructor blocks/terminates the
-  // process (measured: a browser-sidecar test hung on exit before this).
   static bool atexit_registered = false;
   if (!atexit_registered) {
     atexit_registered = true;
     std::atexit(shutdown_worker_atexit);
   }
   LOG_INFO("browser: worker started (pid handle set)");
-  // 代次推进在成功启动之后、紧接着完成：任何读代次的地方（上下文登记、死亡判断）
-  // 都只在生命周期锁内进行。
   const std::uint64_t generation =
       g_worker_generation.fetch_add(1, std::memory_order_acq_rel) + 1;
   LOG_INFO("browser: worker generation=" + std::to_string(generation));
   return true;
+}
+
+static bool start_worker() {
+  const std::string& python_bin = detect_python_bin();
+  if (python_bin.empty()) {
+    LOG_WARN("browser: python not available");
+    return false;
+  }
+  std::string script = resolve_script_path();
+  return start_worker_argv({python_bin, script});
 }
 
 // 发一条命令并读回一行响应。**调用方必须已经持有 g_lifecycle_mutex**（在它内部
@@ -628,6 +645,15 @@ int sweep_descendants_for_tests(unsigned long root_pid) {
   return terminated;
 }
 
+bool stop_hung_child_for_tests(const std::vector<std::string>& argv) {
+  std::lock_guard<std::mutex> life(g_lifecycle_mutex);
+  if (!start_worker_argv(argv)) return false;
+  Sleep(100);
+  const bool was_running = worker_running();
+  stop_worker();
+  return was_running && !worker_running();
+}
+
 // 销毁上下文时关闭它的浏览器会话：子进程已死时只清本地记录，不为了清理重启进程。
 void close_context(context::Context& ctx) {
   std::lock_guard<std::mutex> life(g_lifecycle_mutex);
@@ -685,6 +711,11 @@ int sweep_descendants_for_tests(unsigned long root_pid) {
   return 0;
 }
 
+bool stop_hung_child_for_tests(const std::vector<std::string>& argv) {
+  (void)argv;
+  return false;
+}
+
 // Dispose hook: nothing to close on non-Windows; only local bookkeeping remains.
 void close_context(context::Context& ctx) { ctx.clear_browser_session(); }
 
@@ -696,10 +727,11 @@ void close_context(context::Context& ctx) { ctx.clear_browser_session(); }
 
 std::string browser_available() {
 #ifdef _WIN32
-  detect_python();
-  if (!g_python_available) {
+  const std::string& python_bin = detect_python_bin();
+  if (python_bin.empty()) {
     return "{\"ok\":true,\"available\":false,\"error\":\"python not found\"}";
   }
+  std::lock_guard<std::mutex> probe_lock(g_probe_mutex);
   if (g_probe_known) {
     json cached;
     cached["ok"] = true;
@@ -708,20 +740,6 @@ std::string browser_available() {
     return cached.dump();
   }
   std::string script = resolve_script_path();
-  std::string python_bin;
-  for (int i = 0; PYTHON_BINARIES[i] != nullptr; ++i) {
-    std::string cmd = std::string(PYTHON_BINARIES[i]) + " --version";
-    FILE* fp = _popen(cmd.c_str(), "r");
-    if (fp) {
-      char b[128] = {0};
-      bool ok = fgets(b, sizeof(b), fp) && b[0] != '\0';
-      int ret = _pclose(fp);
-      if (ok && ret == 0) { python_bin = PYTHON_BINARIES[i]; break; }
-    }
-  }
-  if (python_bin.empty()) {
-    return "{\"ok\":true,\"available\":false,\"error\":\"python not found\"}";
-  }
   json req;
   req["cmd"] = "available";
   // The one-shot probe cold-launches a headless Edge; under load that can cross
@@ -743,24 +761,21 @@ std::string browser_available() {
     // Strip trailing newline.
     std::string out = res.stdout_data;
     while (!out.empty() && (out.back() == '\n' || out.back() == '\r')) out.pop_back();
-    // The worker already returns {"ok":true,"available":bool,...} — pass through.
-    // Cache ONLY the (expensive) SUCCESS so a repeated probe never re-launches a
-    // cold headless Edge (12.2 cost reduction). An available:false is NOT cached:
-    // it may be a genuine absence, OR a transient load-induced slow cold-launch
-    // that the worker's bounded launch timeout collapsed to available:false (the
-    // exact condition 12.2 targets). Caching a transient false would permanently
-    // under-declare the browser tool for the run — so re-probe instead.
     try {
       auto parsed = json::parse(out);
-      if (parsed.contains("ok") && parsed["ok"].get<bool>()) {
-        const bool avail = parsed.value("available", false);
+      if (parsed.is_object() && parsed.contains("ok") && parsed["ok"].is_boolean() &&
+          parsed["ok"].get<bool>()) {
+        const bool avail = parsed.contains("available") && parsed["available"].is_boolean() &&
+                           parsed["available"].get<bool>();
         if (avail) {
           g_probe_known = true;
           g_probe_available = true;
-          g_probe_channel = parsed.value("channel", "");
+          g_probe_channel = (parsed.contains("channel") && parsed["channel"].is_string())
+              ? parsed["channel"].get<std::string>() : std::string();
           return parsed.dump();
         }
-        last_error = parsed.value("error", "browser not usable");
+        last_error = (parsed.contains("error") && parsed["error"].is_string())
+            ? parsed["error"].get<std::string>() : std::string("browser not usable");
         continue;  // re-probe (could be a transient load timeout, not real absence)
       }
       last_error = "browser probe invalid";

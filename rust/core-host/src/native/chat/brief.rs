@@ -413,10 +413,15 @@ impl Job<'_> {
         if req.max_tokens.is_some_and(|n| n <= 0) {
             return Err(unavailable());
         }
-        let mut stream = slot.start_with_upload(req, true)?;
+        let origin=history::Origin::brief(self.sid,&self.r,request_id);
+        let mut stream = slot.start_recorded(req,origin.writer(self.core))?;
         let mut out = String::new();
         let mut tool = false;
         while let Some(ev) = stream.next().await {
+            if matches!(&ev,GatewayEvent::Uploaded{..}|GatewayEvent::Done{..}){
+                let kind=if matches!(&ev,GatewayEvent::Done{..}){"terminal"}else{"uploaded"};
+                origin.put(&*db(self.core)?,kind,None,&serde_json::to_vec(&ev)?)?;
+            }
             match ev {
                 GatewayEvent::Uploaded { sha256, bytes } => {
                     meter["upload"] = json!({"sha256":sha256,"bytes":bytes});

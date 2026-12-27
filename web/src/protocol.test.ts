@@ -361,11 +361,13 @@ describe('断线期间的请求', () => {
 // ---------------------------------------------------------------------------
 
 describe('群聊协议形状', () => {
-  it('群聊方法名在客户端清单里齐备（与核心 kCoreRpcMethodNames 同步）', () => {
+  it('群聊方法名在客户端清单里齐备（与核心 rpc.rs 路由的 30 个群聊方法同步）', () => {
     expect([...GROUP_RPC_METHODS]).toEqual([
       'group.create',
+      'group.create.status',
       'group.update',
       'group.chain',
+      'group.task.get',
       'group.step.retry',
       'group.step.end',
       'group.list',
@@ -377,7 +379,31 @@ describe('群聊协议形状', () => {
       'group.view',
       'group.reading',
       'group.setWorkspace',
+      'group.workspaceDirectories',
+      'group.work.list',
+      'group.work.get',
+      'group.work.cancel',
+      'group.work.resolve',
+      'group.work.policy',
+      'group.work.trust',
+      'group.child.create',
+      'group.parent.set',
+      'group.participant.grant',
+      'group.participant.revoke',
+      'group.owner.transfer',
+      'group.delegation.get',
+      'group.draft.attachVideo',
     ]);
+  });
+
+  it('RpcClient.request 支持可选 timeoutMs，超时后拒绝并清理 pending 条目', async () => {
+    const server = await startFakeCore({ respond: false });
+    openServers.push(server);
+    const client = makeClient(testConfig({ VITE_HEARTBEAT_PERIOD_MS: '60000', VITE_HEARTBEAT_TIMEOUT_MS: '60000' }));
+    openClients.push(client);
+    await client.connect(server.url);
+    await expect(client.request('group.list', {}, { timeoutMs: 40 })).rejects.toThrow(/超时/);
+    client.close();
   });
 
   // -------------------------------------------------------------------------

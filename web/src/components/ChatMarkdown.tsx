@@ -1,4 +1,4 @@
-import { createContext, useContext, useState, type ReactNode } from 'react';
+import { createContext, memo, useContext, useMemo, useState, type ReactNode } from 'react';
 import ReactMarkdown, { type Options } from 'react-markdown';
 import { FileText } from 'lucide-react';
 import type { Root, RootContent, PhrasingContent } from 'mdast';
@@ -94,16 +94,50 @@ function MarkdownLink({href = '', children}: {href?: string; children?: ReactNod
     <FileText size={14} aria-hidden="true"/>{label(children, href, path.split('/').at(-1) || path)}</button>;
 }
 
-export function ChatMarkdown({text, scope = {}, components, rehypePlugins, preserveLineBreaks = false}: {
-  text: string; scope?: ReferenceScope; components?: Options['components']; rehypePlugins?: Options['rehypePlugins'];
+const stableUrlTransform: NonNullable<Options['urlTransform']> = (url, key) =>
+  key === 'href' ? url : '';
+
+const defaultImg: NonNullable<Options['components']>['img'] = ({ alt }) => <span>{alt}</span>;
+
+export interface ChatMarkdownProps {
+  text: string;
+  scope?: ReferenceScope;
+  components?: Options['components'];
+  rehypePlugins?: Options['rehypePlugins'];
   preserveLineBreaks?: boolean;
-}) {
-  return <MessageScope.Provider value={scope}><div className="markdown-body chat-markdown"><ReactMarkdown
-    remarkPlugins={[() => (tree: Root) => {
+}
+
+export const ChatMarkdown = memo(function ChatMarkdown({
+  text,
+  scope = {},
+  components,
+  rehypePlugins,
+  preserveLineBreaks = false,
+}: ChatMarkdownProps) {
+  const scopeValue = useMemo<ReferenceScope>(
+    () => ({ seq: scope.seq, memberId: scope.memberId }),
+    [scope.seq, scope.memberId],
+  );
+  const remarkPlugins = useMemo<NonNullable<Options['remarkPlugins']>>(
+    () => [() => (tree: Root) => {
       detectBareReferences(tree, text);
       if (preserveLineBreaks) keepSoftBreaks(tree);
-    }]}
-    rehypePlugins={rehypePlugins} urlTransform={(url, key) => key === 'href' ? url : ''}
-    components={{img: ({alt}) => <span>{alt}</span>, ...components,
-      a: MarkdownLink}}>{text}</ReactMarkdown></div></MessageScope.Provider>;
-}
+    }],
+    [text, preserveLineBreaks],
+  );
+  const mergedComponents = useMemo<NonNullable<Options['components']>>(
+    () => ({ img: defaultImg, ...components, a: MarkdownLink }),
+    [components],
+  );
+  return <MessageScope.Provider value={scopeValue}><div className="markdown-body chat-markdown"><ReactMarkdown
+    remarkPlugins={remarkPlugins}
+    rehypePlugins={rehypePlugins} urlTransform={stableUrlTransform}
+    components={mergedComponents}>{text}</ReactMarkdown></div></MessageScope.Provider>;
+}, (prev, next) =>
+  prev.text === next.text &&
+  prev.preserveLineBreaks === next.preserveLineBreaks &&
+  prev.components === next.components &&
+  prev.rehypePlugins === next.rehypePlugins &&
+  prev.scope?.seq === next.scope?.seq &&
+  prev.scope?.memberId === next.scope?.memberId,
+);

@@ -9,6 +9,7 @@ editing = ["dep:audio-edit"]
 transcription = ["music","dep:music-transcription"]
 music = ["dep:music-analysis"]
 mobile-fixture = []
+legacy-maintenance = []
 
 [dependencies]
 audio-edit = {path="../audio-edit",optional=true}
@@ -35,6 +36,7 @@ reqwest = { version = "0.12", default-features = false, features = ["native-tls"
 rand = "0.9"
 hmac = "0.12.1"
 image = { version = "0.25", default-features = false, features = ["jpeg"] }
+lz4_flex = { version = "0.11", default-features = false, features = ["std", "safe-encode", "safe-decode"] }
 
 [dev-dependencies]
 syn = { version = "2", features = ["full", "visit"] }
@@ -42,4 +44,4 @@ quote = "1"
 tokio = { version = "1", features = ["test-util"] }
 
 [target.'cfg(windows)'.dependencies]
-windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging", "Win32_System_Registry", "Win32_Storage_FileSystem", "Win32_System_LibraryLoader", "Win32_System_JobObjects", "Win32_System_Threading", "Win32_System_Diagnostics_ToolHelp", "Win32_Security","Win32_Security_Credentials"] }
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging", "Win32_System_Registry", "Win32_System_Pipes", "Win32_Storage_FileSystem", "Win32_System_LibraryLoader", "Win32_System_JobObjects", "Win32_System_Threading", "Win32_System_Diagnostics_ToolHelp", "Win32_Security","Win32_Security_Credentials","Win32_Security_Cryptography"] }

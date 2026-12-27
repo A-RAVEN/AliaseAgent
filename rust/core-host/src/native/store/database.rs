@@ -4,13 +4,26 @@ use super::*;
 use rusqlite::OpenFlags;
 use std::fs;
 
-pub(super) const VERSION: i64 = 36;
+pub(super) const VERSION: i64 = 37;
+// v37 only adds evidence tables and replaces triggers transactionally.
+// Never copy a v36 conversation store for this additive update.
+const LEGACY_REWRITE:i64=36;
 const SCHEMA: &str = include_str!("schema.sql");
 
 pub fn open(root: &Path, config: &Path) -> Result<Connection, RpcError> {
     fs::create_dir_all(root)?;
     let path = root.join("aliasagent.db");
     let mut db = Connection::open(&path)?;
+    db.busy_timeout(std::time::Duration::from_secs(10))?;
+    let _: String = db.pragma_query_value(None, "journal_mode", |r| r.get(0))
+        .and_then(|mode: String| {
+            if mode.eq_ignore_ascii_case("wal") {
+                Ok(mode)
+            } else {
+                db.query_row("PRAGMA journal_mode = WAL", [], |r| r.get(0))
+            }
+        })?;
+    db.pragma_update(None, "synchronous", "NORMAL")?;
     db.pragma_update(None, "foreign_keys", true)?;
     let version: i64 = db.query_row("PRAGMA user_version", [], |r| r.get(0))?;
     if !(0..=VERSION).contains(&version) {
@@ -22,7 +35,7 @@ pub fn open(root: &Path, config: &Path) -> Result<Connection, RpcError> {
     if version==0 && db.query_row("SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%')",[],|r|r.get::<_,bool>(0))? {
         return Err(internal(format!("已有数据库缺少版本号，保留原文件：{}",path.display())));
     }
-    let backup = if version > 0 && version < VERSION {
+    let backup = if version > 0 && version < LEGACY_REWRITE {
         let folder = root
             .join("backups")
             .join(format!("v{version}-{}", new_id()));
@@ -68,10 +81,10 @@ pub fn open(root: &Path, config: &Path) -> Result<Connection, RpcError> {
 
 fn initialize(db: &mut Connection, version: i64) -> rusqlite::Result<()> {
     let tx = db.transaction()?;
-    if version > 0 && version < VERSION {
+    if version > 0 && version < LEGACY_REWRITE {
         upgrade(&tx, version)?;
     }
-    if version < VERSION {
+    if version < LEGACY_REWRITE {
         tx.execute_batch("DROP TRIGGER IF EXISTS revoke_member_work;
             DROP TRIGGER IF EXISTS revoke_workspace_work;
             DROP TRIGGER IF EXISTS notify_review;")?;
@@ -79,9 +92,22 @@ fn initialize(db: &mut Connection, version: i64) -> rusqlite::Result<()> {
         if version > 0 && version < 26 {
             unify_chats(&tx)?;
         }
-        tx.pragma_update(None, "user_version", VERSION)?;
     }
+    if version<VERSION {tx.pragma_update(None, "user_version", VERSION)?;}
     tx.execute_batch(include_str!("work_proof.sql"))?;
+    // Already-current v36 roots also need the new tables and trigger definitions.
+    // Keep immutable evidence separate from mutable projection eligibility.
+    let needs_scope:bool=tx.query_row("SELECT NOT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='history_scopes')",[],|r|r.get(0))?;
+    tx.execute_batch(include_str!("history.sql"))?;
+    if needs_scope {
+        tx.execute_batch("INSERT INTO history_scopes
+            SELECT DISTINCT sid,h.owner,attempt,e.run_id,e.request_id FROM history_heads h JOIN history_events e
+            ON e.session_id=h.sid AND e.owner=h.owner AND e.attempt_id=h.attempt;")?;
+    }
+    if version>0 && version<37{
+        tx.execute_batch(include_str!("history_migration.sql"))?;
+    }
+    tx.execute_batch("DROP TRIGGER IF EXISTS invalidate_summary_on_rename;")?;
     // Already-current profiles skip SCHEMA. Install the automatic work ledger
     // additively in the same initialization transaction as tool deliveries.
     tx.execute_batch("
@@ -113,6 +139,7 @@ CREATE TABLE IF NOT EXISTS automatic_artifacts (
       member TEXT, revision TEXT NOT NULL, run TEXT NOT NULL, call_id TEXT NOT NULL,
       tool TEXT NOT NULL, scope TEXT NOT NULL, body TEXT, message TEXT REFERENCES messages(id) ON DELETE CASCADE);
       CREATE INDEX IF NOT EXISTS delivery_source ON tool_deliveries(sid, member, run, call_id);")?;
+    crate::native::video_jobs::ensure_schema(&tx)?;
     tx.execute(
         "UPDATE gateway_attempts SET status='interrupted' WHERE status='pending'",
         [],

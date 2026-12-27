@@ -133,7 +133,7 @@ impl Record {
             purpose,
             "seam" | "l1" | "l2" | "summary_repair" | "video_analysis"
         );
-        let mut data = json!({"attemptId":id,"sessionId":turn.sid,"memberId":turn.member(),
+        let mut data = json!({"historyVersion":1,"attemptId":id,"sessionId":turn.sid,"memberId":turn.member(),
           "runId":turn.run_id,"clientSendId":turn.task(),"purpose":purpose,"retryOf":retry,
           "startedAt":now_ms(),"model":cfg.model,"provider":cfg.template["provider"],
           "protocol":"messages","version":1,"window":cfg.window,"budget":budget,
@@ -167,6 +167,7 @@ impl Record {
           eprintln!("[usage] phase=preflight attempt={id} run={} error={e}",turn.run_id);
           failed(format!("usage_preflight {id}: {e}"))
         })?;
+        if main { *turn.active_attempt.lock().unwrap()=Some(id.clone()); }
         Ok(Self {
             id,
             data,
@@ -186,6 +187,10 @@ impl Record {
                 false
             }
         }
+    }
+    pub fn ensure_saved(&self)->Result<(),RpcError>{
+        if !self.persisted{return Err(failed("请求状态保存失败，已停止后续操作，请检查存储空间及历史记录"))}
+        Ok(())
     }
     pub fn media_dispatch(&mut self, turn: &Turn, items: Vec<Value>) -> Result<(), RpcError> {
         self.data["videoDeliveries"] = json!(items);
@@ -234,7 +239,8 @@ impl Record {
             }
         });
         self.data["counts"] = fields;
-        if !self.persist(turn, status) || !self.main || self.data["uploaded"] != true {
+        self.persisted &= self.persist(turn,status);
+        if !self.persisted || !self.main || self.data["uploaded"] != true {
             return;
         }
         if let Some(prev) = turn
@@ -315,7 +321,7 @@ pub(super) fn list(core: &Core, p: &Value) -> RpcResult {
         return Err(invalid("invalid usage page"));
     }
     let conn = db(core)?;
-    if !conn.query_row("SELECT EXISTS(SELECT 1 FROM group_members WHERE group_session_id=? AND id=? AND removed_at IS NULL)",params![sid,member],|r|r.get::<_,bool>(0))?{
+    if !conn.query_row("SELECT EXISTS(SELECT 1 FROM group_members WHERE group_session_id=? AND id=?)",params![sid,member],|r|r.get::<_,bool>(0))?{
         return Err(invalid("usage_scope_unavailable"))
     }
     let mut q=conn.prepare("SELECT ordinal,status,record FROM gateway_attempts

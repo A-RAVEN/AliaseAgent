@@ -1,4 +1,5 @@
 #include "search_provider.h"
+#include "model_gateway.h"
 #include "zhipuai_search.h"
 #include "searxng_search.h"
 #include "kimi_search.h"
@@ -9,6 +10,7 @@
 #include <curl/curl.h>
 #include <string>
 #include <vector>
+#include <map>
 #include <thread>
 #include <memory>
 #include <future>
@@ -149,6 +151,18 @@ static std::once_flag g_search_infra_once;
 static bool g_search_infra_done = false;
 static std::string g_search_infra_error;
 
+// Protects provider registry, cached credentials, and test provider injection.
+// Never held across network I/O or std::future waits/destruction.
+static std::mutex g_config_mutex;
+static std::map<std::string, std::shared_ptr<std::mutex>> g_provider_mutexes;
+
+static std::shared_ptr<std::mutex> provider_mutex_for(const std::string& name) {
+  std::lock_guard<std::mutex> lock(g_config_mutex);
+  auto& m = g_provider_mutexes[name];
+  if (!m) m = std::make_shared<std::mutex>();
+  return m;
+}
+
 // Cached provider instances
 static std::vector<std::shared_ptr<ISearchProvider>> g_providers;
 
@@ -157,6 +171,7 @@ static std::vector<std::shared_ptr<ISearchProvider>> g_test_providers;
 static bool g_test_mode_active = false; // once set, always use test path
 
 void set_test_providers(const std::vector<std::shared_ptr<ISearchProvider>>& providers) {
+    std::lock_guard<std::mutex> lock(g_config_mutex);
     g_test_providers = providers;
     g_test_mode_active = true; // always active after first call, even if empty
 }
@@ -168,106 +183,119 @@ static std::string g_kimi_model;
 static std::string g_searxng_base_url;
 static bool g_searxng_available = false; // cached TCP liveness result
 
+bool apply_search_config_json(const std::string& search_config_json,
+                              std::string& error_out) {
+  std::lock_guard<std::mutex> lock(g_config_mutex);
+  error_out.clear();
+  try {
+    if (search_config_json.empty() || search_config_json == "{}") {
+      return true;
+    }
+
+    auto cfg = json::parse(search_config_json);
+    if (!cfg.is_object()) {
+      error_out = "Search config must be a JSON object";
+      return false;
+    }
+
+    // ZhipuAI
+    if (cfg.contains("zhipuai") && cfg["zhipuai"].is_object()) {
+      auto& z = cfg["zhipuai"];
+      if (z.contains("api_key") && z["api_key"].is_string()) {
+        g_zhipuai_api_key = z["api_key"].get<std::string>();
+      }
+
+      // Configure the ZhipuAI provider instance
+      auto zhipuai = get_zhipuai_provider();
+      if (!g_zhipuai_api_key.empty()) {
+        zhipuai->set_api_key(g_zhipuai_api_key);
+      }
+      if (z.contains("search_engine") && z["search_engine"].is_string()) {
+        zhipuai->set_search_engine(z["search_engine"].get<std::string>());
+      }
+    }
+
+    // Kimi
+    if (cfg.contains("kimi") && cfg["kimi"].is_object()) {
+      auto& k = cfg["kimi"];
+      if (k.contains("api_key") && k["api_key"].is_string()) {
+        g_kimi_api_key = k["api_key"].get<std::string>();
+      }
+      if (k.contains("model") && k["model"].is_string()) {
+        g_kimi_model = k["model"].get<std::string>();
+      }
+
+      // Configure the Kimi provider instance
+      auto kimi = get_kimi_provider();
+      if (!g_kimi_api_key.empty()) {
+        kimi->set_api_key(g_kimi_api_key);
+      }
+      if (!g_kimi_model.empty()) {
+        kimi->set_model(g_kimi_model);
+      }
+    }
+
+    // SearXNG
+    if (cfg.contains("searxng") && cfg["searxng"].is_object()) {
+      auto& s = cfg["searxng"];
+      if (s.contains("base_url") && s["base_url"].is_string()) {
+        g_searxng_base_url = s["base_url"].get<std::string>();
+      }
+    }
+    if (g_searxng_base_url.empty()) {
+      g_searxng_base_url = "http://localhost:8888";
+    }
+
+    // Configure SearXNG provider instance
+    auto searxng = get_searxng_provider();
+    searxng->set_base_url(g_searxng_base_url);
+
+    // DeepSeek 后端（tasks.md 3.1 / 3.2）：带凭据闸门。
+    g_deepseek_section_seen = false;
+    g_session_model_present = false;
+    std::string deepseek_own_key;
+    std::string deepseek_own_base;
+    if (cfg.contains("deepseek") && cfg["deepseek"].is_object()) {
+      g_deepseek_section_seen = true;
+      if (cfg["deepseek"].contains("api_key") &&
+          cfg["deepseek"]["api_key"].is_string()) {
+        deepseek_own_key = cfg["deepseek"]["api_key"].get<std::string>();
+      }
+      if (cfg["deepseek"].contains("base_url") &&
+          cfg["deepseek"]["base_url"].is_string()) {
+        deepseek_own_base = cfg["deepseek"]["base_url"].get<std::string>();
+      }
+      if (cfg["deepseek"].contains("model") &&
+          cfg["deepseek"]["model"].is_string()) {
+        const std::string model = cfg["deepseek"]["model"].get<std::string>();
+        if (!model.empty()) get_deepseek_provider()->set_model(model);
+      }
+    }
+    std::string deepseek_session_key;
+    std::string deepseek_session_base;
+    read_session_model_credentials(cfg, deepseek_session_key, deepseek_session_base);
+    apply_deepseek_gate(deepseek_own_key, deepseek_own_base,
+                        deepseek_session_key, deepseek_session_base);
+
+    g_searxng_available = false;
+    searxng->set_available(false);
+    LOG_INFO("SearXNG liveness check: skipped (assume unavailable)");
+    return true;
+  } catch (const json::exception& e) {
+    error_out = std::string("Failed to parse search config: ") + e.what();
+    return false;
+  } catch (const std::exception& e) {
+    error_out = std::string("Search infra init error: ") + e.what();
+    return false;
+  }
+}
+
 std::string ensure_search_infra_impl(const std::string& search_config_json) {
   // Idempotency guard — only run once
   bool already_done = false;
   std::call_once(g_search_infra_once, [&]() {
     already_done = true;
-
-    try {
-      if (search_config_json.empty() || search_config_json == "{}") {
-        // No search config — all providers remain unconfigured
-        g_search_infra_done = true;
-        return;
-      }
-
-      auto cfg = json::parse(search_config_json);
-
-      // ZhipuAI
-      if (cfg.contains("zhipuai") && cfg["zhipuai"].is_object()) {
-        auto& z = cfg["zhipuai"];
-        if (z.contains("api_key")) g_zhipuai_api_key = z["api_key"].get<std::string>();
-
-        // Configure the ZhipuAI provider instance
-        auto zhipuai = get_zhipuai_provider();
-        if (!g_zhipuai_api_key.empty()) {
-          zhipuai->set_api_key(g_zhipuai_api_key);
-        }
-        if (z.contains("search_engine")) {
-          zhipuai->set_search_engine(z["search_engine"].get<std::string>());
-        }
-      }
-
-      // Kimi
-      if (cfg.contains("kimi") && cfg["kimi"].is_object()) {
-        auto& k = cfg["kimi"];
-        if (k.contains("api_key")) g_kimi_api_key = k["api_key"].get<std::string>();
-        if (k.contains("model")) g_kimi_model = k["model"].get<std::string>();
-
-        // Configure the Kimi provider instance
-        auto kimi = get_kimi_provider();
-        if (!g_kimi_api_key.empty()) {
-          kimi->set_api_key(g_kimi_api_key);
-        }
-        if (!g_kimi_model.empty()) {
-          kimi->set_model(g_kimi_model);
-        }
-      }
-
-      // SearXNG
-      if (cfg.contains("searxng") && cfg["searxng"].is_object()) {
-        auto& s = cfg["searxng"];
-        if (s.contains("base_url")) g_searxng_base_url = s["base_url"].get<std::string>();
-      }
-      if (g_searxng_base_url.empty()) {
-        g_searxng_base_url = "http://localhost:8888";
-      }
-
-      // Configure SearXNG provider instance
-      auto searxng = get_searxng_provider();
-      searxng->set_base_url(g_searxng_base_url);
-
-      // DeepSeek 后端（tasks.md 3.1 / 3.2）：带凭据闸门。
-      //
-      std::string deepseek_own_key;
-      std::string deepseek_own_base;
-      if (cfg.contains("deepseek") && cfg["deepseek"].is_object()) {
-        g_deepseek_section_seen = true;
-        if (cfg["deepseek"].contains("api_key") &&
-            cfg["deepseek"]["api_key"].is_string()) {
-          deepseek_own_key = cfg["deepseek"]["api_key"].get<std::string>();
-        }
-        if (cfg["deepseek"].contains("base_url") &&
-            cfg["deepseek"]["base_url"].is_string()) {
-          deepseek_own_base = cfg["deepseek"]["base_url"].get<std::string>();
-        }
-        if (cfg["deepseek"].contains("model") &&
-            cfg["deepseek"]["model"].is_string()) {
-          const std::string model = cfg["deepseek"]["model"].get<std::string>();
-          if (!model.empty()) get_deepseek_provider()->set_model(model);
-        }
-      }
-      std::string deepseek_session_key;
-      std::string deepseek_session_base;
-      read_session_model_credentials(cfg, deepseek_session_key, deepseek_session_base);
-      apply_deepseek_gate(deepseek_own_key, deepseek_own_base,
-                          deepseek_session_key, deepseek_session_base);
-
-      // One-time SearXNG TCP liveness check (2s timeout)
-      // Skip the check for now — it blocks the main thread.
-      // SearXNG will be marked unavailable until a background check completes.
-      g_searxng_available = false;
-      searxng->set_available(false);
-      LOG_INFO("SearXNG liveness check: skipped (assume unavailable)");
-
-      g_search_infra_done = true;
-    } catch (const json::parse_error& e) {
-      g_search_infra_error = std::string("Failed to parse search config: ") + e.what();
-      g_search_infra_done = false;
-    } catch (const std::exception& e) {
-      g_search_infra_error = std::string("Search infra init error: ") + e.what();
-      g_search_infra_done = false;
-    }
+    g_search_infra_done = apply_search_config_json(search_config_json, g_search_infra_error);
   });
 
   if (!g_search_infra_done && already_done) {
@@ -295,6 +323,7 @@ std::string get_search_providers_json() {
 }
 
 std::vector<std::shared_ptr<ISearchProvider>> get_configured_providers() {
+  std::lock_guard<std::mutex> lock(g_config_mutex);
   // Test injection path (task 9.0e)
   if (g_test_mode_active) {
     return g_test_providers;
@@ -357,17 +386,18 @@ static const int DEADLINE_BASIC_SEC = 30;
 static const int DEADLINE_DEEP_SEC = 90;
 
 std::string dispatch_web_search(const std::string& request_json) {
-  // 进程级互斥（change add-context-handles 任务 1.7）：provider 实例、凭据、限流
-  // 计数与探测结果都是应用级共享状态，两个上下文同时搜索会并发改写它们。串行
-  // 执行，每次的请求与结果各自封装，不会有半个结果混进来。
-  static std::mutex g_dispatch_mutex;
-  std::lock_guard<std::mutex> dispatch_lock(g_dispatch_mutex);
   try {
     auto req = json::parse(request_json);
+    if (!req.is_object()) {
+      return error_json("Invalid search request: expected JSON object");
+    }
 
     // Input validation (task 9.4a spec):
     std::string query;
     if (req.contains("query")) {
+      if (!req["query"].is_string()) {
+        return error_json("Search query must be a string");
+      }
       query = req["query"].get<std::string>();
     }
     if (query.empty()) {
@@ -375,27 +405,41 @@ std::string dispatch_web_search(const std::string& request_json) {
     }
 
     int max_results = 5;
-    if (req.contains("max_results")) {
-      // The provider interface takes an int. Only the provider knows its
-      // service limit, so preserve the requested count up to that type's range.
+    if (req.contains("max_results") && !req["max_results"].is_null()) {
+      if (!req["max_results"].is_number()) {
+        return error_json("max_results must be a number");
+      }
       max_results = static_cast<int>(std::clamp(req["max_results"].get<double>(), 1.0,
                                                static_cast<double>(INT_MAX)));
     }
 
     std::string depth = "basic";
-    if (req.contains("depth")) {
+    if (req.contains("depth") && !req["depth"].is_null()) {
+      if (!req["depth"].is_string()) {
+        return error_json("depth must be a string");
+      }
       depth = req["depth"].get<std::string>();
     }
 
     // Collect requested providers
     std::vector<std::string> requested_providers;
-    if (req.contains("providers") && req["providers"].is_array()) {
+    if (req.contains("providers") && !req["providers"].is_null()) {
+      if (!req["providers"].is_array()) {
+        return error_json("providers must be an array of strings");
+      }
       for (auto& p : req["providers"]) {
+        if (!p.is_string()) {
+          return error_json("providers entries must be strings");
+        }
         requested_providers.push_back(p.get<std::string>());
       }
     }
 
-    // Get configured providers
+    // Ensure process-global libcurl state before concurrent provider threads start.
+    ensure_curl_global_init();
+
+    // Snapshot configured providers under g_config_mutex, then execute all
+    // provider network I/O and std::future waits/destruction OUTSIDE the lock.
     auto all_providers = get_configured_providers();
     if (all_providers.empty()) {
       return error_json("No search providers configured");
@@ -432,13 +476,17 @@ std::string dispatch_web_search(const std::string& request_json) {
              " providers=" + std::to_string(selected.size()) +
              " deadline=" + std::to_string(per_provider_max_sec) + "s");
 
-    // Parallel dispatch via std::future + wait_for (NOT std::thread::join)
-    // Capture provider by value in lambda (NOT [&] — dangling reference risk)
+    // Parallel dispatch via std::future + wait_for (NOT std::thread::join).
+    // Serialize per provider instance (so provider-local mutable state and rate
+    // limiters stay thread-safe across contexts) while keeping global dispatch
+    // and std::future teardown completely lock-free across distinct providers.
     std::vector<std::future<ProviderResult>> futures;
     for (auto& provider : selected) {
+      auto pmtx = provider_mutex_for(provider->name());
       futures.push_back(std::async(std::launch::async,
-        [provider, query, depth, max_results]() -> ProviderResult {
+        [provider, pmtx, query, depth, max_results]() -> ProviderResult {
           try {
+            std::lock_guard<std::mutex> plock(*pmtx);
             return provider->search(query, depth, max_results);
           } catch (const std::exception& e) {
             return {{}, {std::string("Provider error: ") + e.what(), false}};
@@ -504,9 +552,9 @@ std::string dispatch_web_search(const std::string& request_json) {
       result["error"] = "All providers failed: " + combined_error;
     }
 
-    return result.dump();
+    return result.dump(-1, ' ', false, json::error_handler_t::replace);
 
-  } catch (const json::parse_error& e) {
+  } catch (const json::exception& e) {
     return error_json(std::string("Invalid search request: ") + e.what());
   } catch (const std::exception& e) {
     return error_json(std::string("Search dispatch error: ") + e.what());

@@ -93,20 +93,34 @@ ModelGateway& Context::gateway() {
   return *gateway_;
 }
 
-void Context::enter() { in_flight_.fetch_add(1, std::memory_order_acq_rel); }
+void Context::enter() {
+  std::lock_guard<std::mutex> lock(idle_mutex_);
+  in_flight_.fetch_add(1, std::memory_order_acq_rel);
+}
+
+bool Context::try_enter() {
+  std::lock_guard<std::mutex> lock(idle_mutex_);
+  if (disposing_.load(std::memory_order_acquire)) return false;
+  in_flight_.fetch_add(1, std::memory_order_acq_rel);
+  return true;
+}
 
 void Context::leave() {
-  in_flight_.fetch_sub(1, std::memory_order_acq_rel);
   // 在途计数归零时唤醒销毁线程（drain 等待）。
   std::lock_guard<std::mutex> lock(idle_mutex_);
+  in_flight_.fetch_sub(1, std::memory_order_acq_rel);
   idle_cv_.notify_all();
 }
 
 int Context::in_flight() const { return in_flight_.load(std::memory_order_acquire); }
 
-void Context::mark_disposing() { disposing_.store(true, std::memory_order_release); }
+void Context::mark_disposing() {
+  std::lock_guard<std::mutex> lock(idle_mutex_);
+  disposing_.store(true, std::memory_order_release);
+}
 
 bool Context::try_mark_disposing() {
+  std::lock_guard<std::mutex> lock(idle_mutex_);
   bool expected = false;
   return disposing_.compare_exchange_strong(expected, true, std::memory_order_acq_rel);
 }

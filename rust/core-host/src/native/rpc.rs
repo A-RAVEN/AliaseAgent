@@ -96,6 +96,8 @@ pub(super) fn incoming(core: &Core, mut frame: Value) {
                 } else { None };
                 let result = if restricted {
                     chat::independent::restricted(&core,id,method,params).await
+                } else if method == "context.legacy.review" && key.is_null(){
+                    Err(RpcError::invalid("请由本机用户主动核对旧会话"))
                 } else if params.is_object() {
                     route(&core, id, device.as_deref(), method, params).await
                 } else {
@@ -138,7 +140,7 @@ pub(super) fn incoming(core: &Core, mut frame: Value) {
 fn unknown() -> RpcError {
     RpcError::new(-32601, "Method not found")
 }
-fn check_mobile(core: &Core, device: &str, method: &str, params: &Value) -> Result<(), RpcError> {
+pub(super) fn check_mobile(core: &Core, device: &str, method: &str, params: &Value) -> Result<(), RpcError> {
     if !matches!(
         method,
         "agent.cancel"
@@ -173,10 +175,12 @@ fn check_mobile(core: &Core, device: &str, method: &str, params: &Value) -> Resu
             | "group.setWorkspace"
             | "group.step.end"
             | "group.step.retry"
+            | "group.task.get"
             | "group.update"
             | "group.view"
             | "group.reading"
             | "group.workspaceDirectories"
+            | "videoAnalysis.setDefault"
             | "videoGeneration.setDefault"
             | "imageGeneration.setDefault"
             | "mcp.status"
@@ -246,6 +250,11 @@ fn check_mobile(core: &Core, device: &str, method: &str, params: &Value) -> Resu
                 }
             }
         }
+        "group.task.get" => {
+            if params["publicOnly"] != json!(true) {
+                return Err(RpcError::invalid("移动端仅允许读取公开任务过程"));
+            }
+        }
         "attachment.read" | "profile.save" | "template.save" | "template.derive"
         | "template.patch" => {
             let value = match method {
@@ -262,7 +271,7 @@ fn check_mobile(core: &Core, device: &str, method: &str, params: &Value) -> Resu
     Ok(())
 }
 
-async fn route(core: &Core, id: u64, device: Option<&str>, method: &str, p: &Value) -> RpcResult {
+pub(super) async fn route(core: &Core, id: u64, device: Option<&str>, method: &str, p: &Value) -> RpcResult {
     tools::ready(method, p).await;
     let permit = device;
     let resolved = device
@@ -295,6 +304,7 @@ async fn route(core: &Core, id: u64, device: Option<&str>, method: &str, p: &Val
         {
             chat::external::auth::rpc(core, method, p).await
         }
+        "context.legacy.review" => chat::legacy::open(core,id,p).await,
         "context.retention.get"
         | "context.retention.set"
         | "context.retention.list"
@@ -498,6 +508,7 @@ async fn route(core: &Core, id: u64, device: Option<&str>, method: &str, p: &Val
             super::mcp::manage(core, &method.replace('.', "_"), p, |_|Ok(())).await
         }
         "mcp.status" | "browser.screenshot" => tools::status(core, method, p).await,
+        "context.detail" => chat::context_detail(core, p, device.is_none()),
         _ => {
             if let Some(result) = store::handle(core, method, p).await {
                 return result;
@@ -687,6 +698,45 @@ mod cross_access {
                 -32601
             );
         }
+        drop(core);
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn mobile_allows_public_group_task_get_and_video_analysis_default() {
+        let root = std::env::temp_dir().join(crate::native::new_id());
+        std::fs::create_dir_all(&root).unwrap();
+        let core = crate::native::fixture::core(&root);
+        assert!(
+            check_mobile(
+                &core,
+                "phone",
+                "group.task.get",
+                &json!({"groupId": "g1", "clientSendId": "c1", "publicOnly": true})
+            )
+            .is_ok()
+        );
+        for bad in [
+            json!({"groupId": "g1", "clientSendId": "c1"}),
+            json!({"groupId": "g1", "clientSendId": "c1", "publicOnly": false}),
+            json!({"groupId": "g1", "clientSendId": "c1", "publicOnly": "true"}),
+        ] {
+            assert_eq!(
+                check_mobile(&core, "phone", "group.task.get", &bad)
+                    .unwrap_err()
+                    .code,
+                -32602
+            );
+        }
+        assert!(
+            check_mobile(
+                &core,
+                "phone",
+                "videoAnalysis.setDefault",
+                &json!({"target": null})
+            )
+            .is_ok()
+        );
         drop(core);
         std::fs::remove_dir_all(root).unwrap();
     }

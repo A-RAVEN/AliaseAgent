@@ -92,20 +92,24 @@ bool is_directory(const std::string& path) {
 /// （**不许**换成 cmd 或 bash —— 方言固定是 PowerShell）。
 std::string resolve_powershell() {
 #ifdef _WIN32
-  auto env = [](const char* name) -> std::string {
-    char buf[32768];
-    const DWORD n = GetEnvironmentVariableA(name, buf, sizeof(buf));
-    return n > 0 && n < sizeof(buf) ? std::string(buf, n) : std::string();
+  auto env = [](const wchar_t* name) -> std::string {
+    const DWORD needed = GetEnvironmentVariableW(name, nullptr, 0);
+    if (needed == 0) return std::string();
+    std::wstring buf(needed, L'\0');
+    const DWORD n = GetEnvironmentVariableW(name, buf.data(), needed);
+    if (n == 0 || n >= needed) return std::string();
+    buf.resize(n);
+    return subprocess::wide_to_utf8(buf);
   };
-  const std::string pf = env("ProgramFiles");
-  const std::string pf86 = env("ProgramFiles(x86)");
+  const std::string pf = env(L"ProgramFiles");
+  const std::string pf86 = env(L"ProgramFiles(x86)");
   if (!pf.empty() && file_exists(pf + "\\PowerShell\\7\\pwsh.exe")) {
     return pf + "\\PowerShell\\7\\pwsh.exe";
   }
   if (!pf86.empty() && file_exists(pf86 + "\\PowerShell\\7\\pwsh.exe")) {
     return pf86 + "\\PowerShell\\7\\pwsh.exe";
   }
-  const std::string path = env("PATH");
+  const std::string path = env(L"PATH");
   size_t start = 0;
   while (start <= path.size()) {
     const size_t sep = path.find(';', start);
@@ -118,7 +122,7 @@ std::string resolve_powershell() {
     if (sep == std::string::npos) break;
     start = sep + 1;
   }
-  const std::string system_root = env("SystemRoot");
+  const std::string system_root = env(L"SystemRoot");
   const std::string fallback =
       (system_root.empty() ? std::string("C:\\Windows") : system_root) +
       "\\System32\\WindowsPowerShell\\v1.0\\powershell.exe";

@@ -368,6 +368,16 @@ async fn wait_task(endpoint: &Endpoint, params: &Value, budget: Duration) -> Res
 }
 
 async fn run(args: &[String], target: &mut Option<String>) -> Result<u8> {
+    #[cfg(all(windows, debug_assertions, feature="legacy-maintenance"))]
+    if let [profile,dev,command,action]=args && profile=="--profile" && dev=="dev" && command=="legacy" && matches!(action.as_str(),"preview"|"clear-frozen"){
+        let bin=std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("target/debug");
+        if env::current_exe().and_then(|p|p.canonicalize()).map_err(connection)? !=bin.join("aliasagent.exe").canonicalize().map_err(connection)? {
+            return Err(Error::Input("仅限本仓库配套 CLI".into()));
+        }
+        let status=std::process::Command::new(bin.join("aliasagent-core.exe"))
+            .args(["--dev-legacy-maintenance",action]).status().map_err(connection)?;
+        return Ok(if status.success(){0}else{1});
+    }
     let index = args
         .iter()
         .position(|s| matches!(s.as_str(), "methods" | "call" | "task" | "mobile" | "participant"))

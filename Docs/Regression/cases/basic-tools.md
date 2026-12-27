@@ -99,3 +99,10 @@
 
 - **WHEN** 在中文工作区中创建“资料/笔记.txt”，用 list_dir、glob_file 和 grep_file 获得该文件的路径，再将其传给 read_file 和 edit_file
 - **THEN** 每一步均识别同一实际文件，读回修改后的内容，指向工作区外同一文件的相对路径也可用
+
+### S-5154515d1a09ece1.941badb6c6f1b0b1 Different drive letter casing and drive-root workspaces are accepted on Windows
+
+**Windows case-insensitive and drive-root-safe workspace boundary** · 主规格
+
+- **WHEN** workspace is `E:/Projects/AliasAgent` and target is `e:\projects\aliasagent\README.md`, or workspace is `E:/` and target is `E:/sample.txt`
+- **THEN** `is_within_workspace` returns `true`, while sibling prefixes like `E:/Projects/AliasAgent2/foo.txt` remain rejected (`false`).

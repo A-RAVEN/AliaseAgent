@@ -46,7 +46,7 @@ export interface GroupSplit {
 /**
  * 成员快照的四态（change `group-chat-layout` 任务 2.2 / design D4）。
  *
- * `null` 同时表示「读取失败」与「本次运行内没发过言」，界面无法区分；四态把
+ * `null` 同时表示「读取失败」与「没有已保存的上下文」，界面无法区分；四态把
  * 错误与空明确分开：`error` 显示可重试提示，`empty` 才显示「没发过言」。
  */
 export type MemberSnapshotState = Pick<GroupViewResult, 'compactionWarning' | 'recentCompactions'> & (

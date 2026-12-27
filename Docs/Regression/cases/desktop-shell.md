@@ -316,3 +316,17 @@
 
 - **WHEN** 正常发布壳或自检的关停期限届满，所属 Rust 宿主或业务进程仍存活
 - **THEN** 壳 SHALL 在强制清理前逐个采集仍存活的所属进程的 Windows MiniDump，分别记录进程身份、超时阶段和采集结果；一项采集失败时继续采集其余进程，保留系统错误和已取得的证据。日志给出证据目录，自检临时数据清理后仍可读取。
+
+### S-976fcc071fc46784.df9b7f020b506238 Interleaved agent.event notification does not fail core.ping or core.shutdown
+
+**JSON-RPC id-matched probing, lock-free output drain, safe handles, and async incident capture** · 主规格
+
+- **WHEN** the core pushes one or more `agent.event` JSON-RPC notifications over WebSocket before replying with `{"jsonrpc":"2.0","id":1,"result":{"ok":true}}` (or `id:2` for `core.shutdown`)
+- **THEN** `CoreReadinessProbe` and `CoreShutdownSender` skip the notifications, match the response by `id`, and report success instead of `Rpc.UnexpectedResponse`.
+
+### S-70951ab7795aa35e.fa878e98a8c8a88f Slow drop-report sink does not block CoreOutputDrain.Enqueue
+
+**JSON-RPC id-matched probing, lock-free output drain, safe handles, and async incident capture** · 主规格
+
+- **WHEN** `CoreOutputDrain` triggers a periodic drop report whose `selfLog` callback blocks on slow disk I/O
+- **THEN** concurrent `Enqueue()` calls return immediately without waiting for `selfLog` to finish.

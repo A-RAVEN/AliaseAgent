@@ -771,3 +771,24 @@
 
 - **WHEN** 使用现有定位参数，仅给群标识或省略群与作业标识
 - **THEN** 仅给群标识时可打开该群按需历史，省略群与作业标识时保持全局生成设置入口和设置读回语义
+
+### S-425e9799bfacfa0f.ca5d0ca762ff3fbd Typing in group composer does not re-render rendered message timeline
+
+**Keystroke-isolated memoized timeline rendering, virtualization, and bounded client state** · 主规格
+
+- **WHEN** a user types characters into the `GroupView` composer draft input
+- **THEN** the composer updates immediately while memoized timeline rows and `ChatMarkdown` instances do not re-render on each keystroke.
+
+### S-5b457030cf49200f.3f5a5fe24be8b4df Unrelated group revision does not abort in-flight private history pagination
+
+**Keystroke-isolated memoized timeline rendering, virtualization, and bounded client state** · 主规格
+
+- **WHEN** a user triggers `more()` to load older private history pages and an unrelated new group message updates `revision` before the page response returns
+- **THEN** the in-flight older-page request completes and appends its older rows, and the tail refresh runs afterward instead of cancelling pagination.
+
+### S-d77903801720aaa5.1108bb3d432f9ea2 Terminal sends and attachment data URL caches remain bounded
+
+**Keystroke-isolated memoized timeline rendering, virtualization, and bounded client state** · 主规格
+
+- **WHEN** more than the retention cap of terminal sends complete or more than the cache cap of attachment data URLs are loaded
+- **THEN** `SendTracker` prunes the oldest terminal records (keeping all in-flight sends intact) and `App.tsx` evicts the oldest `attachmentDataUrls` entries so re-visiting evicted attachments reloads cleanly.

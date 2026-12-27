@@ -158,7 +158,7 @@ pub(super) fn bridge(
     }
     let c = db(&t.core)?;
     t.validate(&c)?;
-    let token = reference(&c, t, call, &body, true)?;
+    let token = reference(&c, t, call, &body)?;
     Ok(page(&body, &token, 0, (available / 2).max(4))?.to_string())
 }
 
@@ -167,7 +167,6 @@ fn reference(
     t: &Turn,
     call: &Value,
     body: &str,
-    bridge: bool,
 ) -> Result<String, RpcError> {
     let id = required(call, "id")?;
     let name = required(call, "name")?;
@@ -191,100 +190,9 @@ fn reference(
             .optional()?
             .ok_or_else(|| invalid("原读取回执不可用"));
     }
-    let mut scope = json!({"binding":call["serviceBinding"]});
-    if bridge {
-        return save(c, t, call, body, scope, None);
-    }
-    let (message,run,binding)=c.query_row("SELECT m.id,j.value ->> '$.runId', j.value ->> '$.serviceBinding' FROM messages m,json_each(m.tool_calls) j WHERE m.session_id=? AND m.author IS ? AND m.role='assistant' AND j.value ->> '$.id'=? AND j.value ->> '$.result'=? ORDER BY m.seq DESC LIMIT 1",
-        params![t.sid,t.member(),id,body],|r|Ok((r.get::<_,String>(0)?,r.get::<_,Option<String>>(1)?,r.get::<_,Option<String>>(2)?))).optional()?.ok_or_else(||invalid("未找到原始工具消息"))?;
-    if name.starts_with("mcp__") && binding.is_none() {
-        return Err(invalid("旧结果缺少原服务身份"));
-    }
-    scope["binding"] = json!(binding);
-    let mut saved = call.clone();
-    saved["runId"] = json!(run.unwrap_or_else(|| message.clone()));
-    save(c, t, &saved, body, scope, Some(&message))
-}
-
-// Only replace a body if the complete request actually exceeds its budget.
-// Re-measure after each reduction, including images and the reference itself.
-pub(super) fn reduce(t: &Turn, messages: &mut [Value], defs: &Value) -> Result<bool, RpcError> {
-    if !defs
-        .as_array()
-        .is_some_and(|a| a.iter().any(|d| d["name"] == "read_tool_result"))
-    {
-        return Ok(false);
-    }
-    let mut calls = HashMap::new();
-    let mut candidates = vec![];
-    for (i, m) in messages.iter().enumerate() {
-        for (j, b) in m["content"].as_array().into_iter().flatten().enumerate() {
-            if b["type"] == "tool_use" {
-                calls.insert(b["id"].clone(), b.clone());
-            }
-            if b["type"] == "tool_result"
-                && let Some(raw) = b["content"].as_str()
-                && let Some(call) = calls.get(&b["tool_use_id"])
-                && call["name"] != "read_context_source"
-            {
-                candidates.push((raw.len(), i, j, call.clone()));
-            }
-        }
-    }
-    candidates.sort_unstable_by_key(|v| std::cmp::Reverse(v.0));
-    for (size, i, j, call) in candidates {
-        if size < 4 {
-            break;
-        }
-        let text = &mut messages[i]["content"][j]["content"];
-        let raw = text.as_str().unwrap();
-        // A previously delivered partial page may itself have to shrink as the
-        // conversation grows. Never nest references or advance past hidden bytes.
-        if let Ok(mut v) = serde_json::from_str::<Value>(raw)
-            && v["tool"] == "read_tool_result"
-            && v["reference"].is_string()
-            && (call["name"]=="read_tool_result" || db(&t.core)?.query_row(
-                "SELECT EXISTS(SELECT 1 FROM tool_deliveries WHERE sid=? AND member IS ? AND call_id=? AND token=? AND revision=?)",
-                params![t.sid,t.member(),call["id"].as_str(),v["reference"].as_str(),t.lease["configRevision"].to_string()],|r|r.get::<_,bool>(0))?)
-            && let Some(s) = v["text"].as_str()
-        {
-            let n = s.floor_char_boundary(s.len() / 2);
-            if s.is_empty() || (n == 0 && call["name"] == "read_tool_result") {
-                continue;
-            }
-            let next = v["offset"]
-                .as_u64()
-                .unwrap_or_default()
-                .saturating_add(n as u64);
-            v["text"] = json!(&s[..n]);
-            v["nextOffset"] = json!(next);
-            v["partial"] = json!(true);
-            if v.to_string().len() >= size {
-                continue;
-            }
-            *text = json!(v.to_string());
-            return Ok(true);
-        }
-        if call["name"] == "read_tool_result"
-            || size < page("x", &"0".repeat(64), 0, 1)?.to_string().len()
-        {
-            continue;
-        }
-        let Ok(token) = reference(&*db(&t.core)?, t, &call, raw, false) else {
-            continue;
-        };
-        let mut v = page(raw, &token, 0, size / 3)?;
-        if v.to_string().len() >= size {
-            v["text"] = json!("");
-            v["nextOffset"] = json!(0);
-            if v.to_string().len() >= size {
-                continue;
-            }
-        }
-        *text = json!(v.to_string());
-        return Ok(true);
-    }
-    Ok(false)
+    let scope=json!({"binding":call["serviceBinding"]});
+    if name.starts_with("mcp__") && !scope["binding"].is_string(){return Err(invalid("旧结果缺少原服务身份"));}
+    save(c,t,call,body,scope,None)
 }
 
 pub(super) fn check_wire(
@@ -297,6 +205,7 @@ pub(super) fn check_wire(
     let wire_bytes = model::media::wire_size(cfg, system, defs, messages)?;
     if wire_bytes > crate::gateway::MAX_REQUEST_BYTES {
         result["fits"] = json!(false);
+        result["excessBytes"]=json!(wire_bytes-crate::gateway::MAX_REQUEST_BYTES);
     }
     Ok(())
 }

@@ -25,6 +25,7 @@ fn contribution(
     if !matches!(level, 1 | 2) || (leaf && level != 1) || lo < 1 || hi < lo {
         return Err(denied());
     }
+    history::check_summary(c,sid,mid,node)?;
     let seq = |v: &Value| v["seq"].as_i64().unwrap_or_default();
     let start = rows.partition_point(|v| seq(v) < lo);
     let end = rows.partition_point(|v| seq(v) <= hi);

@@ -7,12 +7,21 @@
 
 ---
 
+## 2026-12-26 全仓审计执行队列（阶段 A → E）
+
+- [x] **阶段 A**：[对话无损保存与 WIP 止血](openspec/changes/archive/2026-12-26-preserve-lossless-agent-history/tasks.md)（已通过开发版核心真实验收与独立后审并归档；全产品大回归解耦至阶段 D）。
+- [x] **阶段 B**：清理僵尸变更（`verify-group-work-before-completion`、`fix-member-mcp-registration` 已按 `--skip-specs` 归档），原题复测 `simplify-group-tools-from-chat-evidence` 6.2（B 通过，A/C1 仍失败故保留活跃），其余未放行变更如实保留开放。
+- [x] **阶段 C1**：[C++ Sidecar FFI 与运行时安全加固](openspec/changes/archive/2026-12-26-harden-sidecar-ffi-and-runtime-safety/tasks.md)（Catch2 56/56、Rust DLL 7/7、开发版 GBK `grep_file` 崩→修真实验证与独立后审 PASS，已归档）。
+- [x] **阶段 C2**：[桌面壳、Web 与移动端契约加固](openspec/changes/archive/2026-12-26-harden-desktop-shell-web-and-mobile-contracts/tasks.md)（Shell xUnit 37/37、Rust/CLI 13/13、Web 742/742、Android JVM 4/4、开发版原地构建 GUI/CLI 真实验证与独立后审 PASS，已归档；Android 真机 GUI 明确标记待验）。
+- [ ] **阶段 D**：干净基线上的全产品真实回归（[常设全量手册](Docs/Regression/README.md)）及 Android 真机 GUI 补验。
+- [ ] **阶段 E**：拆除一次性 `legacy-maintenance` 脚手架与规则/构建/仓库卫生治理（`AGENTS.md`/`CLAUDE.md` 冲突项、`pwsh` 依赖脚本、Cargo workspace 合并等）。
+
 ## 日常交互优先修复
 
 - [x] [按必要结果验收群任务](openspec/changes/archive/2026-12-25-distinguish-work-results-from-auxiliary-attempts/tasks.md)。修复辅助检索误拦、文字条件误放、目标绑定不一致和笼统诊断。保留关键失败拦截与真实文字交付。
 - [x] [稳定群成员列表刷新](openspec/changes/archive/2026-12-25-stabilize-group-member-list-refresh/tasks.md)。保持行高与位置稳定，处理迟到、失败和权限失效，防止旧运行状态误启用取消。
 - [x] [发布和验收检查](openspec/changes/archive/2026-12-25-repair-release-and-acceptance-checks/tasks.md)（28–34）。核对解码器库存、实际测试范围与退出结果、CLI 兼容和证据来源。
-- [ ] [MCP 与模板工具选择](openspec/changes/fix-mcp-and-template-tool-selection/tasks.md)（14–17）。沿用[原接入记录](openspec/changes/fix-member-mcp-registration/execution.md)，补齐身份、效果、超时更新和工具保存语义。
+- [ ] [MCP 与模板工具选择](openspec/changes/fix-mcp-and-template-tool-selection/tasks.md)（14–17）。沿用[原接入记录](openspec/changes/archive/2026-12-26-fix-member-mcp-registration/execution.md)，补齐身份、效果、超时更新和工具保存语义。
 - [ ] [群主派工与失败恢复](openspec/changes/reliable-group-work-dispatch/tasks.md)（8–9）。按原项纠正，保护自领后的交付和未派出事实，保留[实测 1971](openspec/changes/reliable-group-work-dispatch/execution.md)的未完成项。
 - [x] [音视频和音乐分析](openspec/changes/archive/2026-12-25-preserve-media-analysis-ranges-and-channels/tasks.md)（18–25）。核对两侧选区、拍点、声道、音轨起止、长段回听与无画面区间。
 - [ ] [上下文计量与阈值回退](openspec/changes/correct-context-calibration-and-threshold-fallback/tasks.md)（26–27）。核对准入、回退和存量异常配置，不改变本文件锁定的比例规则。

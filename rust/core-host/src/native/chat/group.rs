@@ -718,6 +718,7 @@ impl Chain {
             step["hadToolError"] = json!(true);
         }
         step["status"] = json!(status);
+        history::event(turn,"step.finished",&step)?;
         let mut evidence = step.clone();
         evidence.as_object_mut().unwrap().remove("finalText");
         ledger::evidence(

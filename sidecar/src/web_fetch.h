@@ -61,7 +61,14 @@ bool is_blocked_ipv6(const unsigned char* bytes);
 struct FetchWriteCtx {
     std::string body;
     size_t accumulated = 0;
+    bool overflow = false;
 };
+
+/// Parse and validate a web_fetch URL's scheme and authority host.
+/// Rejects non-http(s) schemes, embedded backslashes in authority, strips
+/// userinfo@ via the last '@', and preserves bracketed IPv6 literals.
+bool parse_fetch_url_host(const std::string& url, std::string& host_out,
+                          std::string& error_out);
 
 /// Write callback for web_fetch — appends received data to body.
 size_t fetch_write_callback(char* ptr, size_t size, size_t nmemb, void* userdata);
@@ -84,6 +91,7 @@ long long web_fetch_max_response_bytes();
 struct PythonProbeState {
     std::once_flag once;
     std::atomic<bool> available{false};
+    std::string python_bin;
 };
 
 /// 对 `state` 执行一次（且仅一次）Python 探测，返回探测结果。

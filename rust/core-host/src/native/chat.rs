@@ -20,6 +20,8 @@ mod display;
 pub(crate) mod external;
 mod fold;
 mod group;
+pub(super) mod history;
+pub(super) mod legacy;
 pub(super) mod independent;
 mod ledger;
 mod model;
@@ -267,6 +269,7 @@ struct Turn {
     auto_ticket: Option<String>,
     review_versions: Arc<Mutex<Option<std::collections::BTreeMap<String,(i64,Value)>>>>,
     response_id: Option<String>,
+    active_attempt: Arc<Mutex<Option<String>>>,
     read_evidence: Arc<Mutex<work::automatic::ReadEvidence>>,
     speech: Option<Arc<speech::Speech>>,
     delegated_by: Option<Arc<Turn>>,
@@ -311,6 +314,7 @@ impl Turn {
             auto_ticket: None,
             review_versions: Default::default(),
             response_id: None,
+            active_attempt: Default::default(),
             read_evidence: Default::default(),
             speech: None,
             delegated_by: None,
@@ -677,7 +681,13 @@ pub async fn handle(core: &Core, method: &str, params: &Value) -> Option<RpcResu
             group::handle(core, method, params).await
         }
         "context.usage.list" => usage::list(core, params),
-        "context.detail" => ledger::detail(core, params),
+        "context.detail" => ledger::detail(core, params, true),
+        "context.history" => history::read(core,params),
+        "context.legacy.preview" => legacy::preview(core,params),
         _ => return None,
     })
+}
+
+pub(super) fn context_detail(core: &Core, params: &Value, allow_removed: bool) -> RpcResult {
+    ledger::detail(core, params, allow_removed)
 }

@@ -87,7 +87,11 @@ export interface CoreClient {
   onReading?(handler: (groupId:string) => void): () => void;
   onEvent?(handler: (event: AgentEvent) => void): () => void;
   onPairedAction?(handler: (action: string, id?: string) => void): () => void;
-  request<T = unknown>(method: string, params?: Record<string, unknown>): Promise<T>;
+  request<T = unknown>(
+    method: string,
+    params?: Record<string, unknown>,
+    options?: { timeoutMs?: number },
+  ): Promise<T>;
   generatedImageUrl?(params: URLSearchParams): URL | null;
 }
 
@@ -568,6 +572,7 @@ export class RpcClient {
   request<T = unknown>(
     method: string,
     params: Record<string, unknown> = {},
+    options?: { timeoutMs?: number },
   ): Promise<T> {
     const socket = this.socket;
     if (!socket || socket.readyState !== SOCKET_OPEN) {
@@ -577,13 +582,36 @@ export class RpcClient {
     return new Promise<T>((resolve, reject) => {
       const compact = isPhoneViewport() && (method === 'message.query' || method === 'group.view');
       const payload = JSON.stringify({ jsonrpc: '2.0', id, method, params: compact ? { ...params, compact } : params });
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      const clearTimer = () => {
+        if (timer !== undefined) {
+          clearTimeout(timer);
+          timer = undefined;
+        }
+      };
       this.pending.set(id, {
-        resolve: (value) => resolve(value as T),
-        reject,
+        resolve: (value) => {
+          clearTimer();
+          resolve(value as T);
+        },
+        reject: (reason) => {
+          clearTimer();
+          reject(reason);
+        },
       });
+      const timeoutMs = options?.timeoutMs;
+      if (typeof timeoutMs === 'number' && Number.isFinite(timeoutMs) && timeoutMs > 0) {
+        timer = setTimeout(() => {
+          const entry = this.pending.get(id);
+          if (!entry) return;
+          this.pending.delete(id);
+          entry.reject(new Error(`RPC 请求超时（${method}，${timeoutMs}ms）`));
+        }, timeoutMs);
+      }
       try {
         socket.send(payload);
       } catch (error) {
+        clearTimer();
         this.pending.delete(id);
         reject(new RpcNotSentError('WebSocket 未发送', { cause: error }));
       }
@@ -1119,7 +1147,7 @@ export interface GroupChainResult {
   steps: GroupSendStep[];
 }
 
-/** `group.view` 的结果形状：本次运行内没发过言时 `snapshot` 为 null。 */
+/** `group.view` 的结果形状：没有已保存的上下文时 `snapshot` 为 null。 */
 export interface GroupViewResult {
   compactionWarning?: string;
   recentCompactions?: Array<{
@@ -1146,11 +1174,13 @@ export interface GroupCancelResult {
   memberId?: string | null;
 }
 
-/** 群聊 RPC 方法名（与核心 `kCoreRpcMethodNames` 的群聊段一一对应）。 */
+/** 群聊 RPC 方法名（与核心 `rpc.rs` 路由的 30 个群聊方法一一对应）。 */
 export const GROUP_RPC_METHODS = [
   'group.create',
+  'group.create.status',
   'group.update',
   'group.chain',
+  'group.task.get',
   'group.step.retry',
   'group.step.end',
   'group.list',
@@ -1161,6 +1191,19 @@ export const GROUP_RPC_METHODS = [
   'group.send',
   'group.view',
   'group.reading',
-  // change `custom-workspace`：切换组的共享工作路径（第十一个群聊方法）。
   'group.setWorkspace',
+  'group.workspaceDirectories',
+  'group.work.list',
+  'group.work.get',
+  'group.work.cancel',
+  'group.work.resolve',
+  'group.work.policy',
+  'group.work.trust',
+  'group.child.create',
+  'group.parent.set',
+  'group.participant.grant',
+  'group.participant.revoke',
+  'group.owner.transfer',
+  'group.delegation.get',
+  'group.draft.attachVideo',
 ] as const;

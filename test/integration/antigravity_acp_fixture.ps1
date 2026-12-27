@@ -29,3 +29,7 @@ while ($null -ne ($line = [Console]::ReadLine())) {
         default { Write-AcpFrame @{id=$pending;result=@{stopReason='end_turn'}} }
     }
 }
+
+if ($null -ne $pending) {
+    Write-AcpFrame @{method='session/update';params=@{sessionId='live';update=@{sessionUpdate='agent_message_chunk';content=@{type='text';text='closing'}}}}
+}

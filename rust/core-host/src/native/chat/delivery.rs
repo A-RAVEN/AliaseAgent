@@ -16,7 +16,7 @@ pub(super) fn apply(
 ) -> Result<(), RpcError> {
     let mut stmt=db.prepare_cached("
         SELECT e.kind,e.id,e.ref,coalesce(m.content,e.detail),m.author,w.state,w.title,
-          CASE WHEN json_valid(m.content) AND json_extract(m.content,'$.action')='confirm' THEN
+          CASE WHEN json_valid(m.content) AND json_extract(m.content,'$.action') IN ('confirm','complete') THEN
             NOT EXISTS (SELECT 1 FROM messages newer WHERE newer.session_id=e.group_id
               AND newer.seq>m.seq AND newer.visibility='work-event'
               AND CASE WHEN json_valid(newer.content) THEN json_extract(newer.content,'$.workId') END=json_extract(m.content,'$.workId'))
@@ -57,6 +57,49 @@ pub(super) fn apply(
             }
             "routingDecisions" => h.routes.push(obj),
             _ => {}
+        }
+    }
+    // A current completion is an owner decision, not a legacy confirmation.
+    // Link it only to an earlier report by the current execution, from this
+    // very send. The owner reply must never replace that report.
+    if h.events.iter().any(|e| e["action"] == "complete") {
+        let mut evidence=db.prepare_cached("SELECT r.seq,g.member,g.scope FROM group_work w
+          JOIN work_grants g ON g.execution=w.execution AND g.work=w.id AND g.member=w.runner
+          JOIN work_reports r ON r.execution=g.execution
+          JOIN messages m ON m.session_id=w.sid AND m.seq=r.seq AND m.visibility='public' AND m.author=g.member
+          JOIN group_tasks t ON t.group_id=w.sid AND t.client_send_id=?2 AND t.status='completed'
+          JOIN group_task_evidence e ON e.group_id=t.group_id AND e.client_send_id=t.client_send_id
+            AND e.kind='publicMessages' AND e.ref=CAST(r.seq AS TEXT)
+          WHERE w.sid=?1 AND w.id=?3 AND w.state='done' AND g.live=0 AND g.same_instance=1
+            AND g.claim_seq IS NOT NULL AND g.claim_seq<r.seq AND r.seq<?4 AND e.id<?5
+            AND NOT EXISTS(SELECT 1 FROM work_audit a LEFT JOIN work_proofs p ON p.audit=a.seq
+               WHERE a.execution=g.execution AND (a.sid<>w.sid OR a.member<>g.member
+                 OR a.decision NOT IN ('finished','exempt') OR p.outcome IS NOT 'ok'))")?;
+        for event in h.events.iter_mut().filter(|e| e["action"] == "complete") {
+            let mut found = evidence.query(params![
+                sid,
+                send,
+                event["workId"].as_str(),
+                event["seq"].as_i64(),
+                order(event)
+            ])?;
+            event["reported"] = json!(false);
+            while let Some(record) = found.next()? {
+                let seq = record.get::<_, i64>(0)?;
+                let runner = record.get::<_, String>(1)?;
+                let scope = record.get::<_, String>(2)?;
+                if event["runner"] == runner
+                    && unique(h.steps.iter().filter(|s| s["publicSeq"] == seq)).is_some_and(|s| {
+                        s["memberId"] == runner
+                            && s["requestId"] == scope
+                            && s["status"] == "replied"
+                            && order(s) < order(event)
+                    })
+                {
+                    event["reported"] = json!(true);
+                    break;
+                }
+            }
         }
     }
     h.assign(rows);
@@ -212,7 +255,25 @@ impl History {
                     && related
                         .iter()
                         .all(|e| self.valid_confirmation(e) && order(e) < order(v));
-                v["reason"] = if confirmed_elsewhere {
+                let reported = !related.is_empty()
+                    && self.step(v).is_some_and(|s| {
+                        s["publicSeq"] == v["seq"]
+                            && s["status"] == "replied"
+                            && s["routed"] == false
+                    })
+                    && related.iter().all(|e| {
+                        e["action"] == "complete"
+                            && e["state"] == "done"
+                            && e["latest"] == true
+                            && e["current"] == "done"
+                            && e["reported"] == true
+                            && order(e) < order(v)
+                            && e["seq"]
+                                .as_i64()
+                                .zip(v["seq"].as_i64())
+                                .is_some_and(|(a, b)| a < b)
+                    });
+                v["reason"] = if confirmed_elsewhere || reported {
                     json!("reply")
                 } else {
                     json!("unverified")
@@ -396,6 +457,163 @@ mod tests {
     fn row(id: &str, n: i64, source: &str) -> Value {
         json!({"actor":id,"stepId":id,"seq":n,"order":n,"source":source,"audience":"user","position":"main","reason":"user"})
     }
+    #[test]
+    fn current_summary_requires_all_prior_reports_and_a_unique_closing_step() {
+        let mut h = History::default();
+        h.steps.push(step("leader", 25));
+        let render = |h: &History| {
+            let mut rows = vec![row("leader", 25, "reply")];
+            h.assign(&mut rows);
+            assert!(rows[0]["delivery"].is_null());
+            rows.remove(0)["reason"].clone()
+        };
+        for (n, id) in [(10, "red"), (14, "blue"), (21, "green")] {
+            let mut e = event("complete", id, "leader", n);
+            e["state"] = json!("done");
+            e["reported"] = json!(true);
+            h.events.push(e);
+            assert_eq!(render(&h), "reply");
+        }
+        let old = h.events[1].clone();
+        for (key, val) in [
+            ("reported", json!(false)),
+            ("action", json!("withdraw")),
+            ("latest", json!(false)),
+            ("current", json!("active")),
+            ("seq", json!(27)),
+            ("order", json!(26)),
+        ] {
+            h.events[1][key] = val;
+            assert_eq!(render(&h), "unverified");
+            h.events[1] = old.clone();
+        }
+        h.steps[0]["routed"] = json!(true);
+        assert_eq!(render(&h), "unverified");
+        h.steps[0]["routed"] = json!(false);
+        h.steps.push(step("leader", 25));
+        let mut tagged = row("leader", 25, "reply");
+        tagged["attemptId"] = json!("A");
+        for e in &mut h.events {
+            e["attemptId"] = json!("A");
+        }
+        for s in &mut h.steps {
+            s["attemptId"] = json!("A");
+        }
+        h.assign(std::slice::from_mut(&mut tagged));
+        assert_eq!(tagged["reason"], "unverified");
+    }
+    #[test]
+    fn reports_bind_to_the_current_grant_public_member_and_send() {
+        use crate::native::{
+            chat::tests::{Scratch, tracked_group},
+            fixture,
+        };
+        let root = Scratch::new();
+        let core = fixture::core(&root.0);
+        let sid = tracked_group(&core);
+        let mut conn = db(&core).unwrap();
+        conn.execute(
+            "UPDATE group_tasks SET status='completed' WHERE group_id=?",
+            [&sid],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO group_work(id,sid,title,publisher,state,runner,execution,updated)
+           VALUES('job',?,'review','A','done','B','exec',1)",
+            [&sid],
+        )
+        .unwrap();
+        conn.execute_batch("INSERT INTO work_grants(execution,work,member,claim_seq,scope,live,started_at,ended_at) VALUES('exec','job','B',2,'scope',0,1,3);
+           INSERT INTO work_reports VALUES('exec',3);").unwrap();
+        let mut completion = event("complete", "job", "A", 4);
+        completion["state"] = json!("done");
+        completion["clientSendId"] = json!("task");
+        completion["runner"] = json!("B");
+        completion["attemptId"] = json!("A");
+        for (seq, role, body, visibility) in [
+            (3, "B", "result".into(), "public"),
+            (4, "A", completion.to_string(), "work-event"),
+            (5, "A", "summary".into(), "public"),
+        ] {
+            conn.execute(
+                "INSERT INTO messages(id,seq,session_id,role,author,content,visibility,created_at)
+              VALUES(?,?,?,'assistant',?,?,?,1)",
+                params![new_id(), seq, sid, role, body, visibility],
+            )
+            .unwrap();
+        }
+        let detail = |who: &str, n: i64| {
+            let mut s = step(who, n);
+            s["clientSendId"] = json!("task");
+            s["attemptId"] = json!(who);
+            s["requestId"] = json!("scope");
+            s.to_string()
+        };
+        for (kind, key, value) in [
+            ("publicMessages", "3", None),
+            ("steps", "B", Some(detail("B", 3))),
+            ("workEvents", "4", None),
+            ("publicMessages", "5", None),
+            ("steps", "A", Some(detail("A", 5))),
+        ] {
+            conn.execute(
+                "INSERT INTO group_task_evidence(group_id,client_send_id,kind,ref,detail)
+              VALUES(?,'task',?,?,?)",
+                params![sid, kind, key, value],
+            )
+            .unwrap();
+        }
+        let reason = |db: &Connection| {
+            let mut answer = row("A", 5, "reply");
+            answer["attemptId"] = json!("A");
+            answer["order"] = json!(
+                db.query_row(
+                    "SELECT id FROM group_task_evidence WHERE kind='publicMessages' AND ref='5'",
+                    [],
+                    |r| r.get::<_, i64>(0)
+                )
+                .unwrap()
+            );
+            apply(db, &sid, "task", std::slice::from_mut(&mut answer)).unwrap();
+            answer["reason"].clone()
+        };
+        assert_eq!(reason(&conn), "reply");
+        conn.execute_batch(
+            "INSERT INTO work_audit(sid,member,run,call_id,tool,work,execution,policy,decision,at)
+            SELECT sid,'B','run','read','read_file',id,'exec','work','finished',2 FROM group_work;
+            INSERT INTO work_proofs(audit,kind,target,source,batch,outcome)
+            SELECT seq,'read','document','local','batch','ok' FROM work_audit;",
+        )
+        .unwrap();
+        assert_eq!(reason(&conn), "reply");
+        conn.execute("UPDATE work_audit SET decision='exempt'", [])
+            .unwrap();
+        assert_eq!(reason(&conn), "reply");
+        for bad in [
+            "UPDATE work_grants SET same_instance=0",
+            "UPDATE work_audit SET decision='started'",
+            "UPDATE work_audit SET decision='exempt_running'",
+            "UPDATE work_proofs SET outcome='pending'",
+            "UPDATE work_proofs SET outcome='failed'",
+            "DELETE FROM work_proofs",
+            "UPDATE group_work SET execution='reassigned'",
+            "UPDATE work_grants SET live=1",
+            "UPDATE work_grants SET scope='another-send'",
+            "UPDATE messages SET author='A' WHERE seq=3",
+            "DELETE FROM group_task_evidence WHERE kind='publicMessages' AND ref='3'",
+            "DELETE FROM work_reports",
+            "UPDATE group_tasks SET status='failed'",
+            "INSERT INTO work_audit(sid,member,run,call_id,tool,execution,policy,decision,at)
+             SELECT sid,'B','r','call','read_file','exec','work','unknown',10 FROM group_work",
+            "INSERT INTO work_audit(sid,member,run,call_id,tool,execution,policy,decision,at)
+             SELECT sid,'B','r','call','read_file','exec','work','tool_error',10 FROM group_work",
+        ] {
+            let tx = conn.transaction().unwrap();
+            tx.execute_batch(bad).unwrap();
+            assert_eq!(reason(&tx), "unverified", "{bad}");
+        }
+    }
+
     fn sample() -> (History, Vec<Value>) {
         let h = History {
             events: vec![

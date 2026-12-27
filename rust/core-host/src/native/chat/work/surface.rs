@@ -83,6 +83,8 @@ pub(in crate::native::chat) fn surface(
     let local = model::media::local_turn(turn, &c)?;
     let mut needs_work = false;
     let mut locked_command = false;
+    let mut cross_group = Vec::new();
+    let mut create_child = false;
     let mut direct = false;
     let tools = defs
         .as_array_mut()
@@ -231,6 +233,17 @@ pub(in crate::native::chat) fn surface(
         if !automated && name != "load_skill" {
             needs_work = true;
             locked_command |= name == "run_command";
+            // Describe only this member's configured capabilities. A delegated
+            // request cannot in turn delegate, even with a local work grant.
+            if !has_work && turn.delegated_by.is_none() {
+                match name {
+                    "group_create_child" => create_child = true,
+                    "group_external_read" => cross_group.push("跨群读取"),
+                    "group_external_send" => cross_group.push("跨群发送"),
+                    "group_external_decide" => cross_group.push("跨群处理工作"),
+                    _ => {}
+                }
+            }
         }
         false
     });
@@ -240,10 +253,20 @@ pub(in crate::native::chat) fn surface(
     if needs_work {
         if let Some(work) = tools.iter_mut().find(|d| d["name"] == "group_work") {
             let detail = work["description"].as_str().unwrap_or_default();
-            let access = if locked_command && can_claim {
-                "认领后可执行命令。"
+            let access = if create_child || !cross_group.is_empty() {
+                let target = !cross_group.is_empty();
+                if create_child {
+                    cross_group.insert(0, "创建子群");
+                }
+                if locked_command {
+                    cross_group.insert(0, "执行命令");
+                }
+                let scope = if target { "，跨群操作另需目标群许可" } else { "" };
+                format!("本人获得工作授权后可{}{scope}。",cross_group.join("、"))
+            } else if locked_command && can_claim {
+                "认领后可执行命令。".to_owned()
             } else {
-                "认领后按工作权限开放其他操作。"
+                "认领后按工作权限开放其他操作。".to_owned()
             };
             work["description"] = json!(format!("{detail} {access}"));
         }

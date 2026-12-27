@@ -1107,3 +1107,78 @@ fn usage_thresholds_patch_preserves_raw_legacy_values() {
         }
     }
 }
+
+#[test]
+fn history_upgrade_from_v36_is_atomic_and_idempotent(){
+    let dir=Temp::new();
+    {
+        let db=Connection::open(dir.file()).unwrap();
+        db.execute_batch(include_str!("schema.sql")).unwrap();
+        assert!(!db.table_exists(None,"history_events").unwrap());
+        db.execute_batch("PRAGMA user_version=36;
+          CREATE TRIGGER invalidate_summary_on_rename AFTER UPDATE OF name ON group_members
+          BEGIN UPDATE summary_nodes SET source_proof=NULL; END;
+          INSERT INTO sessions(id,kind,created_at,updated_at) VALUES('g','group',0,0);
+          INSERT INTO group_members(id,group_session_id,name,template_name,created_at) VALUES('m','g','start','general',0);
+          INSERT INTO messages(id,session_id,seq,role,content,created_at) VALUES('before','g',1,'user','一  二',0);
+          INSERT INTO summary_nodes(session_id,member_id,level,start_seq,end_seq,node_type,covered_min_seq,covered_max_seq,summary_json,source_proof)
+            VALUES('g','m',2,1,1,'summary',1,1,'{}','saved');").unwrap();
+    }
+    for _ in 0..2 {
+        let db=dir.db();
+        db.execute("UPDATE group_members SET name='new'",[]).unwrap();
+        assert_eq!(db.query_row("PRAGMA user_version",[],|r|r.get::<_,i64>(0)).unwrap(),37);
+        assert_eq!(db.query_row("SELECT count(*) FROM summary_originals o JOIN summary_nodes n ON o.node=n.id WHERE proof='saved' AND n.source_proof=proof",[],|r|r.get::<_,i64>(0)).unwrap(),1);
+        assert_eq!(db.query_row("SELECT content FROM messages WHERE id='before'",[],|r|r.get::<_,String>(0)).unwrap(),"一  二");
+        assert!(!dir.0.join("backups").exists());
+    }
+}
+
+#[test]
+fn reopen_v37_rebuilds_old_triggers_adds_indexes_enables_wal_and_stops_phantom_revisions() {
+    let dir = Temp::new();
+    // Construct an already-v37 database carrying the pre-fix triggers and lacking the new indexes.
+    {
+        let db = dir.db();
+        db.execute_batch("
+          DROP TRIGGER IF EXISTS history_before_edit;
+          CREATE TRIGGER history_before_edit BEFORE UPDATE OF
+            seq,session_id,content,role,author,visibility,attachments,tool_calls,thinking_json,display_parts,token_count,output_token_count ON messages
+          BEGIN
+            INSERT INTO history_messages(sid,message,number,author,visibility,role,content,tools,thinking,attachments,created,display,input_tokens,output_tokens)
+            VALUES(OLD.session_id,OLD.id,OLD.seq,OLD.author,OLD.visibility,OLD.role,OLD.content,OLD.tool_calls,OLD.thinking_json,OLD.attachments,OLD.created_at,OLD.display_parts,OLD.token_count,OLD.output_token_count);
+          END;
+          DROP INDEX IF EXISTS work_audit_work;
+          DROP INDEX IF EXISTS history_attempt_kind;
+          DROP INDEX IF EXISTS messages_with_attachments;
+        ").unwrap();
+        assert_eq!(db.query_row("PRAGMA user_version", [], |r| r.get::<_, i64>(0)).unwrap(), 37);
+    }
+    // Reopen through database::open: WAL must be active, old trigger replaced, new indexes created.
+    let db = dir.db();
+    let mode: String = db.query_row("PRAGMA journal_mode", [], |r| r.get(0)).unwrap();
+    assert!(mode.eq_ignore_ascii_case("wal"), "expected WAL mode, got {mode}");
+    for idx in ["work_audit_work", "work_grants_work", "history_attempt_kind", "messages_with_attachments"] {
+        let exists: bool = db
+            .query_row("SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='index' AND name=?1)", [idx], |r| r.get(0))
+            .unwrap();
+        assert!(exists, "missing index {idx} after reopening v37 db");
+    }
+    db.execute_batch("
+      INSERT INTO sessions(id,kind,created_at,updated_at) VALUES('p','group',0,0),('g','group',0,0);
+      INSERT INTO external_participants(id,target,source,member,name,can_read,can_send,can_delegate,after_seq) VALUES('ext1','g','p','pm1','Codex',1,1,0,0);
+      INSERT INTO messages(id,session_id,role,content,created_at,author) VALUES('m1','g','user','hello',0,NULL);
+      UPDATE messages SET seq=rowid WHERE id='m1' AND seq IS NULL;
+      INSERT INTO messages(id,session_id,role,content,created_at,author) VALUES('m2','g','user','from-ext',0,'ext1');
+      UPDATE messages SET seq=rowid WHERE id='m2' AND seq IS NULL;
+    ").unwrap();
+    // Zero phantom revisions for initial seq assignment; external label frozen on INSERT.
+    let rev_count: i64 = db.query_row("SELECT count(*) FROM history_messages", [], |r| r.get(0)).unwrap();
+    assert_eq!(rev_count, 0, "new message seq assignment must not create phantom revisions");
+    let label: String = db.query_row("SELECT label FROM history_labels WHERE message='m2'", [], |r| r.get(0)).unwrap();
+    assert!(label.contains("Codex"), "unexpected external label: {label}");
+    // Genuine post-seq content edit still records a revision.
+    db.execute("UPDATE messages SET content='edited' WHERE id='m1'", []).unwrap();
+    let rev_after_edit: i64 = db.query_row("SELECT count(*) FROM history_messages WHERE message='m1' AND number IS NOT NULL", [], |r| r.get(0)).unwrap();
+    assert_eq!(rev_after_edit, 1);
+}

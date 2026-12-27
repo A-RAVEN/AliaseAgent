@@ -1,4 +1,5 @@
 #include "openai_transport.h"
+#include "model_gateway.h"
 #include "logger.h"
 #include <nlohmann/json.hpp>
 #include <string>
@@ -37,14 +38,16 @@ std::string build_openai_request(
     // Merge extra fields
     if (!extra_body_json.empty() && extra_body_json != "{}") {
       auto extra = json::parse(extra_body_json);
-      for (auto& [key, val] : extra.items()) {
-        body[key] = val;
+      if (extra.is_object()) {
+        for (auto& [key, val] : extra.items()) {
+          body[key] = val;
+        }
       }
     }
 
-    return body.dump();
-  } catch (const json::parse_error& e) {
-    LOG_ERR("build_openai_request: JSON parse error — " + std::string(e.what()));
+    return body.dump(-1, ' ', false, json::error_handler_t::replace);
+  } catch (const json::exception& e) {
+    LOG_ERR("build_openai_request: JSON error — " + std::string(e.what()));
     return "{}";
   }
 }
@@ -66,12 +69,19 @@ static void parse_openai_event(OpenAITransferCtx* ctx, const std::string& data) 
 
   try {
     auto ev = json::parse(data);
+    if (!ev.is_object()) {
+      return;
+    }
 
     // Check for top-level error
     if (ev.contains("error")) {
-      std::string err_msg = ev["error"].value("message", ev["error"].is_string()
-        ? ev["error"].get<std::string>()
-        : "Unknown API error");
+      std::string err_msg = "Unknown API error";
+      const auto& err_val = ev["error"];
+      if (err_val.is_object() && err_val.contains("message") && err_val["message"].is_string()) {
+        err_msg = err_val["message"].get<std::string>();
+      } else if (err_val.is_string()) {
+        err_msg = err_val.get<std::string>();
+      }
       LOG_ERR("OpenAI SSE: error \"" + err_msg + "\"");
       ctx->state.error_message = err_msg;
       ctx->state.finished = true;
@@ -85,9 +95,12 @@ static void parse_openai_event(OpenAITransferCtx* ctx, const std::string& data) 
     }
 
     auto& choice = ev["choices"][0];
+    if (!choice.is_object()) {
+      return;
+    }
 
     // finish_reason
-    if (choice.contains("finish_reason") && !choice["finish_reason"].is_null()) {
+    if (choice.contains("finish_reason") && choice["finish_reason"].is_string()) {
       std::string reason = choice["finish_reason"].get<std::string>();
       LOG_INFO("OpenAI SSE: finish_reason=" + reason);
       ctx->state.finished = true;
@@ -96,11 +109,11 @@ static void parse_openai_event(OpenAITransferCtx* ctx, const std::string& data) 
     }
 
     // delta
-    if (choice.contains("delta")) {
+    if (choice.contains("delta") && choice["delta"].is_object()) {
       auto& delta = choice["delta"];
 
       // Text content: delta.content
-      if (delta.contains("content") && !delta["content"].is_null()) {
+      if (delta.contains("content") && delta["content"].is_string()) {
         std::string text = delta["content"].get<std::string>();
         if (!text.empty()) {
           LOG_INFO("OpenAI SSE: text_delta len=" + std::to_string(text.size()));
@@ -111,11 +124,13 @@ static void parse_openai_event(OpenAITransferCtx* ctx, const std::string& data) 
       // Tool calls: delta.tool_calls[]
       if (delta.contains("tool_calls") && delta["tool_calls"].is_array()) {
         for (auto& tc : delta["tool_calls"]) {
-          int idx = tc.value("index", -1);
+          if (!tc.is_object()) continue;
+          int idx = (tc.contains("index") && tc["index"].is_number_integer())
+              ? tc["index"].get<int>() : -1;
           if (idx < 0) continue;
 
           // Capture tool_call id (task 2.5)
-          if (tc.contains("id") && !tc["id"].is_null()) {
+          if (tc.contains("id") && tc["id"].is_string()) {
             ctx->state.tool_call_ids[idx] = tc["id"].get<std::string>();
             LOG_INFO("OpenAI SSE: tool_call id=" + ctx->state.tool_call_ids[idx] + " index=" + std::to_string(idx));
           }
@@ -123,13 +138,13 @@ static void parse_openai_event(OpenAITransferCtx* ctx, const std::string& data) 
           // Capture function name
           if (tc.contains("function") && tc["function"].is_object()) {
             auto& func = tc["function"];
-            if (func.contains("name") && !func["name"].is_null()) {
+            if (func.contains("name") && func["name"].is_string()) {
               ctx->state.function_names[idx] = func["name"].get<std::string>();
               LOG_INFO("OpenAI SSE: tool_call function.name=" + ctx->state.function_names[idx]);
             }
 
             // Accumulate function.arguments delta by index (task 2.5)
-            if (func.contains("arguments") && !func["arguments"].is_null()) {
+            if (func.contains("arguments") && func["arguments"].is_string()) {
               std::string args = func["arguments"].get<std::string>();
               // Check aggregate cap (1MB per event)
               if (ctx->state.aggregate_size + args.size() > AGGREGATE_MAX) {
@@ -148,7 +163,7 @@ static void parse_openai_event(OpenAITransferCtx* ctx, const std::string& data) 
         }
       }
     }
-  } catch (const json::parse_error& e) {
+  } catch (const json::exception& e) {
     ctx->state.parse_errors++;
     LOG_ERR("OpenAI SSE: JSON parse failed — " + std::string(e.what())
             + " raw=" + data.substr(0, 512));
@@ -220,10 +235,13 @@ size_t openai_write_callback(char* ptr, size_t size, size_t nmemb, void* userdat
       if (!line.empty() && line.back() == '\r') line.pop_back();
       if (line.empty()) continue;
 
-      // SSE data line
-      if (line.rfind("data: ", 0) == 0) {
-        std::string data = line.substr(6);
-        parse_openai_event(ctx, data);
+      // SSE data line: spec permits optional single space after "data:"
+      if (line.rfind("data:", 0) == 0) {
+        const size_t offset = (line.size() > 5 && line[5] == ' ') ? 6 : 5;
+        std::string data = line.substr(offset);
+        if (!data.empty()) {
+          parse_openai_event(ctx, data);
+        }
       }
 
       if (ctx->aborted) return 0;
@@ -239,15 +257,16 @@ size_t openai_write_callback(char* ptr, size_t size, size_t nmemb, void* userdat
 // Curl handle setup (task 2.6)
 // ============================================================================
 
-CURL* create_openai_curl_handle(
+OpenAICurlHandle create_openai_curl_handle(
   const std::string& url,
   const std::string& api_key,
   const std::string& body_str,
   long timeout_sec,
   long connect_timeout_sec
 ) {
+  if (!ensure_curl_global_init()) return {};
   CURL* curl = curl_easy_init();
-  if (!curl) return nullptr;
+  if (!curl) return {};
 
   struct curl_slist* headers = nullptr;
   headers = curl_slist_append(headers, "Content-Type: application/json");
@@ -266,5 +285,5 @@ CURL* create_openai_curl_handle(
   curl_easy_setopt(curl, CURLOPT_SSL_VERIFYPEER, 1L);
   curl_easy_setopt(curl, CURLOPT_ACCEPT_ENCODING, ""); // enable gzip/deflate decompression
 
-  return curl;
+  return OpenAICurlHandle(curl, headers);
 }

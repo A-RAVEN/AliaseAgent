@@ -397,6 +397,7 @@ pub(super) struct Server {
     run: Run,
     serial: u64,
     buffered: VecDeque<Value>,
+    pub(super) history: Option<ExchangeHistory>,
     chunks: Vec<u8>,
     shutdown: Duration,
     pub startup: Duration,
@@ -552,7 +553,7 @@ impl Server {
             let event=run.next().await?.ok_or_else(||failed("Codex 启动前退出"))?;
             if event["kind"]!="started"{return Err(failed("Codex 握手失败"))}
             eprintln!("[native] codex initialized pid={}",event["pid"]);
-            let mut server=Self{run,trusted,_lease:lease,home:PathBuf::from(&environment["CODEX_HOME"]),migration:None,serial:0,buffered:VecDeque::new(),chunks:vec![],shutdown:Duration::from_millis(shutdown),startup};
+            let mut server=Self{run,trusted,_lease:lease,home:PathBuf::from(&environment["CODEX_HOME"]),migration:None,serial:0,buffered:VecDeque::new(),history:None,chunks:vec![],shutdown:Duration::from_millis(shutdown),startup};
             if trusted && archive.is_none() && identity.is_some() {
                 let account=server.request("account/read",json!({"refreshToken":false})).await?;
                 if let Err(error)=login_required(&account){
@@ -565,17 +566,7 @@ impl Server {
     }
 
     pub async fn close(mut self) {
-        if self.run.send("closeInput", json!({})).is_err() {
-            return;
-        }
-        if timeout(self.shutdown + Duration::from_secs(1), async {
-            while let Ok(Some(_)) = self.run.next().await {}
-        })
-        .await
-        .is_err()
-        {
-            eprintln!("[native] codex shutdown timed out, cancelling job");
-        }
+        finish_output(&mut self.run,&mut self.history,self.shutdown,true).await;
     }
 
     async fn read(&mut self) -> RpcResult {
@@ -585,18 +576,30 @@ impl Server {
                 .next()
                 .await?
                 .ok_or_else(|| failed("Codex App Server 已退出"))?;
+            if ev["kind"]=="diagnostic" && let Some(frame)=ev["frame"].as_str() && let Some(h)=&self.history{
+                h.fragment(&STANDARD.decode(frame).map_err(|_|failed("外部异常片段编码无效"))?)?;
+            }
             match ev["kind"].as_str() {
-                Some("message") if self.chunks.is_empty() => return Ok(ev["message"].take()),
+                Some("message") if self.chunks.is_empty() => {
+                    if let Some(history)=&mut self.history {
+                        let bytes=STANDARD.decode(required(&ev,"frame")?).map_err(|_|failed("外部原件无效"))?;
+                        history.inbound(&ev["message"],&bytes)?;
+                    }
+                    return Ok(ev["message"].take());
+                },
                 Some("messageChunk") => {
+                    let offset=self.chunks.len();
                     STANDARD
                         .decode_vec(required(&ev, "data")?, &mut self.chunks)
                         .map_err(|_| failed("无效 Codex 片段"))?;
+                    if let Some(h)=&self.history {h.fragment(&self.chunks[offset..])?;}
                     if self.chunks.len() > 48 * 1024 * 1024 {
                         return Err(failed("Codex 消息超过上限"));
                     }
                     if ev["last"] == true {
                         let bytes = std::mem::take(&mut self.chunks);
                         if let Ok(message) = serde_json::from_slice(&bytes) {
+                            if let Some(history)=&mut self.history { history.inbound(&message,&bytes)?; }
                             return Ok(message);
                         }
                     }
@@ -619,12 +622,15 @@ impl Server {
         }
         self.read().await
     }
+    pub(super) fn next_request_id(&self)->u64{self.serial+1}
     fn send(&mut self, method: &str, params: Value) -> Result<u64, RpcError> {
         self.serial += 1;
-        self.run.send(
-            "write",
-            json!({"message":{"id":self.serial,"method":method,"params":params}}),
-        )?;
+        let msg=json!({"id":self.serial,"method":method,"params":params});
+        if let Some(history)=&mut self.history {
+            if method=="turn/interrupt" {history.interrupt=Some(self.serial);}
+            history.outgoing(&msg)?;
+        }
+        self.run.send("write",json!({"message":msg}))?;
         Ok(self.serial)
     }
     pub async fn interrupt(&mut self, thread: &str, turn: &str) {
@@ -749,7 +755,7 @@ impl Server {
         Self {
             run: core.start("codex", json!({})).unwrap(), trusted: false,
             _lease: None, home: core.root.clone(), migration: None,
-            serial: 0, buffered: VecDeque::new(), chunks: vec![],
+            serial: 0, buffered: VecDeque::new(), history:None,chunks: vec![],
             shutdown: Duration::from_secs(1), startup: Duration::from_secs(1),
         }
     }

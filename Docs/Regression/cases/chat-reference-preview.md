@@ -141,3 +141,10 @@
 
 - **WHEN** 用户选择原片超过当前通道上限的视频，或接收成员只能查看抽帧
 - **THEN** 按实际可用方式说明能否查看画面、听音频或需选择其他分析服务。仅差异显著时区分成员，不用固定大小阈值代替能力判断，未知时不许承诺已读取
+
+### S-68ae5e4d9bd3ed3e.96de3f23556378bd ReferenceHtmlPreview renders cleanly after StrictMode double-effect and disposes worker on unmount
+
+**StrictMode-safe worker bootstrap and explicit worker disposal in ReferenceHtmlPreview** · 主规格
+
+- **WHEN** `ReferenceHtmlPreview` mounts under React `<StrictMode>` (invoking effect setup, cleanup, and re-setup) or updates `html`
+- **THEN** the second initialization message spawns a fresh sandboxed worker after terminating the previous one and revoking its Blob URL, and unmounting disposes the active worker cleanly.

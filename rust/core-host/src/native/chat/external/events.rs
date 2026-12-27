@@ -357,6 +357,15 @@ impl Exchange {
         {
             return Ok(false);
         }
+        if msg["method"]=="turn/completed" && params["turn"]["id"]==id{
+            history::event(turn,"external.finished",&json!({"id":id,"status":params["turn"]["status"]}))?;
+        }
+        if params["turnId"]==id || params["turn"]["id"]==id || params["threadId"]==thread{
+            if params["item"]["tool"].as_str().is_some_and(crate::native::mcp::registration_name){
+                history::Origin::for_action(turn).restrict(&turn.core)?;
+            }
+            history::event(turn,"external.event",msg)?;
+        }
         match msg["method"].as_str() {
             Some("turn/completed") if params["turn"]["id"] == id => {
                 let status = params["turn"]["status"].as_str().unwrap_or("unknown");

@@ -138,6 +138,7 @@ fn error(method: &str, m: &Value) -> RpcError {
 pub(super) struct Client {
     run: Run,
     serial: u64,
+    pub(super) history: Option<ExchangeHistory>,
     chunks: Vec<u8>,
     capabilities: Value,
     startup: Duration,
@@ -195,7 +196,7 @@ impl Client {
             let mut client = Self {
                 run,
                 serial: 0,
-                chunks: vec![],
+                history:None,chunks: vec![],
                 capabilities: Value::Null,
                 startup,
                 shutdown,
@@ -227,27 +228,41 @@ impl Client {
         v.is_object() || v == true
     }
     fn send(&self, m: Value) -> Result<(), RpcError> {
+        if let Some(history)=&self.history {history.outgoing(&m)?;}
         self.run.send("write", json!({"message":m}))
     }
     fn begin(&mut self, method: &str, params: Value) -> Result<u64, RpcError> {
         self.serial += 1;
+        if method=="session/close" && let Some(h)=&mut self.history{h.interrupt=Some(self.serial);}
         self.send(json!({"jsonrpc":"2.0","id":self.serial,"method":method,"params":params}))?;
         Ok(self.serial)
     }
     async fn read(&mut self) -> RpcResult {
         while let Some(mut ev) = self.run.next().await? {
+            if ev["kind"]=="diagnostic" && let Some(frame)=ev["frame"].as_str() && let Some(h)=&self.history{
+                h.fragment(&STANDARD.decode(frame).map_err(|_|failed("外部异常片段编码无效"))?)?;
+            }
             match ev["kind"].as_str() {
-                Some("message") => return Ok(ev["message"].take()),
+                Some("message") => {
+                    if let Some(history)=&mut self.history {
+                        let bytes=STANDARD.decode(required(&ev,"frame")?).map_err(|_|failed("外部原件无效"))?;
+                        history.inbound(&ev["message"],&bytes)?;
+                    }
+                    return Ok(ev["message"].take());
+                },
                 Some("messageChunk") => {
+                    let offset=self.chunks.len();
                     STANDARD
                         .decode_vec(required(&ev, "data")?, &mut self.chunks)
                         .map_err(|_| failed("ACP 分片无效"))?;
+                    if let Some(h)=&self.history {h.fragment(&self.chunks[offset..])?;}
                     if self.chunks.len() > 48 * 1024 * 1024 {
                         return Err(failed("ACP 消息超过宿主上限"));
                     }
                     if ev["last"] == true {
                         let bytes = std::mem::take(&mut self.chunks);
                         if let Ok(m) = serde_json::from_slice(&bytes) {
+                            if let Some(history)=&mut self.history { history.inbound(&m,&bytes)?; }
                             return Ok(m);
                         }
                     }
@@ -419,16 +434,12 @@ impl Client {
         Ok((required(&self.session, "sessionId")?.to_string(), true))
     }
     pub(super) async fn close(mut self) {
+        let mut clean = true;
         if self.supports("close") && self.session["sessionId"].is_string() {
             let params = json!({"sessionId":self.session["sessionId"]});
-            let _ = timeout(self.shutdown, self.request("session/close", params)).await;
+            clean=matches!(timeout(self.shutdown, self.request("session/close", params)).await,Ok(Ok(_)));
         }
-        if self.run.send("closeInput", json!({})).is_ok() {
-            let _ = timeout(self.shutdown, async {
-                while let Ok(Some(_)) = self.run.next().await {}
-            })
-            .await;
-        }
+        finish_output(&mut self.run,&mut self.history,self.shutdown,clean).await;
     }
     async fn cancel(&mut self, sid: &str, id: u64) {
         if self
@@ -477,7 +488,11 @@ impl Client {
             blocks.push(json!({"type":"text","text":format!("[AliasAgent 当前轮状态]\n{role}普通问题直接回答，不播报工作编号和交接。已公开或排队的结果不重复汇报。\n{current}\n[/AliasAgent 当前轮状态]")}));
         }
         blocks.push(json!({"type":"text","text":input}));
-        let id = self.begin("session/prompt", json!({"sessionId":sid,"prompt":blocks}))?;
+        let params=json!({"sessionId":sid,"prompt":blocks});
+        *turn.active_attempt.lock().unwrap()=Some(new_id());
+        history::event(turn,"external.request",&json!({"method":"session/prompt","params":params}))?;
+        self.history=Some(ExchangeHistory::new(turn,sid,self.serial+1,true));
+        let id = self.begin("session/prompt",params)?;
         meter.requests += 1;
         let mut events = acp_events::Stream::default();
         self.pending_permission = None;
@@ -493,6 +508,15 @@ impl Client {
                 if m["method"].is_string() {
                     if m["method"] == "session/update" && m["params"]["sessionId"] == sid {
                         let update=&m["params"]["update"];
+                        if acp_events::bridge_tool(update).is_some_and(|(name, _)| {
+                            crate::native::mcp::registration_name(name)
+                        }) || update["title"]
+                            .as_str()
+                            .is_some_and(crate::native::mcp::registration_name)
+                        {
+                            history::Origin::for_action(turn).restrict(&turn.core)?;
+                        }
+                        history::event(turn,"external.event",&m)?;
                         if update["sessionUpdate"]=="agent_message_chunk" && agent_text.len()<1024 {
                             agent_text.push_str(update["content"]["text"].as_str().unwrap_or_default());
                         }
@@ -503,6 +527,7 @@ impl Client {
                     }
                     self.respond(&m, Some(guard))?;
                 } else if m["id"] == id {
+                    history::event(turn,"external.finished",&m)?;
                     if m["error"].is_object() {
                         return Err(error("session/prompt", &m));
                     }
@@ -529,7 +554,7 @@ impl Client {
         }
         .await;
         guard.stop();
-        match result {
+        let result = match result {
             Ok(final_result) => events.finish(turn, guard, meter, sid, &final_result),
             Err(e) => {
                 events.abort(turn);
@@ -538,7 +563,8 @@ impl Client {
                 }
                 Err(e)
             }
-        }
+        };
+        result
     }
 }
 

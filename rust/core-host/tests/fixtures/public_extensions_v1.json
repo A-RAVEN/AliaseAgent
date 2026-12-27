@@ -58,7 +58,10 @@
       "context.retention.get",
       "context.retention.set",
       "context.retention.list",
-      "context.source.read"
+      "context.source.read",
+      "context.legacy.preview",
+      "context.legacy.review",
+      "context.history"
     ]
   },
   {

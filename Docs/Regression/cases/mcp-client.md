@@ -207,21 +207,21 @@
 
 ### S-43b5c80664f3156e.400fa4a7211b7f84 状态反映三种情形
 
-**状态与可观测性** · 主规格 / fix-member-mcp-registration (MODIFIED)
+**状态与可观测性** · 主规格
 
 - **WHEN** 配置里有一个连上的服务器、一个连不上的服务器、一个 `enabled:false` 的服务器，调用 `mcp.status`
 - **THEN** 返回三项：连上的 `state=connected` 且 `toolCount` 为其工具数、带 `era`/`protocolVersion`；连不上的 `state=failed` 且 `lastError` 非空；禁用的 `state=disabled` 且未建立连接
 
 ### S-09bcb3fc116e4d6b.7236ac7c967f25e7 未配置时是空表
 
-**状态与可观测性** · 主规格 / fix-member-mcp-registration (MODIFIED)
+**状态与可观测性** · 主规格
 
 - **WHEN** 没有 `mcp` 配置时调用 `mcp.status`
 - **THEN** 返回 `{servers: []}`（成功响应，不是错误码）
 
 ### S-e14a61b889be8988.ac01fa6527291e03 方法清单与文档一致
 
-**状态与可观测性** · 主规格 / fix-member-mcp-registration (MODIFIED)
+**状态与可观测性** · 主规格
 
 - **WHEN** 核心启动并注册方法，对照 `Docs/user-guide/web-core-shim.md` 的 RPC 表
 - **THEN** `mcp.status` 可被调用、`kCoreRpcMethodNames` 与实现一致，且文档 RPC 表里有它独立一行
@@ -232,13 +232,6 @@
 
 - **WHEN** 一个 stdio 服务器的可执行文件不存在
 - **THEN** 日志有一行含该服务器名、`command` 原文与「找不到 / 无法启动」这类原因；stderr 行（若有）单独出现
-
-### S-de3074bf01e77091.5ac466bdebd16dd9 失败日志可归因
-
-**状态与可观测性** · fix-member-mcp-registration (MODIFIED)
-
-- **WHEN** 一个 stdio 服务器的可执行文件不存在
-- **THEN** 日志有一行含该服务器名、启动阶段与「找不到 / 无法启动」这类原因；stderr 行（若有）只以独立安全标记出现。不得泄漏 command、args、路径、环境变量、请求头或服务反射值
 
 ### S-b772b55f027eeea7.033a0d897366e12d 描述含告知段
 
@@ -270,7 +263,7 @@
 
 ### S-44a73c5f62d42ebc.b7e6b64038453f41 成员缺少工作授权
 
-**agent 自助注册工具（mcp_register / mcp_unregister / mcp_list）** · 主规格 / fix-member-mcp-registration (MODIFIED)
+**agent 自助注册工具（mcp_register / mcp_unregister / mcp_list）** · 主规格
 
 - **WHEN** 成员未领取任务或执行授权已经失效，且没有适用的工具豁免
 - **THEN** 注册与注销 SHALL 在写入或启动服务前被拒绝，MCP 来源重绑后旧的工具豁免 SHALL NOT 继续生效
@@ -282,30 +275,23 @@
 - **WHEN** 模型调用 `mcp_register` 注册一个可连接的假 stdio 服务器
 - **THEN** 结果 `ok:true`、`state:"connected"`，且 `tools` 列出该服务器全部 `mcp__<名>__*` 公开名（只列名，不含 schema）；`config.json` 的 `mcp.servers` 含该条目
 
-### S-c9d636b984baf76e.72d2c8e61008b596 注册成功并返回发现工具清单
-
-**agent 自助注册工具（mcp_register / mcp_unregister / mcp_list）** · fix-member-mcp-registration (MODIFIED)
-
-- **WHEN** 模型调用 `mcp_register_stdio` 注册一个可连接的假 stdio 服务器
-- **THEN** 结果 `ok:true`、`state:"connected"`，且 `tools` 列出该服务器全部 `mcp__<名>__*` 公开名（只列名，不含 schema）；`config.json` 的 `mcp.servers` 含该条目
-
 ### S-3ce5a9f08901c2b6.bf27059df1244d47 校验失败不写盘
 
-**agent 自助注册工具（mcp_register / mcp_unregister / mcp_list）** · 主规格 / fix-member-mcp-registration (MODIFIED)
+**agent 自助注册工具（mcp_register / mcp_unregister / mcp_list）** · 主规格
 
 - **WHEN** 模型调用 `mcp_register` 同时给 `command` 与 `url`（或服务器名含空格）
 - **THEN** 结果 `ok:false` 且错误点名原因；`config.json` 与注册前逐字节相同，无任何连接动作
 
 ### S-6510936b66b57bc2.5a2055bedf9aed46 已注册但连不上
 
-**agent 自助注册工具（mcp_register / mcp_unregister / mcp_list）** · 主规格 / fix-member-mcp-registration (MODIFIED)
+**agent 自助注册工具（mcp_register / mcp_unregister / mcp_list）** · 主规格
 
 - **WHEN** 模型注册一个 command 不存在的 stdio 服务器
 - **THEN** 结果 `ok:true`、`state:"failed"` 且 `error` 含可归因原因；条目保留在 `config.json`（与手编的死服务器同待遇），`mcp_list` 可见其为 failed
 
 ### S-3a85a95f732ddef8.e3ea35f4094c3d90 注销与未知名字
 
-**agent 自助注册工具（mcp_register / mcp_unregister / mcp_list）** · 主规格 / fix-member-mcp-registration (MODIFIED)
+**agent 自助注册工具（mcp_register / mcp_unregister / mcp_list）** · 主规格
 
 - **WHEN** 先注销一个已注册服务器，再注销一次同名
 - **THEN** 第一次 `ok:true` 且条目从 `config.json` 移除；第二次 `ok:false` 点名该名字不存在
@@ -316,13 +302,6 @@
 
 - **WHEN** 某 Agent 模板的工具清单不含 `mcp_register`
 - **THEN** 该 Agent 的请求工具定义里没有它（其余模板不受影响）
-
-### S-f67a4b170198de02.f226d9c83602da30 模板排除后工具不出现
-
-**agent 自助注册工具（mcp_register / mcp_unregister / mcp_list）** · fix-member-mcp-registration (MODIFIED)
-
-- **WHEN** 某 Agent 模板的工具清单不含 `mcp_register`
-- **THEN** 该 Agent 的请求工具定义里没有任何注册入口，直接指定别名也不能取得权限，其余模板不受影响
 
 ### S-e516b1bad07ad2bb.28a244ceaf5f1d49 写路径不动其它块
 
@@ -421,46 +400,3 @@
 
 - **WHEN** 存量工作含 serviceName 和 path，新任务只用文字说明连接和读取要求
 - **THEN** 原约束按旧证据保留。新派工不接收这些目标字段，实际接入与读取工具继续核对自身参数、对应服务及真实执行回执
-
-### S-998ac77ae04fa4f2.1122532e49f3e0f5 只呈现所选传输需要的参数
-
-**agent 自助注册工具（mcp_register / mcp_unregister / mcp_list）** · fix-member-mcp-registration (MODIFIED)
-
-- **WHEN** 获准成员获取工具定义
-- **THEN** 本地模型定义要求 name、command、args，无参程序填空数组，仅另允许 env、cwd、enabled。服务端兼容无参独立程序，启用裸 Node 且未指定脚本、启动选项或预载时先提示补全 args，不写入或启动。HTTP 入口要求 name、url，仅另允许 headers、enabled。两者禁止额外字段，服务端独立校验，不根据错误输入静默切换传输
-
-### S-6e259750e48b42a7.6f152ff5b3d74dda 旧调用和实际连接结果
-
-**agent 自助注册工具（mcp_register / mcp_unregister / mcp_list）** · fix-member-mcp-registration (MODIFIED)
-
-- **WHEN** 旧调用或 RPC 提交合法的单一传输配置
-- **THEN** 使用相同授权和注册服务，保持原配置、持久化和连接状态语义。注册结果以实际发现为准，不将已保存等同于已连接
-
-### S-bef6a2f07597cd41.ceb0aad5dccbdca3 漏填与冲突
-
-**注册错误可安全纠正** · fix-member-mcp-registration (ADDED)
-
-- **WHEN** 兼容调用既未给 command 也未给 url、同时给两者，或专用入口缺必填项、跨传输、字段为空或类型错误
-- **THEN** 对应错误准确区分原因。下一次允许纠错的模型输入包含必要的字段结构和纠正方向，不写盘、不联网、不启动服务
-
-### S-356509533a4d2bc4.f53359ca81bdbdc0 保护敏感值并允许有效修订
-
-**注册错误可安全纠正** · fix-member-mcp-registration (ADDED)
-
-- **WHEN** 参数包含本地路径、命令、请求头、URL、环境变量、未知键或服务反射值
-- **THEN** 新旧名称及桥接调用的历史、上下文、回执和诊断只保留安全的已知字段结构与必要分类，不回显敏感键值。用户原消息保持原样
-- **AND** 同一权限下真正修正参数后可继续，不能因统一脱敏占位误判为重复，也不能靠更换调用编号或无关字段无限重试
-
-### S-2f26a4190fab2a4e.01f752629d4f5631 接入并读取文件
-
-**成员实际使用新服务的依据** · fix-member-mcp-registration (ADDED)
-
-- **WHEN** 成员受托接入指定服务并通过新工具读取文件
-- **THEN** 注册成功后下一次可用业务工具的模型请求含对应原生工具。本次授权来源的真实读取成功才具备读取依据，公开结果须能与实际文件核对
-
-### S-6045567689146939.1b043aec2ed8e66c 保存后失败或来源已改变
-
-**成员实际使用新服务的依据** · fix-member-mcp-registration (ADDED)
-
-- **WHEN** 已写入配置但连接失败、被禁用、服务被替换、缺少所需工具或调用返回业务错误
-- **THEN** 如实区分已保存和未完成的部分，不能确认已接通并读取。仅要求保存禁用配置时按该目标核对，不强求启动

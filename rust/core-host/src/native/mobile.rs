@@ -65,6 +65,19 @@ impl State {
             .authorize(hash)
             .map(str::to_owned)
     }
+    #[cfg(test)]
+    pub(super) fn grant_test_session(&self, root: &Path) -> String {
+        let mut g = self.inner.lock().unwrap();
+        if !g.auth.devices.is_object() {
+            g.auth.devices = json!({});
+        }
+        g.auth.bind(Some("https://phone.invalid".into()));
+        let url = g.auth.open().unwrap()["url"].as_str().unwrap().to_owned();
+        let code = url.rsplit('#').next().unwrap();
+        let file = root.join("mobile-access").join("devices.json");
+        let (session, _) = g.auth.exchange(&file, code, "test-phone").unwrap();
+        digest(&session)
+    }
 }
 fn folder(core: &Core) -> PathBuf {
     core.root.join("mobile-access")

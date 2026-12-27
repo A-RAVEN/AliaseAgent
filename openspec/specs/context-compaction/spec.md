@@ -6,7 +6,7 @@ Keep each API request within the model's context window by replacing older conve
 summaries, while never deleting anything from disk and never splitting a tool round.
 ## Requirements
 ### Requirement: Context budget trigger
-The system SHALL keep the API request's total context within a configurable budget. At instance creation the system SHALL resolve the effective window C from the model catalog or template according to `agent-config`, and use that instance window for budgeting. The system SHALL measure the RAW conversation size for batch selection using a deterministic local estimator (sum of per-message proxy tokens), which requires **no compression-ratio assumption** — and SHALL fold content one level up **as soon as the accumulated token total exceeds the batch threshold `T`**, WITHOUT waiting for that projection to reach `maxContextTokens`: crossing `T` is sufficient, so content is folded even while the request would still fit inside the budget (the budget remains the stop/omit bound, it is NOT the switch that decides when folding starts). **Folding and waiting are two different decisions:** crossing `T` SHALL still fold the batch (WHEN folding runs is unchanged — see "Background folding lifecycle"), but whether a user turn WAITS before its request goes out SHALL be decided by the send-time wait gate alone (see "Send-time wait gate") — a share of the window, never `T`. The wait applies to the SEND-TIME fold (the fold that turn itself needs before its request can go out); it SHALL NOT delay a send below the wait and capacity gates merely because a background fold is running. A turn requiring the same work SHALL join that generation and recheck the published result. Two token quantities SHALL be kept apart when reading this requirement: the RAW conversation size (sum of per-message proxy tokens) is what `T` is compared against, while the send-time wait gate and the budget bound compare the complete outbound input estimate defined in 'Send-time wait gate'; the hard dispatch bound additionally includes the request's output reserve. The system SHALL **NOT** estimate a summary's token size via any assumed compression ratio; instead it SHALL measure each summary's real token count at runtime from the actual `/v1/messages` usage block (`input_tokens`/`output_tokens`, Anthropic-format; DeepSeek field naming live-verified 2026-08-26) of the summarization call. Compression SHALL be a uniform batched rule: starting from the OLDEST, accumulate estimated raw tokens for L1. For L1→L2, accumulate measured L1 tokens within each contiguous eligible run in the current session or member's visible history. Fold a batch when its own total exceeds `T`. **`T` SHALL be derived from the model's context window — never a fixed constant: `T = maxContextTokens × P / 100`, where `P` is a per-agent-type configured percentage (`compaction_threshold_percent`, default `25`, i.e. the window × 25%).** **No threshold in this mechanism SHALL be a count**: every trigger, group boundary, and stop condition SHALL be expressed as a token amount (`T` or a value derived from it) — no "at least N summaries", no "N consecutive segments". A compression is **valid only if** the produced summary's measured token count is LESS than the batch it replaced; the NEWEST content SHALL be kept verbatim (原文); the system SHALL fold only while the accumulated total exceeds `T` (the threshold is what triggers a fold, NOT the budget), and SHALL keep the complete request within `I + R ≤ C` by leaving eligible level-2 summaries, oldest first, out of the projection (data never deleted) when folding and roll-up are not enough. The system SHALL NOT impose a design-side absolute cap on a summary's output length (no fixed `max_tokens` constant in the compaction design): the summarization request's output length SHALL be governed by the model/provider profile, and the "smaller than what it replaced" check SHALL be the only size guarantee.
+The system SHALL keep the API request's total context within a configurable budget. At instance creation the system SHALL resolve the effective window C from the model catalog or template according to `agent-config`, and use that instance window for budgeting. The system SHALL measure the RAW conversation size for batch selection using a deterministic local estimator (sum of per-message proxy tokens), which requires **no compression-ratio assumption** — and SHALL fold content one level up **as soon as the accumulated token total exceeds the batch threshold `T`**, WITHOUT waiting for that projection to reach `maxContextTokens`: crossing `T` is sufficient, so content is folded even while the request would still fit inside the budget (the budget remains the stop bound, it is NOT the switch that decides when folding starts). **Folding and waiting are two different decisions:** crossing `T` SHALL still fold the batch (WHEN folding runs is unchanged — see "Background folding lifecycle"), but whether a user turn WAITS before its request goes out SHALL be decided by the send-time wait gate alone (see "Send-time wait gate") — a share of the window, never `T`. The wait applies to the SEND-TIME fold (the fold that turn itself needs before its request can go out); it SHALL NOT delay a send below the wait and capacity gates merely because a background fold is running. A turn requiring the same work SHALL join that generation and recheck the published result. Two token quantities SHALL be kept apart when reading this requirement: the RAW conversation size (sum of per-message proxy tokens) is what `T` is compared against, while the send-time wait gate and the budget bound compare the complete outbound input estimate defined in 'Send-time wait gate'; the hard dispatch bound additionally includes the request's output reserve. The system SHALL **NOT** estimate a summary's token size via any assumed compression ratio; instead it SHALL measure each summary's real token count at runtime from the actual `/v1/messages` usage block (`input_tokens`/`output_tokens`, Anthropic-format; DeepSeek field naming live-verified 2026-08-26) of the summarization call. Compression SHALL be a uniform batched rule: starting from the OLDEST, accumulate estimated raw tokens for L1. For L1→L2, accumulate measured L1 tokens within each contiguous eligible run in the current session or member's visible history. Fold a batch when its own total exceeds `T`. **`T` SHALL be derived from the model's context window — never a fixed constant: `T = maxContextTokens × P / 100`, where `P` is a per-agent-type configured percentage (`compaction_threshold_percent`, default `25`, i.e. the window × 25%).** **No threshold in this mechanism SHALL be a count**: every trigger, group boundary, and stop condition SHALL be expressed as a token amount (`T` or a value derived from it) — no "at least N summaries", no "N consecutive segments". A compression is **valid only if** the produced summary's measured token count is LESS than the batch it replaced; the NEWEST content SHALL be kept verbatim (原文); the system SHALL fold only while the accumulated total exceeds `T` (the threshold is what triggers a fold, NOT the budget), and SHALL keep the complete request within `I + R ≤ C` by stopping before dispatch when legal folding and output budgeting are not enough. The system SHALL NOT impose a design-side absolute cap on a summary's output length (no fixed `max_tokens` constant in the compaction design): the summarization request's output length SHALL be governed by the model/provider profile, and the "smaller than what it replaced" check SHALL be the only size guarantee.
 
 #### Scenario: Below the threshold sends as-is
 - **WHEN** the accumulated token total is at or below the batch threshold `T`
@@ -16,9 +16,9 @@ The system SHALL keep the API request's total context within a configurable budg
 - **WHEN** the accumulated raw token total exceeds the batch threshold `T` (even though the complete input plus output reserve still fits inside `maxContextTokens`)
 - **THEN** the oldest accumulated batch is folded one level up — on the background folding lifecycle when the app is idle, or before the request goes out when the send-time projection exceeds the wait gate; and a turn whose send-time projection stays at or below the wait gate SHALL be sent WITHOUT waiting for that fold (no summarization request for that turn, see "Send-time wait gate")
 
-#### Scenario: The budget stays the stop and omit bound
+#### Scenario: The budget stops dispatch without removing history
 - **WHEN** after folding and roll-up the complete input plus output reserve still exceeds the instance window (`I + R > C`)
-- **THEN** omit eligible level-2 summaries oldest first, preserving all stored data. If the request still cannot fit, report the shortfall before dispatch. The budget does not change the folding threshold
+- **THEN** preserve complete coverage and stop before dispatch with the shortfall if legal folding and budgeting cannot make it fit. The budget does not change the folding threshold
 
 #### Scenario: Effective window at instance creation
 - **WHEN** the selected provider model has a positive `context_window` at creation
@@ -112,7 +112,7 @@ The compressed summary SHALL be a plain role:user text message, clearly marked a
 - **THEN** it contains no fabricated tool_use, tool_result, or thinking blocks
 
 ### Requirement: Original conversation retained on disk (immutable)
-The system SHALL keep the full original conversation in SQLite, and SHALL persist BOTH the level-1 per-segment summaries AND the level-2 "summary of summaries" as immutable derived data in `summary_nodes` (keyed by level). The compaction tree SHALL be a derived index; no original message and no persisted summary SHALL be deleted or overwritten by compaction. Omitting a segment from the API PROJECTION (not sending it to the model) is a projection decision ONLY and SHALL NEVER delete the underlying data: originals and summaries remain persisted and re-expandable.
+The system SHALL keep the full original conversation in SQLite, and SHALL persist BOTH the level-1 per-segment summaries AND the level-2 "summary of summaries" as immutable derived data in `summary_nodes` (keyed by level). The compaction tree SHALL be a derived index; no original message and no persisted summary SHALL be deleted or overwritten by compaction. Every visible span SHALL be represented once. All versions and all candidates remain persisted and re-expandable.
 
 #### Scenario: Originals preserved
 - **WHEN** compaction folds a segment
@@ -122,9 +122,9 @@ The system SHALL keep the full original conversation in SQLite, and SHALL persis
 - **WHEN** a segment is folded to a level-1 summary, or level-1 summaries are rolled up to a level-2 summary
 - **THEN** the summary is stored in summary_nodes with its level, unchanged, and is never deleted by later compaction
 
-#### Scenario: Omitting from projection never deletes data
-- **WHEN** the coarsest (level-2) summary alone still exceeds the budget and the oldest content is omitted from the request projection
-- **THEN** that content is simply not sent to the model; the original messages and all summaries remain persisted on disk and can be re-expanded on demand
+#### Scenario: Coarsest history cannot fit
+- **WHEN** a valid representation including the coarsest summaries cannot fit
+- **THEN** nothing is dispatched and the original messages and all summaries remain persisted and re-expandable
 
 #### Scenario: Re-expand path
 - **WHEN** a summary is not detailed enough
@@ -166,29 +166,29 @@ The system SHALL treat a conversation segment delimited by two cut markers as a 
 - **THEN** its stored text is reused unchanged as roll-up input (no re-summarization of its original messages), and the level-2 node is persisted alongside it — the level-1 node is neither rewritten nor deleted
 
 ### Requirement: Near-zone oversized tool_result body elision
-For a recently-kept (verbatim) tool round whose tool_result content is extremely large, the system SHALL be permitted to elide the oversized BODY to a truncation marker plus a refetch record (path/byte/line range) while preserving the tool_use block, the tool_result placement, and the tool round structure. This is a documented near-zone exception to full-body replay; it never folds or splits the round, nor does it break tool_use/tool_result pairing.
+For a verbatim tool round the system SHALL preserve the tool input and full delivered result, including the original page and continuation reference if pagination was used at execution. Replay MUST NOT elide a body, substitute a preview or require re-execution. Full underlying results SHALL remain available under the original access controls.
 
-**再取记录的形态要统一**（并入 `truncation-visibility` 的总规则）：这条要求里的 "refetch record" 之前只按 `path` 拼，而只在 `url` 上成立的结果（例如 `web_fetch`）拼出来是空的。再取记录 SHALL 按可用输入拼：有 `path` 用 `path`；没有 `path` 而有 `url` 时用 `url`（形如 `refetch via web_fetch "<网址>"`）；两者都没有时 SHALL 写明"无法自动再取，请重新给出地址"，SHALL NOT 留空。标记 SHALL 同时说清略去了多少（字符数或行数区间）。
+旧版仅存截断标记时 SHALL 保留该原件并明确缺口。禁止重新抓取网站、读取变动文件来冒充原始结果。
 
-#### Scenario: Oversized near tool_result body elided
+#### Scenario: Oversized near tool result
 
 - **WHEN** a kept (verbatim) near tool round has a tool_result body exceeding a size threshold
-- **THEN** its body is replaced by a truncation marker + refetch record, while the tool_use block and the round structure remain intact and unchanged
+- **THEN** keep the complete tool round or report capacity failure, never introduce a new elision
 
-#### Scenario: Round structure preserved on elision
+#### Scenario: Round structure preserved on replay
 
-- **WHEN** an oversized near tool_result body is elided
+- **WHEN** a large or paginated result is replayed
 - **THEN** no tool_use/tool_result pair is folded or split, and the message remains valid alternation
 
-#### Scenario: 只在 url 上成立的结果也有再取入口
+#### Scenario: 仅有网址的历史缺口
 
 - **WHEN** 被裁掉正文的那次工具调用没有 `path` 参数、只有 `url`（例如 `web_fetch`）
-- **THEN** 标记里的再取记录 SHALL 用那个 `url` 拼出可照抄的再取动作；把 `url` 分支去掉 SHALL 让对应用例失败
+- **THEN** 保留已有标记和来源，说明历史正文缺失，不调用网址补造
 
 #### Scenario: 两者都没有时说清取不回
 
 - **WHEN** 被裁掉正文的那次工具调用既没有 `path` 也没有 `url`
-- **THEN** 标记 SHALL 写明无法自动再取，SHALL NOT 留一段空的再取记录
+- **THEN** 标记 SHALL 写明无法自动再取并明确原有缺口，不虚构正文
 
 ### Requirement: Deterministic fold plan
 The system SHALL deterministically determine the **STRUCTURE** of the fold — the batch boundaries (by accumulated raw token > threshold `T` = the model context window × the configured percentage, oldest-first) and which newest content stays verbatim — as a pure function of history + config + the set of the already-closed segments (the persisted closed segmentation). Determinism means the same (history, config, closed-segmentation) yields the same fold structure; closed segments are fixed inputs, never re-derived or re-shaped (progressive closure). The system SHALL **NOT** fold a summary's token size into this pure function via any assumed compression ratio — a summary size is only known after the summarization call, so it SHALL be **measured at runtime** from the real `/v1/messages` usage (`output_tokens`), and the roll-up/reject decision SHALL be driven by that measured size (fold→measure→adjust) — the budget decides only the oldest-content omission, never when folding starts. LLM output SHALL only fill the content of already-chosen leaves; it SHALL NOT change which segments fold or the cover topology. (The singular LLM-assisted exception — the AI topic seam within a batch, constrained to memoization — see Semantic boundary selection.)
@@ -272,7 +272,7 @@ The system SHALL decide a level-2 "summary of summaries" roll-up by ONE token th
 #### Scenario: Below the threshold nothing rolls up
 
 - **WHEN** the accumulated measured tokens in each eligible level-1 run stay at or below `T`
-- **THEN** no level-2 is produced (the threshold, not a count, is what authorizes a roll-up); if the projection still does not fit the budget, the OLDEST level-2 summaries SHALL be left out of the request projection, one at a time (projection only — no data is ever deleted), and level-1 summaries and raw content SHALL NOT be left out; if even that does not fit, dispatch SHALL stop with a capacity diagnosis
+- **THEN** no level-2 is produced. If the complete projection still cannot fit, dispatch SHALL stop with a capacity diagnosis, without omitting any span
 
 #### Scenario: No count gate blocks a single large level-1
 
@@ -282,7 +282,7 @@ The system SHALL decide a level-2 "summary of summaries" roll-up by ONE token th
 #### Scenario: Level-2 is never rolled up again
 
 - **WHEN** a level-2 summary exists
-- **THEN** it is never an input to another level-2 summary; level-2 summaries are the ONLY entries that may be left out of the request projection, oldest first, and only when `I + R > C` (projection only — the data is never deleted); if leaving all of them out still does not fit, dispatch stops with a capacity diagnosis
+- **THEN** it is never an input to another level-2 summary. It MUST NOT be omitted to fit capacity. If legal recovery cannot preserve coverage, stop before dispatch
 
 ### Requirement: Send-time wait gate
 
@@ -318,7 +318,7 @@ L1、L2 沿用相同的既有 token 批次门槛 T。空闲折叠和抢占规则
 #### Scenario: No indefinite wait
 
 - **WHEN** `I + R > C` after folding and roll-up
-- **THEN** leave out only eligible L2 nodes oldest first, rechecking the complete request each time. If all legal recovery is exhausted, stop before dispatch with a capacity diagnosis. A verbatim fallback is sent only if it fits. Exceeding W alone never permits omission.
+- **THEN** stop before dispatch with a capacity diagnosis. Exceeding W alone never permits omission
 
 #### Scenario: The gate never issues a summary call to decide
 
@@ -404,9 +404,9 @@ Each summarization call's measured **input** token count (read from the same `/v
 - 原文⇒一级：这一级的内容就是那段原文；发出去时 SHALL 走原文渲染路径（保留 tool_use / tool_result / 思考块），SHALL NOT 把它拼成一段纯文本当摘要发出 —— `Compressed output is plain text` 要求摘要不带这些块，文本化等于把它们换成一段文字。
 - 一级⇒二级：这一级的正文 SHALL 是那几条一级的文本按原顺序拼接。
 
-当 I + R > C、需要从历史投影移出摘要时，SHALL **只**把最旧的合格二级摘要从这次请求里拿掉（一次一条、每拿一条重新量一次总量），一级摘要与原文 SHALL NOT 被拿掉。这一步只影响这次请求：原文与摘要 SHALL NOT 从库里删除（`Original conversation retained on disk (immutable)`）。把所有二级摘要都拿掉之后仍然装不下，系统 SHALL 在发出请求前报告容量不足及差额，并保留可恢复的历史。
+当 I + R > C 时，系统 SHALL 保留可见历史的全部区间。合法首次折叠和预算调整后仍放不下必须停止，禁止在发送或重试中省略旧二级摘要。
 
-这一条与既有规范里那两处「最旧的内容会被从投影里拿掉」的措辞是对齐的、不是推翻它们：被拿掉的正是**最旧的那一层**（二级摘要代表的就是最旧的内容）。本要求只把可拿掉的范围从"一级摘要与这一趟新产出的段"收紧成"二级摘要"。
+每个生成结果包括未被取用者均须保留，禁止为了得到更短的文本再次生成。
 
 #### Scenario: 一级压不短时按原文发、不丢
 
@@ -423,25 +423,25 @@ Each summarization call's measured **input** token count (read from the same `/v
 - **WHEN** 压缩后的实测 token 比压缩前少
 - **THEN** 取压缩后的摘要（那一侧胜出），投影里出现的是模型写的那条摘要，SHALL NOT 出现压缩前的那一段
 
-#### Scenario: 超容量时从最旧的二级摘要开始拿掉
+#### Scenario: 超容量保留最早的二级摘要
 
 - **WHEN** 完整输入与输出预留之和超出模型容量（I + R > C），而这一趟还有二级摘要
-- **THEN** SHALL 从最旧的那条二级摘要开始把它们从这次请求里拿掉，一次一条、每拿一条重新量一次总量；原文与一级摘要 SHALL NOT 被拿掉
+- **THEN** SHALL 保留全部覆盖，禁止逐条移出二级摘要。合法恢复不足时不发送并报告差额
 
 #### Scenario: 一级摘要与原文不许丢
 
 - **WHEN** 完整输入与输出预留之和超出模型容量（I + R > C），而这一趟只剩一级摘要与原文
 - **THEN** 它们一条 SHALL NOT 被拿掉
 
-#### Scenario: 拿掉二级只是这次不发
+#### Scenario: 发送失败不删除任何内容
 
-- **WHEN** 一条二级摘要因为超容量没有被发出去
+- **WHEN** 存在二级摘要且容量不足导致请求未发送
 - **THEN** `summary_nodes` 里那一行 SHALL 原样还在，它盖住的原文 SHALL 原样还在 `messages` 表里，SHALL NOT 删除任何数据
 
-#### Scenario: 可省略的二级用尽后报告容量不足
+#### Scenario: 合法恢复用尽后报告容量不足
 
-- **WHEN** 可省略的二级摘要已经用尽，仍有 I + R > C
-- **THEN** 系统 SHALL 结束该次请求并报告差额；受保护的原文和一级摘要仍可恢复
+- **WHEN** 首次合法折叠和输出预算调整后仍有 I + R > C
+- **THEN** 系统 SHALL 结束该次请求并报告差额，原文和所有层级摘要可查
 
 #### Scenario: 投影里没有洞
 
@@ -457,7 +457,7 @@ Each summarization call's measured **input** token count (read from the same `/v
 
 组会话的压缩对象 SHALL 是**每个成员自己的投影视图**（该成员看到的那份序列，见 `agent-group-chat` 的视图投影规则），SHALL NOT 是共享原文，也 SHALL NOT 是任何一份服务全组的共享摘要。摘要请求的输入整体（被折叠文本 + 参考上下文块）SHALL 只含该成员视图内的内容。
 
-本要求只换输入与存储作用域，既有压缩规则 SHALL 原样适用于该视图：阈值仍只有 `CompactionEngine.thresholdTokens(maxContextTokens, percent)` 这一个计算点，`maxContextTokens` 取**该成员实例自己的**生效窗口；`T` 仍只由 token 派生，SHALL NOT 因视图而新增任何条数、轮次或层级门槛；档位边界仍由同一个 `T` 派生（`CompactionEngine.substitutesSpan` / `bandFloorTokens` 的 1T / 2T 规则不变）；确定性、工具轮原子性、近区超长 tool_result 裁剪、二级汇总、"取小者"等既有要求一条不推翻。
+本要求只换输入与存储作用域，既有压缩规则 SHALL 原样适用于该视图：阈值仍只有 `CompactionEngine.thresholdTokens(maxContextTokens, percent)` 这一个计算点，`maxContextTokens` 取**该成员实例自己的**生效窗口；`T` 仍只由 token 派生，SHALL NOT 因视图而新增任何条数、轮次或层级门槛；档位边界仍由同一个 `T` 派生（`CompactionEngine.substitutesSpan` / `bandFloorTokens` 的 1T / 2T 规则不变）；确定性、工具轮原子性、近区工具原文保真、二级汇总、"取小者"等既有要求一条不推翻。
 
 摘要区域 SHALL 锚定**原始 `seq`**（视图剔除中间行时不漂移），投影时 SHALL 按成员把被摘要覆盖区域内的可见项替换成该成员的摘要文本，每个 span 仍恰好一种表示。摘要节点 SHALL 按 (session_id, member_id, start_seq, end_seq) 作用域存储：同一段原文在两个成员的视图里可以各有一条摘要，两条互不覆盖。
 
@@ -540,29 +540,29 @@ L1/L2 候选 SHALL 在正常完成、正文有效、作用域与覆盖仍有效�
 
 #### Scenario: 两个成员先后恢复同一条更新过的公共消息
 
-- **WHEN** A、B 均已保存覆盖同一条公共消息的摘要，该消息的可见内容更新，A 先完成重建，随后关闭重开会话，由 B 发言
-- **THEN** B 的请求反映更新后的内容；B 的过期摘要不得用于投影、合并或前文参考，A 已重建的节点仍可复用。系统 SHALL 分别确认各成员的重建进度
+- **WHEN** A、B 均已保存覆盖同一条公共消息的摘要，该消息有后续修订，A 先读到修订，随后关闭重开会话，由 B 发言
+- **THEN** B 的请求反映更新。两人旧摘要原件均可定位但不可冒充新内容。按授权投影可信来源与修订，不重新摘要已完成段
 
 ### Requirement: 历史摘要升级后按证据恢复
 
-读取旧节点时系统 SHALL 检查覆盖及完整完成的证据；证据不足则按同一可见历史回退并按需重建。迁移 SHALL 保留源消息和可验证的依赖；未验证节点不得代替原文或阻止其进入折叠计划。
+读取旧节点时系统 SHALL 检查覆盖和完成证据。证据不足保留节点、原件和可验证依赖，退至可信子段或原文。禁止把证据缺失当作系统故障未完成，禁止为旧段重发摘要请求。
 
 摘要模型的前文参考 SHALL 只从同一作用域、覆盖和完成证据有效、依赖仍然有效的节点中选择。过滤后再按既有层级、距离和数量规则选择参考。
 
 #### Scenario: 旧库含跨缺口二级节点和无停止记录的一级节点
 
-- **WHEN** 升级后首次打开该会话，重建中断并再次重开
-- **THEN** 两次均能从可信子段或原文装配请求；旧 L2 不遮蔽缺口，无完成证据的旧 L1 不因正文看似完整而获信任，重建成功后可重复读回，其他成员不受影响
+- **WHEN** 升级后首次打开该会话，迁移中断并再次重开
+- **THEN** 旧节点保留、缺口可查。旧 L2 不遮蔽缺口，未验证 L1 不冒充有效摘要。可信子段或原文可用时按序装配，不调用模型重建
 
 #### Scenario: 旧摘要不能作为前文参考流入新摘要
 
 - **WHEN** 同一成员较新的未验证旧摘要和较早的有效摘要分别含有原文里没有的唯一标记，且两条均在待压缩批次之前
 - **THEN** 实际发给 L1 摘要模型的参考块包含有效标记，排除旧标记；无有效候选时省略参考块
 
-#### Scenario: 可信节点前的历史缺口可以重建
+#### Scenario: 可信节点前的历史缺口不能重发
 
 - **WHEN** 第 1–4 条只有未验证的旧摘要，第 5–6 条已有可信摘要，前段满足现行安全分段与折叠门槛
-- **THEN** 仅为 1–4 请求重建，5–6 复用已有节点。成功后重开，两段的可信节点均可读回，模型请求中每段按序各有一种表示，后段没有被重新摘要
+- **THEN** 前段回退原文并标明旧节点缺证，后段复用，重开前后同段摘要请求均为零
 
 ### Requirement: 完整模型请求的发送预算
 
@@ -590,7 +590,7 @@ L1/L2 候选 SHALL 在正常完成、正文有效、作用域与覆盖仍有效�
 
 #### Scenario: 工具续轮与群协议暂停后恢复
 - **WHEN** 工具已执行并持久化结果，同一群步骤经现有协议纠错暂停后恢复，内存还持有工具结果、被拒提交及提醒，而组装后的候选超限
-- **THEN** 系统 SHALL 以互不重叠的历史前缀与当前步骤消息重建成员可见载荷，按原协议顺序保留各并行调用 ID 的调用与结果，以及仅在内存的纠错内容，各出现一次。合法缩小后重新检查并发送，原用户事件及已执行工具不得重放
+- **THEN** 系统 SHALL 以互不重叠的历史前缀与当前步骤消息重建成员可见载荷，按原协议顺序保留各并行调用 ID、结果及已持久化的纠错内容，各一次。合法缩小后重新检查，原用户事件及已执行工具不得重放
 
 #### Scenario: 续轮无法合法缩小
 - **WHEN** 工具执行后的续轮用尽合法恢复方式，或必需固定开销与 R 已经超窗
@@ -598,7 +598,7 @@ L1/L2 候选 SHALL 在正常完成、正文有效、作用域与覆盖仍有效�
 
 #### Scenario: 供应商明确返回上下文过长
 - **WHEN** 本地检查通过且供应商返回明确标识输入上下文超限的错误
-- **THEN** 保留原始错误归因。只有能构造符合本地预算、I 严格减小的新载荷才允许一次容量重试，同一载荷不得重发，已完成工具不得再次执行
+- **THEN** 保留原始错误归因。仅在完整覆盖不变、符合本地预算且输入严格减小时允许一次容量重试。禁止移除二级摘要或原件，禁止重发同一载荷、重做摘要或工具
 
 #### Scenario: 其他供应商错误与结束原因
 - **WHEN** 只得到一般 HTTP 400、鉴权、配额或限流、网络或流中断，或正常响应以输出达到上限结束
@@ -705,10 +705,10 @@ L1/L2 候选 SHALL 在正常完成、正文有效、作用域与覆盖仍有效�
 
 ### Requirement: 压缩生成按可见分段复用
 
-系统 SHALL 在同一数据根、会话、成员、用途、模型与协议下复用相同可见原料、提示、身份及依赖的已完成分段与选段决定。分段不得单独代替已发布摘要。发布须原子复核历史及依赖，重启、无关追加和未完成的其他分段不得令成功工作失效。
+系统 SHALL 按数据根、会话、稳定成员、层级和有序来源版本冻结已生成分段与选段决定。分段不得单独代替已发布摘要。发布原子复核历史及依赖。重启、无关追加、模型和配置变化不得令成功工作重发。
 
 #### Scenario: 失败后从断点恢复
-- **WHEN** 一批分为甲乙丙，甲乙已验证，丙网络失败，随后重启
+- **WHEN** 一批分为甲乙丙，甲乙已验证，丙有明确的系统中断且未完成证据，随后重启
 - **THEN** 甲乙不再出站，只有丙重新发起，整批通过前仍可读取原文
 
 #### Scenario: 前后台需要同一输入
@@ -717,15 +717,15 @@ L1/L2 候选 SHALL 在正常完成、正文有效、作用域与覆盖仍有效�
 
 #### Scenario: 变更与不变的输入
 - **WHEN** 追加新消息、改写旧消息、修改模板或切换成员
-- **THEN** 追加不使旧段失效。内容或依赖改变时仅重算受影响部分。不同成员永不共享。已发布有效摘要不因模板更换批量重写
+- **THEN** 追加只处理新段。修订追加为新事件。已生成来源不得再算，当前不可用的摘要改用可信子层或原文。成员之间不共享私有摘要
 
 #### Scenario: 无收益与截断
 - **WHEN** 生成结果不短于输入或被截断
-- **THEN** 无收益沿用取小规则并避免相同输入再发。截断只能在安全边界拆小后生成，不丢原文，不使用不完整输出
+- **THEN** 无收益结果仍永久保留并沿用取小规则。截断残文保留且不可发布。只有可证系统原因未完成时才允许续缺段，不得拆分重做已完成部分
 
 ### Requirement: 群摘要使用可校验的 Markdown 成员标识
 
-普通群成员摘要 SHALL 使用核心分配的作者标识，由程序验证与渲染，保留原有可信身份元数据和旧节点读取。格式失败不得原样重发整个输入。
+普通群成员摘要 SHALL 使用核心分配的作者标识，由程序验证与渲染，保留原有可信身份元数据和旧节点读取。已完成结果的格式问题不得触发任何整段或局部模型改写。
 
 #### Scenario: 同一标识出现在行动和引语
 - **WHEN** 摘要以确认的本人标识开头，代码块、引语或路径另有同样字符
@@ -733,7 +733,7 @@ L1/L2 候选 SHALL 在正常完成、正文有效、作用域与覆盖仍有效�
 
 #### Scenario: 个别标识异常
 - **WHEN** 只有某个片段存在错误
-- **THEN** 可确定的语法错误在本地修复。需要模型时仅提供问题片段及允许的作者证据，仍不可确认时保留原料，并记录原因和对应尝试
+- **THEN** 可确定的语法错误仅在本地生成可追溯的显示修正，原件不变。无法确认时保留原料并标明原因，禁止再次请求模型改写。
 
 ### Requirement: 整理模型与使用方分别预算
 
@@ -762,3 +762,24 @@ L1/L2 候选 SHALL 在正常完成、正文有效、作用域与覆盖仍有效�
 #### Scenario: 保留块超出预算
 - **WHEN** 必需的原文、固定开销和输出预留已超过窗口
 - **THEN** 预检报告差额及可解除的项目，保留原状态并拒绝超预算出站，不静默删减或反复压缩。回查返回的资料计入续轮预算
+
+### Requirement: 同一来源每层只生成一次
+
+系统 SHALL 在模型出站前按稳定作用域和有序来源原子判断生成资格，记录所有选段、尝试、分片、候选、采纳及引用关系。一级首次处理新增未封原文，二级首次合并尚未合并的连续一级，禁止以换批、换配置、重新切分、换标识或手动重试绕过。完成与有效、采纳、发布分开。任何完整输出均永久保留且不得重新生成。
+
+#### Scenario: 内容完整但发布失败或不可用
+- **WHEN** 摘要未缩短、格式不符、被抢占、晚到、索引失败、依赖变化，或模板、名字、模型、阈值、权限改变
+- **THEN** 新增同源同级生成请求为零。保留全部原文、各级输出、证据及依赖，能本地恢复则恢复，不能使用时回退到仍有权的可信子层或原文，缺口不得被掩盖
+
+#### Scenario: 明确系统故障且确实未完成
+- **WHEN** 系统故障证据与协议终态均表明该单元未生成完整结果且原授权仍有效
+- **THEN** 先核对在途任务与已存结果。只允许续做未完成单元，原尝试、残片和原因均保留并与续做关联，不自动无限循环
+
+#### Scenario: 无法判断或用户中止
+- **WHEN** 请求已发而远端结果未知、用户取消、旧库缺证、已有完整输出但持久化中断，或仅发现校验失败
+- **THEN** 不得将其当作可重做的系统未完成。禁止重新生成，能核实的恢复原件，不能核实的标明缺口
+
+#### Scenario: 并发与重分段
+- **WHEN** 前后台并发抢同段，或更新阈值使新候选与已完成来源交叉
+- **THEN** 同一作用域同层每个来源最多被一个首次生成消费，已完成部分重发零次。按实际网关尝试验证，不能只数已发布行
+

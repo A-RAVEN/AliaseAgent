@@ -218,3 +218,10 @@
 
 - **WHEN** a screenshot is captured
 - **THEN** the base64 image is returned on the screenshot response and recorded on the observability channel, and the model-visible text snapshot of navigate/click/type/snapshot carries no image data
+
+### S-d6968f6491e7f972.bf46d24100678a9d Stopping a hung browser worker does not deadlock
+
+**Deadlock-free worker teardown and scoped handle inheritance** · 主规格
+
+- **WHEN** the browser worker process hangs and fails to close stderr upon stdin EOF and `stop_worker()` is invoked
+- **THEN** the worker and its descendant processes are terminated before `g_stderr_thread.join()` is called, so teardown completes promptly without deadlocking.

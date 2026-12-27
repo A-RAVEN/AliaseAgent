@@ -1,4 +1,5 @@
 #include "searxng_search.h"
+#include "model_gateway.h"
 #include "logger.h"
 #include "tools.h"
 #include <nlohmann/json.hpp>
@@ -73,6 +74,10 @@ ProviderResult SearXNGSelfHost::search(
   LOG_INFO("SearXNG search: query=\"" + query + "\" max_results=" + std::to_string(max_results));
 
   // Build URL with URL-encoded query (task 5.2)
+  if (!ensure_curl_global_init()) {
+    result.error = {"SearXNG: curl_global_init failed", false};
+    return result;
+  }
   CURL* curl = curl_easy_init();
   if (!curl) {
     result.error = {"SearXNG: curl_easy_init failed", false};
@@ -145,7 +150,7 @@ ProviderResult SearXNGSelfHost::search(
   try {
     auto resp = json::parse(write_ctx.body);
 
-    if (!resp.contains("results") || !resp["results"].is_array()) {
+    if (!resp.is_object() || !resp.contains("results") || !resp["results"].is_array()) {
       LOG_WARN("SearXNG: response missing 'results' array");
       result.error = {"SearXNG: unexpected response format", false};
       return result;
@@ -157,11 +162,12 @@ ProviderResult SearXNGSelfHost::search(
     int count = 0;
     for (auto& item : results_array) {
       if (count >= max_results) break;
+      if (!item.is_object()) continue;
 
       SearchResult r;
-      if (item.contains("title")) r.title = item["title"].get<std::string>();
-      if (item.contains("url")) r.url = item["url"].get<std::string>();
-      if (item.contains("content")) r.content = item["content"].get<std::string>();
+      if (item.contains("title") && item["title"].is_string()) r.title = item["title"].get<std::string>();
+      if (item.contains("url") && item["url"].is_string()) r.url = item["url"].get<std::string>();
+      if (item.contains("content") && item["content"].is_string()) r.content = item["content"].get<std::string>();
 
       // Skip results with no content (malformed entries)
       if (r.content.empty() && r.title.empty() && r.url.empty()) continue;
@@ -173,7 +179,7 @@ ProviderResult SearXNGSelfHost::search(
     LOG_INFO("SearXNG: " + std::to_string(result.results.size()) + " results (from " +
              std::to_string(results_array.size()) + " total)");
 
-  } catch (const json::parse_error& e) {
+  } catch (const json::exception& e) {
     LOG_ERR("SearXNG: JSON parse error — " + std::string(e.what()));
     result.error = {"SearXNG: failed to parse response", false};
     return result;

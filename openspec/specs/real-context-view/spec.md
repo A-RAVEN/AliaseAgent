@@ -4,7 +4,7 @@
 Let the user inspect the exact context the application hands to the model gateway on a main-conversation request — the system prompt, the tool definitions, and every message with its content blocks — instead of only the rendered chat bubbles. What the model actually reads is what this view shows, so a surprising answer can be traced to the input that produced it, and the raw request can be copied out for diagnosis.
 ## Requirements
 ### Requirement: Context snapshot capture
-The system SHALL capture, for every main-conversation request it sends to the model gateway, a deep-copied snapshot of the exact context being sent (`systemPrompt`, `messages`, `toolsJson`, plus request parameters `model`, `thinkingMode`, `thinkingEffort`), and expose it as a readable getter `ChatScreenState.contextSnapshot`. The snapshot SHALL be captured at the moment each request is sent (per tool round), NOT reconstructed from the persisted history or `_chatItems`.
+The system SHALL preserve every actual request and response in order at the application gateway boundary, including exact serialized bytes, model settings, system, tool definitions and messages. The latest getter SHALL select from durable originals, never reconstruct from chat history.
 
 #### Scenario: Single-turn send captures snapshot
 - **WHEN** a turn is sent with no tool calls
@@ -15,12 +15,12 @@ The system SHALL capture, for every main-conversation request it sends to the mo
 - **THEN** the most recent `contextSnapshot.messages` includes the accumulated assistant(tool_use) and user(tool_result) rounds actually sent on the last request
 
 #### Scenario: No snapshot ever captured shows a placeholder
-- **WHEN** no send has occurred since the app started (no snapshot captured in any session)
+- **WHEN** the selected session and member have never sent a request and no legacy gap exists
 - **THEN** `contextSnapshot` is null and the context view shows a placeholder
 
-#### Scenario: Session switch retains the last snapshot, labeled
+#### Scenario: Session switch isolates history
 - **WHEN** the user switches to a session that has not sent, but a prior session captured a snapshot
-- **THEN** `contextSnapshot` is not null and holds the prior session's snapshot, labeled with its sessionId (the view shows "snapshot for session=&lt;id&gt;"), rather than a placeholder
+- **THEN** the selected session shows its own empty state and never exposes another session’s snapshot
 
 ### Requirement: View mode toggle
 The system SHALL provide a control in the conversation area that toggles between the original conversation view (`ChatArea`) and the real context view (`ContextView`), defaulting to the conversation view.
@@ -49,11 +49,11 @@ The real context view SHALL render every content block of each message in the ca
 - **THEN** the view renders each summary block as its own labeled summary region (not merged into one paragraph)
 
 ### Requirement: Context fidelity boundary
-The real context view SHALL scope itself to the main-conversation request: it SHALL display the `systemPrompt`, `messages`, and `toolsJson` of that request and SHALL NOT display the seam-selector or summarizer requests that also call the gateway during a folding turn. For a `tool_result`, the view SHALL show exactly what was transmitted on that request. It MUST distinguish the full result, an excerpt and a continuation reference using actual request data. It MUST NOT reconstruct a fuller body from local history and present it as model input.
+The view SHALL distinguish main requests from separately selectable seam, summary and other auxiliary attempts. Show only actual sent input for the selected request. Identify full results, original pages and historical elisions exactly as sent. Never fill them from later records. Expose actual output, interruption, tool and delivery events separately.
 
-#### Scenario: Excludes internal folding requests
+#### Scenario: Separates internal folding requests
 - **WHEN** a folding turn also fires seam-selector and summarizer gateway calls
-- **THEN** the context view shows only the main-conversation request's context, and does not surface those internal calls
+- **THEN** the main view shows its actual input only and each auxiliary request is independently readable
 
 #### Scenario: Shows the raw live-sent tool_result body
 - **WHEN** the main request includes a complete tool result longer than 8000 UTF-16 units
@@ -75,19 +75,19 @@ The real context view SHALL present the system prompt, the tool definitions, and
 - **THEN** the view provides a selectable raw JSON rendering of the captured context (system prompt + messages + tools) that can be copied
 
 ### Requirement: Test observability of the context view
-The real context view SHALL be observable by tests: `ChatScreenState.contextSnapshot` SHALL be readable, and the view's contents SHALL be attributable from test output via the existing observability convention (debugPrint before assert / `FakeSidecar.lastMessagesJson` headless channel / a live `dumpContext`).
+The real context view SHALL be verifiable through authorized in-product reads. Component fixtures may compare synthetic inputs locally. Real acceptance MUST use the original group records, without a second capture, output dump or exported messages.
 
 #### Scenario: Snapshot readable by a widget test
-- **WHEN** a widget test drives a send with a fake sidecar
-- **THEN** the test reads `ChatScreenState.contextSnapshot` and the captured messages match what was actually sent
+- **WHEN** a component test drives a synthetic send
+- **THEN** the test verifies the presented blocks against the synthetic input
 
-#### Scenario: Headless channel reports the sent projection
-- **WHEN** a compaction projection is sent
-- **THEN** `FakeSidecar.lastMessagesJson` reflects the same projection the snapshot captured, before any assert
+#### Scenario: Original history survives restart
+- **WHEN** an authorized reader opens a previous request after restart
+- **THEN** original bytes remain verifiable through the same application with no model call
 
 ### Requirement: What the real context view shows while compaction runs
 
-While compaction is running, the real context view SHALL show the compaction status indicator pinned at the top of the view (not scrolling with the message list), and that indicator SHALL state that the content below is the previously sent request and that the compacted result appears only on the next send. The view SHALL NOT display content that has not been sent: summaries being generated during compaction SHALL NOT appear here, which keeps the existing fidelity boundary (this view shows the main-conversation request only, never the seam-selector or summarizer requests). When no snapshot has been captured yet, the indicator SHALL appear together with the existing no-snapshot placeholder. The indicator SHALL disappear from this view when compaction ends.
+During compaction the real context view SHALL pin status above the selected request and distinguish previously sent input from upcoming results. Internal attempts remain separately readable. If no request was sent for the selected member, show a placeholder with status. Clear status when compaction ends.
 
 #### Scenario: Compaction running while this view is shown
 - **WHEN** a compaction is running and the user is on (or switches to) the real context view
@@ -98,9 +98,18 @@ While compaction is running, the real context view SHALL show the compaction sta
 - **THEN** the view does not show that summary text, and the content below is still the previously sent request
 
 #### Scenario: No snapshot captured yet
-- **WHEN** no request has been sent since the app started, and a compaction is running for the first send
+- **WHEN** no request has ever been sent for that member and a compaction is running for the first send
 - **THEN** the indicator appears together with the existing no-snapshot placeholder
 
 #### Scenario: Indicator clears with compaction
 - **WHEN** compaction ends
 - **THEN** the indicator disappears from this view as well
+
+### Requirement: 历史步骤定位
+
+系统 SHALL 从原群现有成员视图选择发送、请求及事件，默认仍为普通聊天。用量、原件缺失、未发送、读取失败、外部执行器不可见内容分别说明。
+
+#### Scenario: 旧群有用量无正文
+- **WHEN** 已有请求用量但该次没有可验证的历史输入
+- **THEN** 明示对应缺口和可用原件，不展示为没发过言，不用相邻调用、当前工具列表或历史重建替代
+

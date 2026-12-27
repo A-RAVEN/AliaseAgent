@@ -42,6 +42,7 @@ import type { BrowserScreenshotParams, BrowserScreenshotResult } from './browser
 import { ChatScreen } from './components/ChatScreen';
 import { ChatShell } from './components/ChatShell';
 import { PhoneNavigation, usePhoneNavigation } from './layout/phoneNavigation';
+import { LegacyReview } from './components/LegacyReview';
 import { GlobalSettingsMenu } from './components/GlobalSettingsMenu';
 import { MobileAccess } from './components/MobileAccess';
 import { GeneratedImageClient, ReadChatAttachment } from './components/GeneratedImage';
@@ -178,6 +179,40 @@ function GroupLoading({ error }: { error: string | null }) {
   );
 }
 
+export const MAX_ATTACHMENT_DATA_URLS = 128;
+
+/**
+ * Insert or refresh an attachment data URL while bounding total entries.
+ * Active avatar paths in `protectedPaths` are never evicted so user and
+ * template avatars do not regress to identicons under long image histories.
+ */
+export function insertBoundedAttachment(
+  previous: Record<string, string | null>,
+  path: string,
+  value: string | null,
+  protectedPaths: ReadonlySet<string>,
+  limit = MAX_ATTACHMENT_DATA_URLS,
+): { next: Record<string, string | null>; evicted: string[] } {
+  const next: Record<string, string | null> = {};
+  for (const [key, entry] of Object.entries(previous)) {
+    if (key !== path) next[key] = entry;
+  }
+  next[path] = value;
+  const evicted: string[] = [];
+  const keys = Object.keys(next);
+  let excess = keys.length - limit;
+  if (excess > 0) {
+    for (const key of keys) {
+      if (excess <= 0) break;
+      if (key === path || protectedPaths.has(key)) continue;
+      delete next[key];
+      evicted.push(key);
+      excess -= 1;
+    }
+  }
+  return { next, evicted };
+}
+
 export default function App() {
   // 重连/心跳四参数来自 tokens（可配、有文档键表），不在这里写数字。
   const client = useMemo(() => new RpcClient({
@@ -217,6 +252,9 @@ export default function App() {
   const [creationReady, setCreationReady] = useState(false);
   const [templates, setTemplates] = useState<string[]>([]);
   const templateRequest = useRef(0);
+  const profileRequest = useRef(0);
+  const groupOptionsRequest = useRef(0);
+  const avatarPathsRef = useRef<Set<string>>(new Set());
   const [capabilityRevision, refreshCapability] = useState(0);
   const [switchFailure, setSwitchFailure] = useState<AgentSwitchFailure | null>(null);
   const [attachmentDataUrls, setAttachmentDataUrls] = useState<Record<string, string | null>>({});
@@ -225,6 +263,7 @@ export default function App() {
   } | null>(null);
   const capabilityRequest = useRef(0);
   // 用户资料与模板摘要（change `chat-bubbles-avatars`）：头像路径从这两处来。
+  const [devReview, setDevReview] = useState(false);
   const [profile, setProfile] = useState<Profile | null>(null);
   const [profileError, setProfileError] = useState<string | null>(null);
   // 浏览器按需截图的轮询间隔（change `browser-headless-panel`）：来自 config.get 的
@@ -433,9 +472,27 @@ export default function App() {
             { path },
           );
           const dataUrl = `data:${result.mediaType};base64,${result.base64}`;
-          setAttachmentDataUrls((previous) => ({ ...previous, [path]: dataUrl }));
+          setAttachmentDataUrls((previous) => {
+            const { next, evicted } = insertBoundedAttachment(
+              previous,
+              path,
+              dataUrl,
+              avatarPathsRef.current,
+            );
+            for (const removed of evicted) requestedAttachments.current.delete(removed);
+            return next;
+          });
         } catch {
-          setAttachmentDataUrls((previous) => ({ ...previous, [path]: null }));
+          setAttachmentDataUrls((previous) => {
+            const { next, evicted } = insertBoundedAttachment(
+              previous,
+              path,
+              null,
+              avatarPathsRef.current,
+            );
+            for (const removed of evicted) requestedAttachments.current.delete(removed);
+            return next;
+          });
         }
       }
     },
@@ -476,8 +533,12 @@ export default function App() {
    * 但不得挡住聊天屏 / 群视图 —— 这里只记错误文本，不抛给上层。
    */
   const loadProfile = useCallback(async () => {
+    const request = ++profileRequest.current;
+    const scope = verifiedStorage.current;
+    const isCurrent = () => request === profileRequest.current && scope === verifiedStorage.current;
     try {
       const result = await client.request<ConfigGetResult>('config.get');
+      if (!isCurrent()) return;
       setProfile(result.profile ?? null);
       const interval = result.browser?.screenshot?.intervalMs;
       setBrowserScreenshotIntervalMs(
@@ -487,6 +548,7 @@ export default function App() {
       );
       setProfileError(null);
     } catch (profileLoadError: unknown) {
+      if (!isCurrent()) return;
       setProfile(null);
       setBrowserScreenshotIntervalMs(null);
       setProfileError(errorText(profileLoadError));
@@ -817,14 +879,19 @@ export default function App() {
 
   /** 模板 / 工具目录 / 思考档位（覆盖层编辑器用）。 */
   const loadGroupOptions = useCallback(async () => {
+    const request = ++groupOptionsRequest.current;
+    const scope = verifiedStorage.current;
+    const isCurrent = () => request === groupOptionsRequest.current && scope === verifiedStorage.current;
     try {
       const result = await client.request<{
         tools: string[];
         thinkingEfforts: string[];
       }>('template.list');
+      if (!isCurrent()) return;
       setGroupToolNames(result.tools ?? []);
       setGroupEfforts(result.thinkingEfforts ?? []);
     } catch {
+      if (!isCurrent()) return;
       setGroupToolNames([]);
       setGroupEfforts([]);
     }
@@ -1069,6 +1136,7 @@ export default function App() {
       }
       if (generation !== connectionGeneration) return;
       atomicCreation.current = identity?.atomicGroupCreate === true && identity.groupCreateStatus === true && !!coreChatStorageScope(coreWsUrl, import.meta.env.MODE, identity);
+      setDevReview(identity?.profile === 'dev' && identity?.historyChunks === true);
       setCreationReady(atomicCreation.current);
       historyCapability(client, identity?.historyChunks === true);
       hasSessionListEvents.current = identity?.sessionListEvents === true;
@@ -1115,6 +1183,8 @@ export default function App() {
       setVideoCommand(undefined);
       setEditorRequest(undefined);
       templateRequest.current++;
+      profileRequest.current++;
+      groupOptionsRequest.current++;
       verifiedStorage.current = null;
       atomicCreation.current = false;
       setCreationReady(false);
@@ -1137,15 +1207,13 @@ export default function App() {
       }).catch((error: unknown) => {
         if (generation !== connectionGeneration) return;
         setError(errorText(error));
-        if (remoteMobile) {
-          verifiedStorage.current = null;
-          atomicCreation.current = false;
-          setCreationReady(false);
-          setStatus('reconnecting');
-          retryInit = window.setTimeout(() => {
-            if (generation === connectionGeneration) void client.connect(coreWsUrl).catch(() => {});
-          }, 3000);
-        }
+        verifiedStorage.current = null;
+        atomicCreation.current = false;
+        setCreationReady(false);
+        setStatus('reconnecting');
+        retryInit = window.setTimeout(() => {
+          if (generation === connectionGeneration) void client.connect(coreWsUrl).catch(() => {});
+        }, 3000);
       });
     });
     const offWorkspace = client.onWorkspaceShow((destination) => {
@@ -1663,6 +1731,7 @@ export default function App() {
     for (const member of groupSummary?.members ?? []) add(templateAvatarPaths[member.template]);
     return [...paths];
   }, [profile, templateAvatarPaths, groupSummary]);
+  avatarPathsRef.current = new Set(avatarPaths);
 
   useEffect(() => {
     if (avatarPaths.length > 0) void resolveAttachments(avatarPaths);
@@ -1726,6 +1795,8 @@ export default function App() {
           {/* 管理入口收归左栏底部（change `global-settings-menu` D1/D5）：菜单在用户头像块
               之上，<aside> 常驻 ⇒ 单聊 / 群聊 / 空选中都能开管理页。 */}
           <button className="w-full px-3 py-2 text-left text-sm text-muted hover:text-fg" onClick={() => openPanel('mobile-access')}>{remoteMobile ? '当前电脑' : '连接手机'}</button>
+          {devReview && !remoteMobile && status === "open" && <LegacyReview client={client} hasDraftImages={() =>
+            [...singleDrafts.getSnapshot().values(), ...groupDrafts.getSnapshot().values()].some(d=>!!d.images?.length)} />}
           <GlobalSettingsMenu
             onOpenProviders={() => openPanel('providers')}
             onOpenTemplates={() => openPanel('templates')}

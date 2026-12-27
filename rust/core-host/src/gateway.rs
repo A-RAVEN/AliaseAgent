@@ -87,13 +87,22 @@ pub struct GatewayReservation {
     slot: OwnedSemaphorePermit,
 }
 
+pub(crate) type BodyWriter = Box<dyn Fn(&str,&[u8])->bool + Send + Sync>;
+
 impl GatewayReservation {
+    pub(crate) fn start_recorded(self, request: GatewayRequest, writer:BodyWriter) -> io::Result<GatewayCall> {
+        if self.gateway.native.bind_writer.is_none() || self.gateway.native.observe.is_none() {
+            return Err(io::Error::other("网关库不支持保存对话原件，未发送请求，请更新配套工具库"));
+        }
+        self.gateway.start_inner(request,true,Some(self.slot),Some(writer))
+    }
+    #[cfg(test)]
     pub fn start_with_upload(
         self,
         request: GatewayRequest,
         observe: bool,
     ) -> io::Result<GatewayCall> {
-        self.gateway.start_inner(request, observe, Some(self.slot))
+        self.gateway.start_inner(request, observe, Some(self.slot),None)
     }
 }
 
@@ -133,7 +142,7 @@ impl Gateway {
         request: GatewayRequest,
         observe: bool,
     ) -> io::Result<GatewayCall> {
-        self.start_inner(request, observe, None)
+        self.start_inner(request, observe, None,None)
     }
 
     fn start_inner(
@@ -141,6 +150,7 @@ impl Gateway {
         request: GatewayRequest,
         observe: bool,
         reserved: Option<OwnedSemaphorePermit>,
+        writer: Option<BodyWriter>,
     ) -> io::Result<GatewayCall> {
         let runtime = tokio::runtime::Handle::try_current()
             .map_err(|_| io::Error::other("gateway requires an active Tokio runtime"))?;
@@ -175,6 +185,8 @@ impl Gateway {
                     return;
                 }
                 let state = Callbacks {
+                    writer,
+                    write_failed: std::sync::atomic::AtomicBool::new(false),
                     queue: EventQueue {
                         send,
                         runtime,
@@ -194,6 +206,9 @@ impl Gateway {
                     .unwrap_or_else(|| {
                         GatewayEvent::failure("gateway exited without a terminal event")
                     });
+                let outcome=if state.write_failed.load(std::sync::atomic::Ordering::Acquire) {
+                    GatewayEvent::failure("对话原件写入失败，已停止传输。请检查可用空间和数据库状态")
+                } else { outcome };
                 drop(state);
                 drop(slot);
                 let _ = done.send(outcome);
@@ -312,6 +327,8 @@ impl TryFrom<GatewayRequest> for NativeRequest {
 }
 
 struct Callbacks {
+    writer: Option<BodyWriter>,
+    write_failed: std::sync::atomic::AtomicBool,
     queue: EventQueue,
     native: Arc<NativeTransport>,
     terminal: Mutex<Option<GatewayEvent>>,
@@ -372,6 +389,21 @@ unsafe fn event_text(text: *const c_char) -> String {
             .to_string_lossy()
             .into_owned()
     }
+}
+
+unsafe extern "C" fn write_body(user:*mut c_void,phase:i32,ptr:*const c_char,len:u64)->i32{
+    // C++ joins the curl thread before returning from send. The body may
+    // contain NULs or splits in a UTF-8 sequence. Never decode it here.
+    let state=unsafe{&*user.cast::<Callbacks>()};
+    let ok=std::panic::catch_unwind(std::panic::AssertUnwindSafe(||{
+        let Ok(size)=usize::try_from(len) else{return false};
+        if ptr.is_null() || size>isize::MAX as usize{return false;}
+        let bytes=unsafe{std::slice::from_raw_parts(ptr.cast::<u8>(),size)};
+        let kind=match phase{0=>"request",1=>"response",2=>"http.status",_=>return false};
+        state.writer.as_ref().is_some_and(|write|write(kind,bytes))
+    })).unwrap_or(false);
+    if !ok {state.write_failed.store(true,std::sync::atomic::Ordering::Release);}
+    i32::from(ok)
 }
 
 unsafe extern "C" fn on_upload(user: *mut c_void, body: *const c_char) {
@@ -435,6 +467,8 @@ unsafe extern "C" fn on_done(
     state.native.cancel();
 }
 
+type BodyCallback=unsafe extern "C" fn(*mut c_void,i32,*const c_char,u64)->i32;
+type BindWriter=unsafe extern "C" fn(*mut c_void,BodyCallback,*mut c_void);
 type Observe = unsafe extern "C" fn(*mut c_void, Stream, *mut c_void);
 type Create = unsafe extern "C" fn() -> *mut c_void;
 type Destroy = unsafe extern "C" fn(*mut c_void);
@@ -466,9 +500,10 @@ struct NativeApi {
     destroy: Destroy,
     cancel: Cancel,
     send: SendMessage,
+    bind_writer: Option<BindWriter>,
     observe: Option<Observe>,
     #[cfg(windows)]
-    _library: windows::Library,
+    _library: Arc<windows::Library>,
 }
 
 #[cfg(not(windows))]
@@ -502,6 +537,9 @@ impl NativeTransport {
         let [key, url, model, system, messages, tools, thinking, effort] =
             request.args.each_ref().map(|value| value.as_ptr());
         unsafe {
+            if state.writer.is_some() && let Some(bind)=self.api.bind_writer {
+                bind(self.handle.as_ptr(), write_body, std::ptr::from_ref(state).cast_mut().cast());
+            }
             if observe && let Some(register) = self.api.observe {
                 register(
                     self.handle.as_ptr(),
@@ -544,14 +582,16 @@ impl Drop for NativeTransport {
 #[cfg(windows)]
 mod windows {
     use super::*;
+    use std::collections::HashMap;
     use std::os::windows::ffi::OsStrExt;
+    use std::path::PathBuf;
     use windows_sys::Win32::Foundation::{FARPROC, FreeLibrary, HMODULE};
     use windows_sys::Win32::System::LibraryLoader::{
         GetProcAddress, LOAD_LIBRARY_SEARCH_DEFAULT_DIRS, LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR,
         LoadLibraryExW,
     };
 
-    pub(super) struct Library(HMODULE);
+    pub(super) struct Library(pub(super) HMODULE);
 
     // Windows module handles may be used from any thread. Symbols are held only
     // by the NativeApi that retains this module reference.
@@ -564,7 +604,31 @@ mod windows {
         }
     }
 
+    static LIBRARY_CACHE: OnceLock<Mutex<HashMap<PathBuf, Arc<Library>>>> = OnceLock::new();
+
     impl Library {
+        fn cached(resolved: &Path) -> io::Result<Arc<Self>> {
+            let cache = LIBRARY_CACHE.get_or_init(|| Mutex::new(HashMap::new()));
+            let mut map = cache.lock().unwrap();
+            if let Some(existing) = map.get(resolved) {
+                return Ok(Arc::clone(existing));
+            }
+            let name: Vec<u16> = resolved.as_os_str().encode_wide().chain(Some(0)).collect();
+            let handle = unsafe {
+                LoadLibraryExW(
+                    name.as_ptr(),
+                    std::ptr::null_mut(),
+                    LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR | LOAD_LIBRARY_SEARCH_DEFAULT_DIRS,
+                )
+            };
+            if handle.is_null() {
+                return Err(io::Error::last_os_error());
+            }
+            let lib = Arc::new(Library(handle));
+            map.insert(resolved.to_path_buf(), Arc::clone(&lib));
+            Ok(lib)
+        }
+
         fn symbol(&self, name: &CStr) -> io::Result<FARPROC> {
             let address = unsafe { GetProcAddress(self.0, name.as_ptr().cast()) };
             if address.is_none() {
@@ -584,18 +648,7 @@ mod windows {
                 ));
             }
             let resolved = path.canonicalize()?;
-            let name: Vec<u16> = resolved.as_os_str().encode_wide().chain(Some(0)).collect();
-            let handle = unsafe {
-                LoadLibraryExW(
-                    name.as_ptr(),
-                    std::ptr::null_mut(),
-                    LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR | LOAD_LIBRARY_SEARCH_DEFAULT_DIRS,
-                )
-            };
-            if handle.is_null() {
-                return Err(io::Error::last_os_error());
-            }
-            let library = Library(handle);
+            let library = Library::cached(&resolved)?;
             // These exact signatures are declared in sidecar/include/sidecar_api.h.
             Ok(Self {
                 create: unsafe {
@@ -618,6 +671,8 @@ mod windows {
                         library.symbol(c"send_message_with_userdata_v2")?,
                     )
                 },
+                bind_writer: library.symbol(c"bind_gateway_body_writer").ok()
+                    .map(|f| unsafe { std::mem::transmute::<FARPROC, BindWriter>(f) }),
                 observe: library
                     .symbol(c"observe_gateway_upload")
                     .ok()
@@ -1043,5 +1098,18 @@ pub(crate) mod tests {
              usage["cache_read_input_tokens"] == 7 && usage["cache_creation_input_tokens"] == 11));
         normal_server.await.unwrap();
         slow_server.await.unwrap();
+    }
+
+    #[cfg(windows)]
+    #[tokio::test(flavor = "multi_thread")]
+    #[ignore = "requires ALIASAGENT_TEST_GATEWAY_DLL pointing at the compiled sidecar"]
+    async fn repeated_open_and_drop_reuses_cached_library() {
+        let sidecar = std::env::var_os("ALIASAGENT_TEST_GATEWAY_DLL").expect("set test DLL path");
+        let g1 = Gateway::open(Path::new(&sidecar)).unwrap();
+        let g2 = Gateway::open(Path::new(&sidecar)).unwrap();
+        assert!(Arc::ptr_eq(&g1.native._library, &g2.native._library));
+        drop(g1);
+        let g3 = Gateway::open(Path::new(&sidecar)).unwrap();
+        assert!(Arc::ptr_eq(&g2.native._library, &g3.native._library));
     }
 }

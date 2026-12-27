@@ -101,6 +101,16 @@ fn acquire(
 
 // chat::drain or chat::idle excludes new turns while a session or member is
 // being changed. Screenshot requests may only borrow existing entries.
+// Refuse an old-session sweep if a tool could still need its context.
+// dispose() is destructive (including spill files) and must never be a preflight.
+pub(crate) fn no_contexts(core:&Core,ids:&[String])->Result<(),RpcError>{
+    let state=core.contexts.lock().unwrap();
+    if state.closed || state.entries.iter().any(|((sid,_),entry)|ids.contains(sid) &&
+        (entry.library.lock().unwrap().is_some() || entry.gate.try_write().is_err())) {
+        return Err(RpcError::invalid("旧会话仍有工具上下文，未清理"));
+    }
+    Ok(())
+}
 pub(crate) async fn dispose(
     core: &Core,
     session: &str,

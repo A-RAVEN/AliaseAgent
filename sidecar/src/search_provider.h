@@ -91,6 +91,11 @@ bool deepseek_provider_is_available(bool section_seen,
 // Provider registry
 // ---------------------------------------------------------------------------
 
+/// Parse and apply search provider configuration JSON directly (reusable by
+/// ensure_search_infra_impl and unit tests without std::call_once lock-in).
+bool apply_search_config_json(const std::string& search_config_json,
+                              std::string& error_out);
+
 /// Initialize search infrastructure from caller config JSON.
 /// Parses per-provider credentials and caches them into provider instances.
 /// Performs SearXNG liveness check once (TCP connect to localhost:8888, 2s timeout).

@@ -9,18 +9,46 @@ const rendererDocument = `<!doctype html><meta charset="utf-8">
   <meta http-equiv="x-dns-prefetch-control" content="off"><body></body>`;
 
 // The bootstrap never parses the report. It creates a blob worker so
-// the worker inherits this opaque origin and restrictive CSP.
+// the worker inherits this opaque origin and restrictive CSP, and cleans up
+// any prior worker/blob URL on StrictMode re-mount, prop updates, or dispose.
 const workerContainer = `<!doctype html><meta charset="utf-8">
   <meta http-equiv="Content-Security-Policy" content="${denyResources}; script-src 'nonce-bootstrap' 'unsafe-eval' blob:; worker-src blob:">
   <script nonce="bootstrap">
+    let activeWorker = null;
+    let activeUrl = null;
+    let activePort = null;
+    const teardown = () => {
+      if (activeWorker) {
+        try { activeWorker.terminate(); } catch {}
+        activeWorker = null;
+      }
+      if (activeUrl) {
+        try { URL.revokeObjectURL(activeUrl); } catch {}
+        activeUrl = null;
+      }
+      if (activePort) {
+        try { activePort.close(); } catch {}
+        activePort = null;
+      }
+    };
     addEventListener('message', (event) => {
-      if (event.source !== parent || event.ports.length !== 1) return;
+      if (event.source !== parent) return;
+      if (event.data && event.data.dispose === true) {
+        teardown();
+        return;
+      }
+      if (event.ports.length !== 1) return;
+      teardown();
       const port = event.ports[0];
+      activePort = port;
       const moduleUrl = (source) => URL.createObjectURL(new Blob([source], {type:'text/javascript'}));
       try {
         const entry = moduleUrl(event.data.worker);
+        activeUrl = entry;
         const worker = new Worker(entry);
+        activeWorker = worker;
         worker.onmessage = (event) => {
+          if (worker !== activeWorker) return;
           const message = event.data;
           if (typeof message?.markup !== 'string' || !Array.isArray(message.painted)) return;
           const painted = message.painted.filter(item => item?.image instanceof ImageBitmap);
@@ -28,16 +56,19 @@ const workerContainer = `<!doctype html><meta charset="utf-8">
             painted.map(item => item.image));
         };
         worker.onerror = (event) => {
+          if (worker !== activeWorker) return;
           console.warn(event.message || 'HTML preview worker failed to load');
           port.postMessage({failed:true});
         };
-        port.onmessage = (event) => worker.postMessage(event.data);
+        port.onmessage = (event) => {
+          if (worker === activeWorker) worker.postMessage(event.data);
+        };
         worker.postMessage({html:event.data.html});
       } catch (error) {
         console.warn(error);
         port.postMessage({failed:true});
       }
-    }, {once:true});
+    });
   </script>`;
 
 const eventTypes = ['click', 'input', 'change', 'submit'];
@@ -85,13 +116,14 @@ export function ReferenceHtmlPreview({ html, close }: { html: string; close: () 
   useEffect(() => {
     if (!renderReady || !workerReady || !renderer.current?.contentDocument || !container.current?.contentWindow) return;
     const doc = renderer.current.contentDocument;
+    const containerWindow = container.current.contentWindow;
     renderMarkup(doc, html);
     const { port1, port2 } = new MessageChannel();
     const domSource = linkedomSource.replace(/^export \{[^\n]*\};?$/m, '');
     // LinkeDOM's module declarations remain private to its setup, including
     // names such as fetch that also exist on the native worker global.
     const worker = `(() => {const parseHTML = (() => {${domSource}\nreturn parseHTML;})();\n${workerSource}})();`;
-    container.current.contentWindow.postMessage({ html, worker }, '*', [port2]);
+    containerWindow.postMessage({ html, worker }, '*', [port2]);
     let lastMarkup = html;
     port1.onmessage = ({ data }: MessageEvent<WorkerRender | { failed: true }>) => {
       if ('failed' in data) {
@@ -142,6 +174,7 @@ export function ReferenceHtmlPreview({ html, close }: { html: string; close: () 
     eventTypes.forEach(type => doc.addEventListener(type, send));
     doc.addEventListener('keydown', keydown);
     return () => {
+      try { containerWindow.postMessage({ dispose: true }, '*'); } catch {}
       port1.close();
       eventTypes.forEach(type => doc.removeEventListener(type, send));
       doc.removeEventListener('keydown', keydown);

@@ -6,7 +6,7 @@ const GROUP_ATTRIBUTION: &str = concat!(
     "摘要时必须原样保留「某某 说：」这种归属，不得把它们改写成第一人称。"
 );
 
-fn shape(rows: &[Value]) -> Vec<Value> {
+pub(super) fn shape(rows: &[Value]) -> Vec<Value> {
     rows.iter().map(|row|json!({"seq":row["seq"],"raw":0,"role":row["role"],"tools":row["toolCalls"].is_array()})).collect()
 }
 
@@ -71,7 +71,7 @@ pub(super) async fn seam(turn: &Turn, cfg: &Config, rows: &[Value], choice: &Val
         turn,
         cfg,
         "seam",
-        &json!([proof(rows), count]),
+        &json!([rows.iter().map(|r|(&r["id"],&r["proof"])).collect::<Vec<_>>(),count]),
         system,
         &messages,
         None,
@@ -295,6 +295,9 @@ fn batches<'a>(
     level: i64,
 ) -> Result<Vec<Batch<'a>>, RpcError> {
     let mut full = batch(turn, cfg, source, refs, level)?;
+    if !full.fits && checkpoint::completed(turn,if level==1 {"l1"} else {"l2"},&full.basis)? {
+        return Ok(vec![full]);
+    }
     if !full.fits && !refs.is_empty() {
         if refs.len() > 1 {
             for r in refs.clone().into_iter().rev() {
@@ -389,17 +392,13 @@ fn validate_source(turn: &Turn, source: &[Value], refs: &[&Node], level: i64) ->
     check_nodes(&conn, turn, &deps)
 }
 
-// Do not let a repair invent an author. A decorated tag must already
-// contain one unambiguous alias. Only the tag (never the history or
-// the rest of the draft) can go back to the model.
-async fn member_part(
-    turn: &Turn,
+// A completed draft is immutable. Only resolve one unambiguous tag locally.
+fn member_part(
     cfg: &Config,
     input: &Batch<'_>,
     output: &checkpoint::Part,
     member: &str,
     level: i64,
-    validate: impl FnOnce() -> Result<(), RpcError>,
 ) -> RpcResult {
     let name = &cfg
         .members
@@ -420,33 +419,6 @@ async fn member_part(
                 .filter(|id| input.authors.names.contains_key(*id));
             let id = ids.next().ok_or_else(invalid)?;
             if ids.next().is_some() {
-                return Err(invalid());
-            }
-            let system = "仅整理这一处作者标记。若标记确实指向给出的作者代号，只输出 <@代号>，否则输出 ?。不得猜测。";
-            let messages =
-                [json!({"role":"user","content":json!({"tag":bad,"alias":id}).to_string()})];
-            let fix = checkpoint::request(
-                turn,
-                cfg,
-                "summary_repair",
-                &json!([id]),
-                system,
-                &messages,
-                Some(&output.id),
-                validate,
-            )
-            .await?;
-            let accepted = fix.text == format!("<@{id}>");
-            checkpoint::outcome(
-                turn,
-                &fix.id,
-                if accepted {
-                    "corrected_tag"
-                } else {
-                    "unsafe_tag"
-                },
-            )?;
-            if !accepted {
                 return Err(invalid());
             }
             input
@@ -574,7 +546,7 @@ async fn summarize(
         let result = if text.trim().is_empty() {
             Err(failed("empty_summary"))
         } else if let Some(member) = turn.member() {
-            member_part(turn, cfg, &input, &output, member, level, validate).await
+            member_part(cfg, &input, &output, member, level)
         } else {
             Ok(json!({"text":text}))
         };
@@ -735,8 +707,29 @@ fn assess(
         "provider":snap.map(|s|json!(s.provider)).unwrap_or_else(||cfg.template["provider"].clone()),
         "consumerModel":cfg.model,"consumerWindow":cfg.window,"crossModel":cross,"level":level,"lo":lo,"hi":hi,
         "generationTokens":cost,"projectionBefore":before,"projectionAfter":after,"accepted":accepted});
+    let mut sources=Vec::new();
     for id in ids {
-        db.execute("UPDATE gateway_attempts SET record=json_set(record,'$.compaction.generation',json(?),'$.compaction.outcome',?)
+        let raw:String=db.query_row("SELECT record FROM gateway_attempts WHERE attempt_id=? AND session_id=? AND member_id IS ?",
+            params![id,turn.sid,turn.member()],|r|r.get(0))?;
+        let prior:Value=serde_json::from_str(&raw)?;
+        // Publication may be interrupted before generation metadata exists.
+        // Each completed shard already carries its own immutable request identity.
+        let template=&prior["summaryTemplate"];
+        sources.push(json!({"id":id,"template":template["template"],"version":template["version"],
+           "provider":prior["provider"],"model":prior["model"]}));
+    }
+    if let Some(first)=sources.first(){
+        for field in ["template","model","version","provider"]{
+            generation[field]=first[field].clone();
+        }
+    }
+    if sources.iter().any(|v|v["model"]!=cfg.model || v["provider"]!=cfg.template["provider"]) {
+        generation["crossModel"]=json!(true);
+    }
+    generation["origins"]=json!(sources);
+    for id in ids {
+        history::Origin::turn(turn,id).put(&db,"summary.decision",None,&serde_json::to_vec(&generation)?)?;
+        db.execute("UPDATE gateway_attempts SET record=json_set(record,'$.compaction.generation',coalesce(json_extract(record,'$.compaction.generation'),json(?)),'$.compaction.outcome',?)
             WHERE attempt_id=? AND session_id=? AND member_id IS ?",
             params![generation.to_string(),if accepted {"validated"} else {"no_gain"},id,turn.sid,turn.member()])?;
     }
@@ -808,7 +801,12 @@ pub(super) async fn l1(
     } else {
         String::new()
     };
-    let mut refs = references(available, lo);
+    // A previous shard may have completed before a newly available
+    // neighbouring reference existed. Only restore its original dependencies.
+    let mut refs = if let Some(ids)=checkpoint::prior_references(turn,rows)?{
+        ids.into_iter().map(|id|available.iter().find(|n|n.id==id && n.hi<lo)
+            .ok_or_else(||failed("原摘要依赖已不可用，保留原文"))).collect::<Result<Vec<_>,_>>()?
+    }else{references(available, lo)};
     let generated = summarize(turn, cfg, rows, &mut refs, 1, &suffix).await?;
     let raw = rows.iter().map(raw_cost).sum();
     let before = if comparison.is_some() {
@@ -843,6 +841,10 @@ pub(super) async fn l1(
     ))
 }
 
+fn media_sources(children:&[Node])->String{
+    children.iter().filter_map(|n|n.identity["videoReferences"].as_str()).collect()
+}
+
 pub(super) async fn l2(
     turn: &Turn,
     cfg: &Config,
@@ -856,7 +858,7 @@ pub(super) async fn l2(
         .collect::<Vec<_>>();
     let generated =
         if turn.member().is_none() || children.iter().all(|n| n.identity["parts"].is_array()) {
-            let refs=children.iter().filter_map(|n|n.identity["videoReferences"].as_str()).collect::<String>();
+            let refs=media_sources(children);
             Some(summarize(turn, cfg, &parts, &mut vec![], 2, &refs).await?)
         } else {
             None

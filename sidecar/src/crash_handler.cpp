@@ -1,4 +1,5 @@
 #include "crash_handler.h"
+#include <atomic>
 #include <cstring>
 #include <ctime>
 #include <cstdio>
@@ -33,6 +34,7 @@ static int g_crash_log_fd = -1;
 
 static bool g_crash_inited = false;
 static char g_crash_dir[512] = {0};
+static std::atomic_flag g_crashing = ATOMIC_FLAG_INIT;
 
 // ---------------------------------------------------------------------------
 // Reentrant crash_log — WriteFile / write syscall, no mutex, no malloc
@@ -124,6 +126,9 @@ static void format_timestamp(char* buf, size_t bufsz) {
 #ifdef _WIN32
 
 static LONG WINAPI unhandled_exception_filter(EXCEPTION_POINTERS* ex_info) {
+  if (g_crashing.test_and_set(std::memory_order_acq_rel)) {
+    return EXCEPTION_EXECUTE_HANDLER;
+  }
   char msg[256];
   DWORD code = ex_info->ExceptionRecord->ExceptionCode;
   void* addr = ex_info->ExceptionRecord->ExceptionAddress;
@@ -138,6 +143,9 @@ static LONG WINAPI unhandled_exception_filter(EXCEPTION_POINTERS* ex_info) {
 }
 
 static void on_terminate_handler() {
+  if (g_crashing.test_and_set(std::memory_order_acq_rel)) {
+    return;
+  }
   crash_log("std::terminate called");
   dump_ffi_ring_buffer();
   crash_write_dump();
@@ -193,9 +201,7 @@ void crash_write_dump() {
   }
 
   CloseHandle(file);
-
-  // Rotate old dumps
-  crash_rotate_dumps(g_crash_dir, 10);
+  // Avoid heap-allocating rotation inside SEH crash paths; old dumps are rotated at crash_init().
 }
 
 void crash_init(const char* crash_dir) {
@@ -205,6 +211,9 @@ void crash_init(const char* crash_dir) {
   if (crash_dir) {
     strncpy(g_crash_dir, crash_dir, sizeof(g_crash_dir) - 1);
     g_crash_dir[sizeof(g_crash_dir) - 1] = '\0';
+  }
+  if (g_crash_dir[0] != '\0') {
+    crash_rotate_dumps(g_crash_dir, 10);
   }
 
   // Open crash log file
@@ -226,6 +235,12 @@ void crash_init(const char* crash_dir) {
 #else
 
 static void signal_handler(int sig, siginfo_t* info, void* ctx) {
+  (void)ctx;
+  if (g_crashing.test_and_set(std::memory_order_acq_rel)) {
+    signal(sig, SIG_DFL);
+    raise(sig);
+    return;
+  }
   char msg[256];
   const char* name = (sig == SIGSEGV) ? "SIGSEGV" : (sig == SIGABRT) ? "SIGABRT" : "SIGNAL";
   snprintf(msg, sizeof(msg), "Signal %d (%s) at address=%p", sig, name, info->si_addr);
@@ -239,6 +254,9 @@ static void signal_handler(int sig, siginfo_t* info, void* ctx) {
 }
 
 static void on_terminate_handler() {
+  if (g_crashing.test_and_set(std::memory_order_acq_rel)) {
+    _exit(134);
+  }
   crash_log("std::terminate called");
   dump_ffi_ring_buffer();
   crash_write_dump();

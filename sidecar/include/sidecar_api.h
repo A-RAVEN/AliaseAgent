@@ -146,6 +146,10 @@ typedef void (*GatewayDoneCallback)(void* user_data, int code, const char* err,
 SIDECAR_API void* create_gateway_transport(void);
 SIDECAR_API void destroy_gateway_transport(void* gateway);
 // Called once after upload. The body is borrowed for the callback only.
+// A zero acknowledgement vetoes transfer or stops response parsing.
+// phase 0 = serialized request, 1 = response bytes, 2 = final HTTP status. No HTTP auth headers.
+typedef int (*GatewayBodyWriter)(void*, int phase, const char*, uint64_t);
+SIDECAR_API void bind_gateway_body_writer(void* gateway, GatewayBodyWriter writer, void* user_data);
 SIDECAR_API void observe_gateway_upload(void* gateway, GatewayStreamCallback callback, void* user_data);
 SIDECAR_API void cancel_gateway_transport(void* gateway, int request_id);
 SIDECAR_API int send_message_with_userdata(

@@ -481,3 +481,11 @@ display 层工具卡只从源中间消息渲染，最终聚合消息只渲染正
 **已复现：群公开发言中的 Markdown 链接不能点击。** 计算员发出的「计算记录」以原始 Markdown 与完整路径显示，该气泡没有链接元素，加粗标记也按原文显示。`web/src/group/GroupView.tsx` 的公开消息气泡直接渲染纯文本。
 
 **开发版复验（2026-12-07）。** 网关与 Codex 的无图群发言现在使用同一个 Markdown 渲染器。带标题的新闻来源和本地文件均显示短标签，文件引用可在群聊右侧打开。复验覆盖成员视图和重开的历史消息。[群聊实测截图](../openspec/changes/archive/2026-12-07-add-chat-reference-preview/evidence/4.2-group-markdown.png)
+
+## 2026-12-26 · 自定义多模型网关上强制 `max_tokens` 的模型压缩调用返回 HTTP 400
+
+- **现象**：在本地 `magpie` 网关（`http://127.0.0.1:3425`）上使用 `kimi/kimi-for-coding-highspeed` 时，普通对话与工具调用正常（请求携带 `max_tokens: 32768`），但全部压缩调用（`seam` / `l1`）均返回 `HTTP 400: Kimi Code: Invalid request Error (invalid_request_error)`，随后触发 `summary_inputs` 重试上限导致 0 摘要落库及多轮 `rejected`。
+- **原件定位**：开发版原群「阶段A·真实二级压缩与重启复用」`f3765619-e220-4326-90b4-8d981a6488b7`，成员 `ba3edb51-d5fd-41b9-9f94-8e0ec4538486`，`seq=20586/20588`（`l1`）、`seq=20655/20657`（`seam`，请求体省略 `max_tokens`）。
+- **根因**：`rust/core-host/src/native/chat/model.rs` 的 `needs_output_limit` 仅在 `base_url` 为空或域名为 `api.anthropic.com` 时为 `summary = true` 请求提供动态 `requestedMaxTokens`，未覆盖通过本地/自定义多模型代理访问严格遵循 Anthropic `/v1/messages`（`max_tokens` 必填）的上游模型（如 Kimi Code）。同网关上的 `deepseek/deepseek-flash` 允许省略 `max_tokens`，不受影响。
+- **期望方向**：按上游/协议或首次 400 反馈识别必须携带动态 `max_tokens` 的摘要端点（仍不引入压缩设计常量，使用模型目录/剩余窗口动态上限）。
+

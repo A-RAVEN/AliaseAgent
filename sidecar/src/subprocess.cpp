@@ -129,6 +129,17 @@ std::wstring utf8_to_wide(const std::string& s) {
   return out;
 }
 
+std::string wide_to_utf8(const std::wstring& w) {
+  if (w.empty()) return std::string();
+  int n = WideCharToMultiByte(CP_UTF8, 0, w.data(), static_cast<int>(w.size()),
+                              nullptr, 0, nullptr, nullptr);
+  if (n <= 0) return std::string();
+  std::string out(static_cast<size_t>(n), '\0');
+  WideCharToMultiByte(CP_UTF8, 0, w.data(), static_cast<int>(w.size()),
+                      out.data(), n, nullptr, nullptr);
+  return out;
+}
+
 std::wstring build_command_line_wide(const std::vector<std::string>& argv) {  std::wstring line;
   for (size_t i = 0; i < argv.size(); ++i) {
     if (i > 0) line += L' ';
@@ -257,6 +268,12 @@ Result run(const std::vector<std::string>& argv, const Options& opts) {
   if (!CreatePipe(&hStdInRd, &hStdInWr, &sa, 0) ||
       !CreatePipe(&hStdOutRd, &hStdOutWr, &sa, 0) ||
       !CreatePipe(&hStdErrRd, &hStdErrWr, &sa, 0)) {
+    if (hStdInRd) CloseHandle(hStdInRd);
+    if (hStdInWr) CloseHandle(hStdInWr);
+    if (hStdOutRd) CloseHandle(hStdOutRd);
+    if (hStdOutWr) CloseHandle(hStdOutWr);
+    if (hStdErrRd) CloseHandle(hStdErrRd);
+    if (hStdErrWr) CloseHandle(hStdErrWr);
     return res;
   }
   SetHandleInformation(hStdInWr, HANDLE_FLAG_INHERIT, 0);
@@ -434,8 +451,14 @@ Result run(const std::vector<std::string>& argv, const Options& opts) {
 
   if (managed) {
     JOBOBJECT_BASIC_ACCOUNTING_INFORMATION info{};
+    const auto drain_deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+    DWORD backoff_ms = 1;
     while (QueryInformationJobObject(hJob, JobObjectBasicAccountingInformation, &info, sizeof(info), nullptr)
-           && info.ActiveProcesses) Sleep(1);
+           && info.ActiveProcesses) {
+      if (std::chrono::steady_clock::now() >= drain_deadline) break;
+      Sleep(backoff_ms);
+      backoff_ms = backoff_ms < 2 ? 2 : (backoff_ms < 5 ? 5 : 10);
+    }
     drain(hStdOutRd, true);
     drain(hStdErrRd, false);
   }
@@ -495,8 +518,14 @@ Result run(const std::vector<std::string>& argv, const Options& opts) {
   for (const auto& a : argv) cargv.push_back(const_cast<char*>(a.c_str()));
   cargv.push_back(nullptr);
 
-  int pipe_stdin[2], pipe_stdout[2], pipe_stderr[2];
+  int pipe_stdin[2] = {-1, -1}, pipe_stdout[2] = {-1, -1}, pipe_stderr[2] = {-1, -1};
+  auto close_pipes = [&]() {
+    for (int fd : {pipe_stdin[0], pipe_stdin[1], pipe_stdout[0], pipe_stdout[1], pipe_stderr[0], pipe_stderr[1]}) {
+      if (fd >= 0) close(fd);
+    }
+  };
   if (pipe(pipe_stdin) != 0 || pipe(pipe_stdout) != 0 || pipe(pipe_stderr) != 0) {
+    close_pipes();
     return res;
   }
 

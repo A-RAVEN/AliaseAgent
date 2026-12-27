@@ -220,8 +220,15 @@ export function inspectEditor(editor: EditorTarget) {
     ...(editor.target==='groupComposer' && (() => {
       const timeline=root.closest('[data-group-conversation]')?.querySelector<HTMLElement>('[data-testid="group-timeline"]');
       const seqs=Array.from(timeline?.querySelectorAll<HTMLElement>('[data-seq]')??[],n=>Number(n.dataset.seq)).filter(n=>n>0);
-      return {firstSeq:seqs[0]??0,lastSeq:seqs.at(-1)??0,loadedCount:seqs.length,
-        filled:!!timeline && timeline.scrollHeight>timeline.clientHeight};
+      const dataFirst = timeline?.dataset.firstSeq !== undefined ? Number(timeline.dataset.firstSeq) : undefined;
+      const dataLast = timeline?.dataset.lastSeq !== undefined ? Number(timeline.dataset.lastSeq) : undefined;
+      const dataLoaded = timeline?.dataset.loadedCount !== undefined ? Number(timeline.dataset.loadedCount) : undefined;
+      return {
+        firstSeq: dataFirst !== undefined && Number.isFinite(dataFirst) ? dataFirst : (seqs[0] ?? 0),
+        lastSeq: dataLast !== undefined && Number.isFinite(dataLast) ? dataLast : (seqs.at(-1) ?? 0),
+        loadedCount: dataLoaded !== undefined && Number.isFinite(dataLoaded) ? dataLoaded : seqs.length,
+        filled:!!timeline && timeline.scrollHeight>timeline.clientHeight,
+      };
     })()),
     ...(editor.target==='groupComposer' && root.dataset.draftVersion && {
       draftVersion: root.dataset.draftVersion,videoIds: root.dataset.videos?.split(',').filter(Boolean)??[],

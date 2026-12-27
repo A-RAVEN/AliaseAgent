@@ -322,13 +322,17 @@ pub(super) fn handle(core: &Core, method: &str, p: &Value) -> RpcResult {
                 } else {
                     "上下文由 Codex 原生 thread 管理：本视图不显示占用环；thread 丢失后更早的 native 历史不可恢复。"
                 });
-            } else if let Some(mut v) = chat::snapshot(id, Some(member)) {
+            } else if !m["removedAt"].is_null() {
+                out["note"]=json!("成员已移除，原记录仍保留");
+            } else if let Some(mut v) = chat::history::snapshot_at(&db,id,member,p["attemptId"].as_str(),None)? {
                 if p["compact"] == true {
                     messages::compact_snapshot(&mut v, id, Some(member));
                 }
                 out["snapshot"] = v;
             } else if m["removedAt"].is_null() {
+                if p["attemptId"].is_string(){return Err(invalid("未找到该成员的请求原件"));}
                 out["lastUsage"] = chat::last_usage(&db, id, member)?;
+                if !out["lastUsage"].is_null() {out["historyGap"]=json!(true);}
             }
             if out["external"] != true && m["removedAt"].is_null() {
                 let name = field(&m, "template");

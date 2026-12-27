@@ -141,20 +141,33 @@ public sealed class CoreOutputDrain : IDisposable
         while (true)
         {
             string? line = null;
+            string? dropReport = null;
             lock (_gate)
             {
                 while (_queue.Count == 0 && !_stopping)
                 {
+                    dropReport = TakeDropReportLocked();
+                    if (dropReport != null) break;
                     Monitor.Wait(_gate, _reportIntervalMs);
-                    ReportDropsIfDueLocked();
+                    dropReport = TakeDropReportLocked();
+                    if (dropReport != null) break;
                 }
 
-                if (_queue.Count == 0 && _stopping) return;
-                if (_queue.Count > 0)
+                if (dropReport == null)
                 {
-                    line = _queue.Dequeue();
-                    _writing = true;
+                    if (_queue.Count == 0 && _stopping) return;
+                    if (_queue.Count > 0)
+                    {
+                        line = _queue.Dequeue();
+                        _writing = true;
+                    }
                 }
+            }
+
+            if (dropReport != null)
+            {
+                TrySelfLog(dropReport);
+                continue;
             }
 
             if (line != null)
@@ -184,21 +197,22 @@ public sealed class CoreOutputDrain : IDisposable
                 }
             }
 
-            lock (_gate) ReportDropsIfDueLocked();
+            lock (_gate) dropReport = TakeDropReportLocked();
+            if (dropReport != null) TrySelfLog(dropReport);
         }
     }
 
-    private void ReportDropsIfDueLocked()
+    private string? TakeDropReportLocked()
     {
-        if (_droppedSinceReport == 0) return;
+        if (_droppedSinceReport == 0) return null;
         var now = DateTime.UtcNow;
-        if ((now - _lastReportAt).TotalMilliseconds < _reportIntervalMs) return;
+        if ((now - _lastReportAt).TotalMilliseconds < _reportIntervalMs) return null;
         var dropped = _droppedSinceReport;
         _droppedSinceReport = 0;
         _lastReportAt = now;
-        TrySelfLog($"[shell] {CoreHealthText.DrainDroppedReport}：本次丢 {dropped} 行" +
-                   $"（累计 {Interlocked.Read(ref _dropped)} 行）；" +
-                   "消费跟不上，日志有缺行 —— 核心不受影响（专用线程 + 有界队列 + 丢最旧）");
+        return $"[shell] {CoreHealthText.DrainDroppedReport}：本次丢 {dropped} 行" +
+               $"（累计 {Interlocked.Read(ref _dropped)} 行）；" +
+               "消费跟不上，日志有缺行 —— 核心不受影响（专用线程 + 有界队列 + 丢最旧）";
     }
 
     private void TrySelfLog(string line)

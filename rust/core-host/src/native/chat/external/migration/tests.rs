@@ -1,12 +1,13 @@
 use super::*;
 use crate::native::chat::tests::Scratch;
 use std::io::Write;
+use base64::{Engine,engine::general_purpose::STANDARD};
 
 fn worker_replies(core: &Core, run: &Value, messages: Vec<Value>) {
     let end = messages.len() + 1;
     for (index, message) in messages.into_iter().enumerate() {
         core.event(json!({"generation":core.generation,"run":run,"sequence":index+1,
-            "event":{"kind":"message","message":message}}));
+            "event":{"kind":"message","frame":STANDARD.encode(format!("{}\n",message)),"message":message}}));
     }
     core.event(json!({"generation":core.generation,"run":run,"sequence":end,"event":{"kind":"complete"}}));
 }

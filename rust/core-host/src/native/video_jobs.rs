@@ -37,7 +37,7 @@ fn failure(message: impl Into<String>) -> Value {
 fn hash(value: &Value) -> String {
     format!("{:x}", Sha256::digest(value.to_string().as_bytes()))
 }
-fn ensure(db: &Connection) -> Result<(), RpcError> {
+pub(in crate::native) fn ensure_schema(db: &Connection) -> rusqlite::Result<()> {
     db.execute_batch(
         "CREATE TABLE IF NOT EXISTS video_jobs(
   id TEXT PRIMARY KEY, sid TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE, member TEXT NOT NULL, send TEXT NOT NULL,
@@ -52,16 +52,16 @@ CREATE TABLE IF NOT EXISTS video_job_events(
   job TEXT NOT NULL REFERENCES video_jobs(id) ON DELETE CASCADE, rev INTEGER NOT NULL, kind TEXT NOT NULL, data TEXT NOT NULL,
   created_at INTEGER NOT NULL
 );",
-    )?;
+    )
+}
+pub(super) fn ensure(db: &Connection) -> Result<(), RpcError> {
+    ensure_schema(db)?;
     Ok(())
 }
 fn conn(core: &Core) -> Result<std::sync::MutexGuard<'_, Connection>, RpcError> {
-    let db = core
-        .db
+    core.db
         .lock()
-        .map_err(|_| RpcError::internal("数据库锁异常"))?;
-    ensure(&db)?;
-    Ok(db)
+        .map_err(|_| RpcError::internal("数据库锁异常"))
 }
 /// Only the local group list gets this hint. It does not depend on timeline pagination.
 pub(in crate::native) fn groups_with_jobs(

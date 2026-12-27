@@ -23,6 +23,8 @@ mod video_tools;
 pub(super) use video_tools::resolve as resolved_tools;
 
 pub use database::open;
+#[cfg(all(windows, debug_assertions,feature="legacy-maintenance"))]
+pub(super) const VERSION:i64=database::VERSION;
 pub use legacy_images::native_image_candidates;
 pub use messages::compact;
 pub use prompts::prompt_tool;

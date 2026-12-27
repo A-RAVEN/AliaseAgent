@@ -330,3 +330,24 @@
 
 - **WHEN** 测试注入实现 `ISidecar` 的假 sidecar 并运行子 Agent 创建路径
 - **THEN** 假 sidecar 能记录被查询的父句柄并提供工作区，旧核心 静态分析不报告缺少接口实现
+
+### S-eccb6f5616f8f546.f97d624bcfcdb788 Non-UTF-8 file content and null optional parameter never terminate host
+
+**Complete FFI exception guard, atomic context entry, and UTF-8 replacement** · 主规格
+
+- **WHEN** `grep_file`, `glob_file`, or `list_dir` is invoked through the context FFI with a `null` optional parameter or encounters GBK / invalid UTF-8 bytes in matched lines or filenames
+- **THEN** the FFI call returns valid UTF-8 JSON (replacing invalid bytes or returning structured `{ok: false, error}`) without throwing across the ABI or aborting the host process, while `read_file` on invalid UTF-8 bytes continues to return `ok: false` without recording an edit observation.
+
+### S-f04e795661d58f0b.f447d912846b21da Concurrent context disposal rejects late handle entry cleanly
+
+**Complete FFI exception guard, atomic context entry, and UTF-8 replacement** · 主规格
+
+- **WHEN** a context begins disposal (`disposing_ == true`) while another thread attempts to enter that context via handle resolution
+- **THEN** `Context::try_enter()` refuses entry and returns `unknown_context` / `context_disposing` without racing on torn-down context resources.
+
+### S-4f87a514216a4a35.57497e36f6c62594 Repeated gateway creation reuses cached DLL handle
+
+**Process-lifetime sidecar library reuse** · 主规格
+
+- **WHEN** multiple `Gateway` instances are opened and dropped sequentially against the same `sidecar.dll` path
+- **THEN** the underlying DLL handle is reused from the process cache without repeated `FreeLibrary` teardown churn.

@@ -158,6 +158,8 @@ while ($null -ne ($line = [Console]::ReadLine())) {
         default { exit 11 }
     }
 }
+Emit @{method='turn/completed'; params=@{threadId='fixture-thread';turn=@{id='closing'}}}
+if ($env:FAKE_MODE -ceq 'stalled') { Start-Sleep -Seconds 45 }
 "#).unwrap();
         Self {
             directory,
@@ -334,6 +336,8 @@ async fn codex_job_owns_wrapped_process_lifecycle_and_saved_thread_resume() {
                 600_000
             );
             command(&mut executions, run, "closeInput", json!({}));
+            let last = event(&mut executions, &mut frames).await;
+            assert_eq!(last["message"]["params"]["turn"]["id"], "closing");
         } else {
             rpc(&mut executions, run, 4, "model/list", json!({}));
         }
@@ -359,5 +363,22 @@ async fn codex_job_cancel_before_initialize_response_reaps_wrapper_descendants()
     let terminated = event(&mut executions, &mut frames).await;
     assert_eq!(terminated["kind"], "error");
     assert_eq!(terminated["code"], "cancelled");
+    assert_reaped(&processes);
+}
+
+#[tokio::test]
+async fn codex_job_shutdown_timeout_keeps_tail_and_reports_failure() {
+    let fixture = Fixture::new("stalled");
+    let (tx, mut frames) = mpsc::channel(8);
+    let mut executions = Executions::new(Some(Context::for_test(GENERATION)), tx);
+    command(&mut executions, "1", "start", fixture.launch("stalled"));
+    let processes = fixture.processes("stalled").await;
+    assert_eq!(event(&mut executions, &mut frames).await["kind"],"started");
+    command(&mut executions, "1", "closeInput", json!({}));
+    let last = event(&mut executions, &mut frames).await;
+    assert_eq!(last["message"]["params"]["turn"]["id"],"closing");
+    let terminated = event(&mut executions, &mut frames).await;
+    assert_eq!(terminated["kind"], "error");
+    assert_eq!(terminated["code"], "codex_close_timeout");
     assert_reaped(&processes);
 }

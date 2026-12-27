@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.Runtime.InteropServices;
+using Microsoft.Win32.SafeHandles;
 
 namespace AliasAgent.Desktop;
 
@@ -20,10 +21,16 @@ public sealed class JobObject : IDisposable
     private const int JobObjectBasicProcessIdList = 3;
     private const uint JobObjectLimitKillOnJobClose = 0x2000;
 
-    private IntPtr _handle;
-    private bool _disposed;
+    private sealed class SafeJobHandle : SafeHandleZeroOrMinusOneIsInvalid
+    {
+        public SafeJobHandle() : base(ownsHandle: true) { }
+        public SafeJobHandle(IntPtr preexistingHandle) : base(ownsHandle: true) => SetHandle(preexistingHandle);
+        protected override bool ReleaseHandle() => CloseHandle(handle);
+    }
 
-    private JobObject(IntPtr handle)
+    private readonly SafeJobHandle _handle;
+
+    private JobObject(SafeJobHandle handle)
     {
         _handle = handle;
     }
@@ -34,16 +41,17 @@ public sealed class JobObject : IDisposable
     /// </summary>
     public static JobObject? TryAttach(Process process, Action<string> log)
     {
-        IntPtr handle = IntPtr.Zero;
+        SafeJobHandle? handle = null;
         try
         {
-            handle = CreateJobObjectW(IntPtr.Zero, null);
-            if (handle == IntPtr.Zero)
+            var raw = CreateJobObjectW(IntPtr.Zero, null);
+            if (raw == IntPtr.Zero)
             {
                 log($"[shell] Job Object 创建失败（Win32 错误 {Marshal.GetLastWin32Error()}）：" +
                     "核心不使用 KILL_ON_JOB_CLOSE 兜底");
                 return null;
             }
+            handle = new SafeJobHandle(raw);
 
             var info = new JobObjectExtendedLimitInformationNative
             {
@@ -61,7 +69,7 @@ public sealed class JobObject : IDisposable
                 {
                     log($"[shell] Job Object 设置 KILL_ON_JOB_CLOSE 失败（Win32 错误 " +
                         $"{Marshal.GetLastWin32Error()}）：核心不使用该兜底");
-                    CloseHandle(handle);
+                    handle.Dispose();
                     return null;
                 }
             }
@@ -74,34 +82,31 @@ public sealed class JobObject : IDisposable
             {
                 log($"[shell] 核心加入 Job Object 失败（pid={process.Id}，Win32 错误 " +
                     $"{Marshal.GetLastWin32Error()}）：核心不使用该兜底");
-                CloseHandle(handle);
+                handle.Dispose();
                 return null;
             }
 
             log($"[shell] 核心已加入 Job Object（pid={process.Id}，KILL_ON_JOB_CLOSE）");
-            return new JobObject(handle);
+            var job = new JobObject(handle);
+            handle = null;
+            return job;
         }
         catch (Exception e)
         {
             log($"[shell] Job Object 关联异常：{e.Message}（核心不使用该兜底）");
-            if (handle != IntPtr.Zero) CloseHandle(handle);
+            handle?.Dispose();
             return null;
         }
     }
 
     public void Dispose()
     {
-        if (_disposed) return;
-        _disposed = true;
-        if (_handle != IntPtr.Zero)
-        {
-            CloseHandle(_handle);
-            _handle = IntPtr.Zero;
-        }
+        _handle.Dispose();
     }
 
     internal IReadOnlyList<int> GetProcessIds()
     {
+        if (_handle.IsClosed || _handle.IsInvalid) return Array.Empty<int>();
         for (var entries = 8; ; entries = checked(entries * 2))
         {
             var bytes = checked(8 + entries * IntPtr.Size);
@@ -119,28 +124,49 @@ public sealed class JobObject : IDisposable
                 var error = Marshal.GetLastWin32Error();
                 if (error != 234) throw new System.ComponentModel.Win32Exception(error);
             }
+            catch (ObjectDisposedException)
+            {
+                return Array.Empty<int>();
+            }
             finally { Marshal.FreeHGlobal(list); }
         }
     }
 
     internal bool Owns(Process process)
     {
-        if (!IsProcessInJob(process.Handle, _handle, out var belongs))
-            throw new System.ComponentModel.Win32Exception(Marshal.GetLastWin32Error());
-        return belongs;
+        if (_handle.IsClosed || _handle.IsInvalid) return false;
+        try
+        {
+            if (!IsProcessInJob(process.Handle, _handle, out var belongs))
+                throw new System.ComponentModel.Win32Exception(Marshal.GetLastWin32Error());
+            return belongs;
+        }
+        catch (ObjectDisposedException)
+        {
+            return false;
+        }
     }
 
     internal async Task<bool> TerminateAndWaitAsync(TimeSpan timeout, Action<string> log)
     {
+        if (_handle.IsClosed || _handle.IsInvalid) return true;
         var elapsed = Stopwatch.StartNew();
         var terminate = true;
         do
         {
-            if (!QueryInformationJobObject(_handle, JobObjectBasicAccountingInformation, out var accounting,
-                    (uint)Marshal.SizeOf<JobAccountingInformation>(), IntPtr.Zero))
+            JobAccountingInformation accounting;
+            try
             {
-                log($"[shell] 读取 Job 活跃进程数失败（Win32 错误 {Marshal.GetLastWin32Error()}）");
-                return false;
+                if (!QueryInformationJobObject(_handle, JobObjectBasicAccountingInformation, out accounting,
+                        (uint)Marshal.SizeOf<JobAccountingInformation>(), IntPtr.Zero))
+                {
+                    log($"[shell] 读取 Job 活跃进程数失败（Win32 错误 {Marshal.GetLastWin32Error()}）");
+                    return false;
+                }
+            }
+            catch (ObjectDisposedException)
+            {
+                return true;
             }
             if (accounting.ActiveProcesses == 0)
             {
@@ -150,10 +176,17 @@ public sealed class JobObject : IDisposable
             if (terminate)
             {
                 terminate = false;
-                if (!TerminateJobObject(_handle, 1))
+                try
                 {
-                    log($"[shell] 终止 Job 进程树失败（Win32 错误 {Marshal.GetLastWin32Error()}）");
-                    return false;
+                    if (!TerminateJobObject(_handle, 1))
+                    {
+                        log($"[shell] 终止 Job 进程树失败（Win32 错误 {Marshal.GetLastWin32Error()}）");
+                        return false;
+                    }
+                }
+                catch (ObjectDisposedException)
+                {
+                    return true;
                 }
             }
             var remaining = timeout - elapsed.Elapsed;
@@ -170,24 +203,24 @@ public sealed class JobObject : IDisposable
 
     [DllImport("kernel32.dll", SetLastError = true)]
     private static extern bool SetInformationJobObject(
-        IntPtr job, int infoClass, IntPtr info, uint length);
+        SafeJobHandle job, int infoClass, IntPtr info, uint length);
 
     [DllImport("kernel32.dll", SetLastError = true)]
-    private static extern bool AssignProcessToJobObject(IntPtr job, IntPtr process);
+    private static extern bool AssignProcessToJobObject(SafeJobHandle job, IntPtr process);
 
     [DllImport("kernel32.dll", SetLastError = true)]
-    private static extern bool QueryInformationJobObject(IntPtr job, int infoClass,
+    private static extern bool QueryInformationJobObject(SafeJobHandle job, int infoClass,
         out JobAccountingInformation info, uint length, IntPtr returnLength);
 
     [DllImport("kernel32.dll", EntryPoint = "QueryInformationJobObject", SetLastError = true)]
-    private static extern bool QueryProcessIdList(IntPtr job, int infoClass,
+    private static extern bool QueryProcessIdList(SafeJobHandle job, int infoClass,
         IntPtr info, uint length, IntPtr returnLength);
 
     [DllImport("kernel32.dll", SetLastError = true)]
-    private static extern bool IsProcessInJob(IntPtr process, IntPtr job, out bool result);
+    private static extern bool IsProcessInJob(IntPtr process, SafeJobHandle job, out bool result);
 
     [DllImport("kernel32.dll", SetLastError = true)]
-    private static extern bool TerminateJobObject(IntPtr job, uint exitCode);
+    private static extern bool TerminateJobObject(SafeJobHandle job, uint exitCode);
 
     [DllImport("kernel32.dll", SetLastError = true)]
     private static extern bool CloseHandle(IntPtr handle);

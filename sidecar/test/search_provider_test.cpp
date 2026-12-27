@@ -1404,26 +1404,25 @@ TEST_CASE("OpenAI SSE: line_buf 64KB cap aborts transfer", "[transport][sse]") {
 // ============================================================================
 
 TEST_CASE("Transport: create_openai_curl_handle returns valid handle", "[transport][curl]") {
-  // Verify the function returns a valid curl handle
-  CURL* h1 = create_openai_curl_handle(
+  // Verify the function returns a valid RAII curl handle with owned headers
+  OpenAICurlHandle h1 = create_openai_curl_handle(
     "http://localhost:8080/v1/chat/completions",
     "test_key",
     R"({"model":"test","messages":[]})",
     30, 15);
-  REQUIRE(h1 != nullptr);
+  REQUIRE(h1.get() != nullptr);
+  REQUIRE(h1.headers != nullptr);
 
-  CURL* h2 = create_openai_curl_handle(
+  OpenAICurlHandle h2 = create_openai_curl_handle(
     "http://localhost:8080/v1/chat/completions",
     "test_key2",
     R"({"model":"test2","messages":[]})",
     30, 15);
-  REQUIRE(h2 != nullptr);
+  REQUIRE(h2.get() != nullptr);
+  REQUIRE(h2.headers != nullptr);
 
   // Two handles should be independent (different pointers)
-  REQUIRE(h1 != h2);
-
-  curl_easy_cleanup(h1);
-  curl_easy_cleanup(h2);
+  REQUIRE(h1.get() != h2.get());
 }
 
 // ============================================================================
