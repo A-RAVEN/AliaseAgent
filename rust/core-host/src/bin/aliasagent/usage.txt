@@ -4,7 +4,7 @@ aliasagent [--profile daily|dev|test] [--port N] [--config PATH] call NAME [--em
 aliasagent [环境选项] mobile status|probe|enable|apply|disable|pair|revoke [--empty]
 aliasagent [环境选项] task status --group G --send-id K
 aliasagent [环境选项] task wait --group G --send-id K [--timeout 秒]
-aliasagent [环境选项] dev-group open --title T --owner 名称:模板 [--member 名称:模板]... [--workspace 目录] [--caller-id ID] [--client-request-id K]
+aliasagent [环境选项] dev-group open --title T --owner 名称:模板[:角色预设] [--member 名称:模板[:角色预设]]... [--workspace 目录] [--caller-id ID] [--client-request-id K]
 aliasagent [环境选项] dev-group delegate-wait --group G --text 内容 [--request-id K] [--caller-id ID] [--timeout-ms 毫秒]
 aliasagent [环境选项] dev-group summary --group G [--request-id K] [--send-id S] [--limit N]
 aliasagent [环境选项] mcp-server [--participant-only]
@@ -13,6 +13,8 @@ methods 列举方法或显示指定方法的说明，无需连接核心。
 call 从标准输入读取 UTF-8 JSON 对象至 EOF。空输入或 --empty 表示 {}。
 mobile 使用同一核心的本机管理入口。enable/apply 和 revoke 从标准输入读取 JSON。
 dev-group 组合本机管理 RPC 与应用外参与者通道，用于外部编程 Agent 建开发群、按外部作者身份委托并等待交付（默认超时 60000 毫秒）与读取工作汇总。
+open 的 --owner 与 --member 支持 <名称>:<模板>[:<角色预设>]；第 3 段可选，角色预设名取自 template.list 的 rolePresets，内置 dev-owner / dev-coder / dev-reviewer。指定预设时先调用一次 template.list 校验预设名与模板名（未知预设、缺失模板、非数组 tools 均报错且不建群），再按 preset.tools ∩ 模板 tools 只收紧不越权地生成 overrides.toolsSubset（并附 preset.systemPrompt 为 overrides.systemPromptAppend）随 group.create 原子提交；未命中的模板工具记入 omittedTools。返回 JSON 额外带 appliedPresets（仅含指定预设的成员，每项 name/templateName/rolePreset/toolsSubset/omittedTools）。未指定任何预设时不额外调用 template.list，输出与旧版本完全一致。
+mcp-server 的 aliasagent_dev_group_open 中 owner 与 members[] 可选字符串 rolePreset（dev-owner / dev-coder / dev-reviewer），语义与 CLI 第 3 段相同。
 mcp-server 以标准 stdio MCP JSON-RPC 2.0 暴露 9 个工具（aliasagent_dev_group_open / delegate_wait / summary 与 aliasagent_participant_whoami / read / post / delegate / receipt / events）；传入 --participant-only 时仅暴露 6 个受限 participant 工具。
 先验证核心身份，再发起调用。成功向 stdout 写一个 JSON 值。
 退出码：2 输入错误，3 连接或身份错误，4 核心方法错误，5 等待超时，6 任务失败、提前停止或证据不足。任务结果写 stdout，诊断写 stderr。

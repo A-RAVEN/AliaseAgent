@@ -354,6 +354,20 @@
 - **WHEN** an MCP client initializes `aliasagent mcp-server --participant-only` and calls `tools/list`
 - **THEN** strictly the 6 restricted participant tools (`aliasagent_participant_{whoami,read,post,delegate,receipt,events}`) are listed and the 3 `aliasagent_dev_group_*` tools are absent
 
+### S-d37c7cd7ace2cc71.fef786acdd36df02 `dev-group open` applies role presets atomically and narrows tools to template bounds
+
+**CLI provides client-composed `dev-group` workflows and optional local stdio `mcp-server` mode** · 主规格
+
+- **WHEN** an external agent runs `aliasagent dev-group open` (or calls MCP `aliasagent_dev_group_open`) specifying `dev-owner`, `dev-coder`, and `dev-reviewer` presets for members based on existing templates
+- **THEN** the CLI resolves each preset from `template.list`, intersects `preset.tools` with each template's `tools`, submits `overrides.toolsSubset` and `overrides.systemPromptAppend` atomically inside `group.create`, persists the reviewer without `write_file` or `edit_file`, and returns `appliedPresets` listing `toolsSubset` and any `omittedTools`
+
+### S-3507b809ad3211b2.60161de066a9f562 Unknown role preset is rejected before creating a group
+
+**CLI provides client-composed `dev-group` workflows and optional local stdio `mcp-server` mode** · 主规格
+
+- **WHEN** a caller passes an unrecognized role preset name to `aliasagent dev-group open` or `aliasagent_dev_group_open`
+- **THEN** the CLI fails with an input error listing available presets before calling `group.create`, creating no group and leaving existing sessions untouched
+
 ### S-dc2ea994c0eaa020.e0c06fc22bbdaf32 跨轮处理仍在群里的任务
 
 **CLI 与群内工作操作一致** · simplify-group-tools-from-chat-evidence (ADDED)

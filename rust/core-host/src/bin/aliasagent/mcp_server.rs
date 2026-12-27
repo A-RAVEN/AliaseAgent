@@ -10,7 +10,7 @@ pub(super) fn tools_catalog(participant_only: bool) -> Value {
     if !participant_only {
         tools.push(json!({
             "name": "aliasagent_dev_group_open",
-            "description": "Create a dev group atomically (with capability check and clientRequestId) and optionally grant an independent caller read/send/delegate access.",
+            "description": "Create a dev group atomically (with capability check and clientRequestId) and optionally grant an independent caller read/send/delegate access. Optional rolePreset (dev-owner / dev-coder / dev-reviewer, from template.list rolePresets) on owner or any members entry narrows that member's tools to the template bound and appends the role prompt atomically inside group.create; the response then lists appliedPresets with toolsSubset and omittedTools.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -18,14 +18,28 @@ pub(super) fn tools_catalog(participant_only: bool) -> Value {
                     "workspace": { "type": "string" },
                     "owner": {
                         "type": "object",
-                        "properties": { "name": { "type": "string" }, "templateName": { "type": "string" } },
+                        "properties": {
+                            "name": { "type": "string" },
+                            "templateName": { "type": "string" },
+                            "rolePreset": {
+                                "type": "string",
+                                "description": "可选角色预设名，如 dev-owner / dev-coder / dev-reviewer（见 template.list 的 rolePresets）"
+                            }
+                        },
                         "required": ["name", "templateName"]
                     },
                     "members": {
                         "type": "array",
                         "items": {
                             "type": "object",
-                            "properties": { "name": { "type": "string" }, "templateName": { "type": "string" } },
+                            "properties": {
+                                "name": { "type": "string" },
+                                "templateName": { "type": "string" },
+                                "rolePreset": {
+                                    "type": "string",
+                                    "description": "可选角色预设名，如 dev-owner / dev-coder / dev-reviewer（见 template.list 的 rolePresets）"
+                                }
+                            },
                             "required": ["name", "templateName"]
                         }
                     },
@@ -191,7 +205,7 @@ fn resolve_caller(args: &mut Value) -> Result<String> {
         .ok_or_else(|| Error::Input("需要 callerId 或设置 ALIASAGENT_CALLER".into()))
 }
 
-fn parse_member_obj(v: &Value, field: &str) -> Result<dev_group::MemberSpec> {
+pub(super) fn parse_member_obj(v: &Value, field: &str) -> Result<dev_group::MemberSpec> {
     let name = v["name"]
         .as_str()
         .map(str::trim)
@@ -202,9 +216,23 @@ fn parse_member_obj(v: &Value, field: &str) -> Result<dev_group::MemberSpec> {
         .map(str::trim)
         .filter(|s| !s.is_empty())
         .ok_or_else(|| Error::Input(format!("{field}.templateName 不能为空")))?;
+    let role_preset = match v.get("rolePreset") {
+        None | Some(Value::Null) => None,
+        Some(Value::String(raw)) => {
+            let trimmed = raw.trim();
+            if trimmed.is_empty() {
+                return Err(Error::Input(format!("{field}.rolePreset 不能为空白")));
+            }
+            Some(trimmed.to_owned())
+        }
+        Some(_) => {
+            return Err(Error::Input(format!("{field}.rolePreset 必须是字符串")));
+        }
+    };
     Ok(dev_group::MemberSpec {
         name: name.to_owned(),
         template_name: template_name.to_owned(),
+        role_preset,
     })
 }
 

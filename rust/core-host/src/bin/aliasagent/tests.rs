@@ -291,6 +291,236 @@ fn dev_group_parsing_composition_and_defaults() {
     assert!(usage().contains("mcp-server [--participant-only]"));
 }
 
+fn input_error(err: Error) -> String {
+    match err {
+        Error::Input(message) => message,
+        other => panic!("期望输入错误，实际为 {other:?}"),
+    }
+}
+
+fn template_listing() -> Value {
+    json!({
+        "rolePresets": [
+            {
+                "name": "dev-owner",
+                "label": "开发群主（统筹与验收）",
+                "systemPrompt": "你是开发群主",
+                "tools": ["read_file", "list_dir", "glob_file", "run_command"]
+            },
+            {
+                "name": "dev-coder",
+                "label": "开发编码员（实现与自测）",
+                "systemPrompt": "你是开发编码员",
+                "tools": ["read_file", "write_file", "edit_file", "run_command"]
+            },
+            {
+                "name": "dev-reviewer",
+                "label": "代码审查员（只读核查）",
+                "systemPrompt": "你是代码审查员",
+                "tools": ["read_file", "list_dir", "glob_file", "run_command"]
+            }
+        ],
+        "templates": [
+            {
+                "name": "general",
+                "tools": ["read_file", "write_file", "edit_file", "list_dir", "glob_file", "run_command"]
+            },
+            { "name": "readonly", "tools": ["read_file", "list_dir"] },
+            { "name": "restricted", "tools": ["other_tool"] }
+        ]
+    })
+}
+
+#[test]
+fn dev_group_member_spec_accepts_optional_role_preset_only() {
+    // 2 段：向后兼容，与旧调用完全一致。
+    let two = dev_group::parse_open_args(&args(
+        "--title 代码群 --owner 群主:general --member 编码:general --client-request-id req-1",
+    ))
+    .unwrap();
+    assert_eq!(two.owner.role_preset, None);
+    assert!(two.members.iter().all(|m| m.role_preset.is_none()));
+    let params = dev_group::build_create_params(&two);
+    assert!(params["owner"].get("overrides").is_none());
+    assert!(params["members"][0].get("overrides").is_none());
+
+    // 3 段：第三段为角色预设（可只给部分成员）。
+    let three = dev_group::parse_open_args(&args(
+        "--title 代码群 --owner 群主:general:dev-owner --member 编码:general:dev-coder --member 审查:general:dev-reviewer --member 观察者:general",
+    ))
+    .unwrap();
+    assert_eq!(three.owner.role_preset.as_deref(), Some("dev-owner"));
+    assert_eq!(three.members[0].role_preset.as_deref(), Some("dev-coder"));
+    assert_eq!(three.members[1].role_preset.as_deref(), Some("dev-reviewer"));
+    assert_eq!(three.members[2].role_preset, None);
+
+    // 少段、超段、任一空段均报错，错误文案带完整语法。
+    for bad in [
+        "--title t --owner 无冒号",
+        "--title t --owner a:b:c:d",
+        "--title t --owner a:b:",
+        "--title t --owner :general",
+        "--title t --owner a::dev-coder",
+        "--title t --owner a:b:c --member 单段",
+        "--title t --owner a:b:c --member x:y:",
+        "--title 缺owner",
+    ] {
+        let message = input_error(dev_group::parse_open_args(&args(bad)).unwrap_err());
+        assert!(
+            message.contains("<名称>:<模板>[:<角色预设>]"),
+            "{bad} 的错误文案缺少格式提示：{message}"
+        );
+    }
+}
+
+#[test]
+fn dev_group_preset_resolution_rejects_unknown_and_narrows_only() {
+    let listing = template_listing();
+
+    // 未知预设：在建群前拦截，错误列出可用预设名。
+    let unknown = input_error(
+        dev_group::resolve_preset_overrides(&listing, "general", "not-a-preset").unwrap_err(),
+    );
+    for preset in ["dev-owner", "dev-coder", "dev-reviewer"] {
+        assert!(unknown.contains(preset), "错误文案应列出 {preset}：{unknown}");
+    }
+
+    // 缺失模板：在建群前拦截。
+    let missing = input_error(
+        dev_group::resolve_preset_overrides(&listing, "missing", "dev-owner").unwrap_err(),
+    );
+    assert!(missing.contains("missing"), "{missing}");
+
+    // 全交集：toolsSubset 保持预设顺序且附带角色提示词。
+    let full = dev_group::resolve_preset_overrides(&listing, "general", "dev-coder").unwrap();
+    assert_eq!(
+        full.tools_subset,
+        vec!["read_file", "write_file", "edit_file", "run_command"]
+    );
+    assert!(full.omitted_tools.is_empty());
+    assert_eq!(
+        full.overrides,
+        json!({
+            "toolsSubset": ["read_file", "write_file", "edit_file", "run_command"],
+            "systemPromptAppend": "你是开发编码员",
+        })
+    );
+
+    // 部分交集：只收紧不越权，未命中项进 omittedTools。
+    let partial = dev_group::resolve_preset_overrides(&listing, "readonly", "dev-reviewer").unwrap();
+    assert_eq!(partial.tools_subset, vec!["read_file", "list_dir"]);
+    assert_eq!(partial.omitted_tools, vec!["glob_file", "run_command"]);
+    assert_eq!(
+        partial.overrides["toolsSubset"],
+        json!(["read_file", "list_dir"])
+    );
+    assert_eq!(partial.overrides["systemPromptAppend"], "你是代码审查员");
+
+    // 空交集：仍如实写入 toolsSubset: []，并在 omittedTools 中列全部预设工具。
+    let empty = dev_group::resolve_preset_overrides(&listing, "restricted", "dev-owner").unwrap();
+    assert!(empty.tools_subset.is_empty());
+    assert_eq!(
+        empty.omitted_tools,
+        vec!["read_file", "list_dir", "glob_file", "run_command"]
+    );
+    assert_eq!(empty.overrides["toolsSubset"], json!([]));
+
+    // 核心未提供 rolePresets、tools 缺失或非数组均报错，不静默产出空数组。
+    let no_presets = json!({"templates": [{"name": "general", "tools": ["read_file"]}]});
+    assert!(dev_group::resolve_preset_overrides(&no_presets, "general", "dev-owner").is_err());
+    let empty_presets = json!({"rolePresets": [], "templates": [{"name": "general", "tools": ["read_file"]}]});
+    assert!(dev_group::resolve_preset_overrides(&empty_presets, "general", "dev-owner").is_err());
+    let preset_tools_not_array = json!({
+        "rolePresets": [{"name": "dev-owner", "tools": "read_file"}],
+        "templates": [{"name": "general", "tools": ["read_file"]}]
+    });
+    assert!(dev_group::resolve_preset_overrides(&preset_tools_not_array, "general", "dev-owner").is_err());
+    let template_tools_missing = json!({
+        "rolePresets": [{"name": "dev-owner", "tools": ["read_file"]}],
+        "templates": [{"name": "general"}]
+    });
+    assert!(dev_group::resolve_preset_overrides(&template_tools_missing, "general", "dev-owner").is_err());
+}
+
+#[test]
+fn dev_group_open_params_embed_overrides_and_order_applied_presets() {
+    let listing = template_listing();
+    let with_presets = dev_group::parse_open_args(&args(
+        "--title 代码群 --owner 群主:general:dev-owner --member 编码:general:dev-coder --member 审查:general:dev-reviewer --member 观察者:general --client-request-id req-2",
+    ))
+    .unwrap();
+    let applied = dev_group::resolve_open_presets(&with_presets, &listing).unwrap();
+    // owner 优先，其余按 members 传入顺序，且仅含指定预设的成员。
+    assert_eq!(applied.len(), 3);
+    assert_eq!(
+        applied.iter().map(|a| a.name.as_str()).collect::<Vec<_>>(),
+        vec!["群主", "编码", "审查"]
+    );
+
+    let params = dev_group::build_create_params_with_presets(&with_presets, &applied);
+    assert_eq!(params["clientRequestId"], "req-2");
+    assert_eq!(
+        params["owner"]["overrides"],
+        json!({
+            "toolsSubset": ["read_file", "list_dir", "glob_file", "run_command"],
+            "systemPromptAppend": "你是开发群主",
+        })
+    );
+    assert_eq!(
+        params["members"][0]["overrides"]["toolsSubset"],
+        json!(["read_file", "write_file", "edit_file", "run_command"])
+    );
+    assert_eq!(
+        params["members"][1]["overrides"]["toolsSubset"],
+        json!(["read_file", "list_dir", "glob_file", "run_command"])
+    );
+    // 未指定预设的成员不输出 overrides。
+    assert!(params["members"][2].get("overrides").is_none());
+
+    let presets = applied
+        .iter()
+        .map(dev_group::AppliedPreset::to_json)
+        .collect::<Vec<_>>();
+    assert_eq!(presets[0]["rolePreset"], "dev-owner");
+    assert_eq!(presets[1]["templateName"], "general");
+    assert_eq!(presets[1]["omittedTools"], json!([]));
+    for index in [0, 2] {
+        let tools = presets[index]["toolsSubset"].as_array().unwrap();
+        assert!(
+            !tools.iter().any(|t| t == "write_file" || t == "edit_file"),
+            "只读角色不应拿到 write_file/edit_file：{tools:?}"
+        );
+    }
+    let coder = presets[1]["toolsSubset"].as_array().unwrap();
+    assert!(coder.iter().any(|t| t == "write_file") && coder.iter().any(|t| t == "edit_file"));
+
+    // 未指定任何预设时不产生 overrides（零额外 template.list 调用路径）。
+    let plain = dev_group::parse_open_args(&args("--title 代码群 --owner 群主:general --member 编码:general")).unwrap();
+    assert!(dev_group::resolve_open_presets(&plain, &listing).unwrap().is_empty());
+    let plain_params = dev_group::build_create_params_with_presets(&plain, &[]);
+    assert!(!plain_params.to_string().contains("overrides"));
+    assert!(plain_params["owner"].get("overrides").is_none());
+    assert!(plain_params["members"].as_array().unwrap().iter().all(|m| m.get("overrides").is_none()));
+
+    // 部分成员指定预设：未指定者不产生 overrides，输出只包含指定者。
+    let mixed = dev_group::parse_open_args(&args("--title 代码群 --owner 群主:general --member 审查:readonly:dev-reviewer")).unwrap();
+    let mixed_applied = dev_group::resolve_open_presets(&mixed, &listing).unwrap();
+    assert_eq!(mixed_applied.len(), 1);
+    let mixed_params = dev_group::build_create_params_with_presets(&mixed, &mixed_applied);
+    assert!(mixed_params["owner"].get("overrides").is_none());
+    assert_eq!(
+        mixed_params["members"][0]["overrides"],
+        json!({
+            "toolsSubset": ["read_file", "list_dir"],
+            "systemPromptAppend": "你是代码审查员",
+        })
+    );
+    assert_eq!(mixed_applied[0].omitted_tools, vec!["glob_file", "run_command"]);
+
+    assert!(usage().contains("<名称>:<模板>[:<角色预设>]"));
+    assert!(usage().contains("appliedPresets"));
+}
+
 #[tokio::test]
 async fn mcp_server_handshake_and_participant_only_filtering() {
     let init = mcp_server::handle_rpc(
@@ -379,4 +609,94 @@ async fn mcp_server_handshake_and_participant_only_filtering() {
     .await
     .unwrap();
     assert_eq!(denied["error"]["code"], -32601);
+}
+
+#[tokio::test]
+async fn mcp_server_open_schema_exposes_role_preset_and_validates_it() {
+    let full = mcp_server::handle_rpc(
+        None,
+        false,
+        &json!({"jsonrpc":"2.0","id":1,"method":"tools/list","params":{}}),
+    )
+    .await
+    .unwrap();
+    let tools = full["result"]["tools"].as_array().unwrap();
+    let open = tools
+        .iter()
+        .find(|t| t["name"] == "aliasagent_dev_group_open")
+        .unwrap();
+    assert_eq!(
+        open["inputSchema"]["properties"]["owner"]["properties"]["rolePreset"]["type"],
+        "string"
+    );
+    assert_eq!(
+        open["inputSchema"]["properties"]["members"]["items"]["properties"]["rolePreset"]["type"],
+        "string"
+    );
+    // rolePreset 是可选的：必填集不变。
+    assert_eq!(
+        open["inputSchema"]["properties"]["owner"]["required"],
+        json!(["name", "templateName"])
+    );
+    assert_eq!(
+        open["inputSchema"]["properties"]["members"]["items"]["required"],
+        json!(["name", "templateName"])
+    );
+    let description = open["description"].as_str().unwrap();
+    for preset in ["dev-owner", "dev-coder", "dev-reviewer"] {
+        assert!(description.contains(preset), "工具描述应点名 {preset}");
+    }
+
+    // 合法 rolePreset（含两端空白）被 trim 后接受。
+    let accepted = mcp_server::parse_member_obj(
+        &json!({"name":"代码审查员","templateName":"general","rolePreset":" dev-reviewer "}),
+        "members[1]",
+    )
+    .unwrap();
+    assert_eq!(accepted.role_preset.as_deref(), Some("dev-reviewer"));
+
+    // 缺省或 null 均为 None（向后兼容）。
+    for value in [
+        json!({"name":"代码审查员","templateName":"general"}),
+        json!({"name":"代码审查员","templateName":"general","rolePreset":null}),
+    ] {
+        let parsed = mcp_server::parse_member_obj(&value, "owner").unwrap();
+        assert_eq!(parsed.role_preset, None);
+        assert_eq!(parsed.name, "代码审查员");
+        assert_eq!(parsed.template_name, "general");
+    }
+
+    // 空白字符串或非字符串均拒绝为输入错误。
+    for bad in [
+        json!({"name":"a","templateName":"general","rolePreset":""}),
+        json!({"name":"a","templateName":"general","rolePreset":"   "}),
+        json!({"name":"a","templateName":"general","rolePreset":7}),
+        json!({"name":"a","templateName":"general","rolePreset":["dev-owner"]}),
+        json!({"name":"a","templateName":"general","rolePreset":{"name":"dev-owner"}}),
+        json!({"name":"a","templateName":"general","rolePreset":true}),
+    ] {
+        let message = input_error(mcp_server::parse_member_obj(&bad, "members[0]").unwrap_err());
+        assert!(message.contains("members[0].rolePreset"), "{message}");
+    }
+
+    // --participant-only 严格只列 6 个受限工具，rolePreset 未泄漏管理工具。
+    let restricted = mcp_server::tools_catalog(true);
+    let names = restricted
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|t| t["name"].as_str().unwrap())
+        .collect::<Vec<_>>();
+    assert_eq!(names.len(), 6);
+    assert!(names.iter().all(|n| n.starts_with("aliasagent_participant_")));
+    assert!(!names.contains(&"aliasagent_dev_group_open"));
+    assert!(!names.iter().any(|n| n.starts_with("aliasagent_dev_group_")));
+    let listing = mcp_server::handle_rpc(
+        None,
+        true,
+        &json!({"jsonrpc":"2.0","id":2,"method":"tools/list","params":{}}),
+    )
+    .await
+    .unwrap();
+    assert_eq!(listing["result"]["tools"].as_array().unwrap().len(), 6);
 }

@@ -9,6 +9,46 @@ pub(super) const DEFAULT_WAIT_TIMEOUT_MS: u64 = 60_000;
 pub(super) struct MemberSpec {
     pub name: String,
     pub template_name: String,
+    pub role_preset: Option<String>,
+}
+
+/// Which member slot a resolved preset override belongs to.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum PresetSlot {
+    Owner,
+    Member(usize),
+}
+
+/// One role preset resolved against `template.list`, ready to be embedded atomically.
+#[derive(Debug, Clone, PartialEq)]
+pub(super) struct AppliedPreset {
+    pub slot: PresetSlot,
+    pub name: String,
+    pub template_name: String,
+    pub role_preset: String,
+    pub tools_subset: Vec<String>,
+    pub omitted_tools: Vec<String>,
+    pub overrides: Value,
+}
+
+impl AppliedPreset {
+    pub(super) fn to_json(&self) -> Value {
+        json!({
+            "name": self.name,
+            "templateName": self.template_name,
+            "rolePreset": self.role_preset,
+            "toolsSubset": self.tools_subset,
+            "omittedTools": self.omitted_tools,
+        })
+    }
+}
+
+/// The narrow-only override derived from one `rolePresets` entry.
+#[derive(Debug, Clone, PartialEq)]
+pub(super) struct PresetOverrides {
+    pub tools_subset: Vec<String>,
+    pub omitted_tools: Vec<String>,
+    pub overrides: Value,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -40,20 +80,23 @@ pub(super) struct SummaryArgs {
     pub limit: u64,
 }
 
+/// Backwards compatible `<名称>:<模板>[:<角色预设>]` member spec parser.
 fn parse_member_spec(raw: &str, flag: &str) -> Result<MemberSpec> {
-    let (name, tpl) = raw
-        .split_once(':')
-        .ok_or_else(|| Error::Input(format!("{flag} 需要 <显示名>:<模板名> 格式")))?;
-    let name = name.trim();
-    let tpl = tpl.trim();
-    if name.is_empty() || tpl.is_empty() {
+    const FORMAT: &str = "<名称>:<模板>[:<角色预设>]";
+    let parts = raw.split(':').collect::<Vec<_>>();
+    if !(2..=3).contains(&parts.len()) {
+        return Err(Error::Input(format!("{flag} 需要 {FORMAT} 格式")));
+    }
+    let segments = parts.iter().map(|s| s.trim()).collect::<Vec<_>>();
+    if segments.iter().any(|s| s.is_empty()) {
         return Err(Error::Input(format!(
-            "{flag} 的显示名和模板名均不能为空"
+            "{flag} 的 {FORMAT} 各段均不能为空"
         )));
     }
     Ok(MemberSpec {
-        name: name.to_owned(),
-        template_name: tpl.to_owned(),
+        name: segments[0].to_owned(),
+        template_name: segments[1].to_owned(),
+        role_preset: segments.get(2).map(|s| (*s).to_owned()),
     })
 }
 
@@ -113,7 +156,8 @@ pub(super) fn parse_open_args(args: &[String]) -> Result<OpenArgs> {
     Ok(OpenArgs {
         title: title.ok_or_else(|| Error::Input("dev-group open 需要 --title".into()))?,
         workspace,
-        owner: owner.ok_or_else(|| Error::Input("dev-group open 需要 --owner <名称>:<模板>".into()))?,
+        owner: owner
+            .ok_or_else(|| Error::Input("dev-group open 需要 --owner <名称>:<模板>[:<角色预设>]".into()))?,
         members,
         caller_id: caller_id.or_else(|| env::var("ALIASAGENT_CALLER").ok().filter(|s| !s.trim().is_empty())),
         client_request_id: client_request_id.unwrap_or_else(|| Uuid::new_v4().to_string()),
@@ -241,7 +285,114 @@ pub(super) fn parse_summary_args(args: &[String]) -> Result<SummaryArgs> {
     })
 }
 
+/// Validated string array from a `template.list` object field (missing or non-array is an error).
+fn tool_names(value: &Value, label: &str) -> Result<Vec<String>> {
+    let items = value
+        .as_array()
+        .ok_or_else(|| Error::Input(format!("{label} 必须是字符串数组")))?;
+    let mut names = Vec::with_capacity(items.len());
+    for item in items {
+        let name = item
+            .as_str()
+            .ok_or_else(|| Error::Input(format!("{label} 必须是字符串数组")))?;
+        names.push(name.to_owned());
+    }
+    Ok(names)
+}
+
+/// Resolves one role preset against a `template.list` response: narrow only, never expand.
+pub(super) fn resolve_preset_overrides(
+    listing: &Value,
+    template_name: &str,
+    role_preset: &str,
+) -> Result<PresetOverrides> {
+    let presets = listing
+        .get("rolePresets")
+        .and_then(Value::as_array)
+        .filter(|rows| !rows.is_empty())
+        .ok_or_else(|| Error::Input("核心未提供模板角色预设 rolePresets，请升级核心".into()))?;
+    let available = presets
+        .iter()
+        .filter_map(|row| row["name"].as_str())
+        .collect::<Vec<_>>();
+    let preset = presets
+        .iter()
+        .find(|row| row["name"].as_str() == Some(role_preset))
+        .ok_or_else(|| {
+            Error::Input(format!(
+                "未知角色预设 {role_preset}，可用预设：{}",
+                if available.is_empty() {
+                    "（无）".to_owned()
+                } else {
+                    available.join("、")
+                }
+            ))
+        })?;
+    let preset_tools = tool_names(&preset["tools"], &format!("角色预设 {role_preset} 的 tools"))?;
+    let templates = listing
+        .get("templates")
+        .and_then(Value::as_array)
+        .ok_or_else(|| Error::Input("核心 template.list 未返回 templates 数组".into()))?;
+    let template = templates
+        .iter()
+        .find(|row| row["name"].as_str() == Some(template_name))
+        .ok_or_else(|| Error::Input(format!("模板 {template_name} 不存在")))?;
+    let template_tools = tool_names(&template["tools"], &format!("模板 {template_name} 的 tools"))?;
+    let mut tools_subset = Vec::new();
+    let mut omitted_tools = Vec::new();
+    for tool in preset_tools {
+        if template_tools.contains(&tool) {
+            if !tools_subset.contains(&tool) {
+                tools_subset.push(tool);
+            }
+        } else if !omitted_tools.contains(&tool) {
+            omitted_tools.push(tool);
+        }
+    }
+    let mut overrides = json!({ "toolsSubset": tools_subset });
+    if let Some(prompt) = preset["systemPrompt"].as_str().map(str::trim).filter(|s| !s.is_empty()) {
+        overrides["systemPromptAppend"] = json!(prompt);
+    }
+    Ok(PresetOverrides {
+        tools_subset,
+        omitted_tools,
+        overrides,
+    })
+}
+
+/// Resolves every member that asked for a preset, owner first then `members` order.
+pub(super) fn resolve_open_presets(args: &OpenArgs, listing: &Value) -> Result<Vec<AppliedPreset>> {
+    let mut applied = Vec::new();
+    let mut slots = vec![(PresetSlot::Owner, &args.owner)];
+    slots.extend(
+        args.members
+            .iter()
+            .enumerate()
+            .map(|(index, member)| (PresetSlot::Member(index), member)),
+    );
+    for (slot, member) in slots {
+        let Some(role_preset) = member.role_preset.as_deref() else {
+            continue;
+        };
+        let resolved = resolve_preset_overrides(listing, &member.template_name, role_preset)?;
+        applied.push(AppliedPreset {
+            slot,
+            name: member.name.clone(),
+            template_name: member.template_name.clone(),
+            role_preset: role_preset.to_owned(),
+            tools_subset: resolved.tools_subset,
+            omitted_tools: resolved.omitted_tools,
+            overrides: resolved.overrides,
+        });
+    }
+    Ok(applied)
+}
+
 pub(super) fn build_create_params(args: &OpenArgs) -> Value {
+    build_create_params_with_presets(args, &[])
+}
+
+pub(super) fn build_create_params_with_presets(args: &OpenArgs, applied: &[AppliedPreset]) -> Value {
     let mut params = json!({
         "title": args.title,
         "clientRequestId": args.client_request_id,
@@ -266,6 +417,16 @@ pub(super) fn build_create_params(args: &OpenArgs) -> Value {
                 .collect::<Vec<_>>()
         );
     }
+    for preset in applied {
+        match preset.slot {
+            PresetSlot::Owner => params["owner"]["overrides"] = preset.overrides.clone(),
+            PresetSlot::Member(index) => {
+                if let Some(member) = params["members"].get_mut(index) {
+                    member["overrides"] = preset.overrides.clone();
+                }
+            }
+        }
+    }
     params
 }
 
@@ -280,7 +441,20 @@ pub(super) fn build_grant_params(group_id: &str, caller_id: &str) -> Value {
 }
 
 pub(super) async fn run_open(endpoint: &Endpoint, args: OpenArgs) -> Result<Value> {
-    let create_params = build_create_params(&args);
+    // Zero presets keeps the legacy path: no extra `template.list` RPC at all.
+    let applied = if args.owner.role_preset.is_some()
+        || args.members.iter().any(|m| m.role_preset.is_some())
+    {
+        let listing = call(endpoint, "template.list", &json!({}), false).await?;
+        resolve_open_presets(&args, &listing)?
+    } else {
+        Vec::new()
+    };
+    let create_params = if applied.is_empty() {
+        build_create_params(&args)
+    } else {
+        build_create_params_with_presets(&args, &applied)
+    };
     let created = call(endpoint, "group.create", &create_params, false).await?;
     let group_id = created["group"]["id"]
         .as_str()
@@ -297,7 +471,7 @@ pub(super) async fn run_open(endpoint: &Endpoint, args: OpenArgs) -> Result<Valu
         .or_else(|| created.get("members"))
         .cloned()
         .unwrap_or_else(|| json!([]));
-    Ok(json!({
+    let mut out = json!({
         "groupId": group_id,
         "title": created["group"]["title"],
         "workspace": created["group"]["workspace"],
@@ -306,7 +480,16 @@ pub(super) async fn run_open(endpoint: &Endpoint, args: OpenArgs) -> Result<Valu
         "callerId": args.caller_id,
         "participantId": participant_id,
         "clientRequestId": args.client_request_id,
-    }))
+    });
+    if !applied.is_empty() {
+        out["appliedPresets"] = json!(
+            applied
+                .iter()
+                .map(AppliedPreset::to_json)
+                .collect::<Vec<_>>()
+        );
+    }
+    Ok(out)
 }
 
 fn delegation_exit_code(status: &str) -> Option<u8> {

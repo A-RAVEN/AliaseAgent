@@ -24,18 +24,40 @@ $env:ALIASAGENT_CALLER = "<登记返回的 callerId>"
 
 ### 创建开发群并授予外部参与权限（`dev-group open`）
 
+`--owner` 与 `--member` 支持向后兼容的 `<名称>:<模板>[:<角色预设>]`（两段时与旧调用完全一致）：
+
 ```powershell
 & .\scripts\aliasagent.cmd --profile dev dev-group open `
   --title "登录模块重构" `
   --workspace "E:\Projects\MyRepo" `
-  --owner "开发群主:general" `
-  --member "开发编码员:general" `
-  --member "代码审查员:general" `
+  --owner "开发群主:general:dev-owner" `
+  --member "开发编码员:general:dev-coder" `
+  --member "代码审查员:general:dev-reviewer" `
   --caller-id $env:ALIASAGENT_CALLER
 ```
 
 - 自动先核验核心 `atomicGroupCreate` 能力，携带 `clientRequestId` 原子建群，再调用 `group.participant.grant` 授予 `read` / `send` / `delegate` 权限。
-- stdout 返回单个 JSON 对象，包含 `groupId`、`ownerMemberId`、`members`、`callerId`、`participantId` 和 `clientRequestId`。
+- **角色预设（第 3 段，可选）**取自 `template.list` 的只读 `rolePresets`：`dev-owner`、`dev-coder`、`dev-reviewer`。
+  - 只要有一位成员指定了预设，CLI 会在 `group.create` 之前调用一次 `template.list`：未知预设名、缺失模板、或命中对象的 `tools` 不是数组时直接返回退出码 `2` 的输入错误（错误文案列出可用预设名），**不会**发出 `group.create`，也不会留下半成品群。
+  - 工具集取 `preset.tools ∩ 模板 tools`（保持预设顺序、去除重复、只收紧不越权）：`dev-owner` / `dev-reviewer` 仅保留只读与命令类工具（**不含** `write_file` / `edit_file`），`dev-coder` 保留完整编码工具（含 `write_file` / `edit_file`）。模板未开放而跳过的预设工具记入 `omittedTools`；若交集为空（如目标为受限/外部模板），仍如实写入 `toolsSubset: []` 并在 `omittedTools` 中列全部未命中项，不静默隐瞒。
+  - 预设的 `systemPrompt` 作为 `overrides.systemPromptAppend`，与 `overrides.toolsSubset` 一并嵌入同一次 `group.create`，不新增任何写 RPC，`clientRequestId` 幂等语义不变。
+  - 未指定任何预设时，行为与旧版本完全一致（零额外 `template.list` 调用，输出字段不变）。
+- stdout 返回单个 JSON 对象，包含 `groupId`、`ownerMemberId`、`members`、`callerId`、`participantId` 和 `clientRequestId`；指定了预设时额外带 `appliedPresets`（按 `owner` 优先、其余按 `members` 传入顺序，仅含指定预设的成员）：
+
+```json
+{
+  "groupId": "...",
+  "appliedPresets": [
+    {
+      "name": "代码审查员",
+      "templateName": "general",
+      "rolePreset": "dev-reviewer",
+      "toolsSubset": ["read_file", "list_dir", "get_current_time", "glob_file", "grep_file", "run_command", "job_output", "job_list", "job_kill", "read_spill"],
+      "omittedTools": []
+    }
+  ]
+}
+```
 
 ### 以真实外部作者身份委托并等待交付（`dev-group delegate-wait`）
 
@@ -99,7 +121,7 @@ $env:ALIASAGENT_CALLER = "<登记返回的 callerId>"
 ```
 
 - **默认模式（9 个标准工具）**：
-  - `aliasagent_dev_group_open`
+  - `aliasagent_dev_group_open`（`owner` 与 `members[]` 支持可选字符串 `rolePreset`，取值 `dev-owner` / `dev-coder` / `dev-reviewer`；返回 JSON 同样带 `appliedPresets`）
   - `aliasagent_dev_group_delegate_wait`
   - `aliasagent_dev_group_summary`
   - `aliasagent_participant_whoami`

@@ -99,6 +99,14 @@
 - **F2 · [开发群角色预设与认领后工具解锁交接](../openspec/changes/archive/2026-12-27-improve-dev-group-roles-and-tool-grants/proposal.md)**：已完成 `group_work(claim)` 复用 `work::surface` 同源动态授权计算并返回排序后的 `unlockedTools`（兼容幂等重放、不放宽空闲限制），以及 `template.list` 只读 `rolePresets`（`dev-owner`、`dev-coder`、`dev-reviewer`）。
 - **F3 · [外部编程 Agent 协作流与本机 MCP 封装](../openspec/changes/archive/2026-12-27-streamline-external-agent-dev-workflow/proposal.md)**：已完成显式 `participant receipt` 在持有 `can_read` 时附带只读公开 `delivery.{publicSeqs, works}`（保持 `?chat=participant` 非管理边界、`participant events` 无正文与 `post`/`delegate` 重放稳定）、`aliasagent dev-group {open, delegate-wait, summary}` 及本机 stdio `aliasagent mcp-server [--participant-only]`。
 
+### 阶段 F 增量 · 已完成、独立后审 PASS 并归档（2026-12-27，首个实战开发群自举小 change）：`dev-group open` 直接套用 `rolePresets`
+
+> **状态**：**已完成、独立后审 PASS（`7d984d84`）并归档**（`openspec/changes/archive/2026-12-27-apply-role-presets-in-dev-group-open`）。本变更由外部调用者（`dcac17d0`）在唯一开发版实战开发群 `实战·dev-group open 角色预设`（`e2476d2c-b407-4c6d-8121-e1024973ccc7`）内派发，由群成员完成编码（`W251c1b32` `done`）与只读代码审查（`W20e30334` `done`），随后完成全量 Rust 6-crate 单测（**503 passed / 0 warnings**，含 CLI **17/17**）与唯一开发版真实验收（负例未知预设退出码 `2` 不建群；正例一键新建群 `6227a31b-7410-4171-9d04-6ab2197f2fe9`，`group.list` 持久化读回核实群主/审查员不含 `write_file`/`edit_file` 且如实报告 `omittedTools=["job_output","job_list","job_kill"]`；本机 stdio MCP 9/6 工具实测；实窗截图 `build/history-review/stage-f-delta-role-presets-accept.png`，`ALERTS=0`）。
+
+- **[apply-role-presets-in-dev-group-open](../openspec/changes/archive/2026-12-27-apply-role-presets-in-dev-group-open/execution.md)**：
+  - `aliasagent dev-group open` 支持向后兼容的 `<名称>:<模板>[:<角色预设>]`，MCP `aliasagent_dev_group_open` 增加可选 `rolePreset` 字段（`--participant-only` 严守 6 工具边界不变）；
+  - 仅在指定预设时先查 `template.list`，在建群前拦截未知预设/缺失模板/非数组 `tools`，将 `preset.tools ∩ template.tools`（只收紧不越权）与 `preset.systemPrompt` 作为 `overrides` 原子随 `group.create` 提交，并返回结构化 `appliedPresets`（含 `omittedTools`）。
+
 ### 阶段 G · 低优先级探索（未立项）：群级工作区隔离（不与 Git 强绑定）× 子群 × 规格驱动协同工作流
 
 > **状态**：**低优先级探索方向（未立项、不阻塞阶段 F）**。
