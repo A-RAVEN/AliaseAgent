@@ -14,6 +14,7 @@ if (!(Test-Path $cache) -or (Get-FileHash $cache).Hash -ne $sha) {
 }
 New-Item -ItemType Directory -Force -Path $Destination | Out-Null
 $target = Join-Path $Destination (Split-Path -Leaf $decoder.path)
+Add-Type -AssemblyName System.IO.Compression.FileSystem
 $archive = [IO.Compression.ZipFile]::OpenRead($cache)
 try {
     $entry = $archive.GetEntry('imageio_ffmpeg/binaries/ffmpeg-win-x86_64-v7.1.exe')
