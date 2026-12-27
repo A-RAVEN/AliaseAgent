@@ -1,8 +1,11 @@
 @echo off
 setlocal
 pushd "%~dp0" || exit /b 1
-where pwsh.exe >nul 2>nul || (
-  echo PowerShell 7.3+ is required. Install pwsh.exe and add it to PATH. 1>&2
+set "PS_EXE="
+where pwsh.exe >nul 2>nul && set "PS_EXE=pwsh.exe"
+if not defined PS_EXE where powershell.exe >nul 2>nul && set "PS_EXE=powershell.exe"
+if not defined PS_EXE (
+  echo PowerShell ^(pwsh.exe or powershell.exe^) is required and must be on PATH. 1>&2
   popd
   exit /b 1
 )
@@ -13,7 +16,7 @@ where cargo.exe >nul 2>nul || (
     set "PATH=%~dp0build\rust-toolchain\cargo\bin;%PATH%"
   )
 )
-pwsh.exe -NoProfile -File "%~dp0scripts\start_development.ps1" %*
+"%PS_EXE%" -NoProfile -ExecutionPolicy Bypass -File "%~dp0scripts\start_development.ps1" %*
 set "status=%errorlevel%"
 popd
 exit /b %status%

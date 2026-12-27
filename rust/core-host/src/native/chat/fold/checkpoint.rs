@@ -244,7 +244,7 @@ pub(super) async fn request(
     system: &str,
     messages: &[Value],
     parent: Option<&str>,
-    validate_source: impl FnOnce() -> Result<(), RpcError>,
+    validate_source: impl Fn() -> Result<(), RpcError>,
 ) -> Result<Part, RpcError> {
     let key = key(turn, cfg, purpose, source, system, messages);
     if let Some(part) = load(turn, &key)? {
@@ -265,51 +265,84 @@ pub(super) async fn request(
     {
         return Ok(part);
     }
-    let parent = parent.or_else(|| prior.as_ref().map(|(_, attempt)| attempt.as_str()));
-    let mut cost = budget(cfg, system, messages, &json!([]), "summary", 0)?;
-    cfg.resolve_output(&mut cost, true);
-    cost["compactionKey"] = json!(key);
-    let mut record = usage::Record::begin(turn, cfg, purpose, &cost, parent)?;
-    if purpose != "seam"
-        && let Err(e) = summaries::verify_route(turn, cfg)
-    {
-        record.data["stage"] = json!("target_changed");
-        record.finish(turn, "rejected", &Value::Null);
-        return Err(e);
-    }
-    if cost["fits"] != true {
-        record.finish(turn, "rejected", &Value::Null);
-        return Err(failed("compaction_capacity_exceeded"));
-    }
-    if let Err(e) = reserve(turn, purpose, source, &key, &record.id) {
-        record.finish(turn, "rejected", &Value::Null);
-        return Err(e);
-    }
-    let output = match model::request(
-        turn,
-        cfg,
-        system,
-        messages,
-        &json!([]),
-        &mut record,
-        validate_source,
-    )
-    .await
-    {
-        Ok(out) => out,
-        Err(err) => {
-            // A terminal HTTP rejection is explicit. Missing records, timeouts
-            // and cancellations never release the claim. Stop on a second failure.
-            if parent.is_none() {
-                let conn = db(&turn.core)?;
-                conn.execute("UPDATE summary_inputs SET incomplete=1 WHERE attempt=?1 AND
-                  EXISTS(SELECT 1 FROM gateway_attempts WHERE attempt_id=?1 AND status='failed')
-                  AND EXISTS(SELECT 1 FROM history_events h JOIN history_bytes b ON h.payload=b.id
-                      WHERE h.session_id=?2 AND h.owner=?3 AND h.attempt_id=?1 AND h.kind='http.status' AND b.codec='plain'
-                        AND CAST(b.data AS TEXT) IN ('400','401','403','404','413','415','422','429'))",
-                    params![&record.id, &turn.sid, turn.member().unwrap_or("")])?;
+    let mut active_parent: Option<String> = parent
+        .map(str::to_owned)
+        .or_else(|| prior.as_ref().map(|(_, attempt)| attempt.clone()));
+    let mut retried = false;
+    let (record, output) = loop {
+        let mut cost = budget(cfg, system, messages, &json!([]), "summary", 0)?;
+        cfg.resolve_output(&mut cost, true);
+        let omitted_output_limit = cost["requestedMaxTokens"].is_null();
+        cost["compactionKey"] = json!(key);
+        let mut record = usage::Record::begin(turn, cfg, purpose, &cost, active_parent.as_deref())?;
+        if purpose != "seam"
+            && let Err(e) = summaries::verify_route(turn, cfg)
+        {
+            record.data["stage"] = json!("target_changed");
+            record.finish(turn, "rejected", &Value::Null);
+            return Err(e);
+        }
+        if cost["fits"] != true {
+            record.finish(turn, "rejected", &Value::Null);
+            return Err(failed("compaction_capacity_exceeded"));
+        }
+        if let Err(e) = reserve(turn, purpose, source, &key, &record.id) {
+            record.finish(turn, "rejected", &Value::Null);
+            return Err(e);
+        }
+        match model::request(
+            turn,
+            cfg,
+            system,
+            messages,
+            &json!([]),
+            &mut record,
+            &validate_source,
+        )
+        .await
+        {
+            Ok(out) => break (record, out),
+            Err(err) => {
+                if !retried && omitted_output_limit {
+                    let conn = db(&turn.core)?;
+                    let owner = turn.member().unwrap_or("");
+                    let (http_status, raw_response) =
+                        model::attempt_http_response(&conn, &turn.sid, owner, &record.id);
+                    if model::should_retry_summary_with_output_limit(
+                        http_status,
+                        raw_response.as_deref(),
+                        &err.message,
+                    ) {
+                        model::remember_summary_output_limit(&cfg.provider, &cfg.model);
+                        let mut probe = budget(cfg, system, messages, &json!([]), "summary", 0)?;
+                        cfg.resolve_output(&mut probe, true);
+                        if probe["requestedMaxTokens"].is_number() {
+                            // Release only this initial omitted-max_tokens attempt so the
+                            // chained fallback retry can run even if an earlier prior row existed.
+                            conn.execute(
+                                "UPDATE summary_inputs SET incomplete=1 WHERE attempt=?1 AND
+                                 EXISTS(SELECT 1 FROM gateway_attempts WHERE attempt_id=?1 AND status='failed')",
+                                params![&record.id],
+                            )?;
+                            active_parent = Some(record.id);
+                            retried = true;
+                            continue;
+                        }
+                    }
+                }
+                // A terminal HTTP rejection is explicit. Missing records, timeouts
+                // and cancellations never release the claim. Stop on a second failure.
+                if active_parent.is_none() {
+                    let conn = db(&turn.core)?;
+                    conn.execute("UPDATE summary_inputs SET incomplete=1 WHERE attempt=?1 AND
+                      EXISTS(SELECT 1 FROM gateway_attempts WHERE attempt_id=?1 AND status='failed')
+                      AND EXISTS(SELECT 1 FROM history_events h JOIN history_bytes b ON h.payload=b.id
+                          WHERE h.session_id=?2 AND h.owner=?3 AND h.attempt_id=?1 AND h.kind='http.status' AND b.codec='plain'
+                            AND CAST(b.data AS TEXT) IN ('400','401','403','404','413','415','422','429'))",
+                        params![&record.id, &turn.sid, turn.member().unwrap_or("")])?;
+                }
+                return Err(err);
             }
-            return Err(err);
         }
     };
     if !output.calls.is_empty() {
@@ -373,5 +406,170 @@ mod exclusivity {
             reserve(&b, purpose, &source(3, 4), "independent", "attempt-5").unwrap();
             b.finish();
         }
+    }
+
+    #[tokio::test]
+    #[ignore = "requires ALIASAGENT_TEST_GATEWAY_DLL pointing at the compiled sidecar"]
+    async fn proxied_summary_retries_once_with_dynamic_max_tokens_and_caches() {
+        use std::sync::{
+            Arc,
+            atomic::{AtomicUsize, Ordering},
+        };
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+        let sidecar_dll = PathBuf::from(
+            std::env::var_os("ALIASAGENT_TEST_GATEWAY_DLL")
+                .expect("set ALIASAGENT_TEST_GATEWAY_DLL to sidecar.dll"),
+        );
+        assert!(sidecar_dll.is_file(), "sidecar.dll missing: {}", sidecar_dll.display());
+
+        // Start a strict Anthropic proxy mock (rejects omitted max_tokens with Kimi-like 400)
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let hits = Arc::new(AtomicUsize::new(0));
+        let seen_max_tokens = Arc::new(std::sync::Mutex::new(Vec::<Option<i64>>::new()));
+        let hits_bg = hits.clone();
+        let seen_bg = seen_max_tokens.clone();
+        let server = tokio::spawn(async move {
+            loop {
+                let Ok((mut sock, _)) = listener.accept().await else { break };
+                let hits_c = hits_bg.clone();
+                let seen_c = seen_bg.clone();
+                tokio::spawn(async move {
+                    let mut buf = Vec::new();
+                    let mut tmp = [0u8; 4096];
+                    let mut content_len = 0usize;
+                    let mut header_end = None;
+                    loop {
+                        let Ok(n) = sock.read(&mut tmp).await else { return };
+                        if n == 0 { break; }
+                        buf.extend_from_slice(&tmp[..n]);
+                        if header_end.is_none()
+                            && let Some(pos) = buf.windows(4).position(|w| w == b"\r\n\r\n")
+                        {
+                            header_end = Some(pos + 4);
+                            let headers = String::from_utf8_lossy(&buf[..pos]);
+                            for line in headers.lines() {
+                                if let Some(rest) = line.strip_prefix("Content-Length:")
+                                    .or_else(|| line.strip_prefix("content-length:"))
+                                {
+                                    content_len = rest.trim().parse().unwrap_or(0);
+                                }
+                            }
+                        }
+                        if let Some(end) = header_end && buf.len() >= end + content_len {
+                            break;
+                        }
+                    }
+                    let body = header_end
+                        .map(|end| &buf[end..buf.len().min(end + content_len)])
+                        .unwrap_or(&[]);
+                    let parsed: Value = serde_json::from_slice(body).unwrap_or(Value::Null);
+                    let mt = parsed.get("max_tokens").and_then(Value::as_i64);
+                    hits_c.fetch_add(1, Ordering::SeqCst);
+                    seen_c.lock().unwrap().push(mt);
+
+                    if parsed["model"] == "auth-fail-model" {
+                        let err_body = r#"{"type":"error","error":{"type":"authentication_error","message":"bad key"}}"#;
+                        let resp = format!(
+                            "HTTP/1.1 401 Unauthorized\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                            err_body.len(),
+                            err_body
+                        );
+                        let _ = sock.write_all(resp.as_bytes()).await;
+                        return;
+                    }
+                    if mt.is_none() {
+                        let err_body = r#"{"type":"error","error":{"type":"invalid_request_error","message":"Kimi Code: Invalid request Error"}}"#;
+                        let resp = format!(
+                            "HTTP/1.1 400 Bad Request\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                            err_body.len(),
+                            err_body
+                        );
+                        let _ = sock.write_all(resp.as_bytes()).await;
+                        return;
+                    }
+                    let sse = concat!(
+                        "event: message_start\ndata: {\"type\":\"message_start\",\"message\":{\"id\":\"m1\",\"usage\":{\"input_tokens\":100}}}\n\n",
+                        "event: content_block_start\ndata: {\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"text\",\"text\":\"\"}}\n\n",
+                        "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\"简洁摘要\"}}\n\n",
+                        "event: content_block_stop\ndata: {\"type\":\"content_block_stop\",\"index\":0}\n\n",
+                        "event: message_delta\ndata: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"end_turn\"},\"usage\":{\"output_tokens\":8}}\n\n",
+                        "event: message_stop\ndata: {\"type\":\"message_stop\"}\n\n"
+                    );
+                    let resp = format!(
+                        "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                        sse.len(),
+                        sse
+                    );
+                    let _ = sock.write_all(resp.as_bytes()).await;
+                });
+            }
+        });
+
+        let root = Scratch::new();
+        let mut core = fixture::core(&root.0);
+        core.sidecar = sidecar_dll;
+        let base_url = format!("http://{addr}");
+        let mut settings = store::load_config(&core).unwrap();
+        settings["providers"]["local"] = json!({
+            "api_key": "test-key",
+            "base_url": base_url,
+            "models": [
+                {"id": "kimi/kimi-for-coding-highspeed", "context_window": 262144, "max_output_tokens": 32768},
+                {"id": "auth-fail-model", "context_window": 262144, "max_output_tokens": 32768}
+            ]
+        });
+        settings["agent_types"]["general"]["provider"] = json!("local");
+        settings["agent_types"]["general"]["model"] = json!("kimi/kimi-for-coding-highspeed");
+        settings["agent_types"]["general"]["max_context_tokens"] = json!(262144);
+        std::fs::write(&core.config, settings.to_string()).unwrap();
+        *core.config_guard.lock().unwrap() = None;
+
+        let sid = tracked_group(&core);
+        let turn = work_turn(&core, &sid, "A");
+        let cfg = Config::load(&core, &sid, Some("A")).unwrap();
+        let msgs = [json!({"role": "user", "content": "请总结这段对话"})];
+
+        // 1st summary: omits max_tokens -> HTTP 400 -> learns & retries once with dynamic 32768 -> OK
+        let part1 = request(&turn, &cfg, "l1", &json!([[["r1", "p1"]]]), "sys", &msgs, None, || Ok(()))
+            .await
+            .expect("first summary should recover via dynamic max_tokens fallback");
+        assert_eq!(part1.text, "简洁摘要");
+        assert_eq!(hits.load(Ordering::SeqCst), 2);
+        assert_eq!(*seen_max_tokens.lock().unwrap(), vec![None, Some(32768)]);
+
+        // Both attempts must remain in lossless gateway_attempts (1 failed + 1 succeeded)
+        let attempt_statuses: Vec<String> = {
+            let conn = db(&core).unwrap();
+            let mut stmt = conn
+                .prepare("SELECT status FROM gateway_attempts WHERE session_id=? ORDER BY rowid ASC")
+                .unwrap();
+            stmt.query_map(params![&sid], |r| r.get::<_, String>(0))
+                .unwrap()
+                .map(Result::unwrap)
+                .collect()
+        };
+        assert_eq!(attempt_statuses, vec!["failed", "completed"]);
+
+        // 2nd summary (new source, same proxy+model): sends dynamic 32768 on 1st attempt (no 400!)
+        let part2 = request(&turn, &cfg, "l1", &json!([[["r2", "p2"]]]), "sys", &msgs, None, || Ok(()))
+            .await
+            .expect("second summary should succeed on first attempt using cached requirement");
+        assert_eq!(part2.text, "简洁摘要");
+        assert_eq!(hits.load(Ordering::SeqCst), 3);
+        assert_eq!(*seen_max_tokens.lock().unwrap(), vec![None, Some(32768), Some(32768)]);
+
+        // 3rd summary against HTTP 401 model: MUST fail immediately with 0 retries & not learn
+        let mut bad_cfg = cfg.clone();
+        bad_cfg.model = "auth-fail-model".into();
+        let err = request(&turn, &bad_cfg, "l1", &json!([[["r3", "p3"]]]), "sys", &msgs, None, || Ok(()))
+            .await;
+        assert!(err.is_err());
+        assert_eq!(hits.load(Ordering::SeqCst), 4);
+        assert!(!model::summary_output_limit_required(&bad_cfg.provider, "auth-fail-model"));
+
+        turn.finish();
+        server.abort();
     }
 }

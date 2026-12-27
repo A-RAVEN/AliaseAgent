@@ -21,7 +21,6 @@ pub(crate) mod external;
 mod fold;
 mod group;
 pub(super) mod history;
-pub(super) mod legacy;
 pub(super) mod independent;
 mod ledger;
 mod model;
@@ -683,7 +682,6 @@ pub async fn handle(core: &Core, method: &str, params: &Value) -> Option<RpcResu
         "context.usage.list" => usage::list(core, params),
         "context.detail" => ledger::detail(core, params, true),
         "context.history" => history::read(core,params),
-        "context.legacy.preview" => legacy::preview(core,params),
         _ => return None,
     })
 }

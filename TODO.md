@@ -7,14 +7,19 @@
 
 ---
 
-## 2026-12-26 全仓审计执行队列（阶段 A → E）
+## 2026-12-26 全仓审计执行队列（阶段 A → F，含阶段 G 探索）
 
 - [x] **阶段 A**：[对话无损保存与 WIP 止血](openspec/changes/archive/2026-12-26-preserve-lossless-agent-history/tasks.md)（已通过开发版核心真实验收与独立后审并归档；全产品大回归解耦至阶段 D）。
 - [x] **阶段 B**：清理僵尸变更（`verify-group-work-before-completion`、`fix-member-mcp-registration` 已按 `--skip-specs` 归档），原题复测 `simplify-group-tools-from-chat-evidence` 6.2（B 通过，A/C1 仍失败故保留活跃），其余未放行变更如实保留开放。
 - [x] **阶段 C1**：[C++ Sidecar FFI 与运行时安全加固](openspec/changes/archive/2026-12-26-harden-sidecar-ffi-and-runtime-safety/tasks.md)（Catch2 56/56、Rust DLL 7/7、开发版 GBK `grep_file` 崩→修真实验证与独立后审 PASS，已归档）。
-- [x] **阶段 C2**：[桌面壳、Web 与移动端契约加固](openspec/changes/archive/2026-12-26-harden-desktop-shell-web-and-mobile-contracts/tasks.md)（Shell xUnit 37/37、Rust/CLI 13/13、Web 742/742、Android JVM 4/4、开发版原地构建 GUI/CLI 真实验证与独立后审 PASS，已归档；Android 真机 GUI 明确标记待验）。
-- [ ] **阶段 D**：干净基线上的全产品真实回归（[常设全量手册](Docs/Regression/README.md)）及 Android 真机 GUI 补验。
-- [ ] **阶段 E**：拆除一次性 `legacy-maintenance` 脚手架与规则/构建/仓库卫生治理（`AGENTS.md`/`CLAUDE.md` 冲突项、`pwsh` 依赖脚本、Cargo workspace 合并等）。
+- [x] **阶段 C2**：[桌面壳、Web 与移动端契约加固](openspec/changes/archive/2026-12-26-harden-desktop-shell-web-and-mobile-contracts/tasks.md)（Shell xUnit 37/37、Rust/CLI 13/13、Web 742/742、Android JVM 4/4、开发版原地构建 GUI/CLI 真实验证与独立后审 PASS，已归档；Android 真机 GUI 明确标记待验，阶段 D 改用本地 Android 模拟器补验）。
+- [ ] **阶段 C3（C3-2 已归档，C3-1 A/C1 实测未通过保留开放）**：[fix-proxy-summary-max-tokens](openspec/changes/archive/2026-12-27-fix-proxy-summary-max-tokens/tasks.md) 已独立后审 PASS 并归档（开发版真实 Kimi `5b70f5df → 9de2943e` 摘要恢复实测通过）；[simplify-group-tools-from-chat-evidence](openspec/changes/simplify-group-tools-from-chat-evidence/tasks.md) `6.1c` 标点归一化已修复（25/25 协议测试），但 `6.2` 原题 A/C1 仍因 `deepseek/deepseek-flash` 模型偏离未通过，保留活跃不归档。
+- [x] **阶段 E（已完成、独立后审 PASS 并归档）**：[拆除一次性脚手架与仓库/规则治理](openspec/changes/archive/2026-12-27-retire-legacy-maintenance-and-repo-hygiene/tasks.md)（移除 `legacy-maintenance` 三端代码、开发版库 `boundary_*` 死触发器 199→0 且 21 会话/414 消息完好、统一规则与主 spec、6-crate Cargo workspace、`vswhere`/`pwsh` 兼容恢复 7 项测试、`web/e2e/edge.mjs`、`.gitattributes` 与根目录清理；独立后审 `a5ea787b` PASS）。
+- [ ] **阶段 D（干净基线 5 栈工程全绿 + 桌面/模拟器首启已实证；全量 2,955 项手册与配对移动端 WebView 仍待续测）**：已完成 C++ 443 用例、Rust 6-crate + 真 DLL、Shell 209/209、Web 741/741、Android JVM 10/10、桌面开发版干净基线实测（`cd1685c2`）及本地模拟器 `rustmobile` 冷启动截屏（0 崩溃）；完整 [常设全量手册](Docs/Regression/README.md) 2,955 项明细与有人值守配对后的移动端 WebView 音视频上传交互保持开放。
+- [ ] **阶段 F1（已出提案待实施）**：[编码工具链与群聊 Markdown 表格/换行加固](openspec/changes/harden-coding-tools-and-group-markdown/tasks.md)（`run_command` 省略 0 字节空 spill + 透传 `os_error`、`read_spill` 返回 `next_offset`/`nearest_valid_offset`、批量 `edit_file` 重叠报 `pairs`、群聊 GFM 表格与换行渲染）。
+- [ ] **阶段 F2（已出提案待实施）**：[开发群角色预设与认领后工具解锁交接](openspec/changes/improve-dev-group-roles-and-tool-grants/tasks.md)（认领后确定性返回 `unlockedTools`、`template.list` 提供 `dev-owner`/`dev-coder`/`dev-reviewer` 角色预设，零 worktree 依赖）。
+- [ ] **阶段 F3（已出提案待实施）**：[外部编程 Agent 协作流与本机 MCP 封装](openspec/changes/streamline-external-agent-dev-workflow/tasks.md)（显式 `participant receipt` 只读公开 `delivery.{publicSeqs, works}` 摘要、`aliasagent dev-group {open,delegate-wait,summary}` 与本机 stdio `mcp-server [--participant-only]`、狗粮开发实测）。
+- [ ] **阶段 G（低优先级探索，未立项）**：群级工作区隔离（不与 Git 强绑定：代码可选 Git Worktree，美术/音视频等非代码资产走隔离目录与版本选版推广）× 子群（`group.child.create`）× 规格驱动协同工作流探索（详见 `Docs/RoadMap.md`）。
 
 ## 日常交互优先修复
 

@@ -75,8 +75,6 @@
 
 - **调试信息缺失时，优先修复信息缺失的原因。** 发现故障现场应有的日志、dump、调用栈、进程身份或阶段记录缺失时，先修复产生、采集或保存该信息的路径。用原触发条件或可控复现验证证据确实写出、可读取，并能在清理后保留，再依据证据继续定位业务故障。本条针对故障诊断，不授权额外采集对话数据。
 
-- **Rust 迁移按 RoadMap 的编号阶段执行，每个阶段只允许一个 OpenSpec change。** 一个阶段内的子任务、缺陷修复、验收和回退验证都归入同一个 change。阶段 1 的剩余工作统一归入现有 `ship-rust-transport-in-windows-shell`；阶段 2、3、4、5 各建一个 change。工件审查、分派子 agent 和分批测试均在该阶段的 change 内完成。
-
 - **所有产品操作使用 AliasAgent CLI。** 禁用 Computer Use、人工鼠标验收及使用浏览器脚本、ADB 输入或其他 UI 自动化操作实际应用。CLI 缺少能力时，记录具体缺口。组件测试和协议回归独立记录。
 - **AliasAgent 真正的测试版只有一个。** 本机产品验收必须使用用户平时打开的 E:/Projects/AliasAgent/shell/dist/AliasAgent.Desktop.exe、同仓库配套的核心、CLI、Web、工具库和 dev 数据根 %USERPROFILE%/.aliasagent-dev。更新必须原地构建并核对实际进程路径、已加载版本与数据根。禁止另建或运行验收副本、临时程序根、其他工作树版本、临时配置或数据库来替代。即使先关旧进程、全程只有一个窗口或共用数据库也不允许。不能更新时保留现场并说明阻塞。单实例限制另行满足。
 - **真实验收聊天只有用户本人可以删除。** 测试群、真实提问、回答、失败、重试、工具调用与结果、附件和关联上下文都要留在上述开发版，用户下次打开群列表即可直接查看。所有 agent 和脚本禁止删除、清空、隐藏、归档会话、覆盖、回滚、迁移到别处或通过切换数据根使记录不可见。测试结束、失败、中断、重试、换版或归档 change 均不例外。只清理本组进程、监听和临时服务。报告群名和定位信息，截图与日志不能替代聊天原件。
@@ -87,3 +85,12 @@
 - **每组测试结束仅清理本组运行资源。** 包括失败、中断和重试。记录本组启动的进程和端口，按归属关闭测试实例及其派生的核心、代理和临时服务，核对进程已退出、监听已释放。保留用户原先运行的发布版、开发版及其他应用。
 - **验收期间不自动开关日常正式版。** 经用户授权退出后保持关闭，除非用户明确要求重新启动。
 - **验收须看到 CLI 操作在真实 GUI 的结果。** 记录 CLI 请求、共享数据根和同一会话或资源标识。桌面端和 Android 分别交付非交互、只读采集的本轮截图，注明实际来源、构建和覆盖。组件图、历史鼠标截图和日志只作独立证据。未取得同根真实界面截图时，GUI 项保持待验。
+
+### 本机 Android 模拟器
+
+本机已有虚拟设备 `rustmobile`（Android 15，API 35，x86_64）。需要模拟器验收时，优先核对并复用以下路径。
+
+- 模拟器程序：`E:/Projects/AliasAgent/build/rust-android-emulator-37.3.10/emulator/emulator.exe`
+- AVD 配置根目录（`ANDROID_AVD_HOME`）：`E:/Projects/AliasAgent/build/mobile-transport-avd-546fa393/`
+- 虚拟设备配置和数据：`E:/Projects/AliasAgent/build/mobile-transport-avd-546fa393/rustmobile.avd/`
+- 系统镜像：`E:/Projects/AliasAgent/build/mobile-transport-avd-546fa393/stock-image/x86_64/system.img`

@@ -4,4 +4,5 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 args=(-BuildType "${1:-Release}")
 if [[ "${2:-false}" == true ]]; then args+=(-Run); fi
-exec pwsh.exe -NoProfile -File scripts/rebuild_sidecar.ps1 "${args[@]}"
+PS_EXE="$(command -v pwsh.exe || command -v powershell.exe)"
+exec "$PS_EXE" -NoProfile -ExecutionPolicy Bypass -File scripts/rebuild_sidecar.ps1 "${args[@]}"

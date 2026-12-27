@@ -2,6 +2,7 @@ use super::*;
 use crate::gateway::{Gateway, GatewayEvent, GatewayRequest};
 use std::collections::HashSet;
 use std::path::Path;
+use std::sync::{Mutex, OnceLock};
 
 mod group_prompts;
 pub(super) mod recovery;
@@ -47,9 +48,124 @@ fn thinking(explicit: Option<&str>, catalog: &Value) -> (String, String) {
     }
 }
 
+static SUMMARY_OUTPUT_LIMIT_MODELS: OnceLock<Mutex<HashSet<(String, String)>>> = OnceLock::new();
+
+fn normalized_base_url(provider: &Value) -> String {
+    provider["base_url"]
+        .as_str()
+        .unwrap_or("")
+        .trim()
+        .trim_end_matches('/')
+        .to_ascii_lowercase()
+}
+
 pub(super) fn needs_output_limit(provider:&Value)->bool{
     let base=provider["base_url"].as_str().unwrap_or("").trim();
     base.is_empty() || reqwest::Url::parse(base).ok().is_some_and(|u|u.host_str()==Some("api.anthropic.com"))
+}
+
+pub(super) fn summary_output_limit_required(provider: &Value, model: &str) -> bool {
+    if needs_output_limit(provider) {
+        return true;
+    }
+    let key = (normalized_base_url(provider), model.trim().to_owned());
+    SUMMARY_OUTPUT_LIMIT_MODELS
+        .get_or_init(|| Mutex::new(HashSet::new()))
+        .lock()
+        .unwrap()
+        .contains(&key)
+}
+
+pub(super) fn remember_summary_output_limit(provider: &Value, model: &str) {
+    let key = (normalized_base_url(provider), model.trim().to_owned());
+    SUMMARY_OUTPUT_LIMIT_MODELS
+        .get_or_init(|| Mutex::new(HashSet::new()))
+        .lock()
+        .unwrap()
+        .insert(key);
+}
+
+pub(super) fn attempt_http_response(
+    conn: &Connection,
+    sid: &str,
+    owner: &str,
+    attempt_id: &str,
+) -> (Option<u16>, Option<String>) {
+    let mut status: Option<u16> = None;
+    let mut response: Option<String> = None;
+    if let Ok(mut stmt) = conn.prepare(
+        "SELECT h.kind, b.data, b.codec, h.bytes, h.original_digest
+         FROM history_events h
+         JOIN history_bytes b ON h.payload = b.id
+         WHERE h.session_id = ?1 AND h.owner = ?2 AND h.attempt_id = ?3
+           AND h.kind IN ('http.status', 'response')
+         ORDER BY h.seq DESC",
+    ) && let Ok(rows) = stmt.query_map(params![sid, owner, attempt_id], |r| {
+        Ok((
+            r.get::<_, String>(0)?,
+            r.get::<_, Vec<u8>>(1)?,
+            r.get::<_, String>(2)?,
+            r.get::<_, i64>(3)?,
+            r.get::<_, String>(4)?,
+        ))
+    }) {
+        for (kind, data, codec, bytes, digest) in rows.flatten() {
+            let Ok(decoded) = history::decode(data, &codec, bytes, &digest) else {
+                continue;
+            };
+            let Ok(text) = String::from_utf8(decoded) else {
+                continue;
+            };
+            if kind == "http.status" && status.is_none() {
+                status = text.trim().parse::<u16>().ok();
+            } else if kind == "response" && response.is_none() {
+                response = Some(text);
+            }
+            if status.is_some() && response.is_some() {
+                break;
+            }
+        }
+    }
+    (status, response)
+}
+
+pub(super) fn should_retry_summary_with_output_limit(
+    http_status: Option<u16>,
+    raw_response: Option<&str>,
+    gateway_error: &str,
+) -> bool {
+    if http_status != Some(400) {
+        return false;
+    }
+    if fold::overflow(gateway_error) {
+        return false;
+    }
+    if let Some(raw) = raw_response {
+        let lower = raw.to_ascii_lowercase();
+        if lower.contains("context_length_exceeded")
+            || lower.contains("context length")
+            || lower.contains("prompt is too long")
+            || lower.contains("too many tokens")
+            || lower.contains("maximum context")
+        {
+            return false;
+        }
+        if lower.contains("max_tokens")
+            || lower.contains("invalid_request_error")
+            || lower.contains("invalid request")
+        {
+            return true;
+        }
+    }
+    let diag = gateway_error.to_ascii_lowercase();
+    if diag.contains("context_length_exceeded:")
+        || diag.contains("tool_pair:")
+        || diag.contains("media:")
+        || diag.contains("messages:")
+    {
+        return false;
+    }
+    diag.contains("parameter:") || diag.contains("unknown:")
 }
 
 impl Config {
@@ -61,7 +177,11 @@ impl Config {
     }
 
     pub(super) fn resolve_output(&self, budget: &mut Value, summary: bool) {
-        let required = needs_output_limit(&self.provider);
+        let required = if summary {
+            summary_output_limit_required(&self.provider, &self.model)
+        } else {
+            needs_output_limit(&self.provider)
+        };
         let ceiling = self.catalog_output();
         let remaining = self.window.saturating_sub(budget["inputTokens"].as_i64().unwrap_or(self.window));
         let requested = (remaining > 0 && (required || (!summary && ceiling.is_some())))
@@ -2309,6 +2429,95 @@ mod tests {
         }
         fixture.turn.finish();
         forget(&turn.sid);
+    }
+
+    #[test]
+    fn summary_output_limit_learning_and_predicate_scoping() {
+        let proxy_provider = json!({
+            "base_url": "http://127.0.0.1:43425/",
+            "models": [
+                {"id": "kimi/kimi-for-coding-highspeed", "max_output_tokens": 32768},
+                {"id": "deepseek/deepseek-flash", "max_output_tokens": 8192}
+            ]
+        });
+        assert!(!summary_output_limit_required(&proxy_provider, "kimi/kimi-for-coding-highspeed"));
+        assert!(!summary_output_limit_required(&proxy_provider, "deepseek/deepseek-flash"));
+
+        // Learn Kimi on magpie proxy: only Kimi requires max_tokens, sibling DeepSeek stays omitted
+        remember_summary_output_limit(&proxy_provider, "kimi/kimi-for-coding-highspeed");
+        assert!(summary_output_limit_required(&proxy_provider, "kimi/kimi-for-coding-highspeed"));
+        assert!(!summary_output_limit_required(&proxy_provider, "deepseek/deepseek-flash"));
+
+        // Predicate checks: raw Kimi 400 + redacted private_request_diagnostic -> true
+        let kimi_raw = r#"{"type":"error","error":{"type":"invalid_request_error","message":"Kimi Code: Invalid request Error"}}"#;
+        assert!(should_retry_summary_with_output_limit(
+            Some(400),
+            Some(kimi_raw),
+            "API returned HTTP 400 — unknown: 未提供可识别的拒绝原因 [gateway x]"
+        ));
+        assert!(should_retry_summary_with_output_limit(
+            Some(400),
+            None,
+            "API returned HTTP 400 — parameter: 请核对模型参数和工具定义 [gateway x]"
+        ));
+        // Context overflow, tool_pair, media, messages, and non-400 MUST NOT retry
+        assert!(!should_retry_summary_with_output_limit(
+            Some(400),
+            Some(r#"{"error":{"type":"invalid_request_error","message":"prompt is too long: 300000 tokens"}}"#),
+            "API returned HTTP 400 — context_length_exceeded: 超过上限"
+        ));
+        assert!(!should_retry_summary_with_output_limit(
+            Some(400),
+            None,
+            "API returned HTTP 400 — tool_pair: 缺少工具返回"
+        ));
+        assert!(!should_retry_summary_with_output_limit(
+            Some(401),
+            Some(kimi_raw),
+            "API returned HTTP 401 — authentication_error"
+        ));
+        assert!(!should_retry_summary_with_output_limit(
+            Some(500),
+            Some(kimi_raw),
+            "API returned HTTP 500 — server_error"
+        ));
+    }
+
+    #[tokio::test]
+    async fn attempt_http_response_decodes_lz4_compressed_error_body() {
+        use crate::native::chat::tests::{Scratch, tracked_group, work_turn};
+        let scratch = Scratch::new();
+        let core = crate::native::fixture::core(&scratch.0);
+        let sid = tracked_group(&core);
+        let turn = work_turn(&core, &sid, "A");
+        let origin = history::Origin::turn(&turn, "att-lz4");
+        let verbose_overflow = format!(
+            "{{\"type\":\"error\",\"error\":{{\"type\":\"invalid_request_error\",\"message\":\"prompt is too long: {}\"}}}}",
+            "x".repeat(1200)
+        );
+        {
+            let conn = db(&core).unwrap();
+            origin.put(&conn, "response", None, verbose_overflow.as_bytes()).unwrap();
+            origin.put(&conn, "http.status", None, b"400").unwrap();
+            let codec: String = conn
+                .query_row(
+                    "SELECT b.codec FROM history_events h JOIN history_bytes b ON h.payload=b.id
+                     WHERE h.attempt_id='att-lz4' AND h.kind='response'",
+                    [],
+                    |r| r.get(0),
+                )
+                .unwrap();
+            assert!(codec.contains("lz4"), "expected lz4 codec for >512B response, got {codec}");
+            let (status, raw) = attempt_http_response(&conn, &sid, "A", "att-lz4");
+            assert_eq!(status, Some(400));
+            assert_eq!(raw.as_deref(), Some(verbose_overflow.as_str()));
+            assert!(!should_retry_summary_with_output_limit(
+                status,
+                raw.as_deref(),
+                "API returned HTTP 400 — unknown: 未提供可识别的拒绝原因 [gateway x]"
+            ));
+        }
+        turn.finish();
     }
 
     #[tokio::test]

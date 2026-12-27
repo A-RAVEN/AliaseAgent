@@ -10,6 +10,7 @@
 //   node e2e/chat_ops.mjs
 // EDGE_PATH 可覆盖浏览器路径；CHAT_OPS_KEEP=1 时测完保持服务。
 import fs from 'node:fs';
+import { findEdgeExecutable as findEdge } from './edge.mjs';
 import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
@@ -153,17 +154,7 @@ const MIME = {
   '.map': 'application/json; charset=utf-8',
 };
 
-function findEdge() {
-  const candidates = [
-    process.env.EDGE_PATH,
-    'C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe',
-    'C:\\Program Files\\Microsoft\\Edge\\Application\\msedge.exe',
-  ].filter(Boolean);
-  for (const candidate of candidates) {
-    if (fs.existsSync(candidate)) return candidate;
-  }
-  return null;
-}
+
 
 // ---------------------------------------------------------------------------
 // 假核心数据

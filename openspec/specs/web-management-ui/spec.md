@@ -468,3 +468,10 @@ web 模板页 SHALL 保留既有 provider 下拉（列出全部 provider，含 C
 - **WHEN** callers inspect `GROUP_RPC_METHODS` or invoke `RpcClient.request(method, params, { timeoutMs: 50 })` against an unresponsive socket
 - **THEN** all core `group.*` methods are present in `GROUP_RPC_METHODS` and the timed-out request rejects cleanly after `timeoutMs` while removing its pending entry.
 
+### Requirement: Retired one-time legacy maintenance entry removed from sidebar
+After the one-time pre-upgrade legacy dev-chat cleanup is retired, the Web sidebar SHALL NOT render the retired `LegacyReview` ("查看升级前的会话范围") entry, and the core RPC surface SHALL NOT expose `context.legacy.preview` or `context.legacy.review` maintenance methods while preserving all normal lossless conversation history views.
+
+#### Scenario: Dev sidebar omits retired legacy review entry while preserving lossless history
+- **WHEN** the desktop dev build renders the main sidebar after Stage E retirement
+- **THEN** no `LegacyReview` button is shown in the sidebar footer, while member lossless history views remain fully accessible.
+

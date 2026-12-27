@@ -9,7 +9,6 @@ editing = ["dep:audio-edit"]
 transcription = ["music","dep:music-transcription"]
 music = ["dep:music-analysis"]
 mobile-fixture = []
-legacy-maintenance = []
 
 [dependencies]
 audio-edit = {path="../audio-edit",optional=true}

@@ -582,3 +582,10 @@
 
 - **WHEN** callers inspect `GROUP_RPC_METHODS` or invoke `RpcClient.request(method, params, { timeoutMs: 50 })` against an unresponsive socket
 - **THEN** all core `group.*` methods are present in `GROUP_RPC_METHODS` and the timed-out request rejects cleanly after `timeoutMs` while removing its pending entry.
+
+### S-4118e1572df5447f.f6b5327148fe68c3 Dev sidebar omits retired legacy review entry while preserving lossless history
+
+**Retired one-time legacy maintenance entry removed from sidebar** · 主规格
+
+- **WHEN** the desktop dev build renders the main sidebar after Stage E retirement
+- **THEN** no `LegacyReview` button is shown in the sidebar footer, while member lossless history views remain fully accessible.

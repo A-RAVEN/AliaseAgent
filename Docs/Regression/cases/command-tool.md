@@ -246,3 +246,17 @@
 
 - **WHEN** `resolve_powershell()` inspects `PATH` or `ProgramFiles` containing non-ASCII Unicode characters on Windows
 - **THEN** wide-character environment lookup resolves the paths without ANSI codepage corruption.
+
+### S-a3823a595ff77b1e.951c4f15ce2efb50 Clean command with empty stderr omits stderr spill reference
+
+**Completed empty command streams omit zero-byte spill references and launch failures expose structured OS diagnostics** · harden-coding-tools-and-group-markdown (ADDED)
+
+- **WHEN** `run_command` executes a command that writes to `stdout` and produces 0 bytes on `stderr` and exits cleanly
+- **THEN** the returned JSON contains `ok: true`, `exit_code: 0`, `stderr: ""`, `truncated.stderr: false`, and omits `spill.stderr` (while retaining `spill.stdout` for non-empty `stdout`)
+
+### S-534e74e5b9c44c25.968d25208f672db3 Process spawn failure keeps Chinese `error` and exposes structured `os_error`
+
+**Completed empty command streams omit zero-byte spill references and launch failures expose structured OS diagnostics** · harden-coding-tools-and-group-markdown (ADDED)
+
+- **WHEN** `subprocess::run` fails to spawn a child process (`started == false`)
+- **THEN** the failure result returns `ok: false` with a readable Chinese `error` string plus structured `os_error` (non-zero OS error code) and `os_error_message` explaining why process creation failed

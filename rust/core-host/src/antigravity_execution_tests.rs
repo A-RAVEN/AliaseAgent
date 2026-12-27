@@ -36,10 +36,11 @@ async fn acp_host_pipes_cancel_and_reap() {
         pipe::HostFrame,
     };
     use std::env;
-    let pwsh = env::split_paths(&env::var_os("PATH").unwrap())
-        .map(|p| p.join("pwsh.exe"))
-        .find(|p| p.is_file())
-        .unwrap();
+    let path_dirs: Vec<_> = env::split_paths(&env::var_os("PATH").unwrap()).collect();
+    let pwsh = ["pwsh.exe", "powershell.exe"]
+        .into_iter()
+        .find_map(|exe| path_dirs.iter().map(|p| p.join(exe)).find(|p| p.is_file()))
+        .expect("pwsh.exe or powershell.exe must be on PATH");
     let (tx, mut rx) = tokio::sync::mpsc::channel(16);
     let mut service = Executions::new(Some(Context::for_test("test")), tx);
     let mut send = |action: &str, payload: Value| {

@@ -23,12 +23,12 @@
 - **WHEN** the app starts and `config.json` contains invalid JSON
 - **THEN** the app displays an error with the file path and problem description
 
-### S-f078017994dcafa9.23e080dae784bfbd 按类型校验执行字段
+### S-f078017994dcafa9.5742607b2bf98c78 按类型校验执行字段
 
 **Provider definition** · 主规格
 
 - **WHEN** 读取、保存或预检三类 Provider
-- **THEN** HTTP provider SHALL 包含 `api_key`（必填）与 `base_url`（可选，默认该供应商的标准端点；存储值是 Providers 管理页归一化后的形式，既有规则不变）；Antigravity provider 的命令默认为 `agy`，超时、无网关字段和多条目的规则与 Codex 一致。Codex provider MUST NOT 要求 `api_key` / `base_url`，并 MAY 包含 `command`（字符串；显式配置优先，缺省/`codex` 走自动发现链）、`startup_timeout_ms`（整数，缺省 60000，范围 1000..600000）与 `shutdown_timeout_ms`（整数，缺省 5000，范围 100..60000）——后两者缺省/范围**复用** `lib/models/mcp_config` 的 MCP 连接/关闭超时常量，不另编数字。配置结构 MUST NOT 拒绝多个 Codex provider 条目（map 天然容纳），语义、文档与测试按单个 Codex provider 走——多条目没有被设计的用途（账号隔离在成员的 `CODEX_HOME`，不在 provider）；每个条目的 `command` 各自解析；HTTP provider 上出现这三个外部执行专属键 SHALL 被忽略并打一行日志，MUST NOT 影响 HTTP 行为。`AppConfig.fromJson` MUST NOT 因未知 `kind` 抛错或阻止应用启动；拒绝发生在 provider 保存 / 配置校验 / 候选预检。
+- **THEN** HTTP provider SHALL 包含 `api_key`（必填）与 `base_url`（可选，默认该供应商的标准端点；存储值是 Providers 管理页归一化后的形式，既有规则不变）；Antigravity provider 的命令默认为 `agy`，超时、无网关字段和多条目的规则与 Codex 一致。Codex provider MUST NOT 要求 `api_key` / `base_url`，并 MAY 包含 `command`（字符串；显式配置优先，缺省/`codex` 走自动发现链）、`startup_timeout_ms`（整数，缺省 60000，范围 1000..600000）与 `shutdown_timeout_ms`（整数，缺省 5000，范围 100..60000）——后两者缺省/范围**复用** MCP 连接/关闭超时常量（`rust/core-host/src/native/store/config.rs` / `rust/core-host/src/native/mcp.rs`），不另编数字。配置结构 MUST NOT 拒绝多个 Codex provider 条目（map 天然容纳），语义、文档与测试按单个 Codex provider 走——多条目没有被设计的用途（账号隔离在成员的 `CODEX_HOME`，不在 provider）；每个条目的 `command` 各自解析；HTTP provider 上出现这三个外部执行专属键 SHALL 被忽略并打一行日志，MUST NOT 影响 HTTP 行为。`AppConfig.fromJson` MUST NOT 因未知 `kind` 抛错或阻止应用启动；拒绝发生在 provider 保存 / 配置校验 / 候选预检。
 
 ### S-d4b093b6f41457e7.5c3f488c2f7c0456 目录来源与配置往返
 

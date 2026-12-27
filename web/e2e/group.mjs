@@ -14,6 +14,7 @@
 //
 // 输出：逐条 [PASS]/[FAIL] + 实测数字 + 末尾 JSON 摘要；有失败退出码 1。
 import fs from 'node:fs';
+import { findEdgeExecutable as findEdge } from './edge.mjs';
 import http from 'node:http';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -85,17 +86,7 @@ const MIME = {
   '.map': 'application/json; charset=utf-8',
 };
 
-function findEdge() {
-  const candidates = [
-    process.env.EDGE_PATH,
-    'C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe',
-    'C:\\Program Files\\Microsoft\\Edge\\Application\\msedge.exe',
-  ].filter(Boolean);
-  for (const candidate of candidates) {
-    if (fs.existsSync(candidate)) return candidate;
-  }
-  return null;
-}
+
 
 // ---------------------------------------------------------------------------
 // 假核心：组会话的数据模型 + JSON-RPC + agent.event 广播

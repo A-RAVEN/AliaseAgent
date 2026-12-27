@@ -85,3 +85,17 @@
 
 - **WHEN** 运行 `run.bat -BuildOnly`
 - **THEN** 开发壳和其余依赖齐备，未启动窗口或后台核心
+
+### S-6bac45dba96e990f.68db1774c81c7a02 Native build detects Visual Studio without hardcoded generator version
+
+**Unified Rust workspace, Visual Studio auto-detection, and Windows PowerShell fallback** · 主规格
+
+- **WHEN** `scripts/rebuild_sidecar.ps1` or `scripts/build_windows_release.ps1` is invoked without `-VisualStudioGenerator` on a machine with Visual Studio C++ tools installed
+- **THEN** the script resolves the matching Visual Studio generator via `vswhere.exe` instead of failing on a hardcoded Visual Studio version string.
+
+### S-d5b6493edaec732f.c698a238eb882a32 Tests and scripts run on hosts without PowerShell 7
+
+**Unified Rust workspace, Visual Studio auto-detection, and Windows PowerShell fallback** · 主规格
+
+- **WHEN** `ReleaseLaunchLayoutTests` or `acp_host_pipes_cancel_and_reap` runs on a Windows host where `pwsh.exe` is absent and `powershell.exe` is present
+- **THEN** the harness resolves `powershell.exe` and completes without failing on missing `pwsh`.

@@ -352,3 +352,10 @@
 
 - **WHEN** a successful edit produces hunks whose serialized form would exceed 1MB (for example a single-character `replace_all` over a large file)
 - **THEN** the response SHALL carry `{"ok":true, "replacements": N, "hunks_omitted":"too large"}` with no `hunks` key, and the file SHALL contain the fully applied edit
+
+### S-ceceb629312ab9b0.f50a701fc19fc36d Overlapping batch edits report colliding pair indices
+
+**Batch `edit_file` overlap rejection identifies the colliding edit indices** · harden-coding-tools-and-group-markdown (ADDED)
+
+- **WHEN** `edit_file` receives a batch of edits where edit index `a` and edit index `b` match overlapping byte ranges in the target file
+- **THEN** `edit_file` leaves the file unchanged and returns `ok: false`, `error: "edits overlap"`, and `pairs: [a, b]`

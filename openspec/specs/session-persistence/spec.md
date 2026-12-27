@@ -572,3 +572,14 @@ Deserialization SHALL treat `NULL`, malformed JSON, or a non-array value as an e
 - **WHEN** 用户已明确授权本次清理，唯一开发版已停机，配套开发 CLI 独占原根并绑定原预览
 - **THEN** 区分历史状态与真实在途写入，核对冻结文件和非级联引用。保留并报告不明文件，冻结文件身份变化拒绝，提交后按原清单恢复。核对新群、登录和配置，禁止重放。日常版、通用 RPC 和常规全测不获得代删能力
 
+### Requirement: Non-destructive cleanup of completed one-time boundary triggers
+When opening an existing SQLite database that contains a completed one-time `legacy_boundary` record (`completed IS NOT NULL`), the store initialization SHALL idempotently drop all leftover `boundary_*` triggers without deleting or altering any sessions, messages, summaries, history records, or non-boundary triggers.
+
+#### Scenario: Completed legacy boundary drops obsolete boundary triggers on open
+- **WHEN** `store::open` opens a database containing `legacy_boundary(completed IS NOT NULL)` and leftover `boundary_*` triggers alongside active chat rows and `history_*` triggers
+- **THEN** all `boundary_*` triggers are dropped, all `history_*` and operational triggers remain intact, and every session, message, and history row is preserved unchanged.
+
+#### Scenario: Incomplete legacy boundary does not drop boundary triggers prematurely
+- **WHEN** a database contains `legacy_boundary(completed IS NULL)`
+- **THEN** `store::open` leaves existing triggers untouched.
+

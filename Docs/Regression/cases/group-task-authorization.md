@@ -290,6 +290,14 @@
 - **WHEN** 无权查看原消息、已被移除、模板禁用、群策略关闭或引用失效的成员尝试使用原件、缓存、续页或外部桥
 - **THEN** 各入口按最新权限处理，未授权时不得投递或泄露内容。写入、执行命令和其他受限工具继续要求原有授权
 
+### S-4ea6aacf937118d6.73c8ce9370d9bff3 Coder claiming work sees `run_command` and write tools in `unlockedTools`, reviewer does not see write tools
+
+**Claiming work reports newly unlocked executable tools deterministically** · improve-dev-group-roles-and-tool-grants (ADDED)
+
+- **WHEN** a member whose template allows `run_command` and `edit_file` claims an open work item while idle
+- **THEN** the `group_work(claim)` response includes `"unlockedTools"` containing `"run_command"` and `"edit_file"` matching the next model request's live tool catalog
+- **AND** a reviewer member whose template omits `write_file`/`edit_file` never receives those tools in `"unlockedTools"` or the live tool catalog
+
 ### S-4720b01b4dc95a39.6ed5c0a48bb8fd72 只给工作说明也能正式发布
 
 **批量发布与单项认领** · reliable-group-work-dispatch (MODIFIED) / simplify-group-tools-from-chat-evidence (MODIFIED)

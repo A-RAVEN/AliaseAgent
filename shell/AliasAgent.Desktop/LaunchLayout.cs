@@ -178,7 +178,7 @@ internal sealed class LaunchLayout
     {
         var native = Path.Combine(Root, "build", "dev-native");
         var pointer = Path.Combine(native, "current.txt");
-        const string repair = "请在仓库根运行 pwsh -File scripts/rebuild_sidecar.ps1。";
+        const string repair = "请在仓库根运行 powershell -NoProfile -File scripts/rebuild_sidecar.ps1（或 pwsh）。";
         try
         {
             var web = RuntimeProfile.Canonicalize(WebRoot);

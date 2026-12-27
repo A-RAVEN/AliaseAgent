@@ -696,3 +696,17 @@
 
 - **WHEN** 用户已明确授权本次清理，唯一开发版已停机，配套开发 CLI 独占原根并绑定原预览
 - **THEN** 区分历史状态与真实在途写入，核对冻结文件和非级联引用。保留并报告不明文件，冻结文件身份变化拒绝，提交后按原清单恢复。核对新群、登录和配置，禁止重放。日常版、通用 RPC 和常规全测不获得代删能力
+
+### S-1ba952769b3ff6d6.fae537cad1b412df Completed legacy boundary drops obsolete boundary triggers on open
+
+**Non-destructive cleanup of completed one-time boundary triggers** · 主规格
+
+- **WHEN** `store::open` opens a database containing `legacy_boundary(completed IS NOT NULL)` and leftover `boundary_*` triggers alongside active chat rows and `history_*` triggers
+- **THEN** all `boundary_*` triggers are dropped, all `history_*` and operational triggers remain intact, and every session, message, and history row is preserved unchanged.
+
+### S-957ba3f57e4bc187.79d6f2c1c819f313 Incomplete legacy boundary does not drop boundary triggers prematurely
+
+**Non-destructive cleanup of completed one-time boundary triggers** · 主规格
+
+- **WHEN** a database contains `legacy_boundary(completed IS NULL)`
+- **THEN** `store::open` leaves existing triggers untouched.

@@ -42,7 +42,6 @@ import type { BrowserScreenshotParams, BrowserScreenshotResult } from './browser
 import { ChatScreen } from './components/ChatScreen';
 import { ChatShell } from './components/ChatShell';
 import { PhoneNavigation, usePhoneNavigation } from './layout/phoneNavigation';
-import { LegacyReview } from './components/LegacyReview';
 import { GlobalSettingsMenu } from './components/GlobalSettingsMenu';
 import { MobileAccess } from './components/MobileAccess';
 import { GeneratedImageClient, ReadChatAttachment } from './components/GeneratedImage';
@@ -263,7 +262,6 @@ export default function App() {
   } | null>(null);
   const capabilityRequest = useRef(0);
   // 用户资料与模板摘要（change `chat-bubbles-avatars`）：头像路径从这两处来。
-  const [devReview, setDevReview] = useState(false);
   const [profile, setProfile] = useState<Profile | null>(null);
   const [profileError, setProfileError] = useState<string | null>(null);
   // 浏览器按需截图的轮询间隔（change `browser-headless-panel`）：来自 config.get 的
@@ -1136,7 +1134,6 @@ export default function App() {
       }
       if (generation !== connectionGeneration) return;
       atomicCreation.current = identity?.atomicGroupCreate === true && identity.groupCreateStatus === true && !!coreChatStorageScope(coreWsUrl, import.meta.env.MODE, identity);
-      setDevReview(identity?.profile === 'dev' && identity?.historyChunks === true);
       setCreationReady(atomicCreation.current);
       historyCapability(client, identity?.historyChunks === true);
       hasSessionListEvents.current = identity?.sessionListEvents === true;
@@ -1795,8 +1792,6 @@ export default function App() {
           {/* 管理入口收归左栏底部（change `global-settings-menu` D1/D5）：菜单在用户头像块
               之上，<aside> 常驻 ⇒ 单聊 / 群聊 / 空选中都能开管理页。 */}
           <button className="w-full px-3 py-2 text-left text-sm text-muted hover:text-fg" onClick={() => openPanel('mobile-access')}>{remoteMobile ? '当前电脑' : '连接手机'}</button>
-          {devReview && !remoteMobile && status === "open" && <LegacyReview client={client} hasDraftImages={() =>
-            [...singleDrafts.getSnapshot().values(), ...groupDrafts.getSnapshot().values()].some(d=>!!d.images?.length)} />}
           <GlobalSettingsMenu
             onOpenProviders={() => openPanel('providers')}
             onOpenTemplates={() => openPanel('templates')}

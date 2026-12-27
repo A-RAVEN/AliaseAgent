@@ -204,3 +204,17 @@
 
 - **WHEN** `read_spill` is called with `offset` near `INT64_MAX` and a positive `limit`, or `preview_chars` near `INT64_MAX`
 - **THEN** bounds arithmetic uses overflow-safe unsigned checks and returns `ok: false` with an explicit out-of-range error without undefined behavior, silent clamping, or loading the entire file into memory.
+
+### S-011a6621ce286ce0.ded2c706cada8316 Sequential `read_spill` returns `next_offset` until EOF
+
+**`read_spill` provides deterministic UTF-8 continuation offsets** · harden-coding-tools-and-group-markdown (ADDED)
+
+- **WHEN** a caller reads a multi-chunk UTF-8 spill file via `read_spill(ref, offset, limit)`
+- **THEN** partial reads return `ok: true` with `next_offset = offset + bytes_read`, and the final read reaching `total_bytes` returns `next_offset: null`
+
+### S-b1719ea365be7db9.9ee07f0805ea50ca Mid-character UTF-8 cut returns `nearest_valid_offset`
+
+**`read_spill` provides deterministic UTF-8 continuation offsets** · harden-coding-tools-and-group-markdown (ADDED)
+
+- **WHEN** `read_spill` is invoked with an `offset` or `offset + limit` landing inside a multi-byte UTF-8 sequence (e.g. a 3-byte Chinese character)
+- **THEN** `read_spill` returns `ok: false` with a descriptive error and integer `nearest_valid_offset` at a valid UTF-8 character boundary so the next call succeeds without guessing

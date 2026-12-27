@@ -67,3 +67,17 @@
 
 - **WHEN** 调用者在等待事件时被撤销参与关系
 - **THEN** 等待终止，既有连接、补读和历史查询均不得继续取得受限内容，其他参与者和原交付不受影响
+
+### S-dfda4038708ae216.0b32a5a4c24aadee Caller with `can_read` receives structured `delivery` summary on explicit `participant receipt`
+
+**Explicit participant receipt queries include read-only public delivery summaries when `can_read` is granted** · streamline-external-agent-dev-workflow (ADDED)
+
+- **WHEN** an independent caller with `read`, `send`, and `delegate` grants completes a `delegate` request that produces formal work items and public replies, and queries `participant receipt`
+- **THEN** the explicit `participant receipt` response includes `delivery.publicSeqs` and `delivery.works` matching the public records, contains zero private member tool arguments or pre-grant messages, and `participant events` continues to emit text-free event metadata only
+
+### S-6f5168a68b3b35e0.c0d1ccb3b6e3d3e7 Caller without `can_read` receives base receipt without `delivery`, and replay equality is preserved
+
+**Explicit participant receipt queries include read-only public delivery summaries when `can_read` is granted** · streamline-external-agent-dev-workflow (ADDED)
+
+- **WHEN** an independent caller without `read` queries `participant receipt`, OR a caller replays an identical `post`/`delegate` request with the same `clientRequestId`
+- **THEN** the caller without `read` receives base delegation status without `delivery` or unauthorized history, and identical `post`/`delegate` replays return the exact original receipt without mutable `delivery` drift

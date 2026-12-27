@@ -198,12 +198,12 @@
 - **WHEN** 读 `README.md` 的功能文档索引与 `Docs/user-guide/` 目录
 - **THEN** `external-harness-agent.md` 存在且被索引链接，反向没有指向不存在文件的条目（既有 `test/unit/user_docs_test` 双向一致断言全绿）
 
-### S-7fc09262be718424.8835acd96d680ba0 配置键双向一致
+### S-7fc09262be718424.c5aaeb100e8973cc 配置键双向一致
 
 **外部 harness agent 的用户文档** · 主规格
 
 - **WHEN** 跑 `test/unit/user_docs_test`
-- **THEN** provider 条目的 `kind` / `command` / `startup_timeout_ms` / `shutdown_timeout_ms` 都在 `configuration.md` 的 JSON 示例/键表里，且都能在 `lib/models/provider_config` / `lib/models/app_config` 的解析路径找到；代码解析了而文档没写的键 SHALL 让该用例失败
+- **THEN** provider 条目的 `kind` / `command` / `startup_timeout_ms` / `shutdown_timeout_ms` 都在 `configuration.md` 的 JSON 示例/键表里，且都能在 `rust/core-host/src/native/store/config.rs` 的解析路径找到；代码解析了而文档没写的键 SHALL 让该用例失败
 
 ### S-0fe4ce61c5f4677d.888a674322dede81 不声称未实现的能力
 
@@ -225,3 +225,24 @@
 
 - **WHEN** 用户按指南从 Antigravity App 环境配置 CLI
 - **THEN** 可查到官方 CLI 获取方式、发现顺序、登录与验证、内置与已登记示例、目录回退、账号和额度边界、原生历史恢复范围、取消、权限风险及换任与认领流程。明确不能接管 App 旧会话，不披露令牌或承诺未经验证的能力
+
+### S-e8025f0de543c7c4.dd1d62dec27045f8 User guide matches implemented fields and UI behavior
+
+**User guides document structured command spill behavior, UTF-8 spill continuation, and group Markdown tables** · harden-coding-tools-and-group-markdown (ADDED)
+
+- **WHEN** the user-documentation consistency check verifies `tools-command.md`, `tools-file.md`, and `group-chat.md`
+- **THEN** the documented field names (`os_error`, `os_error_message`, `next_offset`, `nearest_valid_offset`, `pairs`) and table/linebreak rendering behavior match the implemented C++/Web code
+
+### S-c93eae0719ff66bb.b30d66cb7729ceea Documentation matches implemented preset names and claim result field
+
+**User guides document dev role presets and post-claim tool unlock handoff** · improve-dev-group-roles-and-tool-grants (ADDED)
+
+- **WHEN** documentation verification inspects `agent-templates.md` and `group-chat.md`
+- **THEN** the documented `rolePresets` (`dev-owner`, `dev-coder`, `dev-reviewer`) and `unlockedTools` field match `templates.rs` and `work.rs`
+
+### S-d1aace0a0fec0d94.615207381e47e3ee External dev workflow guide matches CLI subcommands and MCP tool names
+
+**User documentation covers the external coding-agent dev workflow** · streamline-external-agent-dev-workflow (ADDED)
+
+- **WHEN** documentation checks inspect `Docs/user-guide/external-dev-workflow.md` and `README.md`
+- **THEN** every documented `dev-group` subcommand and `mcp-server` tool name matches `aliasagent --help` and `rust/core-host/src/bin/aliasagent/`

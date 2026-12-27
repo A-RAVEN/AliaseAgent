@@ -105,6 +105,7 @@ public sealed class ShutdownTimeoutEvidenceTests(ITestOutputHelper output)
             await Task.Delay(30, timeout.Token);
         using var worker = Process.GetProcessById(workerPid);
         _ = worker.Handle;
+        var hostPid = host.Id;
         if (hostExits)
         {
             host.Kill();
@@ -128,7 +129,7 @@ public sealed class ShutdownTimeoutEvidenceTests(ITestOutputHelper output)
         Assert.Equal("desktop", summary.RootElement.GetProperty("origin").GetString());
         var processes = summary.RootElement.GetProperty("processes").EnumerateArray().ToArray();
         Assert.Equal(2, processes.Length);
-        foreach (var (id, role) in new[] { (host.Id, "host"), (workerPid, "worker") })
+        foreach (var (id, role) in new[] { (hostPid, "host"), (workerPid, "worker") })
         {
             var entry = Assert.Single(processes, process => process.GetProperty("Pid").GetInt32() == id);
             Assert.Equal(role, entry.GetProperty("Role").GetString());

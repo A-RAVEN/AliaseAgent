@@ -1,4 +1,3 @@
-#requires -Version 7.3
 [CmdletBinding(DefaultParameterSetName='Desktop')]
 param(
     [Parameter(ParameterSetName='Build')][switch]$BuildOnly,
@@ -11,6 +10,23 @@ param(
 $ErrorActionPreference = 'Stop'
 $repo = Split-Path $PSScriptRoot -Parent
 $bin = Join-Path $repo 'rust/core-host/target/debug'
+function Resolve-PowerShellExe {
+    $cmd = Get-Command pwsh.exe -ErrorAction SilentlyContinue
+    if ($cmd) { return $cmd.Source }
+    $winPs = Get-Command powershell.exe -ErrorAction SilentlyContinue
+    if ($winPs) { return $winPs.Source }
+    throw 'PowerShell (pwsh.exe or powershell.exe) is required on PATH.'
+}
+function Set-ProcessArguments([Diagnostics.ProcessStartInfo]$Info, [string[]]$Values) {
+    if ($PSVersionTable.PSVersion.Major -ge 6) {
+        foreach ($argValue in $Values) { $Info.ArgumentList.Add($argValue) }
+    } else {
+        $escaped = foreach ($v in $Values) {
+            if ($v -match '[\s"]') { '"' + ($v -replace '(\\*)"', '$1$1\"' -replace '(\\+)$', '$1$1') + '"' } else { $v }
+        }
+        $Info.Arguments = ($escaped -join ' ')
+    }
+}
 function Invoke-DevBuild([string]$File, [string[]]$Arguments) {
     & $File @Arguments
     if ($LASTEXITCODE) { throw "$File failed, exit $LASTEXITCODE" }
@@ -47,22 +63,23 @@ try {
         if (!$Port) {
             $Port = 16706
             if (Test-Path -LiteralPath $config) {
-                $configured = (Get-Content -LiteralPath $config -Raw | ConvertFrom-Json -AsHashtable).core.port
-                if ($configured -is [long] -and $configured -ge 1 -and $configured -le 65535) { $Port = $configured }
+                $parsedConfig = Get-Content -LiteralPath $config -Raw | ConvertFrom-Json
+                $configured = if ($parsedConfig.PSObject.Properties['core'] -and $parsedConfig.core) { $parsedConfig.core.port } else { $null }
+                if (($configured -is [int] -or $configured -is [long]) -and $configured -ge 1 -and $configured -le 65535) { $Port = [int]$configured }
             }
         }
         $exe = Join-Path $bin 'aliasagent-core.exe'
         # Give only the new process the profile identity. Never mutate the caller's environment.
-        $info = [Diagnostics.ProcessStartInfo]::new($exe)
+        $info = New-Object Diagnostics.ProcessStartInfo $exe
         $info.UseShellExecute = $false
         $info.WorkingDirectory = $repo
-        $info.Environment['ALIASAGENT_PROFILE'] = 'dev'
-        $info.Environment['ALIASAGENT_PROGRAM_ROOT'] = $repo
-        $info.Environment['ALIASAGENT_DATA_ROOT'] = $root
-        $info.Environment['ALIASAGENT_LAUNCH_ID'] = [guid]::NewGuid().ToString('N')
-        foreach ($argValue in @('--worker',$exe,'--worker-arg=--native-worker','--profile','dev',
+        $info.EnvironmentVariables['ALIASAGENT_PROFILE'] = 'dev'
+        $info.EnvironmentVariables['ALIASAGENT_PROGRAM_ROOT'] = $repo
+        $info.EnvironmentVariables['ALIASAGENT_DATA_ROOT'] = $root
+        $info.EnvironmentVariables['ALIASAGENT_LAUNCH_ID'] = [guid]::NewGuid().ToString('N')
+        Set-ProcessArguments $info @('--worker',$exe,'--worker-arg=--native-worker','--profile','dev',
             '--port',"$Port",'--config',$config,'--lock',(Join-Path $root 'core.lock'),
-            '--web-root',(Join-Path $repo 'web/dist'))) { $info.ArgumentList.Add($argValue) }
+            '--web-root',(Join-Path $repo 'web/dist'))
         $process = [Diagnostics.Process]::Start($info)
         try {
             $process.WaitForExit()
@@ -70,14 +87,15 @@ try {
         } finally { $process.Dispose() }
         return
     }
-    Invoke-DevBuild pwsh.exe @('-NoProfile','-File',"$PSScriptRoot/build_desktop_shell.ps1")
+    $psExe = Resolve-PowerShellExe
+    Invoke-DevBuild $psExe @('-NoProfile','-ExecutionPolicy','Bypass','-File',"$PSScriptRoot/build_desktop_shell.ps1")
     if (!$BuildOnly) {
         $flags = @('--profile','dev')
         if ($Port) { $flags += @('--port',"$Port") }
         . (Join-Path $PSScriptRoot 'desktop_alerts.ps1')
-        $start = [Diagnostics.ProcessStartInfo]::new("$repo/shell/dist/AliasAgent.Desktop.exe")
+        $start = New-Object Diagnostics.ProcessStartInfo "$repo/shell/dist/AliasAgent.Desktop.exe"
         $start.WorkingDirectory = $repo
-        foreach ($flag in $flags) { $start.ArgumentList.Add($flag) }
+        Set-ProcessArguments $start $flags
         Invoke-MonitoredDesktop $start
     }
 } finally { Pop-Location }

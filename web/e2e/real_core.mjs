@@ -21,6 +21,9 @@ import path from 'node:path';
 import net from 'node:net';
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
+import { findEdge } from './edge.mjs';
+
+export { findEdge };
 import WebSocket from 'ws';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
@@ -44,18 +47,6 @@ export async function waitFor(check, message, timeoutMs = 15000, intervalMs = 10
     await new Promise((resolve) => setTimeout(resolve, intervalMs));
   }
   throw new Error(`等待超时：${message}`);
-}
-
-export function findEdge() {
-  const candidates = [
-    process.env.EDGE_PATH,
-    'C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe',
-    'C:\\Program Files\\Microsoft\\Edge\\Application\\msedge.exe',
-  ].filter(Boolean);
-  for (const candidate of candidates) {
-    if (fs.existsSync(candidate)) return candidate;
-  }
-  throw new Error('找不到 msedge.exe：设置 EDGE_PATH 环境变量');
 }
 
 const sourceBin = path.join(REPO_ROOT, 'rust', 'core-host', 'target', 'debug');

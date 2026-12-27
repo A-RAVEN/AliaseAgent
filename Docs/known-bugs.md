@@ -63,40 +63,6 @@ tasks.md 中 6.7 标记 `[x]`（已完成），描述为"写入 300 事件 → �
 
 ---
 
-## add-widget-interaction-tests: ChatScreen 场景不足
-
-**来源**: `add-widget-interaction-tests` proposal（已归档）
-**发现日期**: 2026-07-19
-**相关文件**: `test/widget/chat_screen_test`
-
-### 症状
-
-checkpoint C 要求 ChatScreen 至少 3 个测试场景，实际只写了 2 个（DI 注入 + 构造函数默认值）。
-
-### 修复
-
-`chat_screen_test` 补至少 1 个场景。---
-
-## sidecar_api: ensure_search_infra 无限递归
-
-**来源**: `add-web-search` proposal
-**发现日期**: 2026-07-19
-**已修复**: 是 (2026-07-20 永久修复)
-**相关文件**: `sidecar/src/sidecar_api.cpp:123`
-
-### 根因
-
-C API 包装函数 `ensure_search_infra` 和 C++ 实现函数 `ensure_search_infra` 都在全局命名空间。`::ensure_search_infra(const char*)` 被编译器解析为 C API 自身而非 C++ 实现 `ensure_search_infra(const std::string&)`。栈溢出 → ACCESS_VIOLATION。
-
-同一 bug 也影响了 `web_fetch`（sidecar_api.cpp:174），但直到 2026-07-20 AI 首次调用 web_fetch tool 才触发。
-
-### 修复
-
-- **临时** (2026-07-19): `::ensure_search_infra(std::string(...))` 强制重载选择。
-- **永久** (2026-07-20): C++ 实现函数重命名为 `ensure_search_infra_impl` 和 `web_fetch_impl`，彻底消除命名冲突。
-
----
-
 ## subprocess: 起进程失败时只回一个不说明原因的空结果
 
 **来源**: `add-command-tool`（活跃 change，任务 1.7 记下的既有问题）
@@ -133,22 +99,6 @@ C API 包装函数 `ensure_search_infra` 和 C++ 实现函数 `ensure_search_inf
 
 ---
 
-## agent-config: `tools` 白名单被解析但从未用于过滤工具定义
-
-**来源**: `add-command-tool`（活跃 change，任务 8.5 记下的既有问题）
-**发现日期**: 2026-10-04
-**相关文件**: `lib/models/agent_type_config`（字段与序列化）、`lib/main`（`_toolDefs` 的组装）
-
-### 症状
-
-配置里 `agent_types.<名字>.tools` 这个列表**看起来**是"这个 Agent 能用哪些工具"的白名单，写它却**不产生任何效果**：模型仍然能看到全部工具（`read_file`、`write_file`、`edit_file`、`list_dir`、`get_current_time`、`glob_file`、`grep_file`、`run_command`，以及条件注册的 `web_search` / `web_fetch` / 四个 `browser_*`）。
-
-核实方式：全 `lib/` 范围内搜 `\.tools\b`，只命中 `AgentTypeConfig` 自己的字段声明与 `toJson`/`fromJson` —— **没有任何一处读它来过滤 `_toolDefs`**。第一次启动写出的配置里默认写着 `"tools": ["read_file", "list_dir"]`，这个默认值同样不生效。
-
-### 修复思路
-
-在 `_initSearchAndTools` 组装完 `_toolDefs` 之后，按当前 Agent 的 `tools` 列表做一次过滤（空列表是"全给"还是"什么都不给"要当场定死并写进规范）。这是一处独立的行为改动（会改变模型看到的工具集合，也会影响 `test/unit/user_docs_test` 的"注册的工具都在文档里"那条检查），所以不在 `add-command-tool` 里顺手改。
-
 ## sidecar_test: `Rate guard` 用例依赖真实网络，离线必红
 
 **来源**: `add-image-input` 第二轮编译验证（tasks 17.2）
@@ -178,35 +128,6 @@ test cases: 343 | 342 passed | 1 failed
 
 第二轮验证的判据写成"失败数不得超过基线（也是这 1 条）"，所以没有卡住。要它变绿得让它能按环境变量或 Catch2 tag 排除 `[live]`，属于独立改动，尚未立项。
 
-## widget_test: `browser_worker_test` 偶发 `worker response timeout`
-
-**来源**: `add-image-input` 第二轮编译验证（tasks 17.5）
-**发现日期**: 2026-10-24
-**相关文件**: `test/integration/browser_worker_test`（失败点约在 396 行的 `expect(r0['ok'], isTrue)`）、sidecar 的浏览器 worker
-
-### 症状
-
-全量 旧版测试套件 偶发 1 红：
-
-```
-[OBS] navigate -> {"ok":false,"error":"worker response timeout"}
-test\integration\browser_worker_test 396:7
-  Expected: true
-    Actual: <false>
-```
-
-### 已核实的性质
-
-- 该文件里 `MessageBubble` / `ChatScreen` / `pumpWidget` 命中 **0** 处，与聊天界面无关；
-- **同一份代码**重复跑：第一次 `+17 -1`，第二次 `+18 All tests passed!`；
-- 把当时正在改的 `lib/ui/message_bubble` 临时 stash 掉跑同一用例，也是全绿。
-
-⇒ 判断为真实浏览器子进程的响应超时抖动，不是某次改动的回归。
-
-### 修复思路
-
-把 worker 的等待上限做成可配置项，或在该用例里放宽等待并写明依据；数字来源必须指出现有常量在哪个文件，不许再凭空发明一个毫秒数。
-
 ## sidecar: `web_search` 被进程级互斥锁整体串行，同一轮多个搜索没有时间收益
 
 **来源**: `parallelize-readonly-tool-calls`（任务 1.3，本 change 只披露不改锁）
@@ -234,24 +155,6 @@ test\integration\browser_worker_test 396:7
 另立 change 时。`sidecar/test/context_ownership_test.cpp` 的既有用例（"两个上下文并发 web_search 时假 provider 一次只看到一个在跑"）把当前串行钉成了受保护行为，改锁必须同时改那条用例并说明依据；本 change 不动它，只在用户文档如实披露。
 
 ---
-
-## 窗口版 live 用例在发消息前调 `setCurrentWorkspace`，自上下文句柄化起必报 `no current session`
-
-### 症状
-
-2026-11-04 `parallelize-readonly-tool-calls` 的 live 用例（`integration_test/tool_parallelism_live_test`）首跑 3 秒即失败：`Expected: null / Actual: 'no current session'`（断言消息"setWorkspace(仓库根) 必须成功"）。既有窗口版 live 用例（`browser_live_test`、`live_file_tools_test` 四处、`live_image_read_tool_test`、`live_image_capability_gate_test`）用的是同一调用形态（`pumpWidget` 后立刻 `chatState.setCurrentWorkspace(...)`），自句柄化后无一实际跑过，预计同样会挂。
-
-### 根因
-
-`setCurrentWorkspace` 自提交 `778b933`（2026-11-01，feat: 为工具与模型请求引入独立上下文句柄）起带守卫：`_currentId == null` 时直接返回 `'no current session'`（工作区归上下文所有，必须先有会话句柄）。而启动路径 `_loadSessions` 只在"库里已有会话"时才设 `_currentId`；live 用例的 `setUp` 用 `DatabaseService.openAt(tempDir)` 开**空库**，空库下真正的建会话兜底挂在发消息路径（`_sendMessage` 开头 `_currentId == null → _newChat()`）——所以真实产品首次发消息不受影响，纯用例时序踩坑：它们都必须在**发消息之前**设工作区。
-
-### 期望方向
-
-已受影响用例统一补一步"点界面上真实的 New Chat 按钮建会话再 setWorkspace"（`tool_parallelism_live_test` 已按此修复并实测）；更彻底的做法是给 `integration_test` 加共享的启动助手（确保当前会话），由后续 change 统一处理各用例的重复样板。
-
-### 重新考虑时机
-
-下一个动 `integration_test` 窗口版用例的 change 顺手收敛；或任一上述用例下次真跑到 `no current session` 时即为本条复现。
 
 ## load_skill / read_file：附属文件的非 ASCII 文件名在 C++ 窄字符路径 API 下可能取不到
 
@@ -299,30 +202,6 @@ test\integration\browser_worker_test 396:7
 
 > **2026-11-18 更新**：web-ui-core-shim §6 期间此条稳定复现（单跑 3/3 红），用户拍板取方向②——测试②改为 `canonicalMatches`（按 path+line 排序后比集合），保留"结果不串"本意，未动产品代码。改后 3/3 绿。方向①（产品加 --sort path）仍未做。
 
-## web 验证页：工具轮助手消息渲染成空气泡，真回复被淹没
-
-**来源**: 用户实测反馈（2026-11-21，web-ui-core-shim 最小验证页）
-**发现日期**: 2026-11-21
-**相关文件**: `web/src/App.tsx`（`assistant.message` 事件处理 + `messages.map` 渲染）、`lib/core/event_serialization`（`serializeMessage`）
-
-### 症状
-
-web 验证页里"很多 agent 回复直接不显示"，并出现大量空的 ASSISTANT 气泡。
-
-### 根因
-
-实测（WS 探针查运行中核心）：会话「你是谁」62 条助手消息中 56 条正文为空（只带 tool_calls 的工具轮）、仅 6 条有正文；回复文本核心都发了、库里也存着（如有 contentLen=2847 的新闻简报）。最小页把**每条持久化助手消息都渲染成气泡**（`messages.map` 不区分空正文），56 个工具轮空气泡把 6 条真回复淹没。两个具体缺陷：① 空正文工具轮消息渲染成独立空气泡；② 助手消息上的 `toolCalls`/`thinking` 未被渲染（只渲染 `content`），工具活动仅靠独立 `tool.call` 卡片。且 live 与 history 不一致：live 的 `assistant.message` 处理有 `content.length>0` 守卫会丢弃空正文消息，history 加载却全渲染成空气泡。
-
-### 期望方向
-
-属 F-002（工具/思考卡片默认折叠单行）那一层，完整聊天屏 change 解决：空正文工具轮消息不渲染成独立空气泡，其 toolCalls/thinking 折叠成工具卡；助手消息的 toolCalls 内联渲染；live 与 history 处理一致。
-
-### 重新考虑时机
-
-完整聊天屏 change（TODO.md 已登记）；或用户要求先给最小页打补丁时。
-
-> **2026-11-22 已修**：change `web-chat-screen` 落地——空正文工具轮每 toolCall 渲染单行折叠卡（不产生空气泡）、toolCalls/thinking 内联渲染、live 与 history 经按 id 合并/归一/去重一致、最终消息聚合 toolCalls 去重。vitest 逻辑用例 + puppeteer 真实渲染用例覆盖。
-
 ## 用户库历史遗留孤儿消息（会话已删、messages 行仍在）
 
 **来源**: web-management-ui §5.3 视觉验收后只读核库（2026-11-22）
@@ -344,34 +223,6 @@ web 验证页里"很多 agent 回复直接不显示"，并出现大量空的 ASS
 ### 重新考虑时机
 
 下一个动 database_service 迁移版本的 change 顺手评估；或用户要求瘦身库体积时。
-
----
-
-## web 聊天屏：长会话上翻加载时工具卡归属随分页漂移，聚合轮看起来被重置
-
-**来源**: 用户实测反馈（2026-11-29，加载旧聊天记录）
-**发现日期**: 2026-11-29
-**相关文件**: `web/src/chat/render.ts`（`renderMessages` 的全局 `renderedToolIds` 去重）、`lib/services/agent`（`allTurnToolCalls` 整轮聚合写进最终消息）、`web/src/App.tsx`（`HISTORY_PAGE_SIZE`）、`lib/services/message_page`（分页读，已核正确）
-
-### 症状
-
-聊天记录超过一定轮数后，上翻加载旧页时有几轮「像是重置了」，只显示 1、2 条消息，其它工具活动像被隐藏。工具总数其实守恒，不是真丢。
-
-### 根因（已用真实数据复现）
-
-三因素叠加：① 最终助手消息把整轮 toolCalls 聚合上身（`allTurnToolCalls`，实测一条最终消息背 40 个工具）；② `renderMessages` 用全局工具 id 去重，工具卡渲染在「当前已加载消息里 seq 最小的出现处」；③ 一轮可超过页大小（`HISTORY_PAGE_SIZE=30`，实测某轮 seq322–353 长 32 条），分页把聚合消息与它的源中间消息切到不同页。先加载聚合消息时源还没到，工具挂在聚合轮；上翻把源加载进来后全局去重又把工具移回源轮——聚合轮工具卡「6→0」跳动，看起来像被重置只剩正文气泡。
-
-### 证据（命令可核）
-
-用户库会话 `ed3cb4db`（67 条）模拟全局去重渲染：首屏 seq>=356 时 seq385 聚合轮（27 工具）渲染工具卡=0；上翻 seq>=326 时 seq353 聚合轮渲染工具卡=6（源 322–325 未加载）；全量时 seq353 渲染工具卡=0（源加载后移回）。全量工具卡总数 81，与 60 条窗口相同（守恒）。工具 id 跨轮唯一（无 >2 消息共享 id）；后端分页 SQL 不丢不重；显示查 messages 原表非摘要。
-
-### 期望方向
-
-display 层工具卡只从源中间消息渲染，最终聚合消息只渲染正文（其 toolCalls 是冗余副本）；归属不随加载页漂移。模型 replay 走 `api_message_builder` 读库不受影响。须处理「单消息轮（无中间消息）」边界，避免跳过其工具。spec `web-chat-screen`「消息与工具轮渲染一致且不产生空气泡」已写「最终消息只渲染正文」，但实现的全局去重在分页下不满足该意图——属实现缺陷。修复 change：`fix-history-tool-card-attribution`。
-
-### 重新考虑时机
-
-由 `fix-history-tool-card-attribution` 修复；或用户再报「旧聊天某几轮被重置」时即为本条复现。
 
 ---
 
@@ -488,4 +339,5 @@ display 层工具卡只从源中间消息渲染，最终聚合消息只渲染正
 - **原件定位**：开发版原群「阶段A·真实二级压缩与重启复用」`f3765619-e220-4326-90b4-8d981a6488b7`，成员 `ba3edb51-d5fd-41b9-9f94-8e0ec4538486`，`seq=20586/20588`（`l1`）、`seq=20655/20657`（`seam`，请求体省略 `max_tokens`）。
 - **根因**：`rust/core-host/src/native/chat/model.rs` 的 `needs_output_limit` 仅在 `base_url` 为空或域名为 `api.anthropic.com` 时为 `summary = true` 请求提供动态 `requestedMaxTokens`，未覆盖通过本地/自定义多模型代理访问严格遵循 Anthropic `/v1/messages`（`max_tokens` 必填）的上游模型（如 Kimi Code）。同网关上的 `deepseek/deepseek-flash` 允许省略 `max_tokens`，不受影响。
 - **期望方向**：按上游/协议或首次 400 反馈识别必须携带动态 `max_tokens` 的摘要端点（仍不引入压缩设计常量，使用模型目录/剩余窗口动态上限）。
+- **已修复复验（2026-12-27，change `fix-proxy-summary-max-tokens`）**：在 `rust/core-host/src/native/chat/{model.rs,fold/checkpoint.rs,brief.rs}` 实现 `(base_url, model)` 运行时学习与单次无损动态 `max_tokens` 回退（排除 `context_length_exceeded` / `401` / `5xx`，未学习前保持普通非 Anthropic 网关摘要省略 `max_tokens`）。Rust 真实 `sidecar.dll` 代理测试 `proxied_summary_retries_once_with_dynamic_max_tokens_and_caches` 与 `model::tests` 全绿；唯一开发版原群 `f3765619-e220-4326-90b4-8d981a6488b7`（成员 `ba3edb51-d5fd-41b9-9f94-8e0ec4538486`，`magpie` / `kimi/kimi-for-coding-highspeed`）发送 `stagec3-kimi-1`（`userSeq=3569`）实测确认无损成对记录：`5b70f5df-52ea-4765-84b2-1253449a58f2`（`l1`，`failed`，`reqMax=null`）自动单次回退为 `9de2943e-358d-4596-b69a-5cbddad7296b`（`l1`，`completed`，`reqMax=32768`，`seq=39848..39875`），`group.view` 核实 `recentCompactions` `accepted=true`、`level=1`、`lo=3466, hi=3467`、`actualOutputTokens=298`、`projectionBefore=79164 → projectionAfter=57888`、`compactionWarning=""`，实窗截图 `build/history-review/stage-c3-kimi-summary.png`（`ALERTS=0`）。
 

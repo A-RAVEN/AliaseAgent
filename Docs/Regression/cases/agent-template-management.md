@@ -569,3 +569,10 @@
 
 - **WHEN** 编辑只提交普通项与单独的逐项选择，或只更新无关字段
 - **THEN** 保留未改的明确选择和普通非空模板的动态继承。包含受管名的整表替换按所有工具重算，同次逐项选择优先。无覆盖的显式空集不得继承额外权限
+
+### S-034a79990c549b5b.2ea405136a58dfc9 CLI caller inspects `rolePresets` to bootstrap a coding and review team
+
+**Software-development role presets are discoverable in template listing** · improve-dev-group-roles-and-tool-grants (ADDED)
+
+- **WHEN** a user or external CLI caller calls `template.list`
+- **THEN** the response contains `rolePresets` with `dev-owner`, `dev-coder`, and `dev-reviewer`, where `dev-reviewer` includes read/search/test tools while omitting file-write tools (`write_file`, `edit_file`) and none of the presets hardcode a provider or overwrite saved templates

@@ -116,10 +116,14 @@ public sealed class ReleaseLaunchLayoutTests : IDisposable
             Assert.Contains(shellReason, error.Message);
             Assert.Contains(name, error.Message);
         }
-        var start = new System.Diagnostics.ProcessStartInfo("pwsh")
+        var psExe = (Environment.GetEnvironmentVariable("PATH") ?? "")
+            .Split(Path.PathSeparator, StringSplitOptions.RemoveEmptyEntries)
+            .Select(dir => Path.Combine(dir, "pwsh.exe"))
+            .FirstOrDefault(File.Exists) ?? "powershell.exe";
+        var start = new System.Diagnostics.ProcessStartInfo(psExe)
         {
             UseShellExecute = false, RedirectStandardOutput = true, RedirectStandardError = true,
-            ArgumentList = { "-NoProfile", "-NonInteractive", "-File", Path.Combine(Repository(), "scripts/test_windows_release.ps1"),
+            ArgumentList = { "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", Path.Combine(Repository(), "scripts/test_windows_release.ps1"),
                 "-ProgramRoot", ProgramRoot }
         };
         using var check = System.Diagnostics.Process.Start(start)!;

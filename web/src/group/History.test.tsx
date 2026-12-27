@@ -2,7 +2,6 @@
 import {cleanup,fireEvent,render,screen,waitFor} from '@testing-library/react';
 import {afterEach,expect,it,vi} from 'vitest';
 import {History} from './History';
-import {LegacyReview} from '../components/LegacyReview';
 import type {CoreClient} from '../protocol';
 
 afterEach(cleanup);
@@ -27,16 +26,6 @@ it('详情按需读取，断点不妨碍查看其他完好原件，跨页字符�
   await waitFor(()=>expect(document.querySelector('pre')?.textContent).toBe(source));
   expect(request).toHaveBeenCalledTimes(3);
   expect(request.mock.calls.every(([m,p])=>m==='context.history' && p.memberId==='a' && p.sessionId==='g')).toBe(true);
-});
-
-it('旧会话预览无自动操作，文件有疑问时不提供确认按钮',async()=>{
-  const request=vi.fn().mockResolvedValue({remaining:8,unverifiedFiles:1,inventoryReady:true});
-  render(<LegacyReview client={client(request)} hasDraftImages={()=>false}/>);
-  expect(request).not.toHaveBeenCalled();
-  fireEvent.click(screen.getByText('查看升级前的会话范围'));
-  expect(await screen.findByText(/无法确认是否独占/)).toBeTruthy();
-  expect(screen.queryByText('打开本机删除确认')).toBeNull();
-  expect(request.mock.calls).toEqual([['context.legacy.preview',{}]]);
 });
 
 it('按发送和请求逐层选取，返回上层保留成员范围',async()=>{

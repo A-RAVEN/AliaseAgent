@@ -15,6 +15,7 @@
 // 输出：逐条 [PASS]/[FAIL] + 实测数字（TESTING.md §3.1 可观察性），末尾 JSON 摘要；
 // 有失败则退出码 1。每条断言都把**量到的值**打出来，失败可直接归因。
 import http from 'node:http';
+import { findEdgeExecutable as findEdge } from './edge.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -107,17 +108,7 @@ function startStaticServer(root) {
   });
 }
 
-function findEdge() {
-  const candidates = [
-    process.env.EDGE_PATH,
-    'C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe',
-    'C:\\Program Files\\Microsoft\\Edge\\Application\\msedge.exe',
-  ].filter(Boolean);
-  for (const candidate of candidates) {
-    if (fs.existsSync(candidate)) return candidate;
-  }
-  return null;
-}
+
 
 if (!fs.existsSync(path.join(DIST, 'index.html'))) {
   console.error('缺少 web/dist-test/index.html：先跑 `npm run build:harness`。');

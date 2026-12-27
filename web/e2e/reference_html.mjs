@@ -5,6 +5,7 @@ import http from 'node:http';
 import puppeteer from 'puppeteer-core';
 import { createServer } from 'vite';
 import { fileURLToPath } from 'node:url';
+import { findEdge } from './edge.mjs';
 
 const web = fileURLToPath(new URL('../', import.meta.url));
 const requests = [];
@@ -46,7 +47,7 @@ try {
   const fixture = `${vite.resolvedUrls.local[0]}test/html-preview/?probe=${endpoint.address().port}`;
   ownedBrowser = !process.env.REFERENCE_WEBVIEW_DEBUG;
   browser = ownedBrowser
-    ? await puppeteer.launch({ executablePath: process.env.EDGE_PATH || 'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe' })
+    ? await puppeteer.launch({ executablePath: findEdge() })
     : await puppeteer.connect({ browserURL: process.env.REFERENCE_WEBVIEW_DEBUG });
   const page = (await browser.pages())[0];
   if (process.env.REFERENCE_DEBUG_LOG) {

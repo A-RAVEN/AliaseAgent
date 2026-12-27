@@ -11,17 +11,17 @@ if (!$FixtureOnly) { throw 'Historical isolated readback only. Not dev product a
 Write-Warning 'source=isolated-readback productAcceptance=false'
 $packageRoot = (Resolve-Path -LiteralPath $Package).Path
 $original = (Resolve-Path -LiteralPath $TestRoot).Path
-$checkpoint = switch -Wildcard (Split-Path -Leaf $original) {
-    'stage3-group-overlap-*' { 'stage3-checkpoint.json' }
-    'stage4-compaction-*' { 'stage4-checkpoint.json' }
-    'aliasagent-advanced-preview-n6Bk4l' {
-        if ($PairedReport -notmatch '^stage[45]-[a-z0-9-]+$' -or
-            $original -ine (Join-Path $env:TEMP 'aliasagent-advanced-preview-n6Bk4l')) {
-            throw 'Expected the existing paired QA root and an identified report'
-        }
-        $PairedReport.Substring(0,6) + '-group.json'
+$checkpoint = if ($PairedReport) {
+    if ($PairedReport -notmatch '^stage[45]-[a-z0-9-]+$') {
+        throw 'Expected an identified paired report (stage4-* or stage5-*)'
     }
-    default { throw 'Expected the isolated group acceptance root' }
+    $PairedReport.Substring(0,6) + '-group.json'
+} else {
+    switch -Wildcard (Split-Path -Leaf $original) {
+        'stage3-group-overlap-*' { 'stage3-checkpoint.json' }
+        'stage4-compaction-*' { 'stage4-checkpoint.json' }
+        default { throw 'Expected the isolated group acceptance root' }
+    }
 }
 $report = if ($checkpoint -like 'stage*-group.json') {
     Join-Path $PSScriptRoot "../build/1d-transport-discovery/$PairedReport/$checkpoint"

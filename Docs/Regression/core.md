@@ -25,8 +25,6 @@
 | `group.view` | `{"groupId":"<G>","memberId":"<A>"}` |
 | `message.query` | `{"sessionId":"<G>","privateMemberId":"<A>","anchor":"tail","pageSize":50}` |
 | `context.history` | `{"sessionId":"<G>","memberId":"<A>","clientSendId":"<K>"}` 在本机逐页查事件。指定 `eventSeq` 查原件，按 `nextOffset` 继续同一条，`ordinal` 为请求内顺序。不得另存、导出或轮询采集。单独用 `view=summaries` 或 `view=revisions` 查看摘要和修订。 |
-| `context.legacy.preview` | `{}` 只读核对唯一开发版旧记录范围、在途和漂移，不能执行清理。 |
-| `context.legacy.review` | 仅用户本人主动请求，使用本次预览返回的 scopeId。命令只核对范围。仅用户本人在开发版窗口主动点击后才可打开默认取消的确认。此入口禁止 Agent 或脚本发起确认或删除真实记录。本次特定授权仅限全测前的独立离线维护，预览、冻结范围核对、拒绝漂移、事务、文件归属及防重见变更 6.3，日常不执行。合成测试覆盖范围漂移、跨群引用、共享文件及中断，不能抵扣本人清理结果。 |
 | `context.detail` | `{"sessionId":"<G>","memberId":"<A>","capturedAt":"<原请求时间>"}`。可按当次时间回看，`group.view` 另支持 `attemptId`。旧版缺失历史按 C28 登记。 |
 | `group.task.get` | `{"groupId":"<G>","clientSendId":"<K>"}` |
 | `group.work.get` | `{"groupId":"<G>","id":"<W>"}` |

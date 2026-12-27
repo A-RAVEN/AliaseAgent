@@ -4,7 +4,7 @@
 > **可以勾选的待办条目只有一份，在根目录 `TODO.md`** —— 这里不复制清单，避免两处真相打架。
 > 每个阶段做完，回来改本节的状态行，并在 `TODO.md` 里勾掉对应条目。
 
-## 2026-12-26 全仓审计后的统一执行顺序（阶段 A → E）
+## 2026-12-26 全仓审计后的统一执行顺序（阶段 A → F，含阶段 G 探索）
 
 > 基线 `d6a2430` 及当前未提交的 `preserve-lossless-agent-history` WIP。本次为全仓只读静态审计，均核实生产可达路径，未运行产品或改动既有聊天与归档证据；可勾选待办另按需落入 `TODO.md`，确认缺陷详目落入 `Docs/known-bugs.md`。2026-12-26 用户明确同意按下列 A → B → C → D → E 顺序推进，并将「无损历史核心能力收口」与「整仓 3,552 项全产品大回归」解耦（不降低全产品回归判据，改为在修完跨端 P0 崩溃/死锁后的阶段 D 独立执行）。下方「对话无损保存…」「2026-12-26 群聊工作简化」「2026-12-25 活跃变更」三节分别对应本节的**阶段 A / 阶段 D**、**阶段 B**、**阶段 B / 阶段 D 收尾**。
 
@@ -52,18 +52,79 @@
   - 移动端与跨端协议对齐：对齐 [rpc.rs](../rust/core-host/src/native/rpc.rs)（`check_mobile`）与 [GroupProcessRow.tsx](../web/src/group/GroupProcessRow.tsx) / [ProvidersPage.tsx](../web/src/components/ProvidersPage.tsx) 对 `group.task.get` 和 `videoAnalysis.setDefault` 的支持或门控；放开 Android [ImageSelection.kt](../android/app/src/main/java/com/aliasagent/mobile/ImageSelection.kt)（`acceptsRequest`）对音视频上传的支持，修复 [MainActivity.kt](../android/app/src/main/java/com/aliasagent/mobile/MainActivity.kt) 的 `onRenderProcessGone` 漏处理 `previousPage` 与 `imageRequestActive` 重建卡死边界；同步 [protocol.ts](../web/src/protocol.ts) 遗漏的 16 个 `GROUP_RPC_METHODS` 并评估为 `RpcClient.request` 增加超时。
   - Web 渲染性能与泄漏：修复 [ReferenceHtmlPreview.tsx](../web/src/components/ReferenceHtmlPreview.tsx) 在 `<StrictMode>` 下 `{ once: true }` 失效并泄漏 Worker；将 [GroupView.tsx](../web/src/group/GroupView.tsx) 的草稿输入订阅与时间线隔离、引入列表虚拟化并稳定 [ChatMarkdown.tsx](../web/src/components/ChatMarkdown.tsx) 的 `remarkPlugins` 引用，消除每次按键全量重绘与重解析；为 [App.tsx](../web/src/App.tsx) 的 `attachmentDataUrls` 与 [sendTracker.ts](../web/src/chat/sendTracker.ts) 增加清理/淘汰策略，补齐桌面端 `initialize()` 失败重试与请求代际守卫；修复 [usePrivateHistory.ts](../web/src/group/usePrivateHistory.ts) 被新群消息中断翻页的问题。
 
-### 阶段 D · 干净基线上的全产品真实回归与剩余校准项
+> **2026-12-27 用户拍板新顺序（基于已提交基线 `f595423`）**：阶段 A / B / C1 / C2 已完成并归档提交；接下来按 **阶段 C3（修 `simplify-group-tools` C1/A 与 Kimi 代理摘要 `max_tokens` HTTP 400）→ 阶段 E（提前执行：拆除 `legacy-maintenance` 脚手架、清理 199 个死触发器、已获授权统一 `AGENTS.md`/`CLAUDE.md`/`.claude/hooks/` 与构建/仓库卫生）→ 阶段 D（最终压轴：最干净基线上的全产品回归，Android 端采用本地 Android 模拟器 AVD 测试）** 顺序推进。
 
-**为什么排在阶段 C 之后**：等无损历史稳定落地、旧 change 规格收口且跨端崩溃/死锁全部修复后，再在同一开发版基线上按 [常设全量手册](Regression/README.md) 推进全产品真实回归，避免反复踩已知崩溃浪费实测成本；同步跟进 `correct-context-calibration-and-threshold-fallback`（26–27）在上游身份可证实后的闭环。
+### 阶段 C3 · C3-2 已归档，C3-1 工程修复完成、原题实测未通过保留活跃（2026-12-27）
 
-### 阶段 E · 规则体系纠偏、一次性脚手架拆除与长期架构减负
+> **状态**：**未整体放行（C3-2 已独立后审 PASS 并归档；C3-1 `6.1c` 已修复，但 `6.2` 原题 A/C1 经原群真实上下文核实仍因模型偏离失败，故 `simplify-group-tools-from-chat-evidence` 保持活跃不归档）**。
+> - **C3-2 已归档**：`openspec/changes/archive/2026-12-27-fix-proxy-summary-max-tokens`（独立后审 `57553f43` 二轮复核 PASS）。Rust `model::tests` 12/12、`brief` 零窗口保护测试 1/1、真 `sidecar.dll` 代理测试 `proxied_summary_retries_once_with_dynamic_max_tokens_and_caches -- --ignored` 1/1；唯一开发版原群 `f3765619-e220-4326-90b4-8d981a6488b7` 真实 `magpie` / `kimi/kimi-for-coding-highspeed` 实测确认无损成对记录 `5b70f5df`（`failed`, `reqMax=null`）→ `9de2943e`（`completed`, `reqMax=32768`, `accepted=true`, `lo=3466..3467`, `actualOutputTokens=298`），截图 `build/history-review/stage-c3-kimi-summary.png`（`ALERTS=0`），并已更新 `Docs/known-bugs.md`。
+> - **C3-1 如实保留开放**：`openspec/changes/simplify-group-tools-from-chat-evidence` `6.1c`（`dispatch.rs` 标点/空白归一化与 `dispatch_` 25/25 协议测试）已完成并勾选；开发版原题复验 A（`a5d1c65b-cf5c-49c5-a8a7-ba71ff3d208f`，经 `context.history` 原件核实认领后周/许均获 36 工具含 `run_command=True`，但两模型仍误报无命令工具释放认领，截图 `stage-c3-simplify-a.png`）与 C1（`2987f002-a022-4daa-97e9-2e91615b3d31`，林混批被拒后连续改写语义标题且漏传 `inviteMember`，被按规格严格拦截后调用 `end_dispatch`，截图 `stage-c3-simplify-c1.png`）均未通过。依规范不为刷结果重发、不放宽规格，`6.2`/`6.3` 保持开放不归档。
 
-**为什么放最后**：结构性重构与治理清理不抢主线修复，等主线回归稳定后再集中减负。
+**为什么排在阶段 E 与阶段 D 之前**：阶段 A 与阶段 B 在真实开发版实测中暴露出两个明确可复现的真实缺陷——`simplify-group-tools-from-chat-evidence` `6.2` 的 C1 混批纠正对标点微调仍死锁拒绝（即使携带显式 `correction` 键），以及自定义多模型代理（如 `magpie` 上 `kimi/kimi-for-coding-highspeed`）摘要请求省略 `max_tokens` 返回 HTTP 400。先用小步改动闭环这两处真实缺陷，才能让后续阶段 E 清理和阶段 D 全测建立在零已知阻塞缺陷的基础上。
 
-- **拆除一次性清理脚手架**：全量清理与升级回归结束后，移除 `legacy-maintenance` 跨三端常驻代码（~1,578 行）及 dev 库 202 个清理后未卸的永久触发器。
-- **消除规则矛盾与历史残留**：删除 [CLAUDE.md](../CLAUDE.md) 与 [AGENTS.md](../AGENTS.md)/[TESTING.md](TESTING.md) 冲突的 `--profile daily` 规则及 `AGENTS.md` 过期的 Rust 阶段 1 条目；修正或移除 [.claude/hooks/ensure-adversarial-verify.sh](../.claude/hooks/ensure-adversarial-verify.sh) 中与 `CLAUDE.md` 直接相反的 `refuted=true` 注入；清理 `CLAUDE.md`、`TODO.md`、[known-bugs.md](known-bugs.md) 与 10 份主 spec 中残留的已删 Flutter/Dart 路径，收敛多处复制的规则段并修剪 `known-bugs.md` 已解决项。
-- **构建与仓库卫生**：将 `rust/` 下 6 个独立 crate 合并为单一 Cargo workspace；将 [build_windows_release.ps1](../scripts/build_windows_release.ps1) 与 [rebuild_sidecar.ps1](../scripts/rebuild_sidecar.ps1) 硬编码的 `'Visual Studio 18 2026'` 改为 `vswhere.exe` 自动探测；核查 [global.json](../global.json) 预览版 `.NET 11.0.100` 锁定；提取 11 份 `web/e2e/*.mjs` 重复的 `msedge.exe` 查找逻辑、移除 3 处硬编码随机目录 `aliasagent-advanced-preview-n6Bk4l`、修复 [setup_searxng.bat](../scripts/setup_searxng.bat) 路径转义并补 `.gitattributes` 统一换行符；清理本地根目录及 `test/` 残留陈旧二进制与日志，并停止将原始大尺寸证据 PNG 直接提交进 Git 历史。
-- **渐进拆解巨型文件**：在后续触及时按职责边界拆解 `web/e2e/group.mjs`、`rust/core-host/src/native/chat/model.rs`、`fold.rs`、`group.rs`、`web/src/group/GroupView.tsx`、`App.tsx` 与 `sidecar/src/tools.cpp`，收拢分散的 SQLite DDL 与跨 runner 脱敏逻辑。
+- **[simplify-group-tools-from-chat-evidence](../openspec/changes/simplify-group-tools-from-chat-evidence/tasks.md) 收尾（`6.1c` → `6.2` → `6.3`）**：修复 `rust/core-host/src/native/chat/work/dispatch.rs` 中 `Rejected::matches` 在显式携带匹配 `correction` 键纠正原批次时因非空标题标点微调仍被拒的缺陷，补充协议回归测试，重新对 A 与 C1 执行 `6.2` 原题开发版实测，完成后经独立后审归档并同步收口 `reliable-group-work-dispatch` / `fix-mcp-and-template-tool-selection` 重叠项。
+- **[fix-proxy-summary-max-tokens](../openspec/changes/archive/2026-12-27-fix-proxy-summary-max-tokens/proposal.md)**：修复自定义/本地多模型代理访问严格 Anthropic `/v1/messages` 上游模型时摘要（`seam` / `l1` / `l2` / `brief`）因省略 `max_tokens` 触发 HTTP 400 的缺陷；严格遵守 `TODO.md` 顶部零压缩魔数硬约束，通过首次 HTTP 400 回退到模型目录 `max_output_tokens` / 剩余窗口动态上限并按 `(base_url, model)` 缓存，在开发版用真实 `kimi/kimi-for-coding-highspeed` 验证恢复并无损保留首次 400 与成功重试原件。
+
+### 阶段 E · 已完成、独立后审 PASS 并归档（2026-12-27）：拆除一次性脚手架与规则/仓库卫生治理
+
+> **状态**：**已完成、独立后审 PASS（`a5ea787b`）并归档**（`openspec/changes/archive/2026-12-27-retire-legacy-maintenance-and-repo-hygiene`）。
+> - **实证**：Rust 统一 6-crate workspace（`rust/Cargo.toml` + `.cargo/config.toml` + 统一 `rust/Cargo.lock`）`cargo build --locked --bins` 0 警告，`cargo test` 468+11+1 全绿（`acp_host_pipes_cancel_and_reap` 与 `retired_boundary_triggers_dropped_only_when_completed_preserving_chats` 通过）；桌面壳 xUnit **209/209** 全绿（全部 6 项 `ReleaseLaunchLayoutTests` 无 `pwsh.exe` 恢复通过、全部 3 项 `ShutdownTimeoutEvidenceTests` 通过）；Web 构建 + Vitest **68/68 文件 741/741** 全绿；唯一开发版实测确认 `%USERPROFILE%\.aliasagent-dev\aliasagent.db` 中 `boundary_*` 死触发器由 `199` 降至 `0`（20 个有效触发器与 21 会话 / 414 消息完好），截图 `build/history-review/stage-e-dev-accept.png` 确认侧栏已移除退役按钮，`ALERTS=0` 正常退出并释放端口 `16706`。
+
+**为什么提至阶段 D 之前**：`legacy-maintenance` 一次性历史清理已在开发版完成（`legacy_boundary.completed` 已置位），但跨三端常驻脚手架（~1,600 行）与开发版库中 199 个 `boundary_*` 死触发器仍在每次写入时持续空转；同时本机缺少 `pwsh.exe` 导致 7 条工程测试被排除。在进入最终全量回归前先完成 [retire-legacy-maintenance-and-repo-hygiene](../openspec/changes/archive/2026-12-27-retire-legacy-maintenance-and-repo-hygiene/proposal.md)，既能给全测减负、提升 dev 库性能，也能把 `pwsh`/测试基线一次拉齐。
+
+- **拆除一次性清理脚手架与死触发器**：移除 `rust/core-host/src/native/chat/legacy*`、`web/src/components/LegacyReview.tsx`、`shell/AliasAgent.Desktop/MainForm.cs` `BindReview` 及配套测试/RPC/CLI 入口；数据库启动时在确认 `legacy_boundary.completed IS NOT NULL` 后自动无损清理残留的 `boundary_*` 触发器（不动任何用户聊天、消息与历史表）。
+- **消除规则矛盾与历史残留（已获用户授权）**：删除 [CLAUDE.md](../CLAUDE.md) 与 [AGENTS.md](../AGENTS.md)/[TESTING.md](TESTING.md) 冲突的 `--profile daily` 规则及 `AGENTS.md` 过期的 Rust 阶段 1 条目；修正 [.claude/hooks/ensure-adversarial-verify.sh](../.claude/hooks/ensure-adversarial-verify.sh) 中与 `CLAUDE.md` 直接相反的 `refuted=true` 注入；清理 `CLAUDE.md`、`TODO.md`、[known-bugs.md](known-bugs.md) 与 11 份主 spec 中残留的已删 Flutter/Dart 路径，修剪 `known-bugs.md` 已解决项（不改动任何历史归档目录）。
+- **构建与仓库卫生**：将 `rust/` 下 6 个独立 crate 合并为单一 Cargo workspace（`rust/Cargo.toml`）；将 [build_windows_release.ps1](../scripts/build_windows_release.ps1) 与 [rebuild_sidecar.ps1](../scripts/rebuild_sidecar.ps1) 硬编码的 `'Visual Studio 18 2026'` 改为 `vswhere.exe` 自动探测；将 `pwsh` 调用点兼容回退到 `powershell.exe`（恢复本机 `ReleaseLaunchLayoutTests` 6 项与 `acp_host_pipes_cancel_and_reap`）；提取 `web/e2e/*.mjs` 重复的 `msedge.exe` 查找公共 helper、移除 `scripts/capture_group_cli_readback.ps1` 硬编码随机目录 `aliasagent-advanced-preview-n6Bk4l`、修复 [setup_searxng.bat](../scripts/setup_searxng.bat) 路径转义并补 `.gitattributes` 统一换行符；清理根目录残留的临时测试日志（`tmp_*.log`、`final-openspec-validate.log` 等）。
+
+### 阶段 D · 干净基线 5 栈工程全绿 + 桌面/模拟器冒烟实证完成；2,955 项完整全测手册与配对移动端 WebView 仍待续测（2026-12-27）
+
+> **状态**：**未宣称全量手册通过（工程 5 栈全绿 + 干净基线桌面/模拟器首启已实证；完整 2,955 项手册与配对移动端交互保持开放）**。
+> - **干净基线 5 栈工程实证**：C++ Sidecar Catch2（`~[live]`）**443 用例 / 5,780 断言全绿**；Rust 6-crate workspace 全部单测（core 468 + CLI 11 + `task_cli` 1 + 音频/音乐 5 crate）+ 真实 `sidecar.dll` 网关测试 6/6 全绿；Desktop Shell xUnit **209/209**；Web `vite build` + Vitest **68 文件 / 741 用例全绿**；Android JVM **10/10**（`ImageSelectionTest` 4/4 + `PairingAddressTest` 6/6）+ 全新 `app-debug.apk`；静态校验 `openspec validate --specs` **106/106**、`check_native_sources.py` **4,633 文件**、`sync_regression_cases.py --check` **2,955 用例**通过。
+> - **唯一开发版桌面端干净基线实证**：原群 `阶段D·干净基线全量回归`（`cd1685c2-e92c-487e-ac39-4f91de95fee8`）执行真实模型与 `get_current_time` / `read_file` / `glob_file`，`completeness=complete`，`ALERTS=0`，截图 `build/history-review/stage-d-desktop-regression.png`，礼停后端口 `16706` 释放。
+> - **本机 Android 模拟器 `rustmobile`（Android 15 / API 35 / x86_64）实证**：安装并冷启动全新 `app-debug.apk`（含阶段 C2 `MainActivity.kt` / `ImageSelection.kt` 加固），`TotalTime=801ms`，`ANDROID_CRASHES=0`，只读截屏 `build/history-review/stage-d-android-launch.png` 验证配对引导界面正常渲染，随后干净关闭模拟器。
+> - **如实留存缺口**：① 本次未逐项跑完 `Docs/Regression/README.md` 全部 2,955 条 `$aliasagent-full-test` 明细；② Android 仅在本地模拟器 `rustmobile` 验证冷启动界面（无实体真机手机），且依无人值守禁令未生成新限时配对码、未动开发版既有 `https://cardinal1995.cpolar.cn` 配对设备，配对后的移动端 WebView 实时聊天与音视频媒体选择上传仍待有人值守交互补验；③ `simplify-group-tools-from-chat-evidence` A/C1 与 `correct-context-calibration-and-threshold-fallback` 保持开放。
+
+**为什么放在阶段 C3 与阶段 E 之后**：在修完已知真实缺陷、拆除一次性清理脚手架并统一规则/测试基线之后，再按 [常设全量手册](Regression/README.md) 推进全产品回归，所有结论都能直接落在最终干净版本上；同步跟进 `correct-context-calibration-and-threshold-fallback`（26–27）在上游身份可证实后的闭环。
+- **Android 验收范围（2026-12-27 用户明确裁定）**：使用本机已就绪的本地 Android 模拟器虚拟设备 `rustmobile`（Android 15，API 35，x86_64，见 [AGENTS.md](../AGENTS.md#本机-android-模拟器)：`E:/Projects/AliasAgent/build/rust-android-emulator-37.3.10/emulator/emulator.exe`、`ANDROID_AVD_HOME=E:/Projects/AliasAgent/build/mobile-transport-avd-546fa393/`、`rustmobile.avd/` 及 `stock-image/x86_64/system.img`，均已实测核对存在且 `-list-avds` 返回 `rustmobile`）覆盖 Android 客户端 GUI 验收（包括阶段 C2 音视频媒体选择与 WebView 恢复及全量手册 Android 项）；验收记录须如实标明来源为本地 Android 模拟器 `rustmobile`（无实体真机手机）。
+
+### 阶段 F · 日常代码开发生产力闭环（已出提案待实施：F1 → F2 → F3）
+
+> **目标（2026-12-27 用户方向）**：把 AliasAgent 打磨为可直接辅助日常代码开发的生产力工具，支持外部模型（如 Antigravity / Claude Code / Codex）以真实外部身份在应用内建群提需求，由群成员稳定完成编码、测试与代码审查并交付。
+> **现状前提**：本机管理 CLI 已支持通过 `aliasagent call group.create` + `group.participant.grant` + `aliasagent participant delegate/events(waitMs)`（或 `task wait`）直接组合完成“外部 Agent 建群 → 以独立外部作者身份提需求 → 阻塞等结果”，无需等到阶段 F3 即可先用现有版本试跑；同时建议择机基于当前干净基线构建新版 Windows 正式版，把阶段 A–E 的稳定性修复同步到日常环境。
+
+**为什么按 F1 → F2 → F3 顺序推进**：编码工具返回噪声与群聊 Markdown 表格渲染（F1）会影响每一次编码和审查可读性，最轻量且零前置依赖，先行落地；接着解决成员认领任务后动态工具交接（`unlockedTools`）与软件开发角色预设（F2），消除模型误判无命令权限和手工配模板摩擦；最后在 F1/F2 之上封装 `dev-group` 组合子命令与本机 stdio `mcp-server`（F3），让外部编程 Agent 一键建开发群、派活并拿到结构化交付汇总。期间继续并行按需收口既有活跃项 `fix-mcp-and-template-tool-selection` 与 `correct-context-calibration-and-threshold-fallback`。
+
+- **F1 · [编码工具链与群聊 Markdown 表格/换行加固](../openspec/changes/harden-coding-tools-and-group-markdown/proposal.md)**：
+  - `sidecar/src/command_jobs.cpp` 已完成空流省略 0 字节 `spill` 引用，`subprocess.cpp` 起进程失败保持中文 `error` 并透传结构化 `os_error` / `os_error_message`；
+  - `sidecar/src/spill.cpp` 的 `read_spill` 返回 `next_offset`（续读）与 UTF-8 误切时的 `nearest_valid_offset`；
+  - `sidecar/src/tools.cpp` 批量 `edit_file` 重叠拒绝返回冲突的 `pairs: [a, b]`；
+  - `web/src/components/ChatMarkdown.tsx` 接入仅表格 GFM 扩展（`micromark-extension-gfm-table` + `mdast-util-gfm-table`，不启用破坏中文标点的 autolink-literal）并在 `PublicImageMessage` / `GroupView.tsx` 保留群聊单行换行（根治 `Docs/known-bugs.md` 首条缺陷），保留单元格内文件/链接引用预览。
+- **F2 · [开发群角色预设与认领后工具解锁交接](../openspec/changes/improve-dev-group-roles-and-tool-grants/proposal.md)**：
+  - 修复认领工作后动态工具目录扩展（21→36）但模型仍误报无 `run_command` 的问题：在 `group_work(claim)` 返回中复用 `work::surface` 实时授权路径，由程序确定性列出本次真实新解锁的 `unlockedTools`（严格不放宽空闲限制与模板白名单）；
+  - 在 `template.list` 提供只读软件开发角色预设 `rolePresets`（`dev-owner`、`dev-coder`、`dev-reviewer`，含 `read_spill` / `job_*` 配套命令工具，`dev-reviewer` 不含 `write_file`/`edit_file`，兼容网关与本地 Codex/Antigravity 成员）。
+- **F3 · [外部编程 Agent 协作流与本机 MCP 封装](../openspec/changes/streamline-external-agent-dev-workflow/proposal.md)**：
+  - 在保持 `?chat=participant` 严格非管理边界、`participant events` 纯事件无正文以及 `post`/`delegate` 重放稳定性的前提下，仅为显式 `participant receipt` 查询补充只读公开交付摘要 `delivery.{publicSeqs, works}`（严守 `can_read` 与 `historyAfterSeq`，不泄露成员私有工具正文）；
+  - 在 `aliasagent` CLI 新增客户端组合子命令 `dev-group {open, delegate-wait, summary}` 及可选本机 stdio `mcp-server [--participant-only]`（标准 9 工具 / 受限 6 工具目录），并在开发版完成一次外部 Agent 建群编码+审查的真实狗粮验收。
+
+### 阶段 G · 低优先级探索（未立项）：群级工作区隔离（不与 Git 强绑定）× 子群 × 规格驱动协同工作流
+
+> **状态**：**低优先级探索方向（未立项、不阻塞阶段 F）**。
+> **为什么放在阶段 F 之后**：日常单线工作并不急需工作区隔离设施；应先在阶段 F 打通编码工具链、开发群角色与外部 Agent 协作流，通过真实使用积累痛点，待确实出现多任务并行改动同一项目/资产库的需求时，再启动本阶段探索与立项（已废止早期“按成员建 Git worktree”的草稿）。
+
+- **核心抽象（群级工作区隔离，底层不与 Git 强绑定）**：
+  - 隔离粒度绑定到**群**而非单个成员：一个父群或子群拥有一个独立工作空间（目录/基线/交付回传接口），同群内的群主、执行者与审查员共享该群的同一工作空间，避免按成员隔离带来的二次合并摩擦；
+  - **后端按资产类型解耦与可插拔**（核心不假设所有工作区都是 Git 仓库）：
+    - **代码仓库群**：可选 **Git Worktree 后端**（一群一分支/一 worktree，审查员直接在同分支审 diff 与跑测，通过标准 Git 流程回合主线）；
+    - **美术 / 音视频 / 非代码大资产群**：不强绑 Git，优先采用**隔离工作目录 + 版本化交付/选版推广（promote）**（子群以主资产目录为只读参考或局部工作副本，产出落在子群独立目录或群交付版本，审查定稿后再推广汇入正式资产目录，必要时再对接外部大文件/资产管理系统如 Perforce / LFS / 对象存储）；
+    - **普通单线 / 调研群**：共享默认工作区，零隔离开销。
+- **父子群（`group.child.create`）与规格驱动（Spec-Driven）协同模式探索**：
+  - **父群（规划与集成层）**：负责整体需求拆解、RoadMap/里程碑排序、识别跨子群的规格或资产冲突与依赖顺序，以及子群交付后的主线集成/定稿推广决策；
+  - **子群（单工作单元交付层）**：每个子群承接一个独立工作单元（代码侧对应 OpenSpec change，美术/多媒体侧对应一份任务规格与参考标准），在绑定的隔离工作空间内闭环“规格与预审 → 制作/实现与自检 → 独立复核 → 向父群汇报交付物与验证摘要”；
+  - **规格状态只读感知与轻量门控**：探索群聊流程如何只读感知绑定的规格进度（如 OpenSpec 的 `proposal` / `design` / `specs` / `tasks`、`openspec validate --strict` 与主规格冲突，或非代码任务的验收标准清单），把关键流转规则沉淀为程序能力而非反复靠长提示词约束模型。
+- **立项前需通过日常使用回答的关键探索问题**：
+  - **粒度边界**：哪些任务适合留在父群共享工作区直推，哪些任务值得拆子群并开启独立隔离工作区？
+  - **存储与缓存成本**：代码侧 Rust `target/`、`node_modules/`、`build/` 如何共享或复用避免每次冷编译；非代码侧大体积参考素材（视频、多轨音频、贴图、模型）如何用只读引用/硬链/按需拷贝避免成倍占盘？
+  - **集成与清理边界**：子群交付后由谁、在什么条件下执行代码 `merge`/`rebase` 或资产定稿推广并回收子群工作区；回收隔离目录时严格保证**只清工作副本、绝不删除或隐藏子群聊天与历史原件**，并延续零审批弹窗、零私有快照与 CLI 等价能力原则。
 
 ## 对话无损保存、禁止重复摘要与全量重测（阶段 A 已归档 / 阶段 D 待执行）
 

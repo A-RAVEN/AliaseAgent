@@ -26,7 +26,6 @@ internal sealed class MainForm : Form
     private readonly string? _videoWorkspace;
     private readonly Action<string> _log;
     private readonly WebView2 _webView;
-    private readonly bool _dev;
     private bool _lastNavigationFailed;
     private WebView2ProcessFailureHandler? _processFailureHandler;
 
@@ -37,7 +36,6 @@ internal sealed class MainForm : Form
         _log = log ?? (_ => { });
 
         brand ??= DesktopBrand.Daily;
-        _dev = brand == DesktopBrand.Dev;
         Text = brand.Name;
         // 窗口 / 任务栏图标（change `gui-polish-batch` D8）：与托盘同一份品牌内嵌资源。
         Icon = AppIcon.Load(brand);
@@ -103,83 +101,12 @@ internal sealed class MainForm : Form
             if (frame == null || frame.FrameKind != CoreWebView2FrameKind.MainFrame
                 || !Uri.TryCreate(frame.Source, UriKind.Absolute, out var source)
                 || source.GetLeftPart(UriPartial.Authority) != new Uri(_url).GetLeftPart(UriPartial.Authority)) return;
-            if (uri.AbsolutePath.StartsWith("/.aliasagent/legacy/", StringComparison.Ordinal))
-            {
-                // No RPC, background frame or ordinary link can create this channel.
-                if (_dev && uri.GetLeftPart(UriPartial.Authority) == source.GetLeftPart(UriPartial.Authority)
-                    && ActiveForm == this && uri.Segments.Length == 5
-                    && Guid.TryParseExact(uri.Segments[3].TrimEnd('/'), "D", out var id)
-                    && uri.Segments[4].Length == 64 && uri.Segments[4].All(Uri.IsHexDigit))
-                    _ = BindReview(id, uri.Segments[4]);
-                return;
-            }
             try { System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(uri.AbsoluteUri) { UseShellExecute = true }); }
             catch (Exception ex) { _log($"[shell] 无法打开默认浏览器：{ex.Message}"); }
         };
         core.Navigate(_url);
         _log($"[shell] 窗口已导航到 {_url}");
         return true;
-    }
-
-    // Only a user-initiated top-level navigation from this dev window can
-    // supply a one-use binding. It never grants consent to delete anything.
-    private async Task BindReview(Guid id, string scope)
-    {
-        using var abortOnDispose = new CancellationTokenSource();
-        void CancelOnFormDisposed(object? _, EventArgs __) => abortOnDispose.Cancel();
-        Disposed += CancelOnFormDisposed;
-        try
-        {
-            var delivered = await ServeReviewPipeAsync(
-                $"AliasAgent.Review.{id:D}",
-                scope,
-                () => !IsDisposed && ActiveForm == this,
-                TimeSpan.FromSeconds(10),
-                abortOnDispose.Token);
-            if (!delivered)
-                _log("[shell] 旧会话核对未连接，未授权清理");
-        }
-        finally
-        {
-            Disposed -= CancelOnFormDisposed;
-        }
-    }
-
-    internal static async Task<bool> ServeReviewPipeAsync(
-        string pipeName,
-        string scope,
-        Func<bool> canWrite,
-        TimeSpan timeout,
-        CancellationToken cancel)
-    {
-        try
-        {
-            using var pipe = new System.IO.Pipes.NamedPipeServerStream(
-                pipeName, System.IO.Pipes.PipeDirection.Out, 1,
-                System.IO.Pipes.PipeTransmissionMode.Byte,
-                System.IO.Pipes.PipeOptions.Asynchronous | System.IO.Pipes.PipeOptions.CurrentUserOnly);
-            using var deadline = new CancellationTokenSource(timeout);
-            using var linked = CancellationTokenSource.CreateLinkedTokenSource(deadline.Token, cancel);
-            await pipe.WaitForConnectionAsync(linked.Token);
-            if (!canWrite()) return false;
-            await pipe.WriteAsync(Encoding.ASCII.GetBytes(scope), linked.Token);
-            await pipe.FlushAsync(linked.Token);
-            using var cancelDrain = linked.Token.Register(() =>
-            {
-                try { pipe.Dispose(); } catch { }
-            });
-            await Task.Run(() =>
-            {
-                try { pipe.WaitForPipeDrain(); }
-                catch (Exception ex) when (ex is IOException or ObjectDisposedException) { }
-            });
-            return !linked.IsCancellationRequested;
-        }
-        catch (Exception e) when (e is IOException or UnauthorizedAccessException or OperationCanceledException or ObjectDisposedException)
-        {
-            _ = e;
-            return false;
-        }
     }
 
     /// <summary>

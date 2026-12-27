@@ -407,76 +407,124 @@ impl Job<'_> {
         meter: &mut Value,
     ) -> Result<String, RpcError> {
         let gateway = Gateway::open(&self.core.sidecar)?;
-        let slot = gateway.reserve().await?;
-        let t = self.current(&src.key, rev)?;
-        let req = request(&t, src);
-        if req.max_tokens.is_some_and(|n| n <= 0) {
-            return Err(unavailable());
-        }
-        let origin=history::Origin::brief(self.sid,&self.r,request_id);
-        let mut stream = slot.start_recorded(req,origin.writer(self.core))?;
-        let mut out = String::new();
-        let mut tool = false;
-        while let Some(ev) = stream.next().await {
-            if matches!(&ev,GatewayEvent::Uploaded{..}|GatewayEvent::Done{..}){
-                let kind=if matches!(&ev,GatewayEvent::Done{..}){"terminal"}else{"uploaded"};
-                origin.put(&*db(self.core)?,kind,None,&serde_json::to_vec(&ev)?)?;
+        for pass in 0..2 {
+            let slot = gateway.reserve().await?;
+            let t = self.current(&src.key, rev)?;
+            let req = request(&t, src);
+            let omitted_output_limit = req.max_tokens.is_none();
+            if req.max_tokens.is_some_and(|n| n <= 0) {
+                return Err(unavailable());
             }
-            match ev {
-                GatewayEvent::Uploaded { sha256, bytes } => {
-                    meter["upload"] = json!({"sha256":sha256,"bytes":bytes});
-                    db(self.core)?.execute(
-                        "UPDATE group_briefs SET usage=? WHERE request=? AND state='pending'",
-                        params![meter.to_string(), request_id],
-                    )?;
-                }
-                GatewayEvent::Chunk { text } => out.push_str(&text),
-                GatewayEvent::Thinking { .. } => {}
-                GatewayEvent::ToolCall { .. } => tool = true,
-                GatewayEvent::Done {
-                    code,
-                    usage,
-                    stop_reason,
-                    ..
-                } => {
-                    let fields = usage::counts(&usage);
-                    let completed = code == 0
-                        && !tool
-                        && !out.trim().is_empty()
-                        && matches!(stop_reason.as_str(), "stop" | "end_turn" | "completed");
-                    let total = if !completed {
-                        Err("failed")
-                    } else if !meter["upload"].is_object() {
-                        Err("upload_unconfirmed")
+            let attempt_id = if pass == 0 {
+                request_id.to_owned()
+            } else {
+                format!("{request_id}:retry")
+            };
+            let origin = history::Origin::brief(self.sid, &self.r, &attempt_id);
+            let mut stream = slot.start_recorded(req, origin.writer(self.core))?;
+            let mut out = String::new();
+            let mut tool = false;
+            let mut done_error = String::new();
+            let mut done_failed = false;
+            while let Some(ev) = stream.next().await {
+                if matches!(&ev, GatewayEvent::Uploaded { .. } | GatewayEvent::Done { .. }) {
+                    let kind = if matches!(&ev, GatewayEvent::Done { .. }) {
+                        "terminal"
                     } else {
-                        usage::confirmed(&fields)
+                        "uploaded"
                     };
-                    match total {
-                        Ok((n, method)) => {
-                            meter["inputTokens"] = json!(n);
-                            meter["method"] = json!(method);
+                    origin.put(&*db(self.core)?, kind, None, &serde_json::to_vec(&ev)?)?;
+                }
+                match ev {
+                    GatewayEvent::Uploaded { sha256, bytes } => {
+                        meter["upload"] = json!({"sha256":sha256,"bytes":bytes});
+                        db(self.core)?.execute(
+                            "UPDATE group_briefs SET usage=? WHERE request=? AND state='pending'",
+                            params![meter.to_string(), request_id],
+                        )?;
+                    }
+                    GatewayEvent::Chunk { text } => out.push_str(&text),
+                    GatewayEvent::Thinking { .. } => {}
+                    GatewayEvent::ToolCall { .. } => tool = true,
+                    GatewayEvent::Done {
+                        code,
+                        error,
+                        usage,
+                        stop_reason,
+                        ..
+                    } => {
+                        let fields = usage::counts(&usage);
+                        let completed = code == 0
+                            && !tool
+                            && !out.trim().is_empty()
+                            && matches!(stop_reason.as_str(), "stop" | "end_turn" | "completed");
+                        let total = if !completed {
+                            Err("failed")
+                        } else if !meter["upload"].is_object() {
+                            Err("upload_unconfirmed")
+                        } else {
+                            usage::confirmed(&fields)
+                        };
+                        match total {
+                            Ok((n, method)) => {
+                                meter["inputTokens"] = json!(n);
+                                meter["method"] = json!(method);
+                            }
+                            Err(reason) => meter["reason"] = json!(reason),
                         }
-                        Err(reason) => meter["reason"] = json!(reason),
+                        meter["outputTokens"] = json!(
+                            fields["output_tokens"]
+                                .as_i64()
+                                .or_else(|| fields["completion_tokens"].as_i64())
+                                .filter(|n| *n >= 0)
+                        );
+                        meter["counts"] = fields;
+                        meter["code"] = json!(code);
+                        if completed {
+                            return Ok(out);
+                        }
+                        done_error = error;
+                        done_failed = true;
+                        break;
                     }
-                    meter["outputTokens"] = json!(
-                        fields["output_tokens"]
-                            .as_i64()
-                            .or_else(|| fields["completion_tokens"].as_i64())
-                            .filter(|n| *n >= 0)
-                    );
-                    meter["counts"] = fields;
-                    meter["code"] = json!(code);
-                    if completed {
-                        return Ok(out);
-                    }
-                    break;
                 }
             }
+            if pass == 0 && done_failed && omitted_output_limit {
+                let owner = format!("@reader:{}", self.r);
+                let (http_status, raw_response) =
+                    model::attempt_http_response(&*db(self.core)?, self.sid, &owner, &attempt_id);
+                if model::should_retry_summary_with_output_limit(
+                    http_status,
+                    raw_response.as_deref(),
+                    &done_error,
+                ) {
+                    model::remember_summary_output_limit(&t.provider, &t.model);
+                    let next_target = self.current(&src.key, rev)?;
+                    if request(&next_target, src).max_tokens.is_some_and(|n| n > 0) {
+                        *meter = json!({});
+                        continue;
+                    }
+                }
+            }
+            break;
         }
         Err(unavailable())
     }
 }
 fn request(t: &Target, src: &Source) -> GatewayRequest {
+    let available = t
+        .window
+        .saturating_sub((PROMPT.len() + src.body.len()) as i64);
+    let max_tokens = model::summary_output_limit_required(&t.provider, &t.model).then(|| {
+        let declared = t.provider["models"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .find(|v| v["id"] == t.model)
+            .and_then(|v| v["max_output_tokens"].as_i64())
+            .filter(|n| *n > 0);
+        available.min(declared.unwrap_or(available))
+    });
     GatewayRequest {
         api_key: t.provider["api_key"].as_str().unwrap_or_default().into(),
         base_url: t.provider["base_url"].as_str().map(str::to_owned),
@@ -486,19 +534,7 @@ fn request(t: &Target, src: &Source) -> GatewayRequest {
         tools_json: None,
         thinking_mode: Some("summary".into()),
         thinking_effort: Some(String::new()),
-        max_tokens: model::needs_output_limit(&t.provider).then(|| {
-            let available = t
-                .window
-                .saturating_sub((PROMPT.len() + src.body.len()) as i64);
-            let declared = t.provider["models"]
-                .as_array()
-                .into_iter()
-                .flatten()
-                .find(|v| v["id"] == t.model)
-                .and_then(|v| v["max_output_tokens"].as_i64())
-                .filter(|n| *n > 0);
-            available.min(declared.unwrap_or(available))
-        }),
+        max_tokens,
     }
 }
 
@@ -1025,5 +1061,40 @@ mod tests {
             )
             .unwrap()
         );
+    }
+
+    #[test]
+    fn brief_request_preserves_zero_available_guard_and_learned_scoping() {
+        let provider = json!({
+            "api_key": "k",
+            "base_url": "http://127.0.0.1:43426",
+            "models": [
+                {"id": "kimi/brief-strict", "max_output_tokens": 32768},
+                {"id": "deepseek/brief-sibling", "max_output_tokens": 8192}
+            ]
+        });
+        let src = Source {
+            key: "k".into(),
+            origin: json!({"seq": 1}),
+            body: "hello".into(),
+        };
+        let target = |model: &str, window: i64| Target {
+            name: "t".into(),
+            provider: provider.clone(),
+            model: model.into(),
+            window,
+            scope: "s".into(),
+            description: json!({}),
+        };
+        // Unlearned proxy omits max_tokens
+        assert_eq!(request(&target("kimi/brief-strict", 100000), &src).max_tokens, None);
+        assert_eq!(request(&target("deepseek/brief-sibling", 100000), &src).max_tokens, None);
+        // After learning strict model, normal window gets dynamic ceiling, zero-available returns Some(0) so upload rejects before dispatch
+        model::remember_summary_output_limit(&provider, "kimi/brief-strict");
+        assert_eq!(request(&target("kimi/brief-strict", 100000), &src).max_tokens, Some(32768));
+        assert_eq!(request(&target("kimi/brief-strict", (PROMPT.len() + src.body.len()) as i64), &src).max_tokens, Some(0));
+        assert!(request(&target("kimi/brief-strict", 10), &src).max_tokens.is_some_and(|n| n <= 0));
+        // Sibling model on the same proxy remains omitted
+        assert_eq!(request(&target("deepseek/brief-sibling", 100000), &src).max_tokens, None);
     }
 }

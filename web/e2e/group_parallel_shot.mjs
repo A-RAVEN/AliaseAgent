@@ -13,6 +13,7 @@
 //
 // 末行输出 JSON 摘要（供 live 测试断言 maxRunning / 截图字节数）。
 import fs from 'node:fs';
+import { findEdgeExecutable as findEdge } from './edge.mjs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import puppeteer from 'puppeteer-core';
@@ -39,17 +40,7 @@ function log(label, value) {
   console.log(`  [${label}] ${typeof value === 'string' ? value : JSON.stringify(value)}`);
 }
 
-function findEdge() {
-  const candidates = [
-    process.env.EDGE_PATH,
-    'C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe',
-    'C:\\Program Files\\Microsoft\\Edge\\Application\\msedge.exe',
-  ].filter(Boolean);
-  for (const candidate of candidates) {
-    if (fs.existsSync(candidate)) return candidate;
-  }
-  return null;
-}
+
 
 async function main() {
   const edge = findEdge();

@@ -109,8 +109,9 @@ settings = {
 }
 # Use valkey.url instead of redis.url for newer SearXNG versions
 settings['valkey'] = {'url': False}
-os.makedirs(os.path.dirname('%SEARXNG_DIR%\searx\settings.yml'), exist_ok=True)
-with open('%SEARXNG_DIR%\searx\settings.yml', 'w') as f:
+settings_path = os.path.join(os.environ['SEARXNG_DIR'], 'searx', 'settings.yml')
+os.makedirs(os.path.dirname(settings_path), exist_ok=True)
+with open(settings_path, 'w', encoding='utf-8') as f:
     yaml.dump(settings, f, default_flow_style=False)
 print('  settings.yml generated')
 "

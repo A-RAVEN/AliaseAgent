@@ -173,7 +173,42 @@ CREATE TABLE IF NOT EXISTS automatic_artifacts (
         "UPDATE send_receipts SET status='interrupted' WHERE status='accepted'",
         [],
     )?;
+    cleanup_retired_boundary_triggers(&tx)?;
     tx.commit()
+}
+
+/// Drops obsolete `boundary_*` triggers left behind by the retired one-time
+/// dev `legacy-maintenance` cleanup, strictly when `legacy_boundary.completed`
+/// is already populated. Never touches non-`boundary_*` triggers or user rows.
+fn cleanup_retired_boundary_triggers(tx: &Connection) -> rusqlite::Result<()> {
+    let has_table: bool = tx.query_row(
+        "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='legacy_boundary')",
+        [],
+        |r| r.get(0),
+    )?;
+    if !has_table {
+        return Ok(());
+    }
+    let completed: bool = tx.query_row(
+        "SELECT EXISTS(SELECT 1 FROM legacy_boundary WHERE completed IS NOT NULL)",
+        [],
+        |r| r.get(0),
+    )?;
+    if !completed {
+        return Ok(());
+    }
+    let mut stmt = tx.prepare(
+        "SELECT name FROM sqlite_master WHERE type='trigger' AND name LIKE 'boundary_%'",
+    )?;
+    let names: Vec<String> = stmt
+        .query_map([], |r| r.get::<_, String>(0))?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    drop(stmt);
+    for name in names {
+        let escaped = name.replace('"', "\"\"");
+        tx.execute(&format!("DROP TRIGGER IF EXISTS \"{escaped}\""), [])?;
+    }
+    Ok(())
 }
 
 // Only top-level chats participate. Child executions keep their original handle.
@@ -306,4 +341,107 @@ fn upgrade(db: &Connection, old: i64) -> rusqlite::Result<()> {
         )?;
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod boundary_cleanup_tests {
+    use super::*;
+
+    #[test]
+    fn retired_boundary_triggers_dropped_only_when_completed_preserving_chats() {
+        let dir = std::env::temp_dir().join(format!("aliasagent-boundary-test-{}", new_id()));
+        let config = dir.join("config.json");
+        let db = open(&dir, &config).unwrap();
+        // Seed a real session + message and install both completed=NULL legacy_boundary and boundary_* triggers
+        db.execute(
+            "INSERT INTO sessions(id,title,kind,created_at,updated_at) VALUES('s1','Keep Chat','group',1,1)",
+            [],
+        )
+        .unwrap();
+        db.execute(
+            "INSERT INTO messages(id,session_id,role,content,created_at,seq,visibility) VALUES('m1','s1','user','hello',1,1,'public')",
+            [],
+        )
+        .unwrap();
+        db.execute_batch(
+            "CREATE TABLE legacy_boundary(singleton INTEGER PRIMARY KEY, created INTEGER NOT NULL, completed INTEGER);
+             INSERT INTO legacy_boundary(singleton, created, completed) VALUES(1, 100, NULL);
+             CREATE TRIGGER boundary_sessions_u AFTER UPDATE ON sessions BEGIN SELECT 1; END;
+             CREATE TRIGGER boundary_messages_i AFTER INSERT ON messages BEGIN SELECT 1; END;",
+        )
+        .unwrap();
+        drop(db);
+
+        // When completed IS NULL, boundary_* triggers MUST be preserved
+        let db = open(&dir, &config).unwrap();
+        let remaining_null: i64 = db
+            .query_row(
+                "SELECT count(*) FROM sqlite_master WHERE type='trigger' AND name LIKE 'boundary_%'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(remaining_null, 2);
+        let non_boundary_before: i64 = db
+            .query_row(
+                "SELECT count(*) FROM sqlite_master WHERE type='trigger' AND name NOT LIKE 'boundary_%'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert!(non_boundary_before > 0);
+        // Mark completed IS NOT NULL and reopen
+        db.execute("UPDATE legacy_boundary SET completed=200 WHERE singleton=1", [])
+            .unwrap();
+        drop(db);
+
+        let db = open(&dir, &config).unwrap();
+        let remaining_done: i64 = db
+            .query_row(
+                "SELECT count(*) FROM sqlite_master WHERE type='trigger' AND name LIKE 'boundary_%'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(remaining_done, 0);
+        let non_boundary_after: i64 = db
+            .query_row(
+                "SELECT count(*) FROM sqlite_master WHERE type='trigger' AND name NOT LIKE 'boundary_%'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(non_boundary_after, non_boundary_before);
+        // User chat rows & audit table remain untouched
+        assert_eq!(
+            db.query_row("SELECT count(*) FROM sessions WHERE id='s1'", [], |r| r.get::<_, i64>(0))
+                .unwrap(),
+            1
+        );
+        assert_eq!(
+            db.query_row("SELECT content FROM messages WHERE id='m1'", [], |r| r.get::<_, String>(0))
+                .unwrap(),
+            "hello"
+        );
+        assert_eq!(
+            db.query_row("SELECT completed FROM legacy_boundary WHERE singleton=1", [], |r| r.get::<_, i64>(0))
+                .unwrap(),
+            200
+        );
+        drop(db);
+
+        // Reopen again to confirm idempotency
+        let db = open(&dir, &config).unwrap();
+        assert_eq!(
+            db.query_row(
+                "SELECT count(*) FROM sqlite_master WHERE type='trigger' AND name LIKE 'boundary_%'",
+                [],
+                |r| r.get::<_, i64>(0),
+            )
+            .unwrap(),
+            0
+        );
+        drop(db);
+        let _ = fs::remove_dir_all(&dir);
+    }
 }

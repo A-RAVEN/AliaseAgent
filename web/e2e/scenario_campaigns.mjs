@@ -5,6 +5,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import puppeteer from 'puppeteer-core';
+import { findEdgeExecutable } from './edge.mjs';
 
 function arg(name, fallback) {
   return process.argv.find((entry) => entry.startsWith('--' + name + '='))?.slice(name.length + 3) ?? fallback;
@@ -27,11 +28,7 @@ assert(!browserUrl || stage !== 'before', 'Use the standalone browser for the be
 const evidence = path.resolve(arg('evidenceDir',
   fileURLToPath(new URL('../../openspec/changes/archive/2026-12-11-add-scenario-prompt-library/evidence/', import.meta.url))));
 fs.mkdirSync(evidence, { recursive: true });
-const edge = [
-  process.env.EDGE_PATH,
-  'C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe',
-  'C:\\Program Files\\Microsoft\\Edge\\Application\\msedge.exe',
-].find((candidate) => candidate && fs.existsSync(candidate));
+const edge = findEdgeExecutable();
 assert(browserUrl || edge, 'Set EDGE_PATH to the Microsoft Edge executable.');
 const browser = browserUrl
   ? await puppeteer.connect({ browserURL: loopback(browserUrl).origin, defaultViewport: null })

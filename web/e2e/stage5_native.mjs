@@ -15,6 +15,7 @@ import {management} from './stage5_management.mjs'
 import {exitDesktop} from './desktop_exit.mjs'
 import {DatabaseSync} from 'node:sqlite'
 import {crc32} from 'node:zlib'
+import {findPowerShell} from './edge.mjs'
 const [directory,mode,source,existing]=process.argv.slice(2)
 const program=fs.realpathSync.native(directory)
 const repo=fileURLToPath(new URL('../../',import.meta.url))
@@ -64,14 +65,14 @@ const config=path.join(data,'config.json')
 const env={SystemRoot:process.env.SystemRoot,WINDIR:process.env.WINDIR,ComSpec:process.env.ComSpec,
   PATH:path.join(process.env.SystemRoot,'System32'),TEMP:process.env.TEMP,TMP:process.env.TMP,
   USERPROFILE:root,HOME:root,LOCALAPPDATA:root,APPDATA:root}
-const ps=(name,args)=>execFileSync('pwsh.exe',['-NoProfile','-File',path.join(repo,'scripts',name),...args],
+const ps=(name,args)=>execFileSync(findPowerShell(),['-NoProfile','-ExecutionPolicy','Bypass','-File',path.join(repo,'scripts',name),...args],
   {windowsHide:true,encoding:'utf8',timeout:45000})
 const image=fs.readFileSync(path.join(repo,'assets/brand/alias-agent-icon-256.png'))
 let shell,identity,fixtureError
 const dump=(pid,reason)=>{
   const name=path.join(root,reason+'-'+pid+'-'+Date.now()+'.dmp')
   const script='$a=[Reflection.Assembly]::LoadFrom($env:QA_DLL);$w=[Activator]::CreateInstance($a.GetType("AliasAgent.Desktop.MiniDumpWriter",$true),[object[]]@(,$null));$w.Write([int]$env:QA_PID,$env:QA_DUMP,0x1000)|ConvertTo-Json|Set-Content -LiteralPath ($env:QA_DUMP+".json")'
-  execFileSync('pwsh.exe',['-NoProfile','-Command',script],{windowsHide:true,
+  execFileSync(findPowerShell(),['-NoProfile','-Command',script],{windowsHide:true,
     env:{...process.env,QA_DLL:exe('AliasAgent.Desktop.dll'),QA_PID:String(pid),QA_DUMP:name}})
 }
 async function cli(command,params,timeout=30000){
@@ -216,7 +217,7 @@ async function stop(){
   }finally{
     if(shell.exitCode===null&&shell.signalCode===null){
       const script='$tree=@(Get-CimInstance Win32_Process -Filter ("ParentProcessId="+$env:QA_PID)|Where-Object Name -eq "aliasagent-core.exe");foreach($p in $tree){$p.ProcessId;Get-CimInstance Win32_Process -Filter ("ParentProcessId="+$p.ProcessId)|Where-Object Name -in "aliasagent-worker.exe"|ForEach-Object ProcessId}'
-      const left=execFileSync('pwsh.exe',['-NoProfile','-Command',script],{windowsHide:true,
+      const left=execFileSync(findPowerShell(),['-NoProfile','-Command',script],{windowsHide:true,
         env:{...process.env,QA_PID:String(shell.pid)},encoding:'utf8'}).trim()
       try{
         if(left){

@@ -96,8 +96,6 @@ pub(super) fn incoming(core: &Core, mut frame: Value) {
                 } else { None };
                 let result = if restricted {
                     chat::independent::restricted(&core,id,method,params).await
-                } else if method == "context.legacy.review" && key.is_null(){
-                    Err(RpcError::invalid("请由本机用户主动核对旧会话"))
                 } else if params.is_object() {
                     route(&core, id, device.as_deref(), method, params).await
                 } else {
@@ -304,7 +302,6 @@ pub(super) async fn route(core: &Core, id: u64, device: Option<&str>, method: &s
         {
             chat::external::auth::rpc(core, method, p).await
         }
-        "context.legacy.review" => chat::legacy::open(core,id,p).await,
         "context.retention.get"
         | "context.retention.set"
         | "context.retention.list"

@@ -2,12 +2,12 @@
 
 [全测说明](../README.md) · [规格目录](../specs.md)。禁止额外采集对话数据。以下为用例合同，旧版或在途合同不授权执行与当前规则冲突的操作。
 
-### S-ee81706493da5bc0.f240c5a5a3543067 Find files by extension
+### S-ee81706493da5bc0.a76e9ac5a34c2575 Find files by extension
 
 **glob_file pattern-based file lookup** · 主规格
 
-- **WHEN** `glob_file` is called with `{"pattern": "lib/**/*"}`
-- **THEN** all `` files under `lib/` are returned as relative paths, including nested directories
+- **WHEN** `glob_file` is called with `{"pattern": "rust/**/*.rs"}`
+- **THEN** all matching `.rs` files under `rust/` are returned as relative paths, including nested directories
 - **NOTE** the `**` (across directories) semantics are UNVERIFIED in `Docs/ripgrepDoc.md` (inferred from gitignore-style globs, same as `?`); live confirmation is required during implementation, and any discrepancy SHALL be reported to the user before adjusting this acceptance criterion
 
 ### S-a57a22acda78c511.e0805f6234eefe57 Pattern without slash does not traverse segments

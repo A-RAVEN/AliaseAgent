@@ -1,0 +1,34 @@
+# Enforce consistent line endings across Windows/Unix checkouts
+* text=auto eol=lf
+
+*.bat text eol=crlf
+*.cmd text eol=crlf
+*.sh text eol=lf
+
+*.png binary
+*.jpg binary
+*.jpeg binary
+*.webp binary
+*.ico binary
+*.gif binary
+*.pdf binary
+*.dll binary
+*.exe binary
+*.so binary
+*.dylib binary
+*.lib binary
+*.a binary
+*.wav binary
+*.mp3 binary
+*.mp4 binary
+*.m4a binary
+*.mid binary
+*.midi binary
+*.zip binary
+*.gz binary
+*.tar binary
+*.jar binary
+*.apk binary
+*.db binary
+*.sqlite binary
+*.dmp binary

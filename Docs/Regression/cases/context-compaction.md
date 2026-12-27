@@ -1010,6 +1010,20 @@
 - **WHEN** 前后台并发抢同段，或更新阈值使新候选与已完成来源交叉
 - **THEN** 同一作用域同层每个来源最多被一个首次生成消费，已完成部分重发零次。按实际网关尝试验证，不能只数已发布行
 
+### S-be559c59db9fa83b.8d9b4876bffd2fc7 Initial HTTP 400 attempt and dynamic-limit retry are both preserved losslessly
+
+**Strict-proxy summary fallback preserves single-attempt semantics and lossless records** · 主规格
+
+- **WHEN** an L1 compaction summary to a proxied model fails with HTTP 400 due to omitted `max_tokens` and succeeds on the chained dynamic-limit retry
+- **THEN** both the failed HTTP 400 attempt and the succeeded retry attempt remain queryable in lossless history, and the published L1 summary is accepted only after passing the standard measured-smaller check.
+
+### S-90506f25421d822a.1ac155021d421a7b Non-400 failure does not trigger output-limit fallback
+
+**Strict-proxy summary fallback preserves single-attempt semantics and lossless records** · 主规格
+
+- **WHEN** a compaction summary fails with HTTP 401 or HTTP 500
+- **THEN** the core does not record `(base_url, model)` in the output-limit cache and does not execute a `max_tokens` fallback retry.
+
 ### S-3a4fb5e34374a7c2.5d2b7bc04b6a9a95 非法类型不阻断发送
 
 **存量压缩阈值在决策前独立规范化** · correct-context-calibration-and-threshold-fallback (ADDED)

@@ -316,3 +316,17 @@
 
 - **WHEN** a `/v1/messages` response stream ends with `data: {"type":"message_stop"}` without a terminating `\n`
 - **THEN** `model_gateway` flushes the buffered line at EOF and dispatches the final event cleanly.
+
+### S-63a31897e42b9be4.a1cbe5bafe0dcb3e Proxied strict model recovers from HTTP 400 on omitted summary max_tokens
+
+**Dynamic output-limit fallback for strict Anthropic-compatible proxy summaries** · 主规格
+
+- **WHEN** a compaction summary request to a local/custom proxy (e.g. `magpie` forwarding `kimi/kimi-for-coding-highspeed`) omits `max_tokens` and returns HTTP 400 `invalid_request_error`
+- **THEN** the core preserves the HTTP 400 attempt in history, learns `(base_url, model)`, retries once with the model's dynamic profile output ceiling (not a hardcoded compaction constant), and uses the dynamic ceiling on the first attempt of subsequent summaries for that `(base_url, model)`.
+
+### S-0ed62c084942a00e.08270f12cbc4b24e Non-strict sibling model on the same proxy keeps omitting max_tokens
+
+**Dynamic output-limit fallback for strict Anthropic-compatible proxy summaries** · 主规格
+
+- **WHEN** `(base_url, "kimi/kimi-for-coding-highspeed")` is learned as requiring `max_tokens` and another model (e.g. `deepseek/deepseek-flash`) on the same `base_url` runs a summary
+- **THEN** the sibling model still omits `max_tokens` unless it also returns an HTTP 400 requiring an output limit.

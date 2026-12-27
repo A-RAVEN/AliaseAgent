@@ -134,6 +134,47 @@ fn covers<T>(old: &[T], new: &[T], compatible: impl Fn(&T, &T) -> bool) -> bool 
     true
 }
 
+fn normalize_title_for_correction(raw: &str) -> String {
+    raw.chars()
+        .filter(|c| {
+            !c.is_whitespace()
+                && !c.is_ascii_punctuation()
+                && !matches!(
+                    c,
+                    '（' | '）'
+                        | '：'
+                        | '，'
+                        | '。'
+                        | '、'
+                        | '；'
+                        | '！'
+                        | '？'
+                        | '【'
+                        | '】'
+                        | '《'
+                        | '》'
+                        | '「'
+                        | '」'
+                        | '『'
+                        | '』'
+                        | '“'
+                        | '”'
+                        | '‘'
+                        | '’'
+                        | '—'
+                        | '–'
+                        | '…'
+                        | '·'
+                        | '／'
+                        | '－'
+                        | '＋'
+                        | '＝'
+                )
+        })
+        .flat_map(char::to_lowercase)
+        .collect()
+}
+
 impl Rejected {
     fn matches(&self, input: &Value, roster: Option<&[group::Member]>) -> bool {
         if input["independent"] == true {
@@ -150,7 +191,11 @@ impl Rejected {
             && self.tasks.len() == replacement.len()
             && covers(&self.tasks, &replacement, |a, b| {
                 let title = string(&a["title"]);
-                let same_title = !title.is_empty() && title == string(&b["title"]);
+                let other = string(&b["title"]);
+                let norm_a = normalize_title_for_correction(&title);
+                let norm_b = normalize_title_for_correction(&other);
+                let same_title = !title.is_empty()
+                    && (title == other || (!norm_a.is_empty() && norm_a == norm_b));
                 let known_recipient = a["inviteMember"].as_str().and_then(|s| unique(roster?, s));
                 if known_recipient.is_some()
                     && known_recipient
@@ -158,7 +203,7 @@ impl Rejected {
                 {
                     return false;
                 }
-                same_title || (keyed && title.is_empty() && !string(&b["title"]).is_empty())
+                same_title || (keyed && title.is_empty() && !other.is_empty())
             })
     }
 }
@@ -587,6 +632,26 @@ mod tests {
         assert!(!r.matches(&input, None));
         input["tasks"].as_array_mut().unwrap().pop();
         assert!(!r.matches(&input, None));
+    }
+
+    #[test]
+    fn dispatch_correction_tolerates_punctuation_and_whitespace_only() {
+        let orig = json!({"title":"分两步核对文件（周负责）","inviteMember":"周"});
+        let r = Rejected {
+            independent: false,
+            tasks: vec![orig],
+            issue: "mixed",
+            seen: BTreeSet::new(),
+            correction: "c1".into(),
+        };
+        // Punctuation tweak (`（` -> `：`, fullwidth -> ASCII parens/spaces) matches cleanly
+        let punct = json!({"action":"publish","correction":"c1","tasks":[{"title":"分两步核对文件：周负责","inviteMember":"周"}]});
+        assert!(r.matches(&punct, None));
+        let spaced = json!({"action":"publish","tasks":[{"title":"分两步核对文件 (周负责)","inviteMember":"周"}]});
+        assert!(r.matches(&spaced, None));
+        // Semantic text change MUST still be rejected even with matching correction key
+        let changed = json!({"action":"publish","correction":"c1","tasks":[{"title":"分两步核对文件：许负责","inviteMember":"周"}]});
+        assert!(!r.matches(&changed, None));
     }
 
     #[tokio::test]

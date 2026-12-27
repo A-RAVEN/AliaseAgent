@@ -15,6 +15,7 @@ import { REPO_ROOT } from './real_core.mjs'
 import { sendFixtureChat } from './provider_catalog_chat.mjs'
 import { mobileFixture } from './stage5_long_transport.mjs'
 import { exitDesktop } from './desktop_exit.mjs'
+import { findPowerShell } from './edge.mjs'
 
 const [releaseArg, fixtureArg, name, extra] = process.argv.slice(2)
 const editOnly = extra === '--edit-only'
@@ -112,7 +113,7 @@ async function until(test, label, timeout = 30000, interval = 300) {
   }
   throw new Error(label)
 }
-const ps = args => execFileSync('pwsh.exe', ['-NoProfile', '-NonInteractive', ...args],
+const ps = args => execFileSync(findPowerShell(), ['-NoProfile', '-NonInteractive', ...args],
   { windowsHide: true, timeout: 15000, encoding: 'utf8' }).trim()
 const running = child => !!child?.pid && child.exitCode === null && child.signalCode === null
 let shell, data, mobile, provider, config, workspace, fixtureError
@@ -423,7 +424,7 @@ function preserveDump(pid, role) {
   const target = path.join(home, role+'-'+pid+'-'+Date.now()+'.dmp')
   const script = '$a=[Reflection.Assembly]::LoadFrom($env:QA_LIB);$w=[Activator]::CreateInstance($a.GetType("AliasAgent.Desktop.MiniDumpWriter",$true),[object[]]@(,$null));$w.Write([int]$env:QA_PID,$env:QA_FILE,0x1000)|ConvertTo-Json|Set-Content -LiteralPath ($env:QA_FILE+".json")'
   try {
-    execFileSync('pwsh.exe',['-NoProfile','-Command',script],{windowsHide:true,
+    execFileSync(findPowerShell(),['-NoProfile','-Command',script],{windowsHide:true,
       env:{...process.env,QA_LIB:exe('AliasAgent.Desktop.dll'),QA_PID:String(pid),QA_FILE:target}})
   } catch(error) { fs.writeFileSync(target+'.error', error.message) }
 }

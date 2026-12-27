@@ -5,7 +5,7 @@ param(
     [string]$Version,
     [string]$OutputRoot,
     [string]$CMake,
-    [string]$VisualStudioGenerator = 'Visual Studio 18 2026',
+    [string]$VisualStudioGenerator = '',
     [string]$VcpkgRoot = $env:VCPKG_ROOT,
     [string]$VcRuntimeDirectory,
     [string]$Catch2Source,
@@ -61,7 +61,7 @@ if ($ReuseAssetsFrom) {
 } else {
     if (!$VcpkgRoot) { throw 'Set VCPKG_ROOT to a vcpkg installation with curl[schannel] and zlib for x64-windows.' }
     $toolchain = (Resolve-Path -LiteralPath (Join-Path $VcpkgRoot 'scripts/buildsystems/vcpkg.cmake')).Path
-    if (!$VcRuntimeDirectory -or !$CMake) {
+    if (!$VcRuntimeDirectory -or !$CMake -or !$VisualStudioGenerator) {
         $vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio/Installer/vswhere.exe'
         $vs = & $vswhere -latest -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
         if (!$vs) { throw 'Visual C++ is required. Install MSVC or pass -VcRuntimeDirectory.' }
@@ -74,6 +74,16 @@ if ($ReuseAssetsFrom) {
         if (!$CMake) {
             $bundled = Join-Path $vs 'Common7/IDE/CommonExtensions/Microsoft/CMake/CMake/bin/cmake.exe'
             $CMake = if (Test-Path -LiteralPath $bundled) { $bundled } else { 'cmake' }
+        }
+        if (!$VisualStudioGenerator) {
+            $vsVer = & $vswhere -latest -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationVersion
+            $major = if ($vsVer -and ($vsVer -match '^(\d+)\.')) { [int]$Matches[1] } else { 0 }
+            $VisualStudioGenerator = switch ($major) {
+                18 { 'Visual Studio 18 2026' }
+                17 { 'Visual Studio 17 2022' }
+                16 { 'Visual Studio 16 2019' }
+                default { throw "Unsupported Visual Studio major version '$vsVer'. Pass -VisualStudioGenerator explicitly." }
+            }
         }
     }
     if (!$VcRuntimeDirectory) { throw 'Pass -VcRuntimeDirectory with the x64 MSVC redistributable DLLs.' }

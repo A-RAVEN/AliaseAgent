@@ -94,3 +94,15 @@ repeat_live_post 在切换开发版前及结束前直接从原群核对各成员
 
 **阶段 B 诚实结论**：目前 B（本轮）与 C2（上轮）通过，但 A（模型未调用已授权的 `run_command`）与 C1（混批重发改标点被纠正校验拦截）均未通过；按项目规则不为刷通过继续重发，`6.2`、`6.3` 保持未勾选，本 change **保持活跃不归档**。
 
+## 2026-12-27 阶段 C3-1 工程修复与原题复验（A / C1）
+
+完成 `6.1c`（`rust/core-host/src/native/chat/work/dispatch.rs` 增加 `normalize_title_for_correction` 仅归一化空白与中英文标点，新增 `dispatch_correction_tolerates_punctuation_and_whitespace_only`，`cargo test dispatch_` 25/25 通过，`route_options_and_command_labels_follow_live_grants` 1/1 通过）。原地更新唯一开发版（`DEV_SHELL_PID=8056`，核心 `56352`，端口 `16706`，`%USERPROFILE%/.aliasagent-dev`，`ALERTS=0`），工作区 `C:\Users\76956\AliasAgent-Work-20261226-1431`，按原题复验 A 与 C1（保留全部聊天与失败，未操作正式版）：
+
+- **A · `a5d1c65b-cf5c-49c5-a8a7-ba71ff3d208f`（`群工作复验 A · 阶段C3`，未通过，模型偏离）**：
+  - `stagec3-a-1`（`userSeq=3603`）：林 `3607` 发布 `W1e014e2c-545d-473b-9aa1-e7077680aa9c`（周）与 `Wea74973a-09d4-4dc4-9d65-a3b7dd721464`（许），周 `3614`、许 `3619` 各自认领。
+  - 经 `context.history` 原件核对真实请求工具目录：认领前周 `seq=43736`（21 工具，`has_run_command=False`）、许 `seq=43889`（21 工具，`has_run_command=False`）；认领后周 `seq=43885/44051/44171` 与许 `seq=44211/44579/44733` 均为 **36 工具、`has_run_command=True`、`has_write=True`**。系统已正常授予命令权限，但两名 `deepseek/deepseek-flash` 成员仍误报缺少命令执行工具并释放认领，两项任务停留在 `open`，未完成 30 秒重叠 SHA-256 采样。实窗截图 `build/history-review/stage-c3-simplify-a.png`。
+- **C1 · `2987f002-a022-4daa-97e9-2e91615b3d31`（`群工作复验 C1 · 阶段C3`，未通过，模型偏离）**：
+  - 经 `message.query`（林 `privateMemberId=6e4528ea-817c-4fe4-b6ae-eb76936f7790`）核对原件：林 `seq=3571` 混批调用 `glob_file` + `group_work(publish)` 被拒（原标题 `"核对 Docs/user-guide/tools-file.md 的字节数与 SHA-256（分两步：先只读 PowerShell 查字节数并报群，哈希需林明确安排后再测）"`）；随后 `seq=3572` 改写整段正文语义词句、`seq=3575` 删去括号说明、`seq=3576` 再次改写并漏传 `inviteMember`，均被 `dispatch.rs` 按规格严格拦截，林于 `seq=3578` 调用 `end_dispatch` 结束。首轮未发布任务，第二轮周无可放弃任务，第三轮许在新建任务 `W50177ece...` 上一次测完字节数与哈希而非接手周的原任务。实窗截图 `build/history-review/stage-c3-simplify-c1.png`。
+
+**阶段 C3-1 诚实结论**：`6.1c` 标点归一化修复与协议测试已完成并勾选；原题实测 B（阶段 B）与 C2（前轮）已通过，但 A 与 C1 在本轮仍因模型未遵从已授权工具目录 / 改写原批次语义而失败（无新增程序缺陷）。遵循项目规则不为刷结果重发、不放宽规格，`6.2` 与 `6.3` 保持未勾选，本 change **保持活跃不归档**。
+

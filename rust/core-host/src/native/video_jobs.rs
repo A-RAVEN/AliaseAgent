@@ -54,10 +54,6 @@ CREATE TABLE IF NOT EXISTS video_job_events(
 );",
     )
 }
-pub(super) fn ensure(db: &Connection) -> Result<(), RpcError> {
-    ensure_schema(db)?;
-    Ok(())
-}
 fn conn(core: &Core) -> Result<std::sync::MutexGuard<'_, Connection>, RpcError> {
     core.db
         .lock()

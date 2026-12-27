@@ -16,6 +16,7 @@
 //
 // 末行输出 JSON 摘要（供主循环收集读数）。
 import fs from 'node:fs';
+import { findEdgeExecutable as findEdge } from './edge.mjs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import puppeteer from 'puppeteer-core';
@@ -44,17 +45,7 @@ function log(label, value) {
   console.log(`  [${label}] ${typeof value === 'string' ? value : JSON.stringify(value)}`);
 }
 
-function findEdge() {
-  const candidates = [
-    process.env.EDGE_PATH,
-    'C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe',
-    'C:\\Program Files\\Microsoft\\Edge\\Application\\msedge.exe',
-  ].filter(Boolean);
-  for (const candidate of candidates) {
-    if (fs.existsSync(candidate)) return candidate;
-  }
-  return null;
-}
+
 
 /** 最小 WS JSON-RPC 客户端（脚本自己建组/查数据用；页面另有一条连接）。 */
 class Rpc {

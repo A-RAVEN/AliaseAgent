@@ -52,17 +52,6 @@ const PRIORITY_BURST: usize = 8;
 
 fn main() {
     let mut args = std::env::args_os().skip(1).peekable();
-    #[cfg(all(windows, debug_assertions, feature="legacy-maintenance"))]
-    if args.peek().is_some_and(|arg|arg=="--dev-legacy-maintenance"){
-        args.next();
-        let action=args.next().unwrap_or_default();
-        if args.next().is_some(){std::process::exit(2)}
-        match native::maintain_legacy(action.to_str().unwrap_or("")) {
-            Ok(v)=>println!("{v}"),
-            Err(e)=>{eprintln!("开发版维护中止，{}",e.message);std::process::exit(1)}
-        }
-        return;
-    }
     if args.peek().is_some_and(|arg| arg == "--native-worker") {
         args.next();
         let result = tokio::runtime::Builder::new_multi_thread()

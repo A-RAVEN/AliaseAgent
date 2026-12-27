@@ -10,6 +10,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { StringDecoder } from 'node:string_decoder';
 import { setTimeout as delay } from 'node:timers/promises';
 import { promisify } from 'node:util';
+import { findPowerShell } from './edge.mjs';
 
 const [mode, releaseArg, codexArg, outputArg, previousCore] = process.argv.slice(2);
 const storage = mode === '--storage';
@@ -270,7 +271,7 @@ function captureBeforeKill(pid, kind) {
   const prefix = path.join(diagnostics, kind + '-' + pid + '-' + Date.now());
   const command = '$a=[Reflection.Assembly]::LoadFrom($env:QA_DLL); $w=[Activator]::CreateInstance($a.GetType("AliasAgent.Desktop.MiniDumpWriter",$true),[object[]]@(,$null)); $w.Write([int]$env:QA_PID,$env:QA_DUMP,0x1000) | ConvertTo-Json | Set-Content -LiteralPath ($env:QA_DUMP+".json")';
   try {
-    execFileSync('pwsh.exe', ['-NoProfile','-Command',command], {windowsHide:true,env:{
+    execFileSync(findPowerShell(), ['-NoProfile','-Command',command], {windowsHide:true,env:{
       ...process.env, QA_DLL:path.join(release,'AliasAgent.Desktop.dll'), QA_PID:String(pid), QA_DUMP:prefix+'.dmp'}});
   } catch(error) {
     fs.writeFileSync(prefix+'.error.json',JSON.stringify({pid,kind,code:error.status??error.code}));
