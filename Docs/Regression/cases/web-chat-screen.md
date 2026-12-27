@@ -799,3 +799,24 @@
 
 - **WHEN** a group public message contains a GFM pipe table (`| 文件 | 结论 |` with a header separator row and file paths inside cells), bare URLs followed by Chinese punctuation (`。`, `）`), and multi-line text separated by single newlines
 - **THEN** the rendered DOM contains a `<table>` with `<thead>` and `<tbody>` rows, preserves clickable file-reference chips inside table cells, excludes trailing Chinese punctuation from bare URLs, and preserves single line breaks via `<br>` without altering raw stored message text
+
+### S-90f6530def72e26a.8d90fe22f04c3b8f Live phase updates appear before first output and clear even on displayPart chunks
+
+**External runtime turns expose live setup phases before first output** · improve-external-turn-progress-and-template-guidance (ADDED)
+
+- **WHEN** the web chat view receives `agent.streaming=true`, `external.phase` with label `"正在启动外部执行器…"`, followed by `external.phase` with `"正在建立外部会话…"` and then `assistant.chunk` (with or without `displayPart`)
+- **THEN** the streaming indicator displays `"正在启动外部执行器…"` then `"正在建立外部会话…"`, clears the phase once output arrives, and falls back to `"正在生成…"` when no `external.phase` is active
+
+### S-671667883083bd7f.744def390b705af4 Group chat scopes external phase labels per member without cross-talk
+
+**External runtime turns expose live setup phases before first output** · improve-external-turn-progress-and-template-guidance (ADDED)
+
+- **WHEN** a group session receives `external.phase` for member A while member B is also active or idle, and later receives output or completion for member A
+- **THEN** the phase label is associated only with member A and cleared for member A upon output, failure, or stream end without affecting member B
+
+### S-a262908dfeded3bb.81b7559ad47221ba External phase events are never persisted into chat messages
+
+**External runtime turns expose live setup phases before first output** · improve-external-turn-progress-and-template-guidance (ADDED)
+
+- **WHEN** an external turn emits `external.phase` events and completes or fails
+- **THEN** no `external.phase` text is stored in the `messages` table or shown in reloaded conversation history

@@ -9,7 +9,7 @@
 
 ---
 
-## 当前主线执行队列（阶段 A → F 增量 → G）
+## 当前主线执行队列（阶段 A → I，含阶段 G 探索）
 
 - [x] **阶段 A**：[对话无损保存与 WIP 止血](openspec/changes/archive/2026-12-26-preserve-lossless-agent-history/tasks.md)（已通过开发版核心真实验收与独立后审并归档；全产品大回归解耦至阶段 D）。
 - [x] **阶段 B**：清理僵尸变更（`verify-group-work-before-completion`、`fix-member-mcp-registration` 已按 `--skip-specs` 归档），原题复测 `simplify-group-tools-from-chat-evidence` 6.2（B 通过，A/C1 仍失败故保留活跃），其余未放行变更如实保留开放。
@@ -22,6 +22,10 @@
 - [x] **阶段 F2（已完成、独立后审 PASS 并归档）**：[开发群角色预设与认领后工具解锁交接](openspec/changes/archive/2026-12-27-improve-dev-group-roles-and-tool-grants/tasks.md)（Rust 496 单测、开发版 `template.list` `rolePresets` 与原群 `07af6374` `unlockedTools` 实证与独立后审 `9b3059be` PASS）。
 - [x] **阶段 F3（已完成、独立后审 PASS 并归档）**：[外部编程 Agent 协作流与本机 MCP 封装](openspec/changes/archive/2026-12-27-streamline-external-agent-dev-workflow/tasks.md)（Rust 499 单测含 CLI 13/13、`mcp-server` 9/6 工具实测、开发版原群 `369cd25b` 狗粮实证与独立后审 `caa7b7de` PASS；已构建并安装 Windows 正式版 `1.8.0`）。
 - [x] **阶段 F 增量（已完成、独立后审 PASS 并归档）**：[dev-group open 直接套用 rolePresets](openspec/changes/archive/2026-12-27-apply-role-presets-in-dev-group-open/tasks.md)（首个实战开发群 `e2476d2c` 自举完成编码 `W251c1b32` 与只读审查 `W20e30334`，Rust 6-crate 503 单测 0 警告含 CLI 17/17，唯一开发版负例/正例 `6227a31b` + MCP 9/6 + 截图 `stage-f-delta-role-presets-accept.png` `ALERTS=0` 验收通过，独立后审 `7d984d84` PASS）。
+- [ ] **阶段 H1（组合一 · 已立项待执行）**：[外部 Agent 协作流体验打磨](openspec/changes/polish-dev-group-workflow/tasks.md)（消除 `delegate-wait` stderr 刷屏、新增只读 `dev-group list`/`wait` 与 MCP 11/6 目录、修正 `usage.txt` 措辞）。
+- [ ] **阶段 H2（组合一 · 已立项待执行）**：[移除 SearXNG 死代码与补全 FFI 环形缓冲回绕测试](openspec/changes/remove-dead-searxng-and-harden-tracing-tests/tasks.md)（删废弃 SearXNG 源码/脚本/文档并兼容旧配置、补 `ffi_tracing_test.cpp` 300 事件回绕与转储断言、同步开发版 `sidecar.dll`）。
+- [ ] **阶段 H3（组合一 · 已立项待执行）**：[外部执行器轮次实时阶段外露与模板页 Provider 指引](openspec/changes/improve-external-turn-progress-and-template-guidance/tasks.md)（`external.phase` 非持久化实时阶段提示 + 模板页无服务/无外部执行器内联指引；阶段 H 完成后顺手发布 Windows `1.8.1` 正式版）。
+- [ ] **阶段 I（组合二 · 排在阶段 H 之后）**：集中收口 `simplify-group-tools-from-chat-evidence` → `fix-mcp-and-template-tool-selection` → `reliable-group-work-dispatch`（详见下方活跃变更与 `Docs/RoadMap.md`）。
 - [ ] **阶段 G（低优先级探索，未立项）**：群级工作区隔离（不与 Git 强绑定：代码可选 Git Worktree，美术/音视频等非代码资产走隔离目录与版本选版推广）× 子群（`group.child.create`）× 规格驱动协同工作流探索（详见 `Docs/RoadMap.md`）。
 
 ---
@@ -42,7 +46,7 @@
 
 ## 长期候选与清债项（未立项，按需排期）
 
-- [ ] **彻底移除已停用的 SearXNG 死代码 + `web_search` 优雅降级**：`sidecar/src/search_provider.cpp` 已固定跳过 SearXNG 探活并置 `available=false`，仍残留 `sidecar/src/searxng_search.{cpp,h}`、`scripts/setup_searxng.{bat,sh}`、`scripts/start_searxng.bat`、`tools/searxng/`；删除死代码并评估无可用付费后端时的空结果降级。
+- [ ] **`web_search` 无可用后端优雅降级评估**（注：已停用的 SearXNG 死代码清理已立项纳入上方阶段 H2 `remove-dead-searxng-and-harden-tracing-tests`；此处仅留存无付费搜索后端时的返回策略评估）。
 - [ ] **将 Windows 发布目录接入 GitHub Releases**：GitHub Actions 手动触发指定分支与版本号调用 `scripts/build_windows_release.ps1` 并跑冒烟，产物 ZIP + SHA-256 上传 Release 草稿。
 - [ ] **长期群聊记忆真实对照实验**：实验准备已归档（[evaluate-long-term-group-memory](openspec/changes/archive/2026-12-24-evaluate-long-term-group-memory/tasks.md)），真实分组对照尚未执行。
 - [ ] **重复对话下 L1 摘要冗余（设计商榷）**：高度重复对话按阈值切出多条内容重叠的 L1 摘要；任何调整必须先过下方「🔒 钉死的原始要求」自检五问，严禁引入条数门槛。

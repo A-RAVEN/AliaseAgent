@@ -68,21 +68,28 @@
 
 ### S-ccbdd21c5acf0cd2.7481052d90962ddf Crash after FFI calls
 
-**Ring buffer dump on crash** · 主规格
+**Ring buffer dump on crash** · 主规格 / remove-dead-searxng-and-harden-tracing-tests (MODIFIED)
 
 - **WHEN** a crash occurs after several FFI callback invocations
 - **THEN** the crash log contains "Last N FFI calls:" followed by the most recently registered context's ring buffer contents with timestamps
 
 ### S-a2553bb746bf839e.9f4986e58a57b574 Crash before any FFI calls
 
-**Ring buffer dump on crash** · 主规格
+**Ring buffer dump on crash** · 主规格 / remove-dead-searxng-and-harden-tracing-tests (MODIFIED)
 
 - **WHEN** a crash occurs before any FFI callbacks were invoked
 - **THEN** the crash log contains "FFI ring buffer: empty"
 
 ### S-37f3e290b79aee5d.3e7dcd8490df2304 Last gateway destroyed before crash
 
-**Ring buffer dump on crash** · 主规格
+**Ring buffer dump on crash** · 主规格 / remove-dead-searxng-and-harden-tracing-tests (MODIFIED)
 
 - **WHEN** the only contexts have been disposed and then a crash occurs
 - **THEN** the crash log contains "FFI ring buffer: empty" and does not read the disposed gateway's memory
+
+### S-b9ba4bc5d7b4c623.326d7285d2467257 Crash after more than 256 FFI calls wraps cleanly
+
+**Ring buffer dump on crash** · remove-dead-searxng-and-harden-tracing-tests (MODIFIED)
+
+- **WHEN** more than 256 callbacks (e.g., 300 SSE text deltas plus DONE) are dispatched through `ModelGateway` and `dump_ffi_ring_buffer()` runs
+- **THEN** the crash log contains "Last 256 FFI calls:" with exactly 256 entries preserving the newest callbacks in order and overwriting the oldest entries

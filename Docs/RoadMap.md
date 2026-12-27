@@ -4,7 +4,7 @@
 > **可以勾选的待办条目只有一份，在根目录 `TODO.md`** —— 这里不复制清单，避免两处真相打架。
 > 每个阶段做完，回来改本节的状态行，并在 `TODO.md` 里勾掉对应条目。
 
-## 2026-12-26 全仓审计后的统一执行顺序（阶段 A → F，含阶段 G 探索）
+## 2026-12-26 全仓审计后的统一执行顺序（阶段 A → I，含阶段 G 探索）
 
 > 基线 `d6a2430` 及当前未提交的 `preserve-lossless-agent-history` WIP。本次为全仓只读静态审计，均核实生产可达路径，未运行产品或改动既有聊天与归档证据；可勾选待办另按需落入 `TODO.md`，确认缺陷详目落入 `Docs/known-bugs.md`。2026-12-26 用户明确同意按下列 A → B → C → D → E 顺序推进，并将「无损历史核心能力收口」与「整仓 3,552 项全产品大回归」解耦（不降低全产品回归判据，改为在修完跨端 P0 崩溃/死锁后的阶段 D 独立执行）。下方「对话无损保存…」「2026-12-26 群聊工作简化」「2026-12-25 活跃变更」三节分别对应本节的**阶段 A / 阶段 D**、**阶段 B**、**阶段 B / 阶段 D 收尾**。
 
@@ -106,6 +106,24 @@
 - **[apply-role-presets-in-dev-group-open](../openspec/changes/archive/2026-12-27-apply-role-presets-in-dev-group-open/execution.md)**：
   - `aliasagent dev-group open` 支持向后兼容的 `<名称>:<模板>[:<角色预设>]`，MCP `aliasagent_dev_group_open` 增加可选 `rolePreset` 字段（`--participant-only` 严守 6 工具边界不变）；
   - 仅在指定预设时先查 `template.list`，在建群前拦截未知预设/缺失模板/非数组 `tools`，将 `preset.tools ∩ template.tools`（只收紧不越权）与 `preset.systemPrompt` 作为 `overrides` 原子随 `group.create` 提交，并返回结构化 `appliedPresets`（含 `omittedTools`）。
+
+### 阶段 H（组合一 · 已立项，无人值守优先执行）：生产力体验打磨、Sidecar 清债与发布 `1.8.1` 正式版
+
+> **状态**：**已立项待无人值守执行（H1 → H2 → H3 → 发布 Windows `1.8.1` 正式版）**。2026-12-27 用户拍板按「先组合一（阶段 H）→ 后组合二（阶段 I）」顺序推进，并授权有益于日常开发的能力可直接发布正式版用上。
+> **为什么排在阶段 I 之前**：三项改动均为确定性工程与交互收益（不赌本地模型在历史刁钻题面上的随机发挥），可全程由 AliasAgent 开发群配合实现/复核并快速闭环；完成后顺手打包安装 `1.8.1` 正式版，把 `rolePresets` 一键建群与这批打磨立即用于后续阶段 I 及日常开发。
+
+- **H1 · [外部 Agent 协作流体验打磨（CLI + MCP）](../openspec/changes/polish-dev-group-workflow/proposal.md)**：消除 `dev-group delegate-wait` / `wait` / `mcp-server` 内部 2 秒轮询 stderr 刷屏；新增只读 `dev-group list`（按工作区过滤）与 `dev-group wait`（超时后只读续等、不重发）及对应 MCP 工具（默认 11 工具，`--participant-only` 严守 6 工具）；修正 `usage.txt` `omittedTools` 离线措辞。
+- **H2 · [彻底移除停用的 SearXNG 死代码与补全 FFI 环形缓冲回绕测试](../openspec/changes/remove-dead-searxng-and-harden-tracing-tests/proposal.md)**：清理 `searxng_search.{cpp,h}`、`setup_searxng.*`、`start_searxng.bat`、`tools/searxng/` 与文档残留（保持旧配置 `"searxng"` 键静默兼容）；补齐 `sidecar/test/ffi_tracing_test.cpp` 的 300+ 事件环形缓冲回绕与 `dump_ffi_ring_buffer()` 崩溃日志断言，原地同步开发版 `sidecar.dll`。
+- **H3 · [外部执行器轮次实时阶段外露与模板页 Provider 指引](../openspec/changes/improve-external-turn-progress-and-template-guidance/proposal.md)**：外部 Codex / Antigravity 启动、建会话、等待回复阶段通过非持久化实时事件 `external.phase` 外露到流式提示区（出字/结束自动清除、不落聊天库）；模板页无 Provider 与编辑器无外部执行器时展示内联指引。
+- **阶段 H 收尾**：完成整批独立复审，原地构建并覆盖安装 Windows **`1.8.1`** 正式版（校验 572+ 文件清单、`--selftest` 与 CLI 版本）。
+
+### 阶段 I（组合二 · 排在阶段 H 之后）：历史活跃 OpenSpec 规格清仓
+
+> **状态**：**待阶段 H 与 `1.8.1` 完成后推进**。集中收口 `openspec/changes/` 中 3 个互相重叠且本机具备全部依赖的历史活跃变更（按依赖序串行），如实记录真实模型发挥结果，绝不为刷通过重发或放宽判据。
+
+1. **[simplify-group-tools-from-chat-evidence](../openspec/changes/simplify-group-tools-from-chat-evidence/tasks.md)**（`6.2` 复验 A/C1 + `6.3` 独立后审）：依托 F2 落地的 `unlockedTools` 复验原题 A，排查补强 C1 混批纠正拒绝反馈后复验 C1，归档并同步 10 份主 spec，解除对下方两项的规格阻塞。
+2. **[fix-mcp-and-template-tool-selection](../openspec/changes/fix-mcp-and-template-tool-selection/tasks.md)**（`4.2`/`4.3` 本机文件 MCP 接入实测 + `5.1`/`5.2` 独立后审）。
+3. **[reliable-group-work-dispatch](../openspec/changes/reliable-group-work-dispatch/tasks.md)**（`5.2`/`5.3`/`8.5` 普通派工接本机文件服务 + `6.1` 独立后审，按 `overlap.md` 与 `simplify-group-tools` 收敛一致）。
 
 ### 阶段 G · 低优先级探索（未立项）：群级工作区隔离（不与 Git 强绑定）× 子群 × 规格驱动协同工作流
 

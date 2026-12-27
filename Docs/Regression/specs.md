@@ -9,7 +9,7 @@
 | [agent-group-chat](cases/agent-group-chat.md) | 403 | 71 | 430 |
 | [agent-image-generation](cases/agent-image-generation.md) | 12 | 0 | 12 |
 | [agent-instance-overrides](cases/agent-instance-overrides.md) | 22 | 0 | 22 |
-| [agent-management-cli](cases/agent-management-cli.md) | 51 | 3 | 54 |
+| [agent-management-cli](cases/agent-management-cli.md) | 51 | 8 | 57 |
 | [agent-runtime](cases/agent-runtime.md) | 68 | 8 | 69 |
 | [agent-template-management](cases/agent-template-management.md) | 79 | 3 | 82 |
 | [agent-video-generation](cases/agent-video-generation.md) | 18 | 5 | 19 |
@@ -47,7 +47,7 @@
 | [external-harness-agent](cases/external-harness-agent.md) | 90 | 10 | 91 |
 | [fake-sidecar](cases/fake-sidecar.md) | 8 | 0 | 8 |
 | [ffi-bridge](cases/ffi-bridge.md) | 50 | 0 | 50 |
-| [ffi-tracing](cases/ffi-tracing.md) | 12 | 0 | 12 |
+| [ffi-tracing](cases/ffi-tracing.md) | 12 | 4 | 13 |
 | [file-edit-tools](cases/file-edit-tools.md) | 51 | 0 | 51 |
 | [file-search](cases/file-search.md) | 24 | 0 | 24 |
 | [gateway-context-usage](cases/gateway-context-usage.md) | 6 | 2 | 8 |
@@ -103,12 +103,12 @@
 | [video-understanding](cases/video-understanding.md) | 26 | 0 | 26 |
 | [visual-assertions](cases/visual-assertions.md) | 10 | 0 | 10 |
 | [visual-regression](cases/visual-regression.md) | 8 | 0 | 8 |
-| [web-chat-screen](cases/web-chat-screen.md) | 114 | 0 | 114 |
+| [web-chat-screen](cases/web-chat-screen.md) | 114 | 3 | 117 |
 | [web-core-shim](cases/web-core-shim.md) | 96 | 0 | 96 |
 | [web-fetch](cases/web-fetch.md) | 44 | 0 | 44 |
-| [web-management-ui](cases/web-management-ui.md) | 84 | 0 | 84 |
-| [web-search](cases/web-search.md) | 8 | 0 | 8 |
+| [web-management-ui](cases/web-management-ui.md) | 84 | 2 | 86 |
+| [web-search](cases/web-search.md) | 8 | 3 | 10 |
 | [widget-interaction-tests](cases/widget-interaction-tests.md) | 7 | 0 | 7 |
 | [widget-ui-tests](cases/widget-ui-tests.md) | 8 | 0 | 8 |
 | [windows-release-directory](cases/windows-release-directory.md) | 17 | 0 | 17 |
-| **合计** | 2881 | 193 | 2972 |
+| **合计** | 2881 | 210 | 2983 |
