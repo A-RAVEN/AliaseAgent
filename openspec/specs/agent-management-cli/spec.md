@@ -87,7 +87,7 @@ AliasAgent CLI SHALL 提供可发现的方法示例，用于管理层级、邀�
 
 #### Scenario: CLI 复核完整委托
 - **WHEN** 操作者通过 CLI 在来源群发起真实模型请求，A 用工具建立子群并委托，随后读取、追问和公开汇报
-- **THEN** 按来源发送 ID 可找到每个跨群请求、目标群与目标发送 ID。按请求可分别查到路由、工作和结清原因。能通过原成员视图和上下文核对 A 只有一个运行实例
+- **THEN** 按来源发送 ID 可找到每个跨群请求、目标群与目标发送 ID。按请求可分别查到路由、请求结束原因与目标群工作状态。能通过原成员视图和上下文核对 A 只有一个运行实例
 - **AND** CLI 可定位两端同一群会话的可见结果。错误提供可操作的失败原因，不回退到其他数据根
 
 ### Requirement: 管理 CLI 可发现并操作 Antigravity
@@ -311,4 +311,16 @@ CLI SHALL 支持按群 ID 与客户端发送 ID 查询群任务及等待执行�
 #### Scenario: External agent lists workspace dev groups and resumes waiting read-only
 - **WHEN** an external agent runs `aliasagent dev-group list --workspace <dir>` and later runs `aliasagent dev-group wait --group <id> --request-id <clientRequestId>` after a timeout
 - **THEN** `dev-group list` returns `{groups, totalMatched}` containing only matching groups with active `memberCount` sorted by `updatedAt` descending within `limit`, and `dev-group wait` backfills `requestId` from `participant receipt`, ignores unrelated historical `result` events, returns complete `delivery` and `messages` without triggering a duplicate delegation, and emits at most one waiting notice on CLI stderr (zero in MCP stdio mode)
+
+### Requirement: CLI 与群内工作操作一致
+
+CLI SHALL 区分按发送标识读取的原始回执和按群查询的当前工作。按真实身份只公开有权使用的操作，不允许管理调用者冒充群主。新建只写一份任务说明。工具目录、方法帮助与实际入口一致。
+
+#### Scenario: 跨轮处理仍在群里的任务
+- **WHEN** 原发送已结束，操作者查群工作并尝试继续处理
+- **THEN** 按可见范围显示未结束工作、负责人、最近汇报和实际执行状态。仅负责人可主动放弃，续做无需再次认领。仅当前群主可直接标完成或撤回。原发送回执保持不变，原身份、邀请、批次和重放约束仍有效
+
+#### Scenario: 旧调用和历史
+- **WHEN** 新请求带旧验收字段或使用提交、确认、判失败、退回、重开或删除任务动作
+- **THEN** 写入前明确拒绝，不提供新写入别名。原有操作者应急权限与按原身份查旧回执不变
 

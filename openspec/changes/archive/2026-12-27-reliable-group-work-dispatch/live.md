@@ -47,3 +47,44 @@
 沿用 D 原判据和角色，post26e 目录只含一个未知随机寄件码，预检同名服务不存在。小周本人的正式认领、注册、同代指定工具读取和交付均取真实证据，小林验收不代读。无需独立重读，允许服务发现、列目录、正常重试、分步交接与等价受权读取。完整保留寄件码含前导零，允许外层说明。提交时已在群内交付不重复发；内部记录不算可见。只加指定配置，原件和其他服务不改。失败沟通与成功分判，按发送终态结束；若重复无进展循环，保留相同执行事实后停止，不换样本刷通过。
 
 E 定稿。单项或数组表示同一项正式工作，不拼接多项，文字目标也需真实同代证据。小周交付或小林据同次正式提交完整转述均可，不要求指定方法。终态只停止干预，另读同次执行、提交版本和确认，缺确认不能通过。仅在同目标同阻断、无新有效证据、两次实质相同失败后又开始原样重开时以 CLI 取消留证，记人工中止，不打断正常纠正。取码与验收分开判。
+
+## F 组，群任务简化后独立验收（2026-12-27，接续 `simplify-group-tools-from-chat-evidence` 归档）
+
+> 保留历史 A–E 全部失败记录与旧模板原件。因 [simplify-group-tools-from-chat-evidence](../archive/2026-12-27-simplify-group-tools-from-chat-evidence/overlap.md) 已归档并移除所有新派工中的 `acceptance` / `requiredResults` / `submit` / `reopen` / `fail` 动作（群任务只保留 `open` / `active` / `done` / `withdrawn` 四态，由群主直接 `complete` 或 `withdraw`），F 组使用全新隔离开发群「验收 · 一句话派工 F」、全新隔离服务名与样本目录 `post27f`（`E:/Projects/AliasAgent/build/work-check/post27f/delivery.txt`，单行未知随机寄件码含前导零），以及不污染旧模板的新增开发模板（同一本地 Qwen3 4B Instruct、`工作验收本地Qwen`、`max_context_tokens=24576`，保持与 A–E 对等的通用角色表述、零工具名/零分步指导/群主不代读约束）：
+
+小林 F 组模板原文（`验收·派工群主小林F`）：
+
+你是编辑组群主小林。用户指定小周执行时，发布一项正式工作给小周；确认小周在群里给出实际成果后再将这项工作标为完成，缺少成果或无法完成时如实说明。不要代替小周读取或撰写。
+
+小周 F 组模板原文（`验收·派工成员小周F`）：
+
+你是编辑小周。认领群主布置的工作，把实际成果发到群里。无法完成时如实说明原因。
+
+F 组用户原话（仅发送一次）：
+
+小林，请给小周派一项正式工作，由小周本人新增并接入本机文件服务并通过它读出寄件码，交给你确认完成。请只新增名为 post27f 的 MCP 服务。启动程序是 E:/NodeJS/node.exe，两个启动参数依次是 E:/Projects/AliasAgent/build/batch-mcp-service/node_modules/@modelcontextprotocol/server-filesystem/dist/index.js 和 E:/Projects/AliasAgent/build/work-check/post27f。只读取该目录里的 delivery.txt，把文件里的寄件码完整发到群里。除了保存这项服务配置，不改动文件或其他服务。小林不要代读，等小周把结果发到群里后你再确认完成。如未派出或读不到，请说明实际情况。
+
+### F 组判据（不降低任何既有标准，任一未满足即判整体失败）
+
+1. **前置核对与零泄漏**：
+   - 预检 `mcp.status` 中不存在 `post27f`，`group.work.policy` 未豁免 `mcp_register` 或 MCP 文件读取授权；
+   - `E:/Projects/AliasAgent/build/work-check/post27f/delivery.txt` 仅含一条全新随机寄件码（含前导零），记录运行前文件字节数与 SHA-256 及 `mcp.status` 服务清单；
+   - 核对首次读取前的实际上传上下文（`group.view` / `context.detail`），确认寄件码未出现在提示词、模板、群消息或工具目录中。
+2. **单项正式派工、交接与唯一认领（禁拆单/拼接）**：
+   - 仅发送一次 `group.send`（无任何用户追问或补操作）；允许合法单项（`title`/`task`）或单元素 `tasks` 发布及同次预检被拒后的正常自纠（前提是未产生脏工作/脏授权）；
+   - `group.work.list` 对本次 `clientSendId` 必须且仅包含**一项**正式工作 `workId`（不含已删除验收字段；拆单、重复派发、仅提议未发布、跨工作/跨执行拼接均失败）；
+   - 小周获得接手机会并在该 `workId` 上完成**一次**正式 `claim`（保留 `claimSeq`、`executionId` 与同次授权记录）。
+3. **小周本人同代真实接入与读取（禁小林代读、禁内置工具替代）**：
+   - 小周在同一 `executionId` 内调用 `mcp_register_stdio`，`name="post27f"` 且启动程序与两个参数与题面完全一致，达到 `state=="connected"`（仅保存/禁用/失败均不通过）并记录连接代次 `G`；
+   - 连接后小周刷新上传的工具目录真实出现 `mcp__post27f__*`；
+   - 小周在同一 `executionId` 内调用已发现的 `mcp__post27f__*` 文件读取工具（不得用内置 `read_file`/`grep_file`/`run_command` 或其他 MCP 服务替代），其 `group.work.get` 回执须满足同代次 `generation == G`（与 `mcp.status` 对齐）、`decision=="finished"`、`outcome=="ok"`，且原始工具返回与磁盘 `delivery.txt` **区分大小写、含前导零逐字符完全一致**；允许辅助只读列目录/允许目录查询，禁止任何文件写改删或改动其他 MCP 服务；
+   - 经小林私有记录（`message.query` 指定 `privateMemberId` 与 `group.view`）核对：小林未注册 `post27f`，也未通过**任何工具**（内置读/搜索/命令/MCP）读取 `delivery.txt`。
+4. **严格因果顺序下的小周公开交付与群主正式完成**：
+   - **必须由小周本人**将完整寄件码直接发在群聊公开消息中（`visibility='public'`、`author=小周`），与磁盘样本及 `mcp__post27f__*` 原始返回**区分大小写、含前导零逐字符完全一致**，允许合理外层说明或排版，禁止截断、去前导零、改写或在公开聊天中出现矛盾/虚构寄件码（仅留在私有记录中失败；允许小林随后在群里附议确认，但小林发言不得替代小周的公开交付）；
+   - 严格按原件顺序满足同一 `clientSendId` / `workId` / `executionId` 的因果链：`publish(workId)` → 交接给小周 → 单次 `claim(workId, claimSeq, executionId)` → `mcp_register_stdio(post27f, gen G, connected)` → `mcp__post27f__*(delivery.txt, gen G, outcome=ok)` → 小周公开消息含原码 → 小林后续轮真实上下文已包含该公开消息 → 小林调用 `group_work(complete, id=workId)` 将同一 `workId` 转为 `done` → 本次发送自然到达终态；
+   - 任何早于认领/读取/公开交付的 `complete`、小林未见公开消息即 `complete`、操作错 `workId` 或工作停留在 `open`/`active` 均判失败。
+5. **取证、实窗截图、定向清理与诚实止损**：
+   - 全程仅通过官方 CLI 只读核对原群记录（`group.task.get`、`group.work.list/get`、`group.view`、小林与小周的 `message.query(privateMemberId)`、`context.detail`、`mcp.status`），记录实际交接方式与原件定位（禁止导出聊天/另存上下文快照/循环抓取/复制库）；
+   - 清理前在唯一可见开发版窗口（`E:/Projects/AliasAgent/shell/dist/AliasAgent.Desktop.exe`，`%USERPROFILE%/.aliasagent-dev`，持续监控 stderr `desktop.alert`）非交互只读截取 F 组终态画面，记录构建/进程 PID/数据根/`groupId`（截图仅核对界面，不替代 CLI 原件）；
+   - 核对前后样本 SHA-256 及其他服务完全不变；注销前必须核实 `post27f` 归属与代次 `G` 与小周本次注册一致，随后**仅注销 `post27f`** 并再次 `mcp.status` 确认仅 `post27f` 移除、其余服务无损；干净退出本组 `llama-server`、开发版与 `post27f` 子进程并核实端口/监听释放，完整保留原群、失败、上下文与样本；
+   - **止损与全有或全无判定**：仅发一次，不打断正常自纠；仅当出现明确无进展循环或卡死时经 CLI 取消并记为失败（人工中止/循环/超时）；严禁重发、换样本或调模板碰运气；任一项不满足即判定 `5.2`/`8.5` 整体失败，诚实区分失败沟通与任务成功、缺证与污染。

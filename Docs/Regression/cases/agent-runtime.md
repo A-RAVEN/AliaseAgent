@@ -74,63 +74,56 @@
 
 ### S-1a3624ba1e36d669.527a5b960d202ec1 未允许的工具不发送
 
-**Agent 按生效配置过滤实际工具与请求参数** · 主规格 / simplify-group-tools-from-chat-evidence (MODIFIED)
+**Agent 按生效配置过滤实际工具与请求参数** · 主规格
 
 - **WHEN** 模板允许文件读取工具但不允许命令工具，使用该模板的 Agent 发起模型请求，且允许直接读取
 - **THEN** 请求的工具定义包含文件读取工具且不包含命令工具
 
 ### S-21d0ac3cf2ecb712.14b0b00505cc02b7 未知工具名必须可见
 
-**Agent 按生效配置过滤实际工具与请求参数** · 主规格 / simplify-group-tools-from-chat-evidence (MODIFIED)
+**Agent 按生效配置过滤实际工具与请求参数** · 主规格
 
 - **WHEN** 既有配置或模板编辑结果包含 `ToolCatalog` 中不存在的工具名
 - **THEN** 创建或保存失败并列出该工具名，不得只从请求中静默移除后继续
 
 ### S-dccf497870321ddb.93a7dde2c5e9256b 请求参数来自本实例
 
-**Agent 按生效配置过滤实际工具与请求参数** · 主规格 / simplify-group-tools-from-chat-evidence (MODIFIED)
+**Agent 按生效配置过滤实际工具与请求参数** · 主规格
 
 - **WHEN** 一个 Agent 使用指定模型、推理强度和系统提示词发起请求
 - **THEN** 实际 `sendMessage` 参数与该 Agent 的生效配置一致，不使用 `general` 或其它实例的值
 
 ### S-1a789140e9a095b2.389e2e498374ea7f MCP 工具进入候选且不入本地目录
 
-**Agent 按生效配置过滤实际工具与请求参数** · 主规格 / simplify-group-tools-from-chat-evidence (MODIFIED)
+**Agent 按生效配置过滤实际工具与请求参数** · 主规格
 
 - **WHEN** 已发现 MCP 工具 2 个，模板的工具清单只写了 `read_file`，当前身份和执行授权允许所有候选
 - **THEN** 请求里的工具名包含 `read_file`、2 个 `mcp__*` 与 `load_skill`；`ToolCatalog.nameSet` 不含任何 `mcp__*`；模板保存/创建不因清单里没有它们而报错
 
 ### S-e457c8891b0fe368.1742e76f1357b093 MCP 调用被路由而不是落 Unknown tool
 
-**Agent 按生效配置过滤实际工具与请求参数** · 主规格 / simplify-group-tools-from-chat-evidence (MODIFIED)
+**Agent 按生效配置过滤实际工具与请求参数** · 主规格
 
 - **WHEN** 模型对一个 `mcp__fixture__echo` 发起 `tool_use`
 - **THEN** 该调用被 MCP 客户端处理（假服务端收到原始名 `echo` 的 `tools/call`），工具结果回喂；结果文本不含 `Unknown tool`
 
 ### S-f3c8b3af43d6945a.6872f5af7a633add 不存在的 MCP 工具给可归因失败
 
-**Agent 按生效配置过滤实际工具与请求参数** · 主规格 / simplify-group-tools-from-chat-evidence (MODIFIED)
+**Agent 按生效配置过滤实际工具与请求参数** · 主规格
 
 - **WHEN** 模型对一个不存在的 `mcp__fixture__missing` 发起 `tool_use`
 - **THEN** 工具结果失败，错误文本含该名字与服务器名（不是通用 `Unknown tool`），且整轮继续完成
 
 ### S-18d234d822910472.e34e0dc476d630ab 没有 MCP 时的工具集合
 
-**Agent 按生效配置过滤实际工具与请求参数** · 主规格 / simplify-group-tools-from-chat-evidence (MODIFIED)
+**Agent 按生效配置过滤实际工具与请求参数** · 主规格
 
 - **WHEN** 未配置 MCP，模板工具清单为默认列表
 - **THEN** 仅原有本地工具、全局工具及当轮控制工具可按权限进入请求，不重复追加
 
-### S-9d1a954b5c3c1d9c.1b099262f0dee24b 认领前后的请求
-
-**Agent 按生效配置过滤实际工具与请求参数** · 主规格
-
-- **WHEN** 多人群成员认领一项工作后又提交，模板和已发现工具均未改变
-- **THEN** 对应工具仅在授权有效期间进入实际请求，用户配置不变。先前的工具调用与结果仍可关联，历史记录不赋予新权限
-
 ### S-9d1a954b5c3c1d9c.9c8f11d676fd93a7 认领前后的请求
 
-**Agent 按生效配置过滤实际工具与请求参数** · simplify-group-tools-from-chat-evidence (MODIFIED)
+**Agent 按生效配置过滤实际工具与请求参数** · 主规格
 
 - **WHEN** 多人群成员认领一项工作，汇报后结束本次执行，随后在另一轮继续原任务，模板和已发现工具均未改变
 - **THEN** 保留原认领。仅当本次调度已核准关联该任务时，依赖该授权的工具才可进入实际请求，用户配置不变。先前的工具调用与结果仍可关联，历史记录不赋予新权限

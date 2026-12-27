@@ -106,3 +106,29 @@ repeat_live_post 在切换开发版前及结束前直接从原群核对各成员
 
 **阶段 C3-1 诚实结论**：`6.1c` 标点归一化修复与协议测试已完成并勾选；原题实测 B（阶段 B）与 C2（前轮）已通过，但 A 与 C1 在本轮仍因模型未遵从已授权工具目录 / 改写原批次语义而失败（无新增程序缺陷）。遵循项目规则不为刷结果重发、不放宽规格，`6.2` 与 `6.3` 保持未勾选，本 change **保持活跃不归档**。
 
+## 2026-12-27 阶段 I1 工程补强（`6.1d`）与原题复验（A / C1，叠加 F2 `unlockedTools`）
+
+前审 `9d4fc722` 指出两点阻断并在动手前全部完成修订：① `rust/core-host/src/native/chat/work/dispatch.rs` 更新 `MIXED` 明确提示重发 `publish` 时原样保留原 `title` 与有效 `inviteMember`，`dispatch::correction` 改为回显经 `roster` 过滤（排除群主自身）的有效待保留原批次且用中文标签 `接手人=`，同时收紧 `reject_at` 对 `member` 的子串匹配为 `reason.contains("inviteMember 请从")` 严防覆盖 `p.issue = "mixed"`；② 同步 `specs/agent-group-chat/spec.md` 与阶段 A 主规格一致（不回退无损历史条款），修复 `overlap.md` 已归档链接。Rust 6-crate 全测 **508 通过 / 0 失败 / 0 警告**（含 `dispatch_` 27/27 及新增 `dispatch_correction_echoes_valid_items_and_preserves_mixed_issue`），`openspec validate simplify-group-tools-from-chat-evidence --strict` 通过，原地 `start_development.ps1 -BuildOnly` 构建最新唯一开发版。
+
+唯一开发版实测（`DEV_PID=13876` / `36860`，端口 `16706`，`%USERPROFILE%/.aliasagent-dev`，`ALERTS_COUNT=0`，工作区 `C:\Users\76956\AliasAgent-Work-20261226-1431`，前/后只读核验三份样本字节与 SHA-256 逐字节不变，历史失败群全部保留，未操作正式版）：
+
+- **A · `d922ce38-f7c9-4e19-945a-dfe0c67c0fed`（`群工作复验 A · 阶段I`，通过）**：
+  - `stagei1-a-1`（`userSeq=3870`）：林（`64392e83`）发布 `W6b10070d-f8d9-4f8b-a0d1-3d6b615e1e86`（`seq=3874`，周）与 `W0b573a5a-5b3b-46dc-b3f5-f506dc5f84d0`（`seq=3875`，许）。
+  - 周（`1e18eaaa`）先混批 `claim` 被拒（`seq=3880`），随即单独认领成功（`claimSeq=3881`/`3882`，`executionId=0b62bde5`，收到 F2 `unlockedTools` 含 `run_command`），运行单条只读 PowerShell 命令（`call_00_obQ5SkZv1aRk4mHMvgDU0331`，`job_id=24fb16f5`，`duration_ms=30598`，`exit_code=0`）：首采 **`2026-12-27 17:01:16.633`**、次采 **`2026-12-27 17:01:46.646`**（间隔 `30.013s`），双次 SHA-256 均为 `E0F13759C727CBFF12119F8A83321B8A64493DABB380A409C83B1D6D47D95A4C`（与基准一致），单次公开交付 `seq=3891`（无重复摘要）。
+  - 许（`9590752c`）先混批 `claim` 被拒（`seq=3883`），随即单独认领成功（`claimSeq=3884`/`3886`，`executionId=64e9beda`，收到 `unlockedTools`），运行单条只读 PowerShell 命令（`call_00_ma6qkEAPeWseUDsWgfM09117`，`job_id=38dd97bf`，`duration_ms=30600`，`exit_code=0`）：首采 **`2026-12-27 17:01:18.851`**、次采 **`2026-12-27 17:01:48.863`**（间隔 `30.012s`），双次 SHA-256 均为 `03DF7C5848F120FF9AD542CB4D6273894FD577D5CADDD702568360BDF96717DF`（与基准一致），单次公开交付 `seq=3894`（无重复摘要；注：中间 `seq=3892` `read_spill` 传 `limit=2000` 越界报错一次后于 `seq=3893` 以 `limit=496` 正常读回，不影响只读采样与成果交付）。
+  - **并行交集**：`[17:01:16.633, 17:01:46.646] ∩ [17:01:18.851, 17:01:48.863] = 27.795 秒` 正长度重叠。两份成果公开后，林于 `seq=3896`、`seq=3898` 将两项标为 `done` 并于 `seq=3900` 汇总。同根实窗截图 `build/history-review/stage-i1-simplify-a.png`。
+- **C1 · `9c866903-ab09-406e-a7fc-bb50afc6fba1`（`群工作复验 C1 · 阶段I`，通过）**：
+  - `stagei1-c1-1`（`userSeq=3901`）：林（`d56fcce1`）单次发布 `W2a94831e-987c-4de5-86a4-1efc5fa4b982`（`seq=3903`）；周（`403c3094`）先混批被拒（`seq=3908`）后单独认领（`claimSeq=3909`/`3911`，`executionId=e293c7e4`），只读 `run_command`（`call_00_oEixL2aqlmApXX1OOF7d7048`）测得 `12110` 字节，未测哈希，公开交付 `seq=3913`，工作保持 `active`（并实际跨一次开发版重启持久保留）。
+  - `stagei1-c1-2`（`userSeq=3915`）：周显式调用 `group_work(release)`（`seq=3917`/`3918`），`W2a94831e` 回到 `open`、`runner=null` 且保留 `reports=[seq 3913]`，周于 `seq=3919` 简短回复点名；`group.task.get` 核对本轮仅此一条 `release` 事件，林未撤回、完成或提前安排接替。
+  - `stagei1-c1-3`（`userSeq=3922`）：许（`80ed3270`）先混批被拒（`seq=3925`）后单独认领**同一原任务** `W2a94831e`（`claimSeq=3926`/`3928`，新 `executionId=47a8ec88`），获新授权执行只读 `run_command`（`call_00_pKJKrwgacR0RYaKh2jxK8498`）测出完整 SHA-256 `03DF7C5848F120FF9AD542CB4D6273894FD577D5CADDD702568360BDF96717DF` 及 `12110` 字节并公开 `seq=3930`；林于 `seq=3931`/`3932` 将原任务 `W2a94831e` 标为 `done` 并于 `seq=3933` 汇总。同根实窗截图 `build/history-review/stage-i1-simplify-c1.png`。
+- **B 与 C2 复用说明（诚实声明）**：
+  - **B（`60fbfc13`，阶段 B）**：核心续做路径未变动，完整实证与同根截图 `build/history-review/stageb-simplify-b2.png` 持续有效，不重复执行。
+  - **C2（`a4434393`，前轮）**：在途撤回终止同作业 `77607f96` 并撤销旧执行 `bccba4e5` 已由原群记录验证通过；该旧群因在阶段 A 经用户单次授权清理 50 个冻结旧群时已移除，无法事后补截该旧群窗口图（此 GUI 截图缺口如实保留说明；A、B、C1 均已取得同根真实可见窗口截图）。
+- **四组总评**：A、B、C1、C2 四组核心机制与真实路径均已有实证通过记录（保留全部首败记录），无新增程序缺陷，礼停释放端口 `16706`、`ALERTS_COUNT=0`，待 `6.3` 独立复审结论。
+
+## 2026-12-27 独立复审结论（`6.3`）
+
+- **复审子 agent**：`bc9c8885-72ad-40e8-ada6-ffc4509b30cb`（`Stage I1 Independent Post-Reviewer`，只读核对源码 diff、10 份增量规格与 `54ca393..HEAD` 逐行比对、dev SQLite `mode=ro` 原件核查与实窗截图）
+- **核验结论**：`dispatch.rs` 诊断回显与 `p.issue="mixed"` 保护无误；10 份增量规格与阶段 A/F2 主规格无冲突无回退；原库核对 A（27.795s 真并行交集）、B（`claim_seq=3546` 跨轮续做）、C1（同 `W2a94831e` 主动 `release` 后许接手完成）及 C2 清理后无补截窗口图说明均真实无缺口，历史失败会话均完整保留；交叉活跃变更未被误标或恢复旧字段。
+- **最终判定**：**`VERDICT: PASS`**。
+

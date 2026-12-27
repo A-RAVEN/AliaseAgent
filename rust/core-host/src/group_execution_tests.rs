@@ -814,6 +814,40 @@ fn explicit_self_route_gets_one_fresh_step_without_fabricated_speech() {
 }
 
 #[test]
+fn solo_owner_explicit_publish_schedules_self_claim_step_without_looping() {
+    let mut g = group();
+    g.admit(json!({
+        "groupId":"test", "requestId":"req", "clientSendId":"send", "userSeq":5,
+        "visibilitySeq":5, "rosterRevision":1, "members":[{"id":"owner","configRevision":1}],
+        "mentionedIds":[], "ownerId":"owner", "parallel":true,
+        "reactionsEnabled":true, "maxRounds":8
+    })).unwrap();
+    let start = g.next();
+    let first = &leases(&start)[0];
+    assert_eq!(first["mode"], "owner");
+    g.complete(json!({
+        "lease": first,
+        "status": "passed",
+        "routeIds": [],
+        "offers": [{"id": "w1", "seq": 6, "publishedHere": true, "unavailable": {}}]
+    })).unwrap();
+    let next = g.handle("next", json!({"pendingWork":{"req":{"w1":"open"}}})).unwrap();
+    let second = &leases(&next)[0];
+    assert_eq!(second["memberId"], "owner");
+    assert_ne!(first["stepId"], second["stepId"]);
+    // Without a new publish in step 2, even an unclosed open work does not loop.
+    g.complete(json!({
+        "lease": second,
+        "status": "passed",
+        "routeIds": [],
+        "offers": [{"id": "w1", "seq": 6, "publishedHere": false, "unavailable": {}}]
+    })).unwrap();
+    let end = g.handle("next", json!({"pendingWork":{"req":{"w1":"open"}}})).unwrap();
+    assert!(leases(&end).is_empty());
+    assert_eq!(end["idle"], true);
+}
+
+#[test]
 fn continuation_routes_back_to_last_author_only_on_explicit_owner_step() {
     for parallel in [true,false] {
         let mut g=group();

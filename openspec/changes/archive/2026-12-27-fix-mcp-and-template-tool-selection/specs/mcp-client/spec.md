@@ -1,4 +1,4 @@
-> 2026-12-26 与 [群任务简化](../../../simplify-group-tools-from-chat-evidence/overlap.md) 对齐。依 E5、E8、E11 保留真实读取及服务证据，取消发布目标。 原条款见 Git 54ca393，保留历史验收及未验结论。
+> 2026-12-26 与 [群任务简化](../../../archive/2026-12-27-simplify-group-tools-from-chat-evidence/overlap.md) 对齐。依 E5、E8、E11 保留真实读取及服务证据，取消发布目标。 原条款见 Git 54ca393，保留历史验收及未验结论。
 
 ## ADDED Requirements
 

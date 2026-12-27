@@ -279,7 +279,7 @@ Codex 使用 App Server 协议，Antigravity 通过 ACP 使用其账号可用的
 
 ### Requirement: 作为 MCP server 的通用工具桥
 
-无头核心 SHALL 在既有 loopback HTTP 监听器上提供 Streamable HTTP MCP server（独立路径、每令牌一方）。桥是**通用工具面**（2026-12-05 用户裁定：外部成员与内置成员遵守相同的工具权限），工具分三类：① `group_react`（群成员反应轮交卷，`input_schema` 与内置逐字一致：`{pass: boolean, message: string, attachment_ids?: string[]}`，前两项必填）；② `group_route`（仅群主成员挂，群主合并轮交卷，多人群三项必填，单人群可省略成员列表，图片或视频附件可选 `{pass, message, members, attachment_ids?}` 与内置逐字一致）；③ **模板和覆盖允许且本次可调用的应用工具**（与内置同一 `ToolCatalog` 目录、同一份勾选语义，含 browser 四件套 / 文件 / 命令 / `spawn_subagent`）。MCP server MUST NOT 依赖 旧界面框架、MUST NOT 新开第二个对外端口（复用核心 HTTP 监听器）。
+无头核心 SHALL 在既有 loopback HTTP 监听器上提供 Streamable HTTP MCP server（独立路径、每令牌一方）。桥是**通用工具面**（2026-12-05 用户裁定：外部成员与内置成员遵守相同的工具权限），工具分三类：① `group_react`（群成员反应轮交卷，`input_schema` 与内置逐字一致：`{pass: boolean, message: string, attachment_ids?: string[]}`，前两项必填）；② `group_route`（仅群主成员挂，群主合并轮交卷，多人群须给接话名单，单人群可省略成员列表，明确非空正文可省 pass，续做可用 continueWork，图片或视频附件可选 `{pass, message, members, attachment_ids?}` 与内置逐字一致）；③ **模板和覆盖允许且本次可调用的应用工具**（与内置同一 `ToolCatalog` 目录、同一份勾选语义，含 browser 四件套 / 文件 / 命令 / `spawn_subagent`）。MCP server MUST NOT 依赖 旧界面框架、MUST NOT 新开第二个对外端口（复用核心 HTTP 监听器）。
 
 已启用的 `read_video_frames` SHALL 按绑定身份与群权限校验，支持多图的模型依次接收时间和图片块，不能接收时走声明的文字路径或报告限制。历史不得记录原始媒体编码。已启用的 `read_image` SHALL 支持工作区路径和公开附件引用。支持视觉输入的 Codex 模型显式调用后从 MCP 工具结果接收图片块。AliasAgent SHALL 仅记录此次读取的文本摘要，包括 App Server 将其结果封装为文本的情况。
 
@@ -335,8 +335,8 @@ Codex 使用 App Server 协议，Antigravity 通过 ACP 使用其账号可用的
 - **THEN** 清单只含 `read_file`（群成员另含交卷工具）；调用未勾选的 `run_command` 得到 MCP 未知工具错误
 
 #### Scenario: 工作授权变化时保持一致
-- **WHEN** 同一外部成员的工具桥在认领后刷新，随后旧调用在撤权后到达
-- **THEN** 按同一有效身份重算清单，旧调用不得执行。客户端不能刷新时在下一步重协商，无法实施等价限制则明确拒绝相关操作，不更换账号或放开权限
+- **WHEN** 同一外部成员认领后结束本次执行，跨轮续做时工具桥刷新，旧调用在撤权后到达
+- **THEN** 无需重新认领，按本次执行身份与现行权限重算清单，旧调用不得执行。客户端不能刷新时在下一步重协商，无法实施等价限制则明确拒绝相关操作，不更换账号或放开权限
 
 ### Requirement: 可观察性与可归因
 
@@ -566,3 +566,4 @@ Codex 适配器 SHALL 将启动握手与多页发现分开。每页推进后允�
 
 - **WHEN** 请求来自无效绑定，或合法成员提交非法发言或路由
 - **THEN** 无效绑定不得进入成员上下文或写入任何消息。非法交卷按原规则纠正和去重，工具纠错不能规避交卷限制或暴露令牌
+

@@ -75,7 +75,7 @@ pub(super) fn recipient(
     Ok(Some(id.to_owned()))
 }
 
-pub(in crate::native::chat) const MIXED: &str = "发布工作须单独调用 group_work，本批未执行。请单独 publish，可在每项用 inviteMember 选择本群接手人。";
+pub(in crate::native::chat) const MIXED: &str = "发布工作须单独调用 group_work，本批未执行。请保持原批次每项的 title 与有效 inviteMember 不变，单独重发 publish（勿改写标题词句，可在每项用 inviteMember 选择本群接手人）。";
 pub(in crate::native::chat) const BLOCKED: &str =
     "工作尚未派出。请单独修正 publish，或用 group_work 的 end_dispatch 结束这次未成功的派工。";
 
@@ -277,7 +277,7 @@ pub(in crate::native::chat) fn reject_at(
     }
     let issue = if reason == MIXED {
         "mixed"
-    } else if reason.contains("inviteMember") {
+    } else if reason.contains("inviteMember 请从") {
         "member"
     } else {
         "invalid"
@@ -481,9 +481,37 @@ pub(super) fn correction(turn: &Turn, input: &Value) -> Result<(), RpcError> {
             .iter()
             .any(|p| p.matches(input, state.roster.as_deref()))
     {
-        return Err(invalid(
-            "请保留原批次每项工作描述和有效接手人，缺失标题用对应 correction 补齐。无法对应时先结束本次派工。",
-        ));
+        let expected = state
+            .pending
+            .iter()
+            .map(|p| {
+                p.tasks
+                    .iter()
+                    .map(|t| {
+                        let title = t["title"].as_str().map(str::trim).unwrap_or("");
+                        let title_part = if title.is_empty() {
+                            format!("缺标题(correction={:?})", p.correction)
+                        } else {
+                            format!("title={title:?}")
+                        };
+                        let valid_member = t["inviteMember"].as_str().and_then(|raw| {
+                            let roster = state.roster.as_deref()?;
+                            let id = unique(roster, raw)?;
+                            (Some(id) != turn.member()).then(|| raw.trim())
+                        });
+                        match valid_member {
+                            Some(m) if !m.is_empty() => format!("{title_part}, 接手人={m:?}"),
+                            _ => title_part,
+                        }
+                    })
+                    .collect::<Vec<_>>()
+                    .join("; ")
+            })
+            .collect::<Vec<_>>()
+            .join(" | ");
+        return Err(invalid(format!(
+            "请原样保留原批次每项工作描述和有效接手人，缺失标题用对应 correction 补齐。待保留原批次：[{expected}]。无法对应时先结束本次派工。"
+        )));
     }
     Ok(())
 }
@@ -652,6 +680,60 @@ mod tests {
         // Semantic text change MUST still be rejected even with matching correction key
         let changed = json!({"action":"publish","correction":"c1","tasks":[{"title":"分两步核对文件：许负责","inviteMember":"周"}]});
         assert!(!r.matches(&changed, None));
+    }
+
+    #[tokio::test]
+    async fn dispatch_correction_echoes_valid_items_and_preserves_mixed_issue() {
+        assert!(MIXED.contains("title") && MIXED.contains("inviteMember"));
+        let scratch = Scratch::new();
+        let core = crate::native::fixture::core(&scratch.0);
+        let sid = tracked_group(&core);
+        let mut t = work_turn(&core, &sid, "A");
+        t.lease["mode"] = json!("owner");
+        t.lease["stepId"] = json!("step");
+        {
+            let mut st = t.dispatch.lock().unwrap();
+            st.roster = Some(vec![
+                group::Member {
+                    id: "A".into(),
+                    name: "林".into(),
+                    revision: "1".into(),
+                },
+                group::Member {
+                    id: "B".into(),
+                    name: "周".into(),
+                    revision: "1".into(),
+                },
+            ]);
+        }
+        let orig = json!({
+            "action": "publish",
+            "tasks": [
+                {"title": "核对 tools-file.md 字节数", "inviteMember": "周"},
+                {"title": "无关无效接手人项", "inviteMember": "不存在成员"}
+            ]
+        });
+        reject(&t, &orig, MIXED);
+        assert_eq!(issue(&t), Some("mixed"));
+
+        // Reworded title fails correction, echoes original titles & valid recipient only,
+        // omits invalid recipient, never contains raw "inviteMember", and preserves issue = "mixed".
+        let reworded = json!({
+            "action": "publish",
+            "tasks": [
+                {"title": "改写后的标题", "inviteMember": "周"},
+                {"title": "无关无效接手人项"}
+            ]
+        });
+        let err = correction(&t, &reworded).unwrap_err();
+        assert!(err.message.contains("核对 tools-file.md 字节数"));
+        assert!(err.message.contains("接手人=\"周\""));
+        assert!(!err.message.contains("不存在成员"));
+        assert!(!err.message.contains("inviteMember"));
+
+        // Feeding correction's error back through reject must NOT overwrite issue from "mixed" to "member".
+        reject(&t, &reworded, &err.message);
+        assert_eq!(issue(&t), Some("mixed"));
     }
 
     #[tokio::test]

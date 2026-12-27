@@ -59,10 +59,13 @@ pub(in crate::native::chat) fn offers(turn: &Turn) -> Result<Vec<Value>, RpcErro
         };
         let invited = event["invited"].as_str().filter(|_|matches!(event["action"].as_str(),Some("publish"|"reopen"))
             && event["stepId"]==turn.lease["stepId"] && event["actor"]==turn.lease["memberId"]);
+        let published_here = event["action"] == "publish"
+            && event["stepId"] == turn.lease["stepId"]
+            && event["actor"] == turn.lease["memberId"];
         if let Some(id)=invited && !roster.iter().any(|(m,_,_)|m==id) {
             unavailable[id]=json!("unavailable");
         }
-        out.push(json!({"id":id,"seq":seq,"previous":previous,"invited":invited,"unavailable":unavailable}));
+        out.push(json!({"id":id,"seq":seq,"previous":previous,"invited":invited,"publishedHere":published_here,"unavailable":unavailable}));
     }
     Ok(out)
 }

@@ -144,21 +144,21 @@
 
 ### S-383da1aa507b5072.ca905ebfd951e33b 文档与界面一致
 
-**群主与发言路由的用户文档** · 主规格 / simplify-group-tools-from-chat-evidence (MODIFIED)
+**群主与发言路由的用户文档** · 主规格
 
 - **WHEN** 对照 `group-chat.md` 与成员卡/组设置区实际文案
 - **THEN** 「设为群主」「群主」徽标和路由文案与实际界面一致，不再引导用户清空群主
 
 ### S-8ae43d35e8501642.5c6a33e088b25f3c 概念说人话
 
-**群主与发言路由的用户文档** · 主规格 / simplify-group-tools-from-chat-evidence (MODIFIED)
+**群主与发言路由的用户文档** · 主规格
 
 - **WHEN** 通读文档的群主节
 - **THEN** 读者能说明谁能主持和发布任务、如何转让、点名和等待成员、怎样处理未交付工作及如何修复旧群
 
 ### S-304e090565febbf1.e53966dba9cf086e 文档不再声称旧口径
 
-**群主与发言路由的用户文档** · 主规格 / simplify-group-tools-from-chat-evidence (MODIFIED)
+**群主与发言路由的用户文档** · 主规格
 
 - **WHEN** 在 `Docs/user-guide/group-chat.md` 里搜「私有决策行」「幕后调用」「不占」「最近 5 条」「最近几条公开行」
 - **THEN** 一处都搜不到；群主节改用「主持人循环 / 等代表说完 / 占反应轮数上限 / 公开时间线是记忆」描述；守卫测试对这条断言能失败

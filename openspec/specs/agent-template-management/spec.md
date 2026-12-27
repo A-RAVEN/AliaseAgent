@@ -468,3 +468,22 @@
 - **WHEN** a user or external CLI caller calls `template.list`
 - **THEN** the response contains `rolePresets` with `dev-owner`, `dev-coder`, and `dev-reviewer`, where `dev-reviewer` includes read/search/test tools while omitting file-write tools (`write_file`, `edit_file`) and none of the presets hardcode a provider or overwrite saved templates
 
+### Requirement: 整表工具选择与逐项覆盖保持一致
+
+Web、CLI 与实际成员目录 MUST 区分工具省略、替换、清空及恢复继承，按同一规则解析新建、保存、补丁和派生。
+
+#### Scenario: 仅选受管的音频工具
+
+- **WHEN** 可用模块下，空工具模板用整表替换选中音频概览，或以相同意图新建和派生
+- **THEN** 新选择在保存、重载及生效目录一致，派生不影响原模板。不能因普通工具为空把明确选择丢掉
+
+#### Scenario: 限制和覆盖
+
+- **WHEN** 用户清空工具、修改无关字段、同次指定逐项覆盖、恢复继承或成员受子集限制
+- **THEN** 显式空集保持受限，无关修改保留旧选择，同次逐项声明优先。明确关闭、模块不可用、外发限制及成员子集不被绕过，实际来源可查
+
+#### Scenario: 普通工具与受管选择分开提交
+
+- **WHEN** 编辑只提交普通项与单独的逐项选择，或只更新无关字段
+- **THEN** 保留未改的明确选择和普通非空模板的动态继承。包含受管名的整表替换按所有工具重算，同次逐项选择优先。无覆盖的显式空集不得继承额外权限
+

@@ -312,77 +312,70 @@
 
 ### S-d2e36539acaf19eb.7370d15cc5826b0f 工具调用按令牌归属成员
 
-**作为 MCP server 的通用工具桥** · 主规格 / simplify-group-tools-from-chat-evidence (MODIFIED)
+**作为 MCP server 的通用工具桥** · 主规格
 
 - **WHEN** 外部成员「甲」的进程调用 `group_react {pass:false, message:"我补充一点"}`
 - **THEN** MCP server 用令牌解析出 `(groupId, 甲)`，在本轮记录该决定；`group.chain` 该步为 `replied`，公开行作者是「甲」
 
 ### S-a8ef4c5e76fc09b4.2f4405f6d2550995 未知令牌被拒
 
-**作为 MCP server 的通用工具桥** · 主规格 / simplify-group-tools-from-chat-evidence (MODIFIED)
+**作为 MCP server 的通用工具桥** · 主规格
 
 - **WHEN** 一个带随机 token 的请求调用 `group_react`
 - **THEN** 返回 MCP 错误；没有任何群状态变化、没有消息行；日志不包含该 token
 
 ### S-a53c94281d6621f5.7dbfbd7c2de289c5 PASS 不写公开行
 
-**作为 MCP server 的通用工具桥** · 主规格 / simplify-group-tools-from-chat-evidence (MODIFIED)
+**作为 MCP server 的通用工具桥** · 主规格
 
 - **WHEN** 外部成员调用 `group_react {pass:true, message:"我这轮不发言"}`
 - **THEN** 不写公开行、不发公开事件，该步为 `passed`；MUST NOT 出现任何「我 PASS」文本
 
 ### S-8f7582df59efee16.16edaef0d1915f1f 非法 group_react 经 MCP 纠正
 
-**作为 MCP server 的通用工具桥** · 主规格 / simplify-group-tools-from-chat-evidence (MODIFIED)
+**作为 MCP server 的通用工具桥** · 主规格
 
 - **WHEN** 外部成员连续 3 次调用非法 `group_react`（如 `pass=false` 缺 `message`），第 4 次合法
 - **THEN** 前三次各回一行 isError 并各用一次纠正机会，第四次合法调用正常闩锁收尾
 
 ### S-c2af8617db079154.e9c830df0dffa6f2 turn 结束未交卷收到提醒 turn
 
-**作为 MCP server 的通用工具桥** · 主规格 / simplify-group-tools-from-chat-evidence (MODIFIED)
+**作为 MCP server 的通用工具桥** · 主规格
 
 - **WHEN** 外部成员一个 turn 完成但没有任何合法 `group_react` 交卷，且答复义务仍未完成
 - **THEN** 在预算内追加输入恰为「请以 group_react 收尾。」的私有提醒 turn；耗尽则停在可重试的步骤结果
 
 ### S-3a5133151dbc487b.d3caf1f3b1cb9a51 合法交卷后再调被忽略
 
-**作为 MCP server 的通用工具桥** · 主规格 / simplify-group-tools-from-chat-evidence (MODIFIED)
+**作为 MCP server 的通用工具桥** · 主规格
 
 - **WHEN** 外部成员合法调用 `group_react {pass:false, message:"A"}` 后，同一 turn 又调用 `group_react {pass:false, message:"B"}`
 - **THEN** 以首个合法调用为准（公开行为「A」）；第二次调用回 `isError`「本轮已交卷，后续调用被忽略。」
 
 ### S-adbc3ff70c96f340.63dec0bc69bd1017 单聊注入应用工具、无交卷工具
 
-**作为 MCP server 的通用工具桥** · 主规格 / simplify-group-tools-from-chat-evidence (MODIFIED)
+**作为 MCP server 的通用工具桥** · 主规格
 
 - **WHEN** 一个 provider 为 Codex 的单聊会话起跑，其模板勾选了 browser 四件套，且当前执行已获授权
 - **THEN** 它的进程配置里注入 MCP server，`tools/list` 含四个 browser 工具、不含 `group_react` / `group_route`；调用 `browser_navigate` 经桥在 sidecar 执行并原样返回页面文字
 
 ### S-650ddf6303987cdf.cc782f2244e97c3a 群主轮的 group_route 交卷
 
-**作为 MCP server 的通用工具桥** · 主规格 / simplify-group-tools-from-chat-evidence (MODIFIED)
+**作为 MCP server 的通用工具桥** · 主规格
 
 - **WHEN** 外部成员被设为群主并触发群主合并轮，它经桥调用 `group_route {pass:false, message:"先让甲说", members:["甲"]}`
 - **THEN** 桥闩锁该路由决定，`group.chain` 记录与内置群主同形状的路由结果，「甲」按波次起跑；该轮若调用 `group_react` 则回 `isError` 一行点名本轮该用 `group_route`
 
 ### S-74a1f2ec21ddb62a.8e18a566fc07b711 未勾选的工具不暴露
 
-**作为 MCP server 的通用工具桥** · 主规格 / simplify-group-tools-from-chat-evidence (MODIFIED)
+**作为 MCP server 的通用工具桥** · 主规格
 
 - **WHEN** 外部成员的模板只勾选了 `read_file`，它经桥请求 `tools/list`，现行策略允许该读取
 - **THEN** 清单只含 `read_file`（群成员另含交卷工具）；调用未勾选的 `run_command` 得到 MCP 未知工具错误
 
-### S-90127b7736756c49.a58d8093a86e2b2c 工作授权变化时保持一致
-
-**作为 MCP server 的通用工具桥** · 主规格
-
-- **WHEN** 同一外部成员的工具桥在认领后刷新，随后旧调用在撤权后到达
-- **THEN** 按同一有效身份重算清单，旧调用不得执行。客户端不能刷新时在下一步重协商，无法实施等价限制则明确拒绝相关操作，不更换账号或放开权限
-
 ### S-90127b7736756c49.4ca2bf33078f12d6 工作授权变化时保持一致
 
-**作为 MCP server 的通用工具桥** · simplify-group-tools-from-chat-evidence (MODIFIED)
+**作为 MCP server 的通用工具桥** · 主规格
 
 - **WHEN** 同一外部成员认领后结束本次执行，跨轮续做时工具桥刷新，旧调用在撤权后到达
 - **THEN** 无需重新认领，按本次执行身份与现行权限重算清单，旧调用不得执行。客户端不能刷新时在下一步重协商，无法实施等价限制则明确拒绝相关操作，不更换账号或放开权限

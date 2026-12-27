@@ -71,7 +71,7 @@
 
 ## D. MCP 与第三方工具
 
-来源为 [注册](../../rust/core-host/src/native/mcp/registration.rs)、[工具转换](../../rust/core-host/src/native/mcp/tools.rs)、[协议](../../openspec/specs/mcp-client/spec.md)、[成员接入](../../openspec/changes/fix-member-mcp-registration/tasks.md)、[服务与模板选择](../../openspec/changes/fix-mcp-and-template-tool-selection/tasks.md)。只用获准的真实服务及无敏感、可区分的测试资源，不启动未知命令、不复制凭据、不替换现有用户注册。
+来源为 [注册](../../rust/core-host/src/native/mcp/registration.rs)、[工具转换](../../rust/core-host/src/native/mcp/tools.rs)、[协议](../../openspec/specs/mcp-client/spec.md)、[成员接入](../../openspec/changes/archive/2026-12-26-fix-member-mcp-registration/tasks.md)、[服务与模板选择](../../openspec/changes/fix-mcp-and-template-tool-selection/tasks.md)。只用获准的真实服务及无敏感、可区分的测试资源，不启动未知命令、不复制凭据、不替换现有用户注册。
 
 | ID | 前提及实际操作 | 必须核对的结果及失败信号 |
 |---|---|---|
@@ -85,7 +85,7 @@
 
 ## E. 群内控制和跨群工具
 
-来源为 [群发言](../../rust/core-host/src/native/chat/model/group_prompts.rs)、[排队](../../rust/core-host/src/native/chat/speech.rs)、[群工作](../../rust/core-host/src/native/chat/work.rs)、[动态派工](../../rust/core-host/src/native/chat/work/dispatch.rs)、[跨群](../../rust/core-host/src/native/chat/cross.rs)。涉及在途变更时按[新旧动作对照](../../openspec/changes/simplify-group-tools-from-chat-evidence/overlap.md)记录实际版本。仅旧记录可读的动作不得要求重新投递。历史入口有 [跨群协作](../../openspec/changes/archive/2026-12-20-improve-cross-group-participation/execution.md)。
+来源为 [群发言](../../rust/core-host/src/native/chat/model/group_prompts.rs)、[排队](../../rust/core-host/src/native/chat/speech.rs)、[群工作](../../rust/core-host/src/native/chat/work.rs)、[动态派工](../../rust/core-host/src/native/chat/work/dispatch.rs)、[跨群](../../rust/core-host/src/native/chat/cross.rs)。涉及在途变更时按[新旧动作对照](../../openspec/changes/archive/2026-12-27-simplify-group-tools-from-chat-evidence/overlap.md)记录实际版本。仅旧记录可读的动作不得要求重新投递。历史入口有 [跨群协作](../../openspec/changes/archive/2026-12-20-improve-cross-group-participation/execution.md)。
 
 | ID | 前提及实际操作 | 必须核对的结果及失败信号 |
 |---|---|---|

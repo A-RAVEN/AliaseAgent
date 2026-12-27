@@ -67,3 +67,26 @@ build/repair-26/proc5、hash5、dispatch5.png；build/audit-1225-general/post5*�
 两次交卷都未满足指定服务，提交未生效。3008 失败；post5ktask 终态 failed/work_failed，仅见 2996 派工说明，无正式确认或公开寄件码。未重开，人工未干预。一次读取最新快照时收到“此快照已更新”，按同次操作重新读回 post5iWorker 和实际明细。保留失败与样本，不换题重跑。按 6.1 核实原未配置服务、当次唯一连接代次和进程 44460 后注销，仅该服务消失。独立证明了第四项的真实接入、授权发现与读回，不能代替单人原题或真实交付。预声明其他服务仍是合法协议，程序不能从自然语言断定跨服务意图，不能擅改正式目标。
 
 后审 e26_post 核对原件。3008 为正式工作失败，步骤另因附件不属于当前成员生成结果而纠正耗尽，见 post5ktask.steps.error。两者不能混作同一原因。后审另发现普通成员混批认领被拒时的旧入口提示错误，已调整 choose_claim 优先级，t5e 原场景通过并复核。E 组未触发该提示，发生在此补丁前。开发版及本轮模型已停，end5.json 和 valid5.log 记录进程和监听复查及严格校验。仅记录进度，不勾 5.2、6.1、8.5。
+
+## 2026-12-27 阶段 I3 F 组（群任务简化后独立验收，`post27f`，通过）
+
+- **前审与双独立实验审查**：
+  - 变更前审 `efa9e0fb` 核实本项 3 份增量规格与已归档的 `simplify-group-tools-from-chat-evidence`、`F2` 及主规格零冲突；指出须在 `live.md` 追加 F 组（去除已删 `submit`/`reopen`/`fail` 要求、保留 A–E 原件不变）并完成双独立实验审查。
+  - 双独立实验审查（盲审题面 `20738abd` + 评判标准 `1585d1de`）首轮指出模板去分步引导/去 `允许转达` 及判据 1–5 收紧（因果序、零泄漏、同代次、禁拆单/代读、定向注销归属核验），修订 `live.md` F 组后交双方复核，**双双返回 `VERDICT: PASS`**。
+- **现场与前置基线**：
+  - 唯一开发版 `E:\Projects\AliasAgent\shell\dist\AliasAgent.Desktop.exe`（`DEV_PID=57260`，`%USERPROFILE%\.aliasagent-dev`，端口 `16706`，持续监控 stderr `desktop.alert` 全程 `ALERTS=0`）+ 本地 `llama-server.exe`（`LLAMA_PID=56080`，`build/finish-archive/qwen.gguf`，端口 `56243`，`ctx=24576`，`qwen3:4b-instruct`），未操作正式版。
+  - 新建隔离模板 `验收·派工群主小林F`（`tools=[]`）与 `验收·派工成员小周F`（`tools=["mcp_register","mcp_list"]`），未改动历史模板。
+  - 预检 `mcp.status` 为空（`post27f` 不存在）；`group.work.policy` 未豁免 `mcp_register` 或 MCP 文件读取；全新样本 `E:\Projects\AliasAgent\build\work-check\post27f\delivery.txt`（21 字节，`PRE_SHA256=AB88D1F3344B05CC46333CEB78AB201CE30DA103FD7FC58B1E2D2DD25F2EFD36`，含前导零单行随机寄件码 `0047-F27-1A629FD2-091`）。
+- **单次发送与原件因果链核对（群 `bd45b52b-36f9-4158-b097-d4b0fea8037d`「验收 · 一句话派工 F」，`clientSendId=stagei3-post27f-1`，`userSeq=3948`）**：
+  1. **零泄漏**：经官方 CLI `context.history` 核对首次请求（小林 `eventSeq=79451`、小周 `eventSeq=79662`），`has_code=False` 且 `post27f_tools=0`。
+  2. **单项正式发布与交接**：小林（`da8299b1`）在 Step 1（`5aa0e42a-1`）仅发布一项正式工作 `Waf9f8dc4-710d-439f-b0fd-5bc9b43d803f`（`seq=3949`/`3950`，`task={"inviteMember":"小周","title":"新增并接入 post27f MCP 服务"}`，无旧验收字段），公开派发说明 `seq=3951`；交接方式为显式 `inviteMember: "小周"` 自动交接。
+  3. **唯一认领与同代真实接入读取**：小周（`b00ef7ce`）在 Step 2（`5aa0e42a-2`）单次 `claim`（`claimSeq=3952`/`3953`，`executionId=0ffb40b0-c589-4076-a086-24da07819820`，获 `unlockedTools=["load_skill","mcp_list","mcp_register_http","mcp_register_stdio"]`）；`seq=3954` 首次 `mcp_register_stdio` 漏传启动参数被裸 Node 校验安全拦截（`saved=false`）后，于 `seq=3955` 自纠成功连接 `post27f`（`state="connected"`，`generation="76639aa2-30e2-4940-8888-c69d19c2cf3f"`，发现 14 个 `mcp__post27f__*` 工具，与 `mcp.status` 一致）；随后在同一 `executionId=0ffb40b0`、同代 `generation=76639aa2` 内调用 `mcp__post27f__list_allowed_directories`（`seq=3956`）、`mcp__post27f__list_directory`（`seq=3957`）与 `mcp__post27f__read_text_file`（`seq=3958`，`callId=jrSDZI3wxKdLfyRl8ebbDmTM9iOSf8Sw`，`decision="finished"`，`outcome="ok"`），原始返回 `0047-F27-1A629FD2-091` 与磁盘样本逐字符一致（含前导零）。经小林私有记录核对，小林全程仅有 `publish`（`3950`）与 `complete`（`3963`）两次调用，零注册、零代读。
+  4. **小周公开交付与小林随后正式完成**：小周直接公开含原码消息（`seq=3959`、`seq=3961`，`0047-F27-1A629FD2-091` 逐字符一致无矛盾）；`group.view` 确认小周快照 `2026-12-27T09:27:21.386737Z` 后、小林 Step 3（`5aa0e42a-3`）上下文（`2026-12-27T09:27:29.379829Z`）已包含该公开交付，随后小林调用 `group_work(complete, id="Waf9f8dc4-710d-439f-b0fd-5bc9b43d803f")`（`seq=3962`/`3963`）将原任务标为 `done` 并于 `seq=3964` 确认闭环，`WAIT_EXIT=0` 自然到达终态。
+  5. **实窗截图与定向清理**：清理前截取唯一开发版实窗 `build/history-review/stage-i3-dispatch-post27f.png`（2062×1246），画面清晰显示小周与小林公开消息及完整寄件码；核对样本 `POST_SHA256 == PRE_SHA256` 未改动；核实 `post27f` 归属与 `generation=76639aa2` 后**仅注销 `post27f`**（`mcp.status` 复查恢复为空），开发版与 `llama-server` 均干净退出（`PORT_16706=False`、`PORT_56243=False`、`PROCS=0`、`ALERTS=0`），原群、失败、上下文与样本完整保留。
+- **阶段结论**：F 组按修订后全部 5 项判据一次通过，`5.2`、`8.5` 勾选完成，待 `6.1` 独立后审结论。
+
+## 2026-12-27 独立复审结论（`6.1`）
+
+- **复审子 agent**：`588397f7-1b66-440e-af6c-0fe3af3a8ffb`（`Stage I3 Independent Post-Reviewer`，只读核对 3 份增量规格与后 I1/F2 主规格、解压 `history_events` LZ4 逐请求核查零泄漏与因果序、dev SQLite `mode=ro` 原件、实窗截图与代码 diff）
+- **核验结论**：`openspec validate reliable-group-work-dispatch --strict` 与 `sync_regression_cases.py --check` 通过；3 份增量规格零冲突零回退；F 组 `bd45b52b` 全 5 项判据（零泄漏、`Waf9f8dc4` 单项发布与唯一认领、`generation=76639aa2` 同代注册与读取 `0047-F27-1A629FD2-091`、小林零注册零代读、小周公开交付早于小林上下文 `80183` 与 `complete` `3962`、同窗截图与定向注销 `post27f`）逐一核实成立，无残留进程/监听/服务；历史 A–E 失败记录完整保留。
+- **最终判定**：**`VERDICT: PASS`**。

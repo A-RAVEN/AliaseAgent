@@ -15,9 +15,9 @@
 - [x] **阶段 B**：清理僵尸变更（`verify-group-work-before-completion`、`fix-member-mcp-registration` 已按 `--skip-specs` 归档），原题复测 `simplify-group-tools-from-chat-evidence` 6.2（B 通过，A/C1 仍失败故保留活跃），其余未放行变更如实保留开放。
 - [x] **阶段 C1**：[C++ Sidecar FFI 与运行时安全加固](openspec/changes/archive/2026-12-26-harden-sidecar-ffi-and-runtime-safety/tasks.md)（Catch2 56/56、Rust DLL 7/7、开发版 GBK `grep_file` 崩→修真实验证与独立后审 PASS，已归档）。
 - [x] **阶段 C2**：[桌面壳、Web 与移动端契约加固](openspec/changes/archive/2026-12-26-harden-desktop-shell-web-and-mobile-contracts/tasks.md)（Shell xUnit 37/37、Rust/CLI 13/13、Web 742/742、Android JVM 4/4、开发版原地构建 GUI/CLI 真实验证与独立后审 PASS，已归档；Android 移动端交互待阶段 D 有人值守模拟器配对补验）。
-- [ ] **阶段 C3（C3-2 已归档，C3-1 A/C1 实测未通过保留开放）**：[fix-proxy-summary-max-tokens](openspec/changes/archive/2026-12-27-fix-proxy-summary-max-tokens/tasks.md) 已独立后审 PASS 并归档；[simplify-group-tools-from-chat-evidence](openspec/changes/simplify-group-tools-from-chat-evidence/tasks.md) `6.1c` 标点归一化已修复（25/25 协议测试），但 `6.2` 原题 A/C1 未通过，保留活跃不归档（F2 落地 `unlockedTools` 后可回头复验 A 并排查 C1）。
+- [x] **阶段 C3（已全部归档：C3-2 已于阶段 C3 归档，C3-1 已于阶段 I1 归档）**：[fix-proxy-summary-max-tokens](openspec/changes/archive/2026-12-27-fix-proxy-summary-max-tokens/tasks.md) 与 [simplify-group-tools-from-chat-evidence](openspec/changes/archive/2026-12-27-simplify-group-tools-from-chat-evidence/tasks.md) 均已通过独立后审并归档。
 - [x] **阶段 E（已完成、独立后审 PASS 并归档）**：[拆除一次性脚手架与仓库/规则治理](openspec/changes/archive/2026-12-27-retire-legacy-maintenance-and-repo-hygiene/tasks.md)（移除 `legacy-maintenance` 三端代码、开发版库 `boundary_*` 死触发器 199→0、6-crate Cargo workspace、`vswhere`/`pwsh` 兼容、独立后审 `a5ea787b` PASS）。
-- [ ] **阶段 D（干净基线 5 栈工程全绿 + 桌面/模拟器首启已实证；全量手册与配对移动端 WebView 仍待续测）**：已完成 C++ 443 用例、Rust 6-crate + 真 DLL、Shell 209/209、Web 741/741、Android JVM 10/10、桌面开发版干净基线实测（`cd1685c2`）及本地模拟器 `rustmobile` 冷启动截屏（0 崩溃）；完整 [常设全量手册](Docs/Regression/README.md) 2,972 项明细与有人值守配对后的移动端 WebView 音视频上传交互保持开放。
+- [ ] **阶段 D（干净基线 5 栈工程全绿 + 桌面/模拟器首启已实证；全量手册与配对移动端 WebView 仍待续测）**：已完成 C++ 443 用例、Rust 6-crate + 真 DLL、Shell 209/209、Web 741/741、Android JVM 10/10、桌面开发版干净基线实测（`cd1685c2`）及本地模拟器 `rustmobile` 冷启动截屏（0 崩溃）；完整 [常设全量手册](Docs/Regression/README.md) 2,913 项明细（阶段 I 同步后）与有人值守配对后的移动端 WebView 音视频上传交互保持开放。
 - [x] **阶段 F1（已完成、独立后审 PASS 并归档）**：[编码工具链与群聊 Markdown 表格/换行加固](openspec/changes/archive/2026-12-27-harden-coding-tools-and-group-markdown/tasks.md)（Catch2 446 用例/5,830 断言、Web 743 用例、开发版原群 `229fa823` 实证与独立后审 `247746d2` PASS）。
 - [x] **阶段 F2（已完成、独立后审 PASS 并归档）**：[开发群角色预设与认领后工具解锁交接](openspec/changes/archive/2026-12-27-improve-dev-group-roles-and-tool-grants/tasks.md)（Rust 496 单测、开发版 `template.list` `rolePresets` 与原群 `07af6374` `unlockedTools` 实证与独立后审 `9b3059be` PASS）。
 - [x] **阶段 F3（已完成、独立后审 PASS 并归档）**：[外部编程 Agent 协作流与本机 MCP 封装](openspec/changes/archive/2026-12-27-streamline-external-agent-dev-workflow/tasks.md)（Rust 499 单测含 CLI 13/13、`mcp-server` 9/6 工具实测、开发版原群 `369cd25b` 狗粮实证与独立后审 `caa7b7de` PASS；已构建并安装 Windows 正式版 `1.8.0`）。
@@ -25,21 +25,18 @@
 - [x] **阶段 H1（组合一 · 已完成、独立后审 PASS 并归档）**：[外部 Agent 协作流体验打磨](openspec/changes/archive/2026-12-27-polish-dev-group-workflow/tasks.md)（Rust 6-crate 506 单测含 CLI 20/20、唯一开发版 `dev-group list` / 短超时续等 `STDERR_LINES=1` / MCP 11&6 工具 `STDERR_LINES=0` / 实窗截图 `stage-h1-dev-accept.png` `ALERTS=0`，独立后审 `71748270` PASS）。
 - [x] **阶段 H2（组合一 · 已完成、独立后审 PASS 并归档）**：[移除 SearXNG 死代码与补全 FFI 环形缓冲回绕测试](openspec/changes/archive/2026-12-27-remove-dead-searxng-and-harden-tracing-tests/tasks.md)（删废弃 SearXNG 源码/脚本/文档、`SEARXNG_RESIDUAL_COUNT=0`、补 `ffi_tracing_test.cpp` 300+ 事件回绕测试、Catch2 442/442（6,586 断言）+ Rust 真 DLL 5/5 + 开发版 `sidecar.dll` `6111E20C...` 与截图 `stage-h2-dev-accept.png` `ALERTS=0`，独立后审 `d6d1be5f` PASS）。
 - [x] **阶段 H3（组合一 · 已完成、独立后审 PASS 并归档）**：[外部执行器轮次实时阶段外露与模板页 Provider 指引](openspec/changes/archive/2026-12-27-improve-external-turn-progress-and-template-guidance/tasks.md)（`external.phase` 瞬态阶段推送与单/群聊成员隔离渲染 + 模板页 5 态内联指引；Rust 6-crate 507 单测 0 警告，Web 68 文件/749 用例全绿，开发版模板列表/编辑器实窗截图 `ALERTS=0`，`codex.auth.status=signedOut` 真实外部轮次待登录后补验，独立后审 `4534c95d` PASS）。
-- [ ] **阶段 I（组合二 · 排在阶段 H 之后）**：集中收口 `simplify-group-tools-from-chat-evidence` → `fix-mcp-and-template-tool-selection` → `reliable-group-work-dispatch`（详见下方活跃变更与 `Docs/RoadMap.md`）。
+- [x] **阶段 I（组合二 · 全部完成、独立后审 PASS 并归档：I1 + I2 + I3）**：[simplify-group-tools-from-chat-evidence](openspec/changes/archive/2026-12-27-simplify-group-tools-from-chat-evidence/execution.md)（独立后审 `bc9c8885` PASS）、[fix-mcp-and-template-tool-selection](openspec/changes/archive/2026-12-27-fix-mcp-and-template-tool-selection/execution.md)（修复单人自领与 `work/surface.rs` MCP 受锁能力披露，网关 `deepseek/deepseek-flash` `parcel27g2` 全 5 项判据通过、独立后审 `e0e74853` PASS）与 [reliable-group-work-dispatch](openspec/changes/archive/2026-12-27-reliable-group-work-dispatch/execution.md)（独立后审 `588397f7` PASS）均已归档。
 - [ ] **阶段 G（低优先级探索，未立项）**：群级工作区隔离（不与 Git 强绑定：代码可选 Git Worktree，美术/音视频等非代码资产走隔离目录与版本选版推广）× 子群（`group.child.create`）× 规格驱动协同工作流探索（详见 `Docs/RoadMap.md`）。
 
 ---
 
 ## 仍开放的历史活跃变更与遗留核查
 
-> 对应 `openspec/changes/` 中尚未归档的 5 个历史变更及 2026-12-25 审计待收口项；已归档历史记录请直接查阅 `openspec/changes/archive/` 与 `Docs/RoadMap.md`。
+> 对应 `openspec/changes/` 中尚未归档的 2 个外部受阻历史变更及 2026-12-25 审计待收口项；已归档历史记录请直接查阅 `openspec/changes/archive/` 与 `Docs/RoadMap.md`。
 
-- [ ] [简化群聊工具与任务](openspec/changes/simplify-group-tools-from-chat-evidence/tasks.md)（即上方阶段 C3-1；归档后同步收敛下方前两项重叠契约）。
-- [ ] [MCP 与模板工具选择](openspec/changes/fix-mcp-and-template-tool-selection/tasks.md)（14–17）。沿用[原接入记录](openspec/changes/archive/2026-12-26-fix-member-mcp-registration/execution.md)，补齐身份、效果、超时更新和工具保存语义。
-- [ ] [群主派工与失败恢复](openspec/changes/reliable-group-work-dispatch/tasks.md)（8–9）。按原项纠正，保护自领后的交付和未派出事实，保留[实测 1971](openspec/changes/reliable-group-work-dispatch/execution.md)的未完成项。
 - [ ] [上下文计量与阈值回退](openspec/changes/correct-context-calibration-and-threshold-fallback/tasks.md)（26–27）。核对准入、回退和存量异常配置（受上游计量身份证明限制），不改变下方锁定的比例规则。
 - [ ] [用原声片段参考创作](openspec/changes/generate-music-from-references/tasks.md)（独立挂起：尚无确认可用的外部参考创作后端）。
-- [ ] 逐项收口[项目审计报告](Docs/audit-2026-12-25.md)剩余未放行项（1–7、10–13、18–25、28–34 已随对应归档闭环，余 8–9、14–17、26–27 及历史样本复核）。
+- [ ] 逐项收口[项目审计报告](Docs/audit-2026-12-25.md)剩余未放行项（1–25、28–34 已随对应归档闭环，余 26–27 及历史样本复核）。
 - [ ] 历史已归档但未整体放行的专项遗留复核：[可定制的压缩模板](openspec/changes/archive/2026-12-17-configure-compaction-templates/implementation.md)、[摘要原文追溯与选择性保留](openspec/changes/archive/2026-12-17-add-context-source-recall/tasks.md)、[模板编辑和建群交互](openspec/changes/archive/2026-12-17-simplify-session-and-template-creation/tasks.md)。
 
 ---

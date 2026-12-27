@@ -827,18 +827,24 @@ impl Group {
             } else {
                 let mut seen = HashSet::new();
                 let member = &lease.candidate.member;
-                let mut selected = route
+                let mut selected: Vec<String> = route
                     .unwrap_or_default()
                     .into_iter()
                     .filter(|id| id != member && request.has_member(id) && seen.insert(id.clone()))
                     .collect();
                 request.handoffs.published = params["assignmentSeqs"].clone();
+                let self_claim = request.members.len() == 1
+                    && request.admission.owner_id.as_deref() == Some(member.as_str())
+                    && selected.is_empty()
+                    && offers
+                        .iter()
+                        .any(|o| o.published_here && !o.unavailable.contains_key(member.as_str()));
                 request.route_work(&lease, &mut selected, offers, committed);
                 if let Some(target)=params["resumeMember"].as_str().filter(|m|*m==member || selected.iter().any(|id|id==m)) {
                     request.planned.remove(target);
                     request.resume_from=Some((target.to_owned(),lease.step.clone()));
                 }
-                if params["resumeMember"]==*member && !request.stopped {
+                if (params["resumeMember"] == *member || self_claim) && !request.stopped {
                     request.wave+=1;
                     request.planned.clear();
                     request.author=None;

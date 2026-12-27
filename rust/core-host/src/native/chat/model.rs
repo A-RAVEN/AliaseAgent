@@ -3008,6 +3008,102 @@ mod dispatch_tests {
     }
 
     #[tokio::test]
+    async fn locked_mcp_capabilities_disclosed_only_when_configured_and_without_leaking_tools() {
+        let scratch = Scratch::new();
+        let core = crate::native::fixture::core(&scratch.0);
+        let mut settings = store::load_config(&core).unwrap();
+        let prov = settings["agent_types"]["general"]["provider"].clone();
+        let mdl = settings["agent_types"]["general"]["model"].clone();
+        settings["agent_types"]["mcp_only"] = json!({
+            "provider": prov,
+            "model": mdl,
+            "tools": ["mcp_register", "mcp_list"]
+        });
+        settings["agent_types"]["plain_only"] = json!({
+            "provider": settings["agent_types"]["general"]["provider"].clone(),
+            "model": settings["agent_types"]["general"]["model"].clone(),
+            "tools": ["write_file"]
+        });
+        std::fs::write(&core.config, settings.to_string()).unwrap();
+
+        let solo_mcp = store::handle(
+            &core,
+            "group.create",
+            &json!({
+                "title": "solo-mcp",
+                "owner": {"name": "小周", "templateName": "mcp_only"},
+                "members": []
+            }),
+        )
+        .await
+        .unwrap()
+        .unwrap();
+        let sid = solo_mcp["group"]["id"].as_str().unwrap().to_owned();
+        let owner_id = solo_mcp["group"]["ownerMemberId"].as_str().unwrap().to_owned();
+        let receipt = Receipt {
+            client: "task".into(),
+            fingerprint: "sample".into(),
+            kind: "group",
+        };
+        ledger::accept(&core, &sid, Some("request"), &[], false, Some(&receipt), ledger::Target::Group).unwrap();
+        let mut turn = work_turn(&core, &sid, &owner_id);
+        turn.lease["mode"] = json!("owner");
+        let cfg = Config::load(&core, &sid, Some(&owner_id)).unwrap();
+        let (mut sys1, mut defs1) = cfg.surface(&turn);
+        work::configure(&turn, &mut sys1, &mut defs1).unwrap();
+        work::describe_access(&turn, &cfg, &mut defs1).unwrap();
+        work::surface(&mut turn, &cfg, &mut sys1, &mut defs1).unwrap();
+        let arr1 = defs1.as_array().unwrap();
+        // Gated MCP tools MUST remain hidden before claim.
+        assert!(arr1.iter().all(|d| !matches!(
+            d["name"].as_str(),
+            Some("mcp_register_stdio" | "mcp_register_http" | "mcp_list")
+        )));
+        let gw1 = arr1.iter().find(|d| d["name"] == "group_work").unwrap();
+        let desc1 = gw1["description"].as_str().unwrap();
+        assert!(desc1.contains("接入或管理本机/远程 MCP 服务"), "{desc1}");
+        assert!(desc1.contains("查询 MCP 服务状态"), "{desc1}");
+        assert!(desc1.contains("请先 publish 工作并结束本步"), "{desc1}");
+        assert!(!desc1.contains("mcp_register_stdio"), "{desc1}");
+
+        // After publishing in Step 1, system prompt instructs ending step and group_work no longer repeats "请先 publish".
+        work_call(&turn, "pub1", publish_input("接入本地文件服务")).unwrap();
+        let (mut sys2, mut defs2) = cfg.surface(&turn);
+        work::configure(&turn, &mut sys2, &mut defs2).unwrap();
+        work::describe_access(&turn, &cfg, &mut defs2).unwrap();
+        work::surface(&mut turn, &cfg, &mut sys2, &mut defs2).unwrap();
+        let desc2 = defs2.as_array().unwrap().iter().find(|d| d["name"] == "group_work").unwrap()["description"].as_str().unwrap();
+        assert!(sys2.contains("本步骤已发布工作，同一步不能认领"), "{sys2}");
+        assert!(!desc2.contains("请先 publish 工作并结束本步"), "{desc2}");
+        assert!(desc2.contains("接入或管理本机/远程 MCP 服务"), "{desc2}");
+
+        // A member without MCP capabilities MUST NOT see any MCP capability disclosure.
+        let solo_plain = store::handle(
+            &core,
+            "group.create",
+            &json!({
+                "title": "solo-plain",
+                "owner": {"name": "小李", "templateName": "plain_only"},
+                "members": []
+            }),
+        )
+        .await
+        .unwrap()
+        .unwrap();
+        let pid = solo_plain["group"]["id"].as_str().unwrap().to_owned();
+        let powner = solo_plain["group"]["ownerMemberId"].as_str().unwrap().to_owned();
+        let mut pturn = work_turn(&core, &pid, &powner);
+        pturn.lease["mode"] = json!("owner");
+        let pcfg = Config::load(&core, &pid, Some(&powner)).unwrap();
+        let (mut psys, mut pdefs) = pcfg.surface(&pturn);
+        work::configure(&pturn, &mut psys, &mut pdefs).unwrap();
+        work::describe_access(&pturn, &pcfg, &mut pdefs).unwrap();
+        work::surface(&mut pturn, &pcfg, &mut psys, &mut pdefs).unwrap();
+        let pdesc = pdefs.as_array().unwrap().iter().find(|d| d["name"] == "group_work").unwrap()["description"].as_str().unwrap();
+        assert!(!pdesc.contains("MCP"), "{pdesc}");
+    }
+
+    #[tokio::test]
     async fn paired_query_does_not_advance_after_query_or_dispatch_failure() {
         let root=Scratch::new();
         let core=crate::native::fixture::core(&root.0);

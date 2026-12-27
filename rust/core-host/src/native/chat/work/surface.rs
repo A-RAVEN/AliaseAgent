@@ -97,7 +97,8 @@ pub(in crate::native::chat) fn surface(
     let busy = grants::blocked(&c, sid, &member)?;
     let auto = !has_work && owner && !busy && automatic::eligible(&c, turn)?;
     turn.auto_ticket = auto.then(new_id);
-    let key = json!([turn.task(), turn.lease["stepId"]]).to_string();
+    let step = turn.lease["stepId"].as_str().unwrap_or(&turn.run_id);
+    let key = json!([turn.task(), step]).to_string();
     let did = |action: &str| -> Result<bool, RpcError> {
         Ok(c.query_row(
         "SELECT EXISTS(SELECT 1 FROM work_events WHERE sid=? AND actor=? AND turn_key=? AND action=?)",
@@ -111,7 +112,8 @@ pub(in crate::native::chat) fn surface(
         dispatch.automated = automated;
         dispatch.active = turn.work_execution.clone();
     }
-    let can_claim = !busy && (!owner || !did("publish")?);
+    let published_here = did("publish")?;
+    let can_claim = !busy && (!owner || !published_here);
     let mut actions = vec!["list"];
     if can_publish {
         actions.push("publish");
@@ -159,6 +161,9 @@ pub(in crate::native::chat) fn surface(
     let local = model::media::local_turn(turn, &c)?;
     let mut needs_work = false;
     let mut locked_command = false;
+    let mut locked_mcp_register = false;
+    let mut locked_mcp_list = false;
+    let mut locked_mcp_tools = false;
     let mut cross_group = Vec::new();
     let mut create_child = false;
     let mut direct = false;
@@ -290,6 +295,16 @@ pub(in crate::native::chat) fn surface(
         if !automated && name != "load_skill" {
             needs_work = true;
             locked_command |= name == "run_command";
+            if !has_work {
+                match name {
+                    "mcp_register" | "mcp_register_stdio" | "mcp_register_http" => {
+                        locked_mcp_register = true;
+                    }
+                    "mcp_list" => locked_mcp_list = true,
+                    n if n.starts_with("mcp__") => locked_mcp_tools = true,
+                    _ => {}
+                }
+            }
             // Describe only this member's configured capabilities. A delegated
             // request cannot in turn delegate, even with a local work grant.
             if !has_work && turn.delegated_by.is_none() {
@@ -307,21 +322,48 @@ pub(in crate::native::chat) fn surface(
     if direct {
         system.push_str("\n可直接使用当前工具，系统自动记录工作。");
     }
+    if owner && !has_work && !can_claim && published_here && live.members.len() == 1 {
+        system.push_str("\n本步骤已发布工作，同一步不能认领；请先结束本步骤（如调用 group_route 传 pass=true），系统会立即安排下一步供你认领并解锁工具。");
+    }
     if needs_work {
         if let Some(work) = tools.iter_mut().find(|d| d["name"] == "group_work") {
             let detail = work["description"].as_str().unwrap_or_default();
-            let access = if create_child || !cross_group.is_empty() {
-                let target = !cross_group.is_empty();
-                if create_child {
-                    cross_group.insert(0, "创建子群");
-                }
+            let has_target_scope = !cross_group.is_empty();
+            let has_mcp = locked_mcp_register || locked_mcp_list || locked_mcp_tools;
+            let claim_available = actions.contains(&"claim");
+            let solo_publish_first =
+                owner && !has_work && can_publish && !claim_available && !published_here && live.members.len() == 1;
+            let access = if create_child || has_target_scope || has_mcp || (locked_command && solo_publish_first) {
+                let mut caps = Vec::new();
                 if locked_command {
-                    cross_group.insert(0, "执行命令");
+                    caps.push("执行命令");
                 }
-                let scope = if target { "，跨群操作另需目标群许可" } else { "" };
-                format!("本人获得工作授权后可{}{scope}。",cross_group.join("、"))
+                if locked_mcp_register {
+                    caps.push("接入或管理本机/远程 MCP 服务");
+                }
+                if locked_mcp_list {
+                    caps.push("查询 MCP 服务状态");
+                }
+                if locked_mcp_tools {
+                    caps.push("调用已接入的 MCP 工具");
+                }
+                if create_child {
+                    caps.push("创建子群");
+                }
+                caps.extend(cross_group);
+                let scope = if has_target_scope { "，跨群操作另需目标群许可" } else { "" };
+                if solo_publish_first {
+                    format!(
+                        "本人已配置{}，但当前无活跃工作；请先 publish 工作并结束本步，系统会立即安排下一步供本人 claim 解锁这些操作{scope}。",
+                        caps.join("、")
+                    )
+                } else {
+                    format!("本人获得工作授权后可{}{scope}。", caps.join("、"))
+                }
             } else if locked_command && can_claim {
                 "认领后可执行命令。".to_owned()
+            } else if solo_publish_first {
+                "请先 publish 工作并结束本步，系统会立即安排下一步供本人 claim 以按工作权限开放其他操作。".to_owned()
             } else {
                 "认领后按工作权限开放其他操作。".to_owned()
             };

@@ -7,8 +7,10 @@ pub(super) struct Offer {
     seq: u64,
     previous: Option<String>,
     invited: Option<String>,
+    #[serde(default, rename = "publishedHere")]
+    pub(super) published_here: bool,
     #[serde(default)]
-    unavailable: BTreeMap<String, String>,
+    pub(super) unavailable: BTreeMap<String, String>,
 }
 
 #[derive(Default)]

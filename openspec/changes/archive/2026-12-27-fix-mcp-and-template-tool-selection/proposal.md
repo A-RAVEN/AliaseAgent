@@ -23,4 +23,4 @@
 
 ## Impact
 
-沿用[前项](../fix-member-mcp-registration/proposal.md)的传输校验和真实样本，不重写历史。涉及 Rust MCP、工作证据和模板存储、Web 编辑器及 CLI。通过现有编辑入口和成员实际调用核对，无需用户理解服务内部函数名或多做一次保存。
+沿用[前项](../archive/2026-12-26-fix-member-mcp-registration/proposal.md)的传输校验和真实样本，不重写历史。涉及 Rust MCP、工作证据和模板存储、Web 编辑器及 CLI。通过现有编辑入口和成员实际调用核对，无需用户理解服务内部函数名或多做一次保存。
