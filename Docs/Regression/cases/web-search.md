@@ -64,3 +64,17 @@
 
 - **WHEN** one search provider blocks until timeout inside `dispatch_web_search`
 - **THEN** `g_dispatch_mutex` is not held during provider execution or `std::future` teardown, allowing concurrent search dispatches to proceed without blocking for 60 seconds.
+
+### S-29c87ff068cf8165.f862ee6820d31f1b 模板列表反映搜索后端未配置原因
+
+**无可用搜索后端时的只读诊断与可执行错误说明** · decouple-web-fetch-and-clarify-search-availability (ADDED)
+
+- **WHEN** `config.json` 未配置任何可用搜索后端（`deepseek`、`zhipuai`、`kimi` 均不可用），客户端经 `template.list` 读取模板状态
+- **THEN** 返回的 `toolStates.web_search` SHALL 标明 `available: false`、`enabled: false` 与包含可配后端名（`deepseek`、`zhipuai`、`kimi`）的可读中文说明，且模型请求的工具清单中 SHALL NOT 出现 `web_search`
+
+### S-8daeac3ebc5e06ad.c8f01866dd03411b 直接调用侧车搜索时的可执行错误指引
+
+**无可用搜索后端时的只读诊断与可执行错误说明** · decouple-web-fetch-and-clarify-search-availability (ADDED)
+
+- **WHEN** 侧车 `dispatch_web_search` 在无可用后端时被调用，或请求的 `providers` 均不在已配置清单中
+- **THEN** 返回 SHALL 保持 `ok: false` 与原有错误前缀（`No search providers configured` / `None of the requested providers are configured`），并附带可配后端列表或当前可用后端名，SHALL NOT 包含任何密钥或凭据值

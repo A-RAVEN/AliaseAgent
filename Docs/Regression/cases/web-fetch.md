@@ -309,3 +309,10 @@
 
 - **WHEN** HTML contains `<script type="text/javascript">secret()</script>` or `<style media="screen">.a{color:red}</style>`
 - **THEN** `strip_html_tags` removes the entire script/style block content and preserves surrounding visible text.
+
+### S-f4700cc0a2e96ff4.7270fe6116066bed 未配置搜索服务时仍可使用 `web_fetch`
+
+**`web_fetch` 工具可用性不依赖搜索后端配置** · decouple-web-fetch-and-clarify-search-availability (ADDED)
+
+- **WHEN** 配置中未配置任何 `search` 后端（或 `ensure_search_infra` 初始化失败），且模板包含 `web_fetch`
+- **THEN** 动态工具目录 SHALL 隐藏 `web_search`，同时保留 `web_fetch`；模型在获准工作路径下调用 `web_fetch` 读取公开网址时 SHALL 正常执行，访问内网/回环地址时 SHALL 仍被既有 SSRF 规则拒绝

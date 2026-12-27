@@ -9,7 +9,7 @@
 
 ---
 
-## 当前主线执行队列（阶段 A → I，含阶段 G 探索）
+## 当前主线执行队列（阶段 A → J，含阶段 G 探索）
 
 - [x] **阶段 A**：[对话无损保存与 WIP 止血](openspec/changes/archive/2026-12-26-preserve-lossless-agent-history/tasks.md)（已通过开发版核心真实验收与独立后审并归档；全产品大回归解耦至阶段 D）。
 - [x] **阶段 B**：清理僵尸变更（`verify-group-work-before-completion`、`fix-member-mcp-registration` 已按 `--skip-specs` 归档），原题复测 `simplify-group-tools-from-chat-evidence` 6.2（B 通过，A/C1 仍失败故保留活跃），其余未放行变更如实保留开放。
@@ -25,7 +25,10 @@
 - [x] **阶段 H1（组合一 · 已完成、独立后审 PASS 并归档）**：[外部 Agent 协作流体验打磨](openspec/changes/archive/2026-12-27-polish-dev-group-workflow/tasks.md)（Rust 6-crate 506 单测含 CLI 20/20、唯一开发版 `dev-group list` / 短超时续等 `STDERR_LINES=1` / MCP 11&6 工具 `STDERR_LINES=0` / 实窗截图 `stage-h1-dev-accept.png` `ALERTS=0`，独立后审 `71748270` PASS）。
 - [x] **阶段 H2（组合一 · 已完成、独立后审 PASS 并归档）**：[移除 SearXNG 死代码与补全 FFI 环形缓冲回绕测试](openspec/changes/archive/2026-12-27-remove-dead-searxng-and-harden-tracing-tests/tasks.md)（删废弃 SearXNG 源码/脚本/文档、`SEARXNG_RESIDUAL_COUNT=0`、补 `ffi_tracing_test.cpp` 300+ 事件回绕测试、Catch2 442/442（6,586 断言）+ Rust 真 DLL 5/5 + 开发版 `sidecar.dll` `6111E20C...` 与截图 `stage-h2-dev-accept.png` `ALERTS=0`，独立后审 `d6d1be5f` PASS）。
 - [x] **阶段 H3（组合一 · 已完成、独立后审 PASS 并归档）**：[外部执行器轮次实时阶段外露与模板页 Provider 指引](openspec/changes/archive/2026-12-27-improve-external-turn-progress-and-template-guidance/tasks.md)（`external.phase` 瞬态阶段推送与单/群聊成员隔离渲染 + 模板页 5 态内联指引；Rust 6-crate 507 单测 0 警告，Web 68 文件/749 用例全绿，开发版模板列表/编辑器实窗截图 `ALERTS=0`，`codex.auth.status=signedOut` 真实外部轮次待登录后补验，独立后审 `4534c95d` PASS）。
-- [x] **阶段 I（组合二 · 全部完成、独立后审 PASS 并归档：I1 + I2 + I3）**：[simplify-group-tools-from-chat-evidence](openspec/changes/archive/2026-12-27-simplify-group-tools-from-chat-evidence/execution.md)（独立后审 `bc9c8885` PASS）、[fix-mcp-and-template-tool-selection](openspec/changes/archive/2026-12-27-fix-mcp-and-template-tool-selection/execution.md)（修复单人自领与 `work/surface.rs` MCP 受锁能力披露，网关 `deepseek/deepseek-flash` `parcel27g2` 全 5 项判据通过、独立后审 `e0e74853` PASS）与 [reliable-group-work-dispatch](openspec/changes/archive/2026-12-27-reliable-group-work-dispatch/execution.md)（独立后审 `588397f7` PASS）均已归档。
+- [x] **阶段 I（组合二 · 全部完成、独立后审 PASS 并归档：I1 + I2 + I3）**：[simplify-group-tools-from-chat-evidence](openspec/changes/archive/2026-12-27-simplify-group-tools-from-chat-evidence/execution.md)（独立后审 `bc9c8885` PASS）、[fix-mcp-and-template-tool-selection](openspec/changes/archive/2026-12-27-fix-mcp-and-template-tool-selection/execution.md)（修复单人自领与 `work/surface.rs` MCP 受锁能力披露，网关 `deepseek/deepseek-flash` `parcel27g2` 全 5 项判据通过、独立后审 `e0e74853` PASS）与 [reliable-group-work-dispatch](openspec/changes/archive/2026-12-27-reliable-group-work-dispatch/execution.md)（独立后审 `588397f7` PASS）均已归档，并已发布 Windows `1.8.2` 正式版。
+- [ ] **阶段 J1（已立项，优先交由 AliasAgent 开发群执行）**：[解耦 `web_fetch` 与明确搜索后端不可用诊断](openspec/changes/decouple-web-fetch-and-clarify-search-availability/tasks.md)（`catalog.rs` 保留 `web_fetch`、`template.list` `toolStates.web_search` 与侧车 `dispatch_web_search` 脱敏指引、同步 `tools-web.md`）。
+- [ ] **阶段 J2（已立项，优先交由 AliasAgent 开发群执行）**：[长会话上下文投影与摘要来源回查有界载入](openspec/changes/bound-long-session-projection-history-load/tasks.md)（`projection.rs::history_range`、`sources.rs` 区间扫描、`fold.rs` 修订水位前缀规划缓存与 1,000+ 消息差分等价测试，不改 R1–R4 压缩阈值）。
+- [ ] **阶段 J3（已立项，优先交由 AliasAgent 开发群执行）**：[标准化 Windows 发布包 ZIP 归档与手动触发 GitHub Releases 工作流](openspec/changes/add-github-releases-workflow/tasks.md)（`package_windows_release_zip.ps1` + `.github/workflows/windows-release.yml` + 本机端到端往返校验脚本）。
 - [ ] **阶段 G（低优先级探索，未立项）**：群级工作区隔离（不与 Git 强绑定：代码可选 Git Worktree，美术/音视频等非代码资产走隔离目录与版本选版推广）× 子群（`group.child.create`）× 规格驱动协同工作流探索（详见 `Docs/RoadMap.md`）。
 
 ---
@@ -43,13 +46,10 @@
 
 ## 长期候选与清债项（未立项，按需排期）
 
-- [ ] **`web_search` 无可用后端优雅降级评估**（注：已停用的 SearXNG 死代码清理已在上方阶段 H2 `remove-dead-searxng-and-harden-tracing-tests` 完成并归档；此处仅留存无付费搜索后端时的返回策略评估）。
-- [ ] **将 Windows 发布目录接入 GitHub Releases**：GitHub Actions 手动触发指定分支与版本号调用 `scripts/build_windows_release.ps1` 并跑冒烟，产物 ZIP + SHA-256 上传 Release 草稿。
 - [ ] **长期群聊记忆真实对照实验**：实验准备已归档（[evaluate-long-term-group-memory](openspec/changes/archive/2026-12-24-evaluate-long-term-group-memory/tasks.md)），真实分组对照尚未执行。
 - [ ] **重复对话下 L1 摘要冗余（设计商榷）**：高度重复对话按阈值切出多条内容重叠的 L1 摘要；任何调整必须先过下方「🔒 钉死的原始要求」自检五问，严禁引入条数门槛。
 - [ ] **系统提示词分层加载（独立候选）**：明确全局、项目与 agent 各自规则的来源和优先级。
 - [ ] **符号索引（定义/调用/所在文件）**：大仓库痛时再立项。
-- [ ] **单会话超长历史载入规模优化**：评估按需分页载入，避免超长会话启动与发送路径全量常驻内存。
 - [ ] **进程即 agent（每 agent 一个 exe，长期）**：崩溃隔离（将 sidecar 从同进程 DLL 演进为进程隔离帧协议）。
 
 ### 明确不做（见 `Docs/rejected-approaches.md` 第 24、25 条）

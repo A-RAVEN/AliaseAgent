@@ -4,7 +4,7 @@
 > **可以勾选的待办条目只有一份，在根目录 `TODO.md`** —— 这里不复制清单，避免两处真相打架。
 > 每个阶段做完，回来改本节的状态行，并在 `TODO.md` 里勾掉对应条目。
 
-## 2026-12-26 全仓审计后的统一执行顺序（阶段 A → I，含阶段 G 探索）
+## 2026-12-26 全仓审计后的统一执行顺序（阶段 A → J，含阶段 G 探索）
 
 > 基线 `d6a2430` 及当前未提交的 `preserve-lossless-agent-history` WIP。本次为全仓只读静态审计，均核实生产可达路径，未运行产品或改动既有聊天与归档证据；可勾选待办另按需落入 `TODO.md`，确认缺陷详目落入 `Docs/known-bugs.md`。2026-12-26 用户明确同意按下列 A → B → C → D → E 顺序推进，并将「无损历史核心能力收口」与「整仓 3,552 项全产品大回归」解耦（不降低全产品回归判据，改为在修完跨端 P0 崩溃/死锁后的阶段 D 独立执行）。下方「对话无损保存…」「2026-12-26 群聊工作简化」「2026-12-25 活跃变更」三节分别对应本节的**阶段 A / 阶段 D**、**阶段 B**、**阶段 B / 阶段 D 收尾**。
 
@@ -125,6 +125,15 @@
 2. **I2 · [fix-mcp-and-template-tool-selection](../openspec/changes/archive/2026-12-27-fix-mcp-and-template-tool-selection/execution.md)**（**已完成、独立后审 `e0e74853` PASS 并归档**）：前审 `3479c173` 对齐 `4.3` 后 I1 口径并验证 `mcp` 36/36 + `TemplatesPage` 22/22 全绿；首轮 `parcel27`（`c4089ca6`）暴露并修复了 `f8eb0f2` 引入的单人群「显式发布后群主自领」调度回归（`handoff.rs`/`group_handoff.rs`/`group_execution.rs`/`surface.rs`）；按用户 2026-12-27 明确裁定改用已获准网关模型（`magpie` / `deepseek/deepseek-flash`，新建隔离模板 `验收·接入小周·网关`）并通过双独立实验审查（盲审 `0337ad79` PASS + 判据 `89a3513c` PASS）；首轮网关实测 `parcel27g`（`42ce7353`，保留首败）暴露并修复了 `work/surface.rs` 未认领前遗漏 MCP 受锁能力与单人先 `publish` 后 `claim` 披露及 `turn_key` 对齐缺陷（新增确定性单测、Rust 6-crate **510/510** 全绿 0 警告）；修复后同条件复验 `parcel27g2`（`3a1e0e62`，单工单 `W55a85bf1`，单执行 `2a9811a2`，同代 `ec3b0531`，`work_read_receipts` 仅计 `read_text_file`、4/4 `work_proofs.source` SHA-256 绑定重算吻合、9 份上传快照零泄漏、因果序 `3975<3976<3981`、`取件凭证 0091-P27G2-F118DA6A-042` 公开原样交付、实窗截图 `stage-i2-mcp-parcel27g2.png`、仅注销 `parcel27g2`、`ALERTS=0`）一次通过全部 5 项判据，归档并同步 2 份主 spec。
 3. **I3 · [reliable-group-work-dispatch](../openspec/changes/archive/2026-12-27-reliable-group-work-dispatch/execution.md)**（**已完成、独立后审 `588397f7` PASS 并归档**）：前审 `efa9e0fb` 核实 3 份增量规格与后 I1/F2 零冲突；追加 `live.md` F 组并通过双独立实验审查（盲审题面 `20738abd` + 评判标准 `1585d1de` 双 `PASS`）；唯一开发版本地 Qwen3 4B 实测 F 组（`bd45b52b`，`post27f`）一次通过全部 5 项判据：小林单项发布 `Waf9f8dc4`（`inviteMember="小周"`）、小周单次认领获 `unlockedTools`、同执行同代 `generation=76639aa2` 连接 `post27f` 并实读 `0047-F27-1A629FD2-091`（含前导零、零泄漏、小林零注册零代读）、小周公开交付后小林上下文确认并 `complete` 至 `done`、同窗截图 `stage-i3-dispatch-post27f.png`、仅注销 `post27f` 且释放进程/监听，归档并同步 3 份主 spec。
 4. **阶段 I 收尾与 Windows `1.8.2` 正式版（已完成）**：已备份日常数据根至 `%USERPROFILE%\.aliasagent\backups\pre-1.8.2-20261227`，复用已校验 `1.8.1` 的 `native/` 与 `web/dist/` 并编译最新 Release Rust 核心与桌面壳，安装至 `%LOCALAPPDATA%\Programs\AliasAgent\AliasAgent-1.8.2-win-x64`（保留 `1.8.1` 等历史版本可回滚，开始菜单快捷方式 `AliasAgent.Desktop.lnk` 已指向 `1.8.2`），通过 `test_windows_release.ps1` 逐字节清单校验（572 文件，`manifest SHA256=8C6E6809...`、`core SHA256=80A10DD0...`、`cli SHA256=6F4D9B49...`、`desktop SHA256=4EB9C651...`）、无窗口 `AliasAgent.Desktop.exe --selftest`（`exit=0`）与 `aliasagent.exe --help`（`AliasAgent CLI 1.8.2`）；遵循规则未自动启动日常正式版 GUI。
+
+### 阶段 J · 已立项待执行（优先交由 AliasAgent `1.8.2` 开发群实战执行）：联网解耦、长会话有界载入与 GitHub Releases 归档流
+
+> **状态**：**J1、J2、J3 完整 OpenSpec 工件已出齐并通过严格校验，待用户授权开工**。三项变更在主规格上**零重叠**（`web-search`/`web-fetch`、`session-persistence`/`context-source-recall`、`windows-release-directory`），均无外部登录或实体设备阻塞，按 2026-12-27 约定优先通过 `aliasagent dev-group`（套用 `dev-owner` / `dev-coder` / `dev-reviewer` 预设与网关模型）交由 AliasAgent 开发群执行编码、单测与只读审查，外部主 Agent 负责前审、开发版实窗验收、独立终审与发版提交。
+> **推荐执行顺序（J1 → J2 → J3）**：先用最轻量的 **J1** 跑通 `1.8.2` 开发群跨 Rust + C++ Sidecar + 文档的小改闭环，再推进 **J2** 解决超长会话 Rust 投影全量水合瓶颈（零改压缩阈值），最后完成 **J3** 补齐标准化 ZIP 双哈希归档与手动触发 GitHub Releases 草稿工作流。
+
+1. **J1 · [解耦 `web_fetch` 与明确搜索后端不可用诊断](../openspec/changes/decouple-web-fetch-and-clarify-search-availability/proposal.md)**：解除 `catalog.rs` 中未配置搜索密钥时连带移除 `web_fetch` 的限制；保持无可用搜索后端时模型侧隐藏 `web_search` 的不变式，同时在 `template.list` 的 `toolStates.web_search` 与侧车 `dispatch_web_search` 报错中补充可配/可用后端名（零密钥回显），同步更新 [联网工具指南](user-guide/tools-web.md)。
+2. **J2 · [长会话上下文投影与摘要来源回查有界载入](../openspec/changes/bound-long-session-projection-history-load/proposal.md)**：在 `projection.rs` 抽取 `history_range`，让 `sources.rs` 的 `read_context_source` 仅按目标摘要覆盖区间扫描；在 `fold.rs` 增加受 `summary_nodes` 有效证明与 `history_messages` 修订水位约束的轻量前缀规划缓存，稳态轮次仅完整水合未覆盖尾部与 `context_retention` 保留消息（严格遵守 `TODO.md` R1–R4 纯 token 比例阈值，差分测试保证投影逐项一致且编辑历史自动回退全量核验）。
+3. **J3 · [标准化 Windows 发布包 ZIP 归档与手动触发 GitHub Releases 工作流](../openspec/changes/add-github-releases-workflow/proposal.md)**：新增可本机复现的 `scripts/package_windows_release_zip.ps1`（先过 `test_windows_release.ps1` 门禁再产出保留顶层目录的 ZIP、`.sha256`、`-hashes.json` 并支持 `-VerifyRoundTrip` 往返解压复核）、仅 `workflow_dispatch` 触发且默认草稿防注入的 `.github/workflows/windows-release.yml` 与本机端到端校验脚本 `scripts/test_windows_release_packaging.ps1`。
 
 ### 阶段 G · 低优先级探索（未立项）：群级工作区隔离（不与 Git 强绑定）× 子群 × 规格驱动协同工作流
 
