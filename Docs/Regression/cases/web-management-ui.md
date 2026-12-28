@@ -603,3 +603,10 @@
 
 - **WHEN** the user opens the template editor and only gateway providers are available (neither configured nor locally detected Codex or Antigravity)
 - **THEN** a concise inline hint inside the execution target grid cell directs the user to Provider settings for external runtimes, and the hint is hidden when a configured or locally detected Codex or Antigravity provider is present
+
+### S-029bd463b204c3b6.c2e2a26983073447 连续两次添加同模板成员不因陈旧名单撞名
+
+**群成员添加完成后同步最新名单再关闭弹窗** · fix-sidecar-determinism-and-tooling-gaps (ADDED)
+
+- **WHEN** 用户在同一群内通过「添加成员」弹窗保存第 1 名成员后立即再次打开弹窗准备添加第 2 名同模板成员
+- **THEN** 第 1 次保存 SHALL 在最新成员列表同步后再关窗，第 2 次打开弹窗的默认建议名 SHALL 自动避开第 1 名成员名称且可直接保存成功

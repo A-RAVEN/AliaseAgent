@@ -81,3 +81,17 @@
 
 - **WHEN** an independent caller without `read` queries `participant receipt`, OR a caller replays an identical `post`/`delegate` request with the same `clientRequestId`
 - **THEN** the caller without `read` receives base delegation status without `delivery` or unauthorized history, and identical `post`/`delegate` replays return the exact original receipt without mutable `delivery` drift
+
+### S-8b2a8a1cdc02c573.b00d54e928c31119 同一参与者可凭服务端 `requestId` 查询委托回执
+
+**`participant receipt` 在严格绑定当前参与身份前提下支持按 `requestId` 查询** · harden-dev-group-long-task-workflow (ADDED)
+
+- **WHEN** 已获授权的应用外参与者使用当前 `callerId` 对同一群调用 `participant receipt`，仅传入先前委托返回的服务端 `requestId`
+- **THEN** 核心 SHALL 返回对应的完整委托回执（与按 `clientRequestId` 查询一致，且在持有 `can_read` 时附带 `delivery`）
+
+### S-b1e9687126df2814.3cd1a67e082f4a61 跨参与者或撤销重授后凭旧 `requestId` 查询被拒绝
+
+**`participant receipt` 在严格绑定当前参与身份前提下支持按 `requestId` 查询** · harden-dev-group-long-task-workflow (ADDED)
+
+- **WHEN** 其他调用者或被撤销后重新授权的新 `participantId` 传入旧委托的 `requestId` 调用 `participant receipt`
+- **THEN** 核心 SHALL 拒绝请求并返回回执不可用错误，不泄露旧回执或投递信息

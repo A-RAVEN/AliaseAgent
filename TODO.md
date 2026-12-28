@@ -9,7 +9,7 @@
 
 ---
 
-## 当前主线执行队列（阶段 A → J，含阶段 G 探索）
+## 当前主线执行队列（阶段 A → K，含阶段 G 探索）
 
 - [x] **阶段 A**：[对话无损保存与 WIP 止血](openspec/changes/archive/2026-12-26-preserve-lossless-agent-history/tasks.md)（已通过开发版核心真实验收与独立后审并归档；全产品大回归解耦至阶段 D）。
 - [x] **阶段 B**：清理僵尸变更（`verify-group-work-before-completion`、`fix-member-mcp-registration` 已按 `--skip-specs` 归档），原题复测 `simplify-group-tools-from-chat-evidence` 6.2（B 通过，A/C1 仍失败故保留活跃），其余未放行变更如实保留开放。
@@ -29,6 +29,9 @@
 - [x] **阶段 J1（已完成、独立后审 PASS 并归档）**：[解耦 `web_fetch` 与明确搜索后端不可用诊断](openspec/changes/archive/2026-12-27-decouple-web-fetch-and-clarify-search-availability/execution.md)（AliasAgent 开发群 `1c2702ae` 实施，修复 `work/automatic.rs`/`work/surface.rs` 遗漏 `web_fetch`/`web_search`，Catch2 444/6,600、唯一开发版 `cfdf41f9` 公网正例 + `127.0.0.1` SSRF 负例与截图 `stage-j1-dev-accept.png` `ALERTS=0`，独立后审 `a5d896f8` PASS）。
 - [x] **阶段 J2（已完成、独立后审 PASS 并归档）**：[长会话上下文投影与摘要来源回查有界载入](openspec/changes/archive/2026-12-27-bound-long-session-projection-history-load/execution.md)（AliasAgent 开发群 `ad53128d` 实施 + 外审加固 3 处边界，`compaction_plan.rs` 零修改严守 R1–R4，1,050 消息 L1+L2 差分与全失效测试，Rust 6-crate 515/515 0 警告，唯一开发版含真实 L2+L1 摘要群 `a517eb00` 两轮网关实测与截图 `stage-j2-dev-accept.png` `ALERTS=0`，独立后审 `be891aeb` PASS）。
 - [x] **阶段 J3（已完成、独立后审 PASS 并归档；整批终审 `9ac62618` PASS 并已发布 Windows `1.8.3` 正式版）**：[标准化 Windows 发布包 ZIP 归档与手动触发 GitHub Releases 工作流](openspec/changes/archive/2026-12-27-add-github-releases-workflow/execution.md)（AliasAgent 开发群 `5a664ab8` 起草 + 外审修补并补齐测试与文档，只读 `AliasAgent-1.8.2-win-x64` 实测 7 项 `[PASS]` 含 573 条正斜杠 ZIP + 无 BOM 双哈希 + 往返 `test_windows_release.ps1` + 源目录指纹零变化，云端 `windows-latest` runner 待推送后手动触发，独立后审 `b711bcc8` PASS；并已安装 `AliasAgent-1.8.3-win-x64` 及产出往返校验通过的 `1.8.3` ZIP 归档）。
+- [ ] **阶段 K1（已立项并通过前审 `b92f188d` PASS，优先交由 AliasAgent `1.8.3` 开发群执行）**：[开发群长任务委托稳健化与只读进度诊断](openspec/changes/harden-dev-group-long-task-workflow/tasks.md)（`--text-file`/`--text -`、`participant receipt`/`dev-group wait`/MCP 双 ID 兼容、只读 `dev-group status` 与 MCP `aliasagent_dev_group_status` 12/6 目录与 `core_restarted` 诊断）。
+- [ ] **阶段 K2（已立项并通过前审 `bdfb4ab6` PASS，按序在 K3 前串行执行）**：[侧车搜索确定性、命令工具卡后端标注与脚本/竞态清债](openspec/changes/fix-sidecar-determinism-and-tooling-gaps/tasks.md)（`grep_file --sort path`、`AddMemberDialog` 连续添加竞态修复、命令工具卡后端与 `workdir`/`arguments.workdir`/`cwd` 标注、`capture_windows_release_window.ps1` PS 5.1 兼容与 CI `-CargoTargetDirectory`）。
+- [ ] **阶段 K3（已立项并通过前审 `bd94b68a` PASS，按序在 K2 后串行执行）**：[聊天错误清晰化与外部执行器失效重建恢复体验](openspec/changes/improve-chat-error-clarity-and-external-resume/tasks.md)（`web/src/chat/userError.ts` 剥离内部错误码、`group_route` 改「群主路由同步」、外部 `thread/resume`/`session/resume` 缺失重建瞬态 `recovered` 提示与权限内 16 KiB 近期公开上下文补喂）。
 - [ ] **阶段 G（低优先级探索，未立项）**：群级工作区隔离（不与 Git 强绑定：代码可选 Git Worktree，美术/音视频等非代码资产走隔离目录与版本选版推广）× 子群（`group.child.create`）× 规格驱动协同工作流探索（详见 `Docs/RoadMap.md`）。
 
 ---

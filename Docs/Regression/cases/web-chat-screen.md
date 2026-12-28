@@ -820,3 +820,10 @@
 
 - **WHEN** an external turn emits `external.phase` events and completes or fails
 - **THEN** no `external.phase` text is stored in the `messages` table or shown in reloaded conversation history
+
+### S-310b2a2bab9bc441.b7638f638e463a84 内部 RPC 错误码在聊天界面展示为可读中文说明
+
+**聊天与交互界面对用户可见错误剥离内部协议码并保留原始诊断** · improve-chat-error-clarity-and-external-resume (ADDED)
+
+- **WHEN** 核心返回带 `[-32602]` 前缀或内部错误码（如 `context_source_unavailable`、`owner_required`、`execution_permission_required`）的失败响应，或群聊呈现路由同步提示
+- **THEN** 用户默认可见的横幅、进度条、弹窗与协作标题 SHALL 显示清晰中文说明（不含 `[-32602]`、`group_route` 或原始英文内部错误码），而原始错误详情仍可在技术诊断或原件记录中追溯

@@ -365,3 +365,10 @@
 
 - **WHEN** 命令返回 7、执行超时或旧记录只有原始文本
 - **THEN** 有状态依据时标题指明退出码或超时，旧数据仍能查原始结果，界面不从任意消息路径读取系统文件
+
+### S-0092c353337d4337.9abc8890c032efbf 三类命令工具卡展示各自后端标注与执行目录
+
+**命令类工具卡清晰标注执行后端归属与工作目录** · fix-sidecar-determinism-and-tooling-gaps (ADDED)
+
+- **WHEN** 聊天流分别渲染一次带 `workdir` 的内置 `run_command` 调用、一次带嵌套 `arguments.workdir` 的 `mcp:aliasagent/run_command` 调用以及一次带 `cwd` 的 Codex 原生 `command` 调用
+- **THEN** 工具卡 SHALL 分别显示「内置命令 · 工作区范围」、「应用桥命令 · 工作区范围」与「Codex 原生命令 · 不受工作区限制」后端标识，并均展示对应的执行目录路径
