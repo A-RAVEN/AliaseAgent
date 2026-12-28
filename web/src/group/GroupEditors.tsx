@@ -1,4 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
+import { userErrorMessage } from '../chat/userError';
 import type { CoreClient, GroupSummary, InstanceOverrides, TemplateListResult, TemplateSummary } from '../protocol';
 import { TemplatesPage } from '../components/TemplatesPage';
 import { permissionSummary, suggestName } from '../components/memberChoice';
@@ -86,7 +87,7 @@ export function Editor({ title, testId, action, onSave, onClose, children, block
     try {
       if (await onSave() !== false && dialog.current) onClose();
     } catch (err) {
-      setError(err instanceof Error ? err.message : String(err));
+      setError(userErrorMessage(err));
     } finally {
       lock.current = false;
       setSaving(false);
@@ -149,7 +150,7 @@ export function AnnouncementEditor({ value, onSave, onClose }: {
 export function AddMemberDialog({ client, groupId, commonNotes, templates: suppliedNames, summaries: suppliedSummaries, toolNames: suppliedTools, onSaved, onClose, existingNames, memberIds, offline, onTemplatesChanged }: {
   client: CoreClient; groupId: string; commonNotes?: string | null; templates: string[]; summaries?: TemplateSummary[];
   existingNames: string[]; memberIds: string[]; offline: boolean; onTemplatesChanged?: () => void;
-  toolNames: string[]; onSaved: () => void; onClose: () => void;
+  toolNames: string[]; onSaved: () => void | Promise<void>; onClose: () => void;
 }) {
   const [snapshot, setSnapshot] = useState<TemplateListResult>();
   const summaries = snapshot?.templates ?? suppliedSummaries;
@@ -212,7 +213,7 @@ export function AddMemberDialog({ client, groupId, commonNotes, templates: suppl
         else setCheckStatus(unknown ? '最新名单暂无该成员，确认后可手动重试。' : '已恢复连接，请确认后加入。');
       }
     } catch (e) {
-      if (rosterRequest.current === request) setCheckStatus('核对失败，请重试。' + String(e));
+      if (rosterRequest.current === request) setCheckStatus('核对失败，请重试。' + userErrorMessage(e));
     } finally {
       if (rosterRequest.current === request) {
         rosterRequest.current = null;
@@ -231,6 +232,17 @@ export function AddMemberDialog({ client, groupId, commonNotes, templates: suppl
   const [draft, setDraft] = useState<InstancePromptDraft>({});
   const [subset, setSubset] = useState<string[] | undefined>();
   const initial = useRef({template, name});
+  const submitted = useRef(false);
+  // The default name follows the latest roster while the user has not typed a
+  // name and the add has not been submitted yet: consecutive quick adds then get
+  // a de-duplicated suggestion instead of colliding with a stale one. Syncing
+  // initial.current.name keeps an untouched default from counting as dirty.
+  const suggested = suggestName(template, existingNames);
+  useEffect(() => {
+    if (named || submitted.current || name === suggested) return;
+    setName(suggested);
+    initial.current.name = suggested;
+  }, [suggested, named]);
   const selected = summaries?.find(item => item.name === template);
   const tools = templateMemberTools(summaries, template, toolNames);
   const projected = projectMemberToolSubset(tools, subset);
@@ -260,7 +272,10 @@ export function AddMemberDialog({ client, groupId, commonNotes, templates: suppl
       setUnknown(true);
       return false;
     }
-    if (active.current) onSaved();
+    // The member is in: freeze the suggestion (no flicker while the roster
+    // refreshes) and wait for the refresh before the dialog closes.
+    submitted.current = true;
+    if (active.current) await onSaved();
   }
   if (creating) return <dialog open className="group-editor-dialog fixed inset-0 z-50 m-auto h-group-create w-group-create bg-bg text-fg">
     <TemplatesPage client={client} onChanged={() => onTemplatesChanged?.()} onClose={() => setCreating(false)}

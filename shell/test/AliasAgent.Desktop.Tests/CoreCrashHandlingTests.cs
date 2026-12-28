@@ -299,4 +299,103 @@ public class CoreCrashHandlingTests
             line.Contains("状态迁移：WindowShown --CoreUnexpectedExit--> CoreCrashed", StringComparison.Ordinal));
         Assert.Contains("核心非预期退出（exit=", logText, StringComparison.Ordinal);
     }
+
+    [Fact]
+    public void CoreShutdownDuringStartupDoesNotShowDisposedMainForm()
+    {
+        var logPath = Path.Combine(
+            Path.GetTempPath(), $"aliasagent-shell-shutdown-race-{Guid.NewGuid():N}.log");
+        Exception? failure = null;
+        bool? shownResult = null;
+        bool formDisposedAfter = false;
+        ShellState? finalState = null;
+
+        var thread = new Thread(() =>
+        {
+            CoreLauncher? launcher = null;
+            MainForm? form = null;
+            EventWaitHandle? signal = null;
+            try
+            {
+                SynchronizationContext.SetSynchronizationContext(null);
+                using var logger = new ShellLogger(logPath);
+                using var singleInstance = new SingleInstance(
+                    logger.Write,
+                    new NoopActivator(),
+                    UniqueName("mutex"),
+                    UniqueName("event"),
+                    UniqueName("state"));
+                var options = DesktopOptions.Parse(Array.Empty<string>());
+                signal = new EventWaitHandle(true, EventResetMode.ManualReset);
+                ShellApplication? appRef = null;
+                var app = new ShellApplication(
+                    options,
+                    singleInstance,
+                    logger,
+                    startupOverride: async () =>
+                    {
+                        try
+                        {
+                            appRef!.StateMachineForTests.ForceStateForTests(ShellState.WaitingReady);
+                            appRef.SetShutdownSignalForTests(signal);
+                            form = new MainForm("http://127.0.0.1:1/", logger.Write);
+                            appRef.SetFormForTests(form);
+
+                            launcher = new CoreLauncher(
+                                new CoreCommand
+                                {
+                                    FileName = "cmd.exe",
+                                    ArgumentList = new[] { "/c", "exit", "0" },
+                                    WorkingDirectory = Path.GetTempPath(),
+                                    PreviewText = "cmd.exe /c exit 0 (requested shutdown race fixture)",
+                                    Port = 1,
+                                },
+                                logger.Write);
+                            var process = launcher.Start();
+                            if (!process.WaitForExit(5000))
+                                throw new TimeoutException("Fixture process did not exit with code 0.");
+
+                            // Reproduce the exact startup race: core.shutdown completes (exit=0 + signal set)
+                            // before ShowWindowAfterReadyAsync calls AttachCoreCrashHandler(launcher).
+                            // AttachCoreCrashHandler triggers ExitAsync() synchronously which closes/disposes
+                            // MainForm; ShowWindowAfterReadyAsync MUST bail out instead of calling _form.Show().
+                            shownResult = await appRef.ShowWindowAfterReadyForTestsAsync(
+                                launcher, restartAfterCrash: false, showWindow: true);
+                            formDisposedAfter = form.IsDisposed;
+                            finalState = appRef.StateMachineForTests.State;
+                        }
+                        catch (Exception e)
+                        {
+                            failure = e;
+                        }
+                        finally
+                        {
+                            Application.ExitThread();
+                        }
+                    });
+                appRef = app;
+                Application.Run(app);
+            }
+            catch (Exception e)
+            {
+                failure ??= e;
+            }
+            finally
+            {
+                try { signal?.Dispose(); } catch { }
+                try { form?.Dispose(); } catch { }
+                try { File.Delete(logPath); } catch { }
+            }
+        });
+        thread.SetApartmentState(ApartmentState.STA);
+        thread.IsBackground = true;
+        thread.Start();
+        var finished = thread.Join(TimeSpan.FromSeconds(15));
+
+        Assert.True(finished, "消息循环线程没有在 15 秒内结束");
+        Assert.Null(failure);
+        Assert.Equal(false, shownResult);
+        Assert.True(formDisposedAfter, "收到 core.shutdown 后 MainForm 应已关闭并释放");
+        Assert.Equal(ShellState.Stopping, finalState);
+    }
 }

@@ -801,7 +801,8 @@ describe('GroupView activity projection', () => {
         }],
       },
     });
-    expect(screen.getByLabelText('成员交卷状态').textContent).toMatch(/乙.*group_route.*超时/);
+    expect(screen.getByLabelText('成员交卷状态').textContent).toMatch(/乙.*群主路由同步超时/);
+    expect(screen.getByLabelText('成员交卷状态').textContent).not.toContain('group_route');
     expect(screen.queryByTestId('group-chain-error')).toBeNull();
     expect(screen.queryByTestId('reaction-active')).toBeNull();
   });
@@ -1199,7 +1200,7 @@ describe('群信息和编辑窗口', () => {
     fireEvent.click(screen.getByLabelText('write_file'));
     const add = screen.getByTestId('member-add');
     fireEvent.click(add);
-    expect(await screen.findByRole('alert')).toHaveProperty('textContent', '[-32602] 暂时不可用');
+    expect(await screen.findByRole('alert')).toHaveProperty('textContent', '暂时不可用');
     fireEvent.click(add);
     fireEvent.click(add);
     expect(request).toHaveBeenCalledTimes(2);
@@ -1208,6 +1209,47 @@ describe('群信息和编辑窗口', () => {
     });
     resolve();
     await waitFor(() => expect(screen.queryByTestId('member-add-dialog')).toBeNull());
+  });
+
+  it('连续添加成员等待最新名单同步再关窗，期间不闪烁且第 2 次拿到去重建议名', async () => {
+    const request = vi.fn(async () => ({}));
+    const { update } = renderGroup({ members: [], client: { request } as unknown as CoreClient });
+    let release!: (value: boolean) => void;
+    const slowReload = vi.fn(() => new Promise<boolean>(resolve => { release = resolve; }));
+    update({ onReload: slowReload });
+    fireEvent.click(screen.getByTestId('empty-group-add-member'));
+    expect(screen.getByTestId('member-add-dialog').getAttribute('data-dirty')).toBe('false');
+    expect((screen.getByLabelText('显示名') as HTMLInputElement).value).toBe('general');
+    fireEvent.click(screen.getByTestId('member-add'));
+    await waitFor(() => expect(request).toHaveBeenCalledWith('group.member.add', expect.objectContaining({ name: 'general' })));
+    await waitFor(() => expect(slowReload).toHaveBeenCalledOnce());
+    // 重拉未返回：即使最新名单里已经有刚加的同模板成员，弹窗保持打开、默认名不闪烁。
+    update({ members: [member('b', 'general')], onReload: slowReload });
+    expect(screen.queryByTestId('member-add-dialog')).not.toBeNull();
+    expect((screen.getByLabelText('显示名') as HTMLInputElement).value).toBe('general');
+    expect(screen.getByTestId('member-add-dialog').getAttribute('data-dirty')).toBe('false');
+    await act(async () => release(true));
+    await waitFor(() => expect(screen.queryByTestId('member-add-dialog')).toBeNull());
+    // 重拉完成后立即再次打开：建议名已避开第 1 名成员。
+    fireEvent.click(screen.getByTestId('member-add-open'));
+    expect((screen.getByLabelText('显示名') as HTMLInputElement).value).toBe('general2');
+    expect(screen.getByTestId('member-add-dialog').getAttribute('data-dirty')).toBe('false');
+    expect(request).toHaveBeenCalledTimes(1);
+  });
+
+  it('添加成功后重拉失败仍关窗，只把错误交给组级横幅且不诱导重复提交', async () => {
+    const request = vi.fn(async () => ({}));
+    const onError = vi.fn();
+    const failingReload = vi.fn(async () => { throw new Error('列表刷新失败'); });
+    const { update } = renderGroup({ members: [], onError, client: { request } as unknown as CoreClient });
+    update({ onReload: failingReload });
+    fireEvent.click(screen.getByTestId('empty-group-add-member'));
+    fireEvent.click(screen.getByTestId('member-add'));
+    await waitFor(() => expect(screen.queryByTestId('member-add-dialog')).toBeNull());
+    expect(failingReload).toHaveBeenCalledOnce();
+    expect(onError).toHaveBeenCalledWith('成员已添加，但重拉组数据失败：列表刷新失败');
+    expect(request).toHaveBeenCalledTimes(1);
+    expect(request).toHaveBeenCalledWith('group.member.add', expect.objectContaining({ groupId: 'g-1', name: 'general' }));
   });
 });
 

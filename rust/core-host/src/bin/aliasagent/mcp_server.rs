@@ -79,16 +79,30 @@ pub(super) fn tools_catalog(participant_only: bool) -> Value {
         }));
         tools.push(json!({
             "name": "aliasagent_dev_group_wait",
-            "description": "Read-only wait for an already-delegated request by groupId and clientRequestId (default 60000 ms) without re-delegating, returning structured receipt, delivery, and public replies.",
+            "description": "Read-only wait for an already-delegated request by groupId and either clientRequestId or server requestId (default 60000 ms) without re-delegating; when both ids are passed they are forwarded together for consistency checking. Returns structured receipt, delivery, and public replies with canonical clientRequestId and requestId backfilled from the receipt.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
                     "groupId": { "type": "string" },
                     "clientRequestId": { "type": "string" },
+                    "requestId": { "type": "string" },
                     "callerId": { "type": "string" },
                     "timeoutMs": { "type": "integer", "minimum": 1 }
                 },
-                "required": ["groupId", "clientRequestId"]
+                "required": ["groupId"]
+            }
+        }));
+        tools.push(json!({
+            "name": "aliasagent_dev_group_status",
+            "description": "Read-only dev-group status and restart-block diagnostics: chain state, works with executions diagnostics (restartBlocked / hasUnknownOperation in the same executions row, plus a standard group.work.resolve template using {groupId, id, requestId}), optional delegation lookup by requestId or clientSendId, and paged group.task.get progress counts.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "groupId": { "type": "string" },
+                    "requestId": { "type": "string" },
+                    "clientSendId": { "type": "string" }
+                },
+                "required": ["groupId"]
             }
         }));
         tools.push(json!({
@@ -165,16 +179,16 @@ pub(super) fn tools_catalog(participant_only: bool) -> Value {
         }),
         json!({
             "name": "aliasagent_participant_receipt",
-            "description": "Query an explicit participant receipt (including read-only public delivery summary when can_read is granted).",
+            "description": "Query an explicit participant receipt (including read-only public delivery summary when can_read is granted). Provide clientRequestId or the server requestId (at least one); passing both checks that they point to the same receipt.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
                     "callerId": { "type": "string" },
                     "group": { "type": "string" },
                     "groupId": { "type": "string" },
-                    "clientRequestId": { "type": "string" }
-                },
-                "required": ["clientRequestId"]
+                    "clientRequestId": { "type": "string" },
+                    "requestId": { "type": "string" }
+                }
             }
         }),
         json!({
@@ -248,6 +262,21 @@ fn parse_optional_timeout_ms(v: Option<&Value>, default: u64) -> Result<u64> {
             .as_u64()
             .filter(|n| *n > 0 && *n <= i64::MAX as u64 / 1000)
             .ok_or_else(|| Error::Input("timeoutMs 必须是正整数毫秒".into())),
+    }
+}
+
+/// Optional non-blank string field: absent/null is None, blank or non-string is an input error.
+fn optional_string_field(v: &Value, field: &str) -> Result<Option<String>> {
+    match v.get(field) {
+        None | Some(Value::Null) => Ok(None),
+        Some(Value::String(raw)) => {
+            let trimmed = raw.trim();
+            if trimmed.is_empty() {
+                return Err(Error::Input(format!("{field} 不能为空")));
+            }
+            Ok(Some(trimmed.to_owned()))
+        }
+        Some(_) => Err(Error::Input(format!("{field} 必须是字符串"))),
     }
 }
 
@@ -428,7 +457,6 @@ pub(super) async fn handle_rpc(
                             .to_owned();
                         let text = arguments["text"]
                             .as_str()
-                            .filter(|s| !s.trim().is_empty())
                             .ok_or_else(|| Error::Input("text 不能为空".into()))?
                             .to_owned();
                         let client_request_id = arguments["clientRequestId"]
@@ -453,7 +481,7 @@ pub(super) async fn handle_rpc(
                             });
                         Ok(dev_group::DelegateWaitArgs {
                             group,
-                            text,
+                            text: dev_group::DelegateTextSource::Inline(text),
                             client_request_id,
                             previous_request_id: arguments["previousRequestId"]
                                 .as_str()
@@ -481,12 +509,14 @@ pub(super) async fn handle_rpc(
                             .filter(|s| !s.is_empty())
                             .ok_or_else(|| Error::Input("groupId 不能为空".into()))?
                             .to_owned();
-                        let client_request_id = arguments["clientRequestId"]
-                            .as_str()
-                            .map(str::trim)
-                            .filter(|s| !s.is_empty())
-                            .ok_or_else(|| Error::Input("clientRequestId 不能为空".into()))?
-                            .to_owned();
+                        let client_request_id =
+                            optional_string_field(&arguments, "clientRequestId")?;
+                        let request_id = optional_string_field(&arguments, "requestId")?;
+                        if client_request_id.is_none() && request_id.is_none() {
+                            return Err(Error::Input(
+                                "需要 clientRequestId 或 requestId（至少一个）".into(),
+                            ));
+                        }
                         let timeout_ms = parse_optional_timeout_ms(
                             arguments.get("timeoutMs"),
                             dev_group::DEFAULT_WAIT_TIMEOUT_MS,
@@ -503,7 +533,10 @@ pub(super) async fn handle_rpc(
                             });
                         Ok(dev_group::WaitArgs {
                             group,
-                            client_request_id,
+                            key: dev_group::ReceiptKey::Explicit {
+                                client_request_id,
+                                request_id,
+                            },
                             caller_id,
                             timeout_ms,
                         })
@@ -511,6 +544,28 @@ pub(super) async fn handle_rpc(
                     match parsed {
                         Ok(wait_args) => match dev_group::run_wait_quiet(ep, wait_args).await {
                             Ok((code, v)) => Ok((code != 0, v)),
+                            Err(e) => Ok((true, err_to_value(e))),
+                        },
+                        Err(e) => Ok((true, err_to_value(e))),
+                    }
+                }
+                "aliasagent_dev_group_status" => {
+                    let parsed = (|| -> Result<dev_group::StatusArgs> {
+                        let group = arguments["groupId"]
+                            .as_str()
+                            .map(str::trim)
+                            .filter(|s| !s.is_empty())
+                            .ok_or_else(|| Error::Input("groupId 不能为空".into()))?
+                            .to_owned();
+                        Ok(dev_group::StatusArgs {
+                            group,
+                            request_id: optional_string_field(&arguments, "requestId")?,
+                            send_id: optional_string_field(&arguments, "clientSendId")?,
+                        })
+                    })();
+                    match parsed {
+                        Ok(status_args) => match dev_group::run_status(ep, status_args).await {
+                            Ok(v) => Ok((false, v)),
                             Err(e) => Ok((true, err_to_value(e))),
                         },
                         Err(e) => Ok((true, err_to_value(e))),
@@ -550,11 +605,63 @@ pub(super) async fn handle_rpc(
                         Err(e) => Ok((true, err_to_value(e))),
                     }
                 }
+                "aliasagent_participant_receipt" => match resolve_caller(&mut arguments) {
+                    Ok(caller_id) => {
+                        let prepared = (|| -> Result<Value> {
+                            let client_request_id =
+                                optional_string_field(&arguments, "clientRequestId")?;
+                            let request_id = optional_string_field(&arguments, "requestId")?;
+                            if client_request_id.is_none() && request_id.is_none() {
+                                return Err(Error::Input(
+                                    "需要 clientRequestId 或 requestId（至少一个）".into(),
+                                ));
+                            }
+                            // Forward exactly the ids supplied (both when both are present)
+                            // so the core can verify they point to the same receipt.
+                            let mut input = arguments.clone();
+                            if let Some(object) = input.as_object_mut() {
+                                match &client_request_id {
+                                    Some(id) => {
+                                        object.insert("clientRequestId".into(), json!(id));
+                                    }
+                                    None => {
+                                        object.remove("clientRequestId");
+                                    }
+                                }
+                                match &request_id {
+                                    Some(id) => {
+                                        object.insert("requestId".into(), json!(id));
+                                    }
+                                    None => {
+                                        object.remove("requestId");
+                                    }
+                                }
+                            }
+                            Ok(input)
+                        })();
+                        match prepared {
+                            Ok(input) => {
+                                match participant::invoke_action_quiet(
+                                    ep,
+                                    &caller_id,
+                                    "receipt",
+                                    input,
+                                )
+                                .await
+                                {
+                                    Ok(v) => Ok((false, v)),
+                                    Err(e) => Ok((true, err_to_value(e))),
+                                }
+                            }
+                            Err(e) => Ok((true, err_to_value(e))),
+                        }
+                    }
+                    Err(e) => Ok((true, err_to_value(e))),
+                },
                 "aliasagent_participant_whoami"
                 | "aliasagent_participant_read"
                 | "aliasagent_participant_post"
                 | "aliasagent_participant_delegate"
-                | "aliasagent_participant_receipt"
                 | "aliasagent_participant_events" => {
                     let action = name.strip_prefix("aliasagent_participant_").unwrap();
                     match resolve_caller(&mut arguments) {

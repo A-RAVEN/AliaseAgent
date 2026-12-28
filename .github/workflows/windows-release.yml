@@ -162,7 +162,8 @@ jobs:
       - name: Build release directory
         run: |
           $outputRoot = Join-Path $env:GITHUB_WORKSPACE 'build/windows-release'
-          & (Join-Path $env:GITHUB_WORKSPACE 'scripts/build_windows_release.ps1') -Version $env:RELEASE_VERSION -OutputRoot $outputRoot
+          $cargoTarget = Join-Path $env:GITHUB_WORKSPACE 'rust/target'
+          & (Join-Path $env:GITHUB_WORKSPACE 'scripts/build_windows_release.ps1') -Version $env:RELEASE_VERSION -OutputRoot $outputRoot -CargoTargetDirectory $cargoTarget
           $programRoot = Join-Path $outputRoot "AliasAgent-$($env:RELEASE_VERSION)-win-x64"
           if (!(Test-Path -LiteralPath (Join-Path $programRoot 'release-manifest.json') -PathType Leaf)) {
             throw "build_windows_release.ps1 did not produce $programRoot"

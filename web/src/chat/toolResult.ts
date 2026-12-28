@@ -30,6 +30,69 @@ export function isCommandTool(toolName: string | null | undefined): boolean {
   );
 }
 
+export interface CommandBackendMeta {
+  /** 面向用户的后端归属标签。 */
+  backendLabel: string;
+  /** true = 外部 Codex 原生命令：不受本应用工作区范围限制。 */
+  isExternalNative: boolean;
+  /** 实际执行目录；无目录（缺字段 / 非字符串 / 空串）时为 null。 */
+  directory: string | null;
+}
+
+function commandDirValue(value: unknown): string | null {
+  if (typeof value !== 'string') return null;
+  const trimmed = value.trim();
+  return trimmed.length > 0 ? trimmed : null;
+}
+
+/**
+ * 执行目录：依次看顶层 `cwd`、`workdir` 与嵌套 `arguments.cwd`、`arguments.workdir`
+ * （内置 `run_command` 用顶层 `workdir`，应用桥 `mcp:aliasagent/run_command` 落库为
+ * 嵌套 `arguments.workdir`，外部 Codex 原生 `command` 用顶层 `cwd`）。
+ * 去首尾空白，空串视为无目录；解不出时返回 null。
+ */
+export function extractCommandDir(input: unknown): string | null {
+  if (input === null || input === undefined || typeof input !== 'object' || Array.isArray(input)) {
+    return null;
+  }
+  const record = input as Record<string, unknown>;
+  const nested = record.arguments;
+  const nestedRecord =
+    nested !== null && typeof nested === 'object' && !Array.isArray(nested)
+      ? (nested as Record<string, unknown>)
+      : null;
+  return (
+    commandDirValue(record.cwd) ??
+    commandDirValue(record.workdir) ??
+    commandDirValue(nestedRecord?.cwd) ??
+    commandDirValue(nestedRecord?.workdir)
+  );
+}
+
+/**
+ * 命令工具卡的后端归属与执行目录（只读解析）：
+ *   - `run_command` → 内置命令 · 工作区范围；
+ *   - `mcp:aliasagent/run_command` → 应用桥命令 · 工作区范围；
+ *   - `command` → Codex 原生命令 · 不受工作区限制（`isExternalNative`）。
+ * 非命令工具返回 null（普通工具卡不受影响）；历史旧记录缺字段时仅 directory 为 null。
+ */
+export function commandBackendMeta(
+  toolName: string | null | undefined,
+  input: Record<string, unknown> | null | undefined,
+): CommandBackendMeta | null {
+  const directory = extractCommandDir(input);
+  if (toolName === 'run_command') {
+    return { backendLabel: '内置命令 · 工作区范围', isExternalNative: false, directory };
+  }
+  if (typeof toolName === 'string' && kAppBridgeCommandPattern.test(toolName)) {
+    return { backendLabel: '应用桥命令 · 工作区范围', isExternalNative: false, directory };
+  }
+  if (toolName === 'command') {
+    return { backendLabel: 'Codex 原生命令 · 不受工作区限制', isExternalNative: true, directory };
+  }
+  return null;
+}
+
 /**
  * 命令状态标记所在的正文：应用桥把内置命令结果包在 MCP `{content:[...]}` 里，
  * 判定前先解包；内置工具与外部 `command` 的结果本来就是纯文本。

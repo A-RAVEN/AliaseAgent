@@ -497,6 +497,7 @@ internal sealed class ShellApplication : ApplicationContext
                 throw new InvalidOperationException("生产路径用异步初始化（见 MainForm.InitializeWebView2Async）"));
             var webViewOk = await _form.InitializeWebView2Async(policy, ShellPaths.WebView2UserDataFolder)
                 .ConfigureAwait(true);
+            if (_exitRequested || _form == null || _form.IsDisposed) return false;
             if (!webViewOk)
             {
                 var abort = _form.AbortDecision;
@@ -519,11 +520,12 @@ internal sealed class ShellApplication : ApplicationContext
             }
         }
 
+        if (_exitRequested || _form == null || _form.IsDisposed) return false;
         MainForm = _form;
-        _form!.Text = Brand.WindowTitle(_standaloneCore != null);
-        if (_exitRequested) return false;
+        _form.Text = Brand.WindowTitle(_standaloneCore != null);
         // Subscribe and then check for exits during WebView2 initialization.
         if (launcher != null) AttachCoreCrashHandler(launcher);
+        if (_exitRequested || _form == null || _form.IsDisposed) return false;
         if (showWindow)
         {
             _form!.Show();
@@ -771,14 +773,17 @@ internal sealed class ShellApplication : ApplicationContext
     /// **同时关掉健康监控**：监控会用真实 `~/.aliasagent` 路径（读心跳 / 写事件包），
     /// 单测不该在用户真实目录上产生任何副作用（任务 6.2 的教训：测试隔离优先）。
     /// </summary>
+    internal void SetShutdownSignalForTests(EventWaitHandle? signal) => _shutdownSignal = signal;
+
     internal Task<bool> ShowWindowAfterReadyForTestsAsync(
         CoreLauncher launcher,
-        bool restartAfterCrash = false)
+        bool restartAfterCrash = false,
+        bool showWindow = false)
     {
         _suppressHealthMonitoring = true;
         return ShowWindowAfterReadyAsync(
             launcher,
-            showWindow: false,
+            showWindow: showWindow,
             mode: restartAfterCrash ? StartupMode.RestartAfterCrash : StartupMode.FirstLaunch);
     }
 

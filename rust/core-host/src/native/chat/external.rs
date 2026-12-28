@@ -17,7 +17,7 @@ use app_server::Server;
 pub(crate) use app_server::{codex_path, known_codex, models};
 use bridge::Guard;
 pub(crate) use bridge::mcp;
-use delivery::Delivery;
+use delivery::{Delivery, recovery_bootstrap};
 
 // Bound only while exchanging conversation messages. Account management,
 // process setup, stderr and unrelated thread traffic are outside this scope.
@@ -237,6 +237,28 @@ fn codex_thread_params(cfg: &model::Config, system: &str, group: bool, guard: &G
     params
 }
 
+// A thread id is either the first binding, a normal resume, or a replacement
+// for a thread the external harness confirmed missing. Only the last one needs
+// a visible recovery note and a bounded recent-context bootstrap.
+#[derive(Debug)]
+struct ThreadOpen {
+    id: String,
+    fresh: bool,
+    recovered: bool,
+}
+impl ThreadOpen {
+    // A catalog retry reopens the freshly created thread and reports a plain
+    // resume. Keep both marks across attempts so the replacement is still
+    // announced and bootstrapped.
+    fn merge(&mut self, next: ThreadOpen) {
+        self.id = next.id;
+        self.fresh |= next.fresh;
+        self.recovered |= next.recovered;
+    }
+}
+
+pub(super) const RECOVERED_LABEL: &str = "原外部会话已失效，已新建会话并补喂近期可见记录";
+
 async fn open_thread(
     server: &mut Server,
     cfg: &model::Config,
@@ -245,8 +267,9 @@ async fn open_thread(
     preserve: bool,
     group: bool,
     guard: &Guard,
-) -> Result<(String, bool), RpcError> {
+) -> Result<ThreadOpen, RpcError> {
     let mut params = codex_thread_params(cfg, system, group, guard);
+    let mut recovered = false;
     if let Some(id) = thread {
         let mut resume = params.clone();
         resume["threadId"] = json!(id);
@@ -262,7 +285,11 @@ async fn open_thread(
                 if group {
                     verify_group_sandbox(&v)?;
                 }
-                return Ok((id.into(), false));
+                return Ok(ThreadOpen {
+                    id: id.into(),
+                    fresh: false,
+                    recovered: false,
+                });
             }
             Ok(_) => return Err(failed("Codex 恢复了错误的会话")),
             Err(err)
@@ -271,8 +298,10 @@ async fn open_thread(
                     && err.message == "Codex thread missing" =>
             {
                 eprintln!(
-                    "[native] codex thread resume rejected, starting a new thread with bootstrap"
+                    "[native] codex thread resume rejected, starting a new thread with bootstrap thread={id} reason={}",
+                    err.message
                 );
+                recovered = true;
             }
             Err(err) => return Err(err),
         }
@@ -285,7 +314,11 @@ async fn open_thread(
     if group {
         verify_group_sandbox(&started)?;
     }
-    Ok((required(&started["thread"], "id")?.into(), true))
+    Ok(ThreadOpen {
+        id: required(&started["thread"], "id")?.into(),
+        fresh: true,
+        recovered,
+    })
 }
 
 pub(super) fn emit_phase(turn: &Turn, phase: &str, label: &str) {
@@ -298,11 +331,11 @@ async fn setup(
     defs: &Value,
     system: &str,
     delivery: &Delivery,
-) -> Result<(Runner, Guard, String, bool), RpcError> {
+) -> Result<(Runner, Guard, ThreadOpen), RpcError> {
     if cfg.provider["kind"] == "antigravity" {
         let mut guard = Guard::register(turn, cfg, defs);
         let first = acp::setup(turn, cfg, system, delivery, &guard).await;
-        let (client, id, fresh) = match first {
+        let (client, opened) = match first {
             Err(e) if turn.member().is_some() && acp::disconnected(&e) => {
                 turn.check()?;
                 guard.renew();
@@ -310,14 +343,18 @@ async fn setup(
             }
             result => result?,
         };
-        return Ok((Runner::Antigravity(client), guard, id, fresh));
+        return Ok((Runner::Antigravity(client), guard, opened));
     }
     let key = turn
         .member()
         .map(str::to_owned)
         .unwrap_or_else(|| format!("session-{}", turn.sid));
     let mut thread = delivery.thread.clone();
-    let mut is_new = false;
+    let mut opened = ThreadOpen {
+        id: String::new(),
+        fresh: false,
+        recovered: false,
+    };
     for retry in [false, true] {
         turn.check()?;
         let guard = Guard::register(turn, cfg, defs);
@@ -337,7 +374,7 @@ async fn setup(
                 migration::Migration::prepare(&turn.core, &key, &turn.sid, id).await?;
         }
         emit_phase(turn, "thread", "正在建立外部会话…");
-        let (opened, created) = open_thread(
+        let next = open_thread(
             &mut server,
             cfg,
             system,
@@ -347,9 +384,9 @@ async fn setup(
             &guard,
         )
         .await?;
-        is_new |= created;
+        opened.merge(next);
         if turn.member().is_some() {
-            let result = server.catalog(&opened, turn.mode() == "owner").await;
+            let result = server.catalog(&opened.id, turn.mode() == "owner").await;
             if let Err(e) = result {
                 if retry
                     || e.data
@@ -366,13 +403,13 @@ async fn setup(
                     "[native] codex group catalog unavailable, refreshing once: {}",
                     e.message
                 );
-                thread = Some(opened);
+                thread = Some(opened.id.clone());
                 drop(guard);
                 server.close().await;
                 continue;
             }
         }
-        return Ok((Runner::Codex(server), guard, opened, is_new));
+        return Ok((Runner::Codex(server), guard, opened));
     }
     Err(failed("Codex 无法准备成员工具"))
 }
@@ -436,6 +473,7 @@ async fn turns(
     meter: &mut Meter,
     thread: &str,
     mut input: String,
+    recovered: bool,
 ) -> Result<Reply, RpcError> {
     let expected = if turn.mode() == "owner" {
         "group_route"
@@ -443,11 +481,15 @@ async fn turns(
         "group_react"
     };
     let mut stop = turn.stop.clone();
+    let mut first = true;
     loop {
         turn.check()?;
         let before = guard.corrections();
         let closing = guard.closing();
         guard.start();
+        // Only the request that opens the replacement thread replaces the
+        // "sending" phase. Follow-up reminder turns send it as usual.
+        let recovered = recovered && std::mem::take(&mut first);
         let reply = match server {
             Runner::Codex(server) => {
                 let params = turn_params(turn, cfg, thread, &input)?;
@@ -463,7 +505,11 @@ async fn turns(
                     server.next_request_id(),
                     false,
                 ));
-                emit_phase(turn, "sending", "正在等待外部模型回复…");
+                if recovered {
+                    emit_phase(turn, "recovered", RECOVERED_LABEL);
+                } else {
+                    emit_phase(turn, "sending", "正在等待外部模型回复…");
+                }
                 let response = tokio::select! {biased;
                     _=stop.changed()=>return Err(failed("cancelled")),
                     msg=server.request("turn/start",params)=>msg?,
@@ -475,7 +521,11 @@ async fn turns(
                 result?
             }
             Runner::Antigravity(client) => {
-                emit_phase(turn, "sending", "正在等待外部模型回复…");
+                if recovered {
+                    emit_phase(turn, "recovered", RECOVERED_LABEL);
+                } else {
+                    emit_phase(turn, "sending", "正在等待外部模型回复…");
+                }
                 client.prompt(turn, guard, meter, thread, &input).await?
             }
         };
@@ -566,13 +616,24 @@ async fn deliver(
     meter: &mut Meter,
     attempt: &mut model::Attempt,
     delivery: Delivery,
-    (mut server, guard, thread, fresh): (Runner, Guard, String, bool),
+    (mut server, guard, opened): (Runner, Guard, ThreadOpen),
 ) -> Result<Reply, RpcError> {
+    let ThreadOpen {
+        id: thread,
+        fresh,
+        recovered,
+    } = opened;
     let mut input = if fresh {
         delivery.bootstrap.clone()
     } else {
         delivery.increment.clone()
     };
+    if recovered {
+        // A normal resume never reads these rows. Only a replacement thread
+        // needs the bounded recent public context and the honest boundary note.
+        let conn = db(&turn.core)?;
+        input.push_str(&recovery_bootstrap(&conn, turn, delivery.trigger_seq)?);
+    }
     if turn.mode() != "ordinary" {
         let expected = if turn.mode() == "owner" {
             "group_route"
@@ -588,7 +649,7 @@ async fn deliver(
             input.push_str(&work::assignment(turn)?);
         }
     }
-    let outcome = turns(&mut server, &guard, turn, cfg, meter, &thread, input).await;
+    let outcome = turns(&mut server, &guard, turn, cfg, meter, &thread, input, recovered).await;
     attempt.recovery.had_error |= guard.had_tool_error();
     if guard.corrections() > 4 && !guard.blocked() && !turn.cancelled() {
         attempt.exhausted = true;
@@ -649,6 +710,7 @@ mod tests {
                 retry: false,
                 bootstrap: String::new(),
                 increment: String::new(),
+                trigger_seq: None,
             };
             db(core).unwrap().execute("UPDATE group_members SET external_thread_id='previous',external_last_seq=3 WHERE id='A'",[]).unwrap();
             if cancel {
@@ -754,6 +816,380 @@ mod tests {
         assert!(check_catalog(std::slice::from_ref(&row), false).is_err());
         assert!(check_catalog(std::slice::from_ref(&row), true).is_ok());
         assert!(check_catalog(&[row.clone(), row], true).is_err());
+    }
+
+    // Protocol regression only: feed controlled thread/resume failures through
+    // the worker pipe and verify the replacement mark survives the catalog retry.
+    #[tokio::test]
+    async fn codex_resume_loss_marks_recovered_across_catalog_retry() {
+        use crate::native::chat::tests::{SingleDisplay, tracked_group, work_turn};
+        let fixture = SingleDisplay::new().await;
+        let mut core = fixture.turn.core.clone();
+        let sid = tracked_group(&core);
+        let turn = work_turn(&core, &sid, "A");
+        let mut cfg = model::Config::load(&core, &sid, Some("A")).unwrap();
+        cfg.provider = json!({"kind":"codex"});
+        let guard = Guard::register(&turn, &cfg, &json!([]));
+        let (tx, mut rx) = tokio::sync::mpsc::channel(32);
+        core.tx = tx;
+        let mut server = Server::protocol_test(&core);
+        let started: Value = serde_json::from_slice(&rx.recv().await.unwrap()).unwrap();
+        let run = started["run"].clone();
+        for (sequence, message) in [
+            json!({"id":1,"error":{"message":"no rollout found for thread old"}}),
+            json!({"id":2,"result":{"thread":{"id":"new"},"sandbox":{"type":"readOnly"}}}),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            core.event(json!({"generation":core.generation,"run":run,"sequence":sequence+1,
+                "event":{"kind":"message","message":message}}));
+        }
+        let opened = open_thread(&mut server, &cfg, "", Some("old"), false, true, &guard)
+            .await
+            .unwrap();
+        assert_eq!(
+            (opened.id.as_str(), opened.fresh, opened.recovered),
+            ("new", true, true)
+        );
+        let mut methods = vec![];
+        while let Ok(frame) = rx.try_recv() {
+            let frame: Value = serde_json::from_slice(&frame).unwrap();
+            if frame["action"] == "write" {
+                methods.push(
+                    frame["payload"]["message"]["method"]
+                        .as_str()
+                        .unwrap()
+                        .to_owned(),
+                );
+            }
+        }
+        assert_eq!(methods, ["thread/resume", "thread/start"]);
+        // Catalog retry reopens the new thread with preserve=true: a normal
+        // resume that reports no marks, so the loop must keep the first ones.
+        core.event(json!({"generation":core.generation,"run":run,"sequence":3,
+            "event":{"kind":"message","message":{"id":3,"result":{"thread":{"id":"new"},"sandbox":{"type":"readOnly"}}}}}));
+        let next = open_thread(&mut server, &cfg, "", Some("new"), true, true, &guard)
+            .await
+            .unwrap();
+        assert_eq!((next.fresh, next.recovered), (false, false));
+        let mut merged = opened;
+        merged.merge(next);
+        assert_eq!(
+            (merged.id.as_str(), merged.fresh, merged.recovered),
+            ("new", true, true)
+        );
+        turn.finish();
+    }
+
+    #[tokio::test]
+    async fn codex_setup_reports_the_recovered_replacement() {
+        use crate::native::chat::tests::Scratch;
+        use crate::native::fixture;
+        let scratch = Scratch::new();
+        let (mut core, _) = fixture::with_pipe(&scratch.0);
+        let sid = new_id();
+        db(&core)
+            .unwrap()
+            .execute(
+                "INSERT INTO sessions(id,agent_type,kind,created_at,updated_at) VALUES(?1,'general','single',1,1)",
+                [&sid],
+            )
+            .unwrap();
+        let (tx, mut rx) = tokio::sync::mpsc::channel(64);
+        core.tx = tx;
+        let turn = Turn::begin(&core, &sid, Value::Null).unwrap();
+        let mut cfg = model::Config::load(&core, &sid, None).unwrap();
+        cfg.provider = json!({"kind":"codex","command":env!("CARGO")});
+        let delivery = Delivery {
+            previous: None,
+            watermark: None,
+            bootstrap: "full".into(),
+            increment: String::new(),
+            thread: Some("old".into()),
+            retry: false,
+            trigger_seq: None,
+        };
+        let worker = async {
+            let (runner, guard, opened) = setup(&turn, &cfg, &json!([]), "role", &delivery)
+                .await
+                .unwrap();
+            assert_eq!(opened.id, "new");
+            assert!(opened.fresh);
+            assert!(opened.recovered);
+            drop(guard);
+            let Runner::Codex(server) = runner else {
+                panic!("wrong runner")
+            };
+            server.close().await;
+        };
+        let host = async {
+            let mut seq = 0i64;
+            let mut starts = 0;
+            let mut methods = vec![];
+            while let Some(bytes) = rx.recv().await {
+                let frame: Value = serde_json::from_slice(&bytes).unwrap();
+                match frame["action"].as_str() {
+                    Some("start") => {
+                        starts += 1;
+                        seq = 1;
+                        core.event(json!({"generation":core.generation,"run":frame["run"],
+                            "sequence":1,"event":{"kind":"started","pid":42}}));
+                    }
+                    Some("write") => {
+                        let msg = &frame["payload"]["message"];
+                        let method = msg["method"].as_str().unwrap_or_default();
+                        methods.push(method.to_owned());
+                        seq += 1;
+                        let reply = match method {
+                            "thread/resume" => json!({"id":msg["id"],"error":{"message":"no rollout found for thread old"}}),
+                            "thread/start" => json!({"id":msg["id"],"result":{"thread":{"id":"new"}}}),
+                            other => panic!("unexpected method {other}"),
+                        };
+                        core.event(json!({"generation":core.generation,"run":frame["run"],"sequence":seq,
+                            "event":{"kind":"message","message":reply}}));
+                    }
+                    Some("closeInput") => {
+                        seq += 1;
+                        core.event(json!({"generation":core.generation,"run":frame["run"],"sequence":seq,
+                            "event":{"kind":"complete"}}));
+                        break;
+                    }
+                    _ => {}
+                }
+            }
+            assert_eq!(starts, 1);
+            methods
+        };
+        let ((), methods) = tokio::time::timeout(std::time::Duration::from_secs(20), async {
+            tokio::join!(worker, host)
+        })
+        .await
+        .unwrap();
+        assert_eq!(methods, ["thread/resume", "thread/start"]);
+        turn.finish();
+    }
+
+    // The recovered phase must stay visible until the first real output and
+    // must not be overwritten by the sending phase of the same request.
+    #[tokio::test]
+    async fn recovered_phase_replaces_only_the_first_sending() {
+        use crate::native::chat::tests::{Scratch, tracked_group, work_turn};
+        use crate::native::fixture;
+        use base64::{Engine, engine::general_purpose::STANDARD};
+        let scratch = Scratch::new();
+        let (core, mut rx) = fixture::with_pipe(&scratch.0);
+        core.peers.lock().unwrap().insert(
+            1,
+            crate::native::Peer {
+                participant: None,
+                workspace: None,
+                compact: true,
+                device: None,
+                pending: Arc::new(tokio::sync::Semaphore::new(1)),
+            },
+        );
+        let sid = tracked_group(&core);
+        let mut turn = work_turn(&core, &sid, "A");
+        turn.lease["mode"] = json!("reaction");
+        let mut cfg = model::Config::load(&core, &sid, Some("A")).unwrap();
+        cfg.provider = json!({"kind":"codex"});
+        let guard = Guard::register(&turn, &cfg, &json!([]));
+        let server = Server::protocol_test(&core);
+        let worker = async {
+            let mut runner = Runner::Codex(server);
+            let result = turns(
+                &mut runner,
+                &guard,
+                &turn,
+                &cfg,
+                &mut Meter::default(),
+                "new",
+                "input".into(),
+                true,
+            )
+            .await;
+            let error = match result {
+                Ok(_) => panic!("a member reply without a submission must be corrected"),
+                Err(error) => error,
+            };
+            assert_eq!(error.message, "protocol_corrections_exhausted");
+        };
+        let host = async {
+            let mut phases: Vec<(String, String)> = vec![];
+            let mut seq = 0i64;
+            let mut rounds = 0;
+            while let Some(bytes) = rx.recv().await {
+                let frame: Value = serde_json::from_slice(&bytes).unwrap();
+                if frame["kind"] == "text" {
+                    let msg: Value =
+                        serde_json::from_str(frame["text"].as_str().unwrap()).unwrap();
+                    if msg["method"] == "agent.event"
+                        && msg["params"]["type"] == "external.phase"
+                    {
+                        phases.push((
+                            msg["params"]["data"]["phase"].as_str().unwrap().to_owned(),
+                            msg["params"]["data"]["label"].as_str().unwrap().to_owned(),
+                        ));
+                    }
+                    continue;
+                }
+                if frame["action"].as_str() != Some("write") {
+                    continue;
+                }
+                let msg = &frame["payload"]["message"];
+                assert_eq!(msg["method"], "turn/start");
+                rounds += 1;
+                let run = frame["run"].clone();
+                for message in [
+                    json!({"id":msg["id"],"result":{"turn":{"id":"t1"}}}),
+                    json!({"method":"item/agentMessage/delta","params":{"threadId":"new","turnId":"t1","itemId":"i","delta":"reply"}}),
+                    json!({"method":"turn/completed","params":{"threadId":"new","turn":{"id":"t1","status":"completed"}}}),
+                ] {
+                    seq += 1;
+                    core.event(json!({"generation":core.generation,"run":run,"sequence":seq,
+                        "event":{"kind":"message","frame":STANDARD.encode(format!("{}\n",message)),"message":message}}));
+                }
+                if rounds == 5 {
+                    break;
+                }
+            }
+            phases
+        };
+        let ((), phases) = tokio::time::timeout(std::time::Duration::from_secs(20), async {
+            tokio::join!(worker, host)
+        })
+        .await
+        .unwrap();
+        let sending = ("sending".to_owned(), "正在等待外部模型回复…".to_owned());
+        assert_eq!(
+            phases,
+            vec![
+                ("recovered".to_owned(), RECOVERED_LABEL.to_owned()),
+                sending.clone(),
+                sending.clone(),
+                sending.clone(),
+                sending,
+            ]
+        );
+        turn.finish();
+    }
+
+    #[tokio::test]
+    async fn deliver_bootstraps_recent_context_only_for_a_recovered_thread() {
+        use crate::native::chat::tests::Scratch;
+        use crate::native::fixture;
+        use base64::{Engine, engine::general_purpose::STANDARD};
+        let scratch = Scratch::new();
+        for recovered in [false, true] {
+            let (mut core, _) = fixture::with_pipe(&scratch.0);
+            let sid = new_id();
+            let (tx, mut rx) = tokio::sync::mpsc::channel(64);
+            core.tx = tx;
+            {
+                let conn = db(&core).unwrap();
+                conn.execute(
+                    "INSERT INTO sessions(id,agent_type,kind,created_at,updated_at) VALUES(?1,'general','single',1,1)",
+                    [&sid],
+                )
+                .unwrap();
+                conn.execute(
+                    "INSERT INTO messages(id,seq,session_id,role,content,created_at) VALUES(?2,1,?1,'user','之前聊到项目代号蓝鲸',1)",
+                    params![sid, format!("old-row-{recovered}")],
+                )
+                .unwrap();
+            }
+            let turn = Turn::begin(&core, &sid, Value::Null).unwrap();
+            let mut cfg = model::Config::load(&core, &sid, None).unwrap();
+            cfg.provider = json!({"kind":"codex"});
+            let guard = Guard::register(&turn, &cfg, &json!([]));
+            let delivery = Delivery {
+                previous: None,
+                watermark: Some(1),
+                bootstrap: "【情境】你正在与用户单聊。".into(),
+                increment: "增量触发消息".into(),
+                thread: Some("old".into()),
+                retry: false,
+                trigger_seq: None,
+            };
+            let server = Server::protocol_test(&core);
+            let worker = async {
+                let opened = ThreadOpen {
+                    id: "new".into(),
+                    fresh: recovered,
+                    recovered,
+                };
+                let reply = deliver(
+                    &turn,
+                    &cfg,
+                    &mut Meter::default(),
+                    &mut model::Attempt::default(),
+                    delivery,
+                    (Runner::Codex(server), guard, opened),
+                )
+                .await
+                .unwrap();
+                assert_eq!(reply.text, "回复");
+            };
+            let host = async {
+                let mut seq = 0i64;
+                let mut input = String::new();
+                while let Some(bytes) = rx.recv().await {
+                    let frame: Value = serde_json::from_slice(&bytes).unwrap();
+                    match frame["action"].as_str() {
+                        Some("write") => {
+                            let msg = &frame["payload"]["message"];
+                            assert_eq!(msg["method"], "turn/start");
+                            input = msg["params"]["input"][0]["text"]
+                                .as_str()
+                                .unwrap()
+                                .to_owned();
+                            let run = frame["run"].clone();
+                            for message in [
+                                json!({"id":msg["id"],"result":{"turn":{"id":"t1"}}}),
+                                json!({"method":"item/agentMessage/delta","params":{"threadId":"new","turnId":"t1","itemId":"i","delta":"回复"}}),
+                                json!({"method":"turn/completed","params":{"threadId":"new","turn":{"id":"t1","status":"completed"}}}),
+                            ] {
+                                seq += 1;
+                                core.event(json!({"generation":core.generation,"run":run,"sequence":seq,
+                                    "event":{"kind":"message","frame":STANDARD.encode(format!("{}\n",message)),"message":message}}));
+                            }
+                        }
+                        Some("closeInput") => {
+                            seq += 1;
+                            core.event(json!({"generation":core.generation,"run":frame["run"],
+                                "sequence":seq,"event":{"kind":"complete"}}));
+                            break;
+                        }
+                        _ => {}
+                    }
+                }
+                input
+            };
+            let ((), input) = tokio::time::timeout(std::time::Duration::from_secs(20), async {
+                tokio::join!(worker, host)
+            })
+            .await
+            .unwrap();
+            if recovered {
+                assert!(input.starts_with("【情境】你正在与用户单聊。"));
+                assert!(input.contains(delivery::RECOVERY_HEADER));
+                assert!(input.contains("用户：之前聊到项目代号蓝鲸"));
+            } else {
+                assert_eq!(input, "增量触发消息");
+            }
+            let saved: String = db(&core)
+                .unwrap()
+                .query_row(
+                    "SELECT external_thread_id FROM sessions WHERE id=?1",
+                    [&sid],
+                    |r| r.get(0),
+                )
+                .unwrap();
+            assert_eq!(saved, "new");
+            turn.finish();
+            forget(&sid);
+        }
     }
 }
 

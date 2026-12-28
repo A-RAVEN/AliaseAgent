@@ -22,6 +22,7 @@ import { externalLinkTarget } from '../layout/externalLinkTarget';
 import type { EditHunkModel, ToolCardModel } from '../chat/model';
 import { browserScreenshotParams, type BrowserScreenshotParams } from '../browser/panel';
 import {
+  commandBackendMeta,
   commandResultView,
   commandStatusDetail,
   commandStatusLabel,
@@ -273,6 +274,7 @@ export function ToolCard({
   const imagePath = typeof tool.imagePath === 'string' ? tool.imagePath : null;
   const inputAvailable = tool.inputAvailable !== false;
   const input = tool.input ?? {};
+  const backendMeta = commandBackendMeta(tool.toolName, input);
   const hasStructured =
     hunks.length > 0 ||
     (tool.hunksOmitted ?? null) !== null ||
@@ -336,6 +338,19 @@ export function ToolCard({
               {statusBadge}
             </span>
           )}
+          {backendMeta !== null && (
+            <span
+              data-testid="tool-card-command-backend"
+              data-external-native={backendMeta.isExternalNative ? 'true' : 'false'}
+              className={
+                backendMeta.isExternalNative
+                  ? 'shrink-0 rounded-card bg-warn/20 px-1 text-xs font-semibold text-warn'
+                  : 'shrink-0 text-xs text-muted'
+              }
+            >
+              {backendMeta.backendLabel}
+            </span>
+          )}
           {hunkLabel !== null && (
             <span data-testid="tool-card-hunk-summary" className="shrink-0 text-xs text-muted">
               {hunkLabel}
@@ -384,6 +399,12 @@ export function ToolCard({
           {commandDetail !== null && (
             <p data-testid="tool-card-command-detail" className="mt-1 text-xs text-muted">
               {commandDetail}
+            </p>
+          )}
+
+          {backendMeta !== null && backendMeta.directory !== null && (
+            <p data-testid="tool-card-command-dir" className="mt-1 break-all text-xs text-muted">
+              目录：{backendMeta.directory}
             </p>
           )}
 

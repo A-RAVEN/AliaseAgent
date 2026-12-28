@@ -1,6 +1,7 @@
 import { useVirtualizer } from '@tanstack/react-virtual';
 import { usePrivateHistory } from './usePrivateHistory';
 import { mergeLatest } from '../chat/paging';
+import { userErrorMessage } from '../chat/userError';
 import { CodexAccount } from '../components/CodexAccount';
 import { UsageDetails } from '../components/ContextRing';
 import { type Clip } from './videoDraft';
@@ -484,16 +485,14 @@ export function GroupView({
         workspace: path,
       });
     } catch (error) {
-      return `保存工作路径失败：${error instanceof Error ? error.message : String(error)}`;
+      return `保存工作路径失败：${userErrorMessage(error)}`;
     }
     // 写成功才重拉；重拉失败走组级错误横幅（不再把已成功的写说成失败）。
     try {
       await onReload();
     } catch (reloadError) {
       onError(
-        `工作路径已切换，但重拉组数据失败：${
-          reloadError instanceof Error ? reloadError.message : String(reloadError)
-        }`,
+        `工作路径已切换，但重拉组数据失败：${userErrorMessage(reloadError)}`,
       );
     }
     return null;
@@ -565,7 +564,7 @@ export function GroupView({
       });
       await onReload();
     } catch (error) {
-      onError(`切换自发反应失败：${error instanceof Error ? error.message : String(error)}`);
+      onError(`切换自发反应失败：${userErrorMessage(error)}`);
     } finally {
       setTogglingReactions(false);
     }
@@ -582,7 +581,7 @@ export function GroupView({
       });
       await onReload();
     } catch (error) {
-      onError(`切换并行反应失败：${error instanceof Error ? error.message : String(error)}`);
+      onError(`切换并行反应失败：${userErrorMessage(error)}`);
     } finally {
       setTogglingParallel(false);
     }
@@ -605,9 +604,7 @@ export function GroupView({
       });
       await onReload();
     } catch (error) {
-      onError(
-        `保存反应轮数上限失败：${error instanceof Error ? error.message : String(error)}`,
-      );
+      onError(`保存反应轮数上限失败：${userErrorMessage(error)}`);
     } finally {
       setSavingRoundCap(false);
     }
@@ -618,7 +615,7 @@ export function GroupView({
       await client.request('agent.cancel', { sessionId: group.id });
       await onReload();
     } catch (error) {
-      onError(`取消失败：${error instanceof Error ? error.message : String(error)}`);
+      onError(`取消失败：${userErrorMessage(error)}`);
     }
   };
 
@@ -632,11 +629,7 @@ export function GroupView({
       else await client.request('group.update', ownerUpdateParams(group.id, memberId));
       await onReload();
     } catch (error) {
-      onError(
-        `设置群主失败：${
-          error instanceof Error ? error.message : String(error)
-        }`,
-      );
+      onError(`设置群主失败：${userErrorMessage(error)}`);
     } finally {
       setSavingOwner(false);
     }
@@ -656,7 +649,7 @@ export function GroupView({
         }
         member = current;
       } catch (error) {
-        onError(`读取成员设置失败：${error instanceof Error ? error.message : String(error)}`);
+        onError(`读取成员设置失败：${userErrorMessage(error)}`);
         return;
       } finally {
         setReadingEditor(false);
@@ -719,7 +712,7 @@ export function GroupView({
       // **保存后不自动收起面板**：用户要能立刻看到新的生效工具与思考强度（既有 8.4 也依赖）。
       await onReload();
     } catch (error) {
-      onError(`保存覆盖层失败：${error instanceof Error ? error.message : String(error)}`);
+      onError(`保存覆盖层失败：${userErrorMessage(error)}`);
     } finally {
       setBusy(false);
     }
@@ -737,7 +730,7 @@ export function GroupView({
       });
       await onReload();
     } catch (error) {
-      onError(`移除成员失败：${error instanceof Error ? error.message : String(error)}`);
+      onError(`移除成员失败：${userErrorMessage(error)}`);
     } finally {
       setBusy(false);
     }
@@ -944,7 +937,7 @@ export function GroupView({
       return;
     }
     if(tab!=='members' || selectedMemberId!==revealTool.memberId || privatePage.busy)return;
-    if(privatePage.error){onError(privatePage.error);editorRequest.done();return;}
+    if(privatePage.error){onError(userErrorMessage(privatePage.error));editorRequest.done();return;}
     const match=privateSegments.find(s=>s.tools.some(t=>t.id===revealTool.toolCallId && t.messageSeq===revealTool.messageSeq));
     const section=toolSection.current;
     if(!match || !section)return;
@@ -2129,7 +2122,7 @@ export function GroupView({
                 </p>
               ) : snapshotState.status === 'error' ? (
                 <div className="rounded-card border border-danger/40 bg-danger/10 px-3 py-2 text-xs text-danger">
-                  <p data-testid="member-snapshot-error">读取失败：{snapshotState.error}</p>
+                  <p data-testid="member-snapshot-error">读取失败：{userErrorMessage(snapshotState.error)}</p>
                   <button
                     type="button"
                     data-testid="member-snapshot-retry"
@@ -2328,7 +2321,16 @@ export function GroupView({
       {editor === 'member' && <AddMemberDialog key={group.id} client={client} groupId={group.id} commonNotes={group.commonNotes}
         templates={templates} summaries={templateSummaries} toolNames={toolNames}
         memberIds={activeMembers.map(m => m.id)} existingNames={[...activeMembers.map(m => m.name), ...(group.externalParticipants ?? []).filter(m => !m.revokedAt).map(m => m.name)]}
-        offline={sendBlocked} onTemplatesChanged={onTemplatesChanged} onSaved={() => void onReload()} onClose={closeEditor} />}
+        offline={sendBlocked} onTemplatesChanged={onTemplatesChanged} onSaved={async () => {
+          // The member is already stored: wait for the roster refresh before the
+          // dialog closes; a failed reload goes to the group error banner so a
+          // successful add never looks failed nor invites a duplicate submit.
+          try {
+            await onReload();
+          } catch (reloadError) {
+            onError(`成员已添加，但重拉组数据失败：${userErrorMessage(reloadError)}`);
+          }
+        }} onClose={closeEditor} />}
       {editor === 'announcement' && <AnnouncementEditor value={group.commonNotes ?? ''} onClose={closeEditor}
         onSave={async commonNotes => {
           await client.request('group.update', { groupId: group.id, commonNotes });

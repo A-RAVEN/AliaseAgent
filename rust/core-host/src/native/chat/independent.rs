@@ -155,11 +155,47 @@ fn events(c: &Connection, a: &Value, p: &Value) -> RpcResult {
         .unwrap_or(after);
     Ok(json!({"events":rows,"cursor":format!("{pid}:{next}")}))
 }
-fn receipt(c: &Connection, a: &Value, key: &str) -> RpcResult {
-    c.query_row("SELECT r.target,r.participant,r.seq,r.request,d.target_send,d.status,d.deadline,d.previous FROM caller_receipts r LEFT JOIN delegations d ON r.request=d.id WHERE r.participant=? AND r.client_key=?",params![a["id"].as_str(),key],|r|Ok(json!({
- "groupId":r.get::<_,String>(0)?,"participantId":r.get::<_,String>(1)?,"triggerSeq":r.get::<_,i64>(2)?,
- "requestId":r.get::<_,Option<String>>(3)?,"clientSendId":r.get::<_,Option<String>>(4)?,"status":r.get::<_,Option<String>>(5)?.unwrap_or_else(||"published".into()),"deadline":r.get::<_,Option<i64>>(6)?,"previousRequestId":r.get::<_,Option<String>>(7)?,"clientRequestId":key
- }))).optional()?.ok_or_else(||invalid("当前参与身份下找不到这条回执"))
+fn receipt_row(r: &rusqlite::Row) -> rusqlite::Result<Value> {
+    Ok(json!({
+ "groupId":r.get::<_,String>(1)?,"participantId":r.get::<_,String>(2)?,"triggerSeq":r.get::<_,i64>(3)?,
+ "requestId":r.get::<_,Option<String>>(4)?,"clientSendId":r.get::<_,Option<String>>(5)?,"status":r.get::<_,Option<String>>(6)?.unwrap_or_else(||"published".into()),"deadline":r.get::<_,Option<i64>>(7)?,"previousRequestId":r.get::<_,Option<String>>(8)?,"clientRequestId":r.get::<_,String>(0)?
+ }))
+}
+// Receipts always bind the current participant; `clientRequestId`/`requestId`
+// only narrow within that boundary and both must hit the same row.
+fn receipt(
+    c: &Connection,
+    a: &Value,
+    client_key: Option<&str>,
+    request_id: Option<&str>,
+) -> RpcResult {
+    const HEAD: &str = "SELECT r.client_key,r.target,r.participant,r.seq,r.request,d.target_send,d.status,d.deadline,d.previous FROM caller_receipts r LEFT JOIN delegations d ON r.request=d.id WHERE r.participant=?1";
+    let pid = a["id"].as_str();
+    let found = match (client_key, request_id) {
+        (Some(key), Some(req)) => c
+            .query_row(
+                &format!("{HEAD} AND r.client_key=?2 AND r.request=?3"),
+                params![pid, key, req],
+                receipt_row,
+            )
+            .optional()?,
+        (Some(key), None) => c
+            .query_row(
+                &format!("{HEAD} AND r.client_key=?2"),
+                params![pid, key],
+                receipt_row,
+            )
+            .optional()?,
+        (None, Some(req)) => c
+            .query_row(
+                &format!("{HEAD} AND r.request=?2"),
+                params![pid, req],
+                receipt_row,
+            )
+            .optional()?,
+        (None, None) => return Err(invalid("缺少有效字符串 clientRequestId 或 requestId")),
+    };
+    found.ok_or_else(|| invalid("当前参与身份下找不到这条回执"))
 }
 
 fn delivery_summary(c: &Connection, a: &Value, base: &Value) -> RpcResult {
@@ -224,7 +260,7 @@ pub(super) async fn invoke(core: &Core, id: &str, action: &str, input: &Value) -
             "read" => "afterSeq limit requestId",
             "post" => "clientRequestId text notifyParticipantId",
             "delegate" => "clientRequestId text previousRequestId",
-            "receipt" => "clientRequestId",
+            "receipt" => "clientRequestId requestId",
             "events" => "cursor",
             _ => return Err(invalid("调用者不能执行此操作")),
         };
@@ -264,7 +300,12 @@ pub(super) async fn invoke(core: &Core, id: &str, action: &str, input: &Value) -
         }
         let a = access(&c, id, &p, "send")?;
         if action == "receipt" {
-            let mut v = receipt(&c, &a, required(&p, "clientRequestId")?)?;
+            let mut v = receipt(
+                &c,
+                &a,
+                opt(&p, "clientRequestId")?,
+                opt(&p, "requestId")?,
+            )?;
             if a["read"] == true {
                 v["delivery"] = delivery_summary(&c, &a, &v)?;
             }
@@ -299,7 +340,7 @@ pub(super) fn prepare(
         if saved != hash {
             return Err(invalid("同一发送键已用于其他请求"));
         }
-        return Ok((receipt(c, &a, key)?, true));
+        return Ok((receipt(c, &a, Some(key), None)?, true));
     }
     let mut d = p.clone();
     d["callerId"] = json!(id);
@@ -336,7 +377,7 @@ pub(super) fn record(c: &Connection, d: &Value, seq: i64) -> Result<Vec<Value>, 
 }
 pub(super) fn result(c: &Connection, id: &str, d: &Value) -> RpcResult {
     let a = access(c, id, d, "send")?;
-    receipt(c, &a, required(d, "clientRequestId")?)
+    receipt(c, &a, Some(required(d, "clientRequestId")?), None)
 }
 
 #[cfg(test)]

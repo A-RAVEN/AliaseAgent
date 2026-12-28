@@ -147,6 +147,7 @@ $requiredSnippets = @(
     'tools/rg\.exe',
     'd0f534024c42afd6cb4d38907c25cd2b249b79bbe6cc1dbee8e3e37c2b6e25a1',
     'scripts/build_windows_release\.ps1',
+    '-CargoTargetDirectory',
     'Start-Process\b[^\r\n]*--selftest[^\r\n]*-Wait',
     'aliasagent\.exe',
     '--help',

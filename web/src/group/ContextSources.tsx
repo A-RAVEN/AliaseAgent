@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import type { CoreClient, GroupMemberSummary } from '../protocol';
 import { Avatar,type AvatarData } from '../components/Avatar';
 import { avatarSizes } from '../tokens';
+import { userErrorMessage } from '../chat/userError';
 import { Editor } from './GroupEditors';
 
 interface Original {
@@ -64,7 +65,7 @@ export function KeepMessage({avatars,client,sessionId,memberId,messageId,members
     setRow(undefined);
     client.request<Original>('context.retention.get',{sessionId,memberId:target,messageId})
       .then(value=>{if(current)setRow(value);})
-      .catch(e=>{if(current)setError(errorText(e));});
+      .catch(e=>{if(current)setError(userErrorMessage(e));});
     return ()=>{current=false;};
   },[client,sessionId,target,messageId,reload]);
   const selected = row?.memberId === target && row.messageId === messageId ? row : undefined;
@@ -87,7 +88,7 @@ export function KeepMessage({avatars,client,sessionId,memberId,messageId,members
             (n ? `可在原文列表解除其他 ${n} 条保留后再试。` : '请缩短原文或增大上下文窗口。'));
           return false;
         }
-        setRow(undefined);setError(errorText(e));return false;
+        setRow(undefined);setError(userErrorMessage(e));return false;
       }
     }}>
     <p className="text-muted">压缩聊天记录后，所选成员仍能逐字看到这条消息。保留的文字占用上下文。</p>
@@ -122,7 +123,7 @@ function PageView({avatars,client,sessionId,memberId,source,origin}:Props & Navi
     try {
       const next=await client.request<Page>('context.source.read',{sessionId,memberId,sourceRef:source.sourceRef,...(cursor?{cursor}:{})});
       setPage(next);
-    } catch(e) {setPage(undefined);setError(errorText(e));}
+    } catch(e) {setPage(undefined);setError(userErrorMessage(e));}
     finally {pending.current=false;setBusy(false);}
   }
   return <details ref={detail} className="py-1" onToggle={e=>{
@@ -159,14 +160,14 @@ export function ContextSources(props:Props & Navigation & {revision?:string; jum
     setError('');
     Promise.resolve(client.request<Library>('context.retention.list',{sessionId,memberId}))
       .then(data=>{if(current && data?.items && data?.sources)setLibrary(data);})
-      .catch(e=>{if(current)setError(errorText(e));});
+      .catch(e=>{if(current)setError(userErrorMessage(e));});
     return ()=>{current=false;};
   },[client,sessionId,memberId,revision,refresh,props.origin]);
   async function release(row:Original){
     if(lock.current)return;
     lock.current=true; setSaving(true);setError('');
     try{await change(props,row,false);}
-    catch(e){setError(errorText(e));}
+    catch(e){setError(userErrorMessage(e));}
     finally{lock.current=false;setSaving(false);reload(n=>n+1);}
   }
   if(!error && !library?.items.length && !library?.sources.length)return null;

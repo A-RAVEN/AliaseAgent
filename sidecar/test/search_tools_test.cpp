@@ -422,6 +422,54 @@ TEST_CASE("grep_file: rg missing returns install guidance", "[grep_file]") {
 }
 
 // ============================================================================
+// grep_file — deterministic ordering (rg --sort path)
+// ============================================================================
+
+TEST_CASE("grep_file: multi-file results follow rg --sort path order deterministically", "[grep_file]") {
+    TempDir tmp;
+    // Deliberately written in scrambled/reverse order so raw directory
+    // enumeration order cannot accidentally match the expected sequence.
+    tmp.write("z_last.txt", "determinism_probe target\n");
+    tmp.write("m_mid/b.txt", "determinism_probe target\n");
+    tmp.write("a_first/2.txt", "determinism_probe target\n");
+    tmp.write("c_file.txt", "determinism_probe target\n");
+    tmp.write("b_dir/x.txt", "determinism_probe target\n");
+    tmp.write("a_first/1.txt", "determinism_probe target\n");
+    WorkspaceGuard ws(tmp.path());
+
+    // rg --sort path sorts by entry name within each directory and walks
+    // depth-first — NOT a flat ASCII sort of full relative paths. Root entries
+    // in order: a_first/ (dir), b_dir/ (dir), c_file.txt, m_mid/ (dir),
+    // z_last.txt.
+    const std::vector<std::string> expected = {
+        "a_first/1.txt",
+        "a_first/2.txt",
+        "b_dir/x.txt",
+        "c_file.txt",
+        "m_mid/b.txt",
+        "z_last.txt",
+    };
+
+    std::vector<std::string> first_run;
+    for (int run = 0; run < 5; ++run) {
+        auto j = parse_result(tools::grep_file("{\"pattern\":\"determinism_probe\",\"max_results\":100}"));
+        if (is_rg_missing(j)) { WARN("rg not installed — skipping deterministic-order assertion"); SUCCEED(); return; }
+        REQUIRE(j["ok"] == true);
+        REQUIRE(j["count"] == 6);
+        std::vector<std::string> paths;
+        for (auto& m : j["matches"]) paths.push_back(m["path"].get<std::string>());
+        INFO("run " << run << " paths: " << json(paths).dump());
+        REQUIRE(paths == expected);
+        if (run == 0) {
+            first_run = paths;
+        } else {
+            // Repeated calls must be byte-identical to the first run.
+            REQUIRE(paths == first_run);
+        }
+    }
+}
+
+// ============================================================================
 // grep_file — stderr classification (soft error vs regex error discrimination)
 // ============================================================================
 

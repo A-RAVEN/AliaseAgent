@@ -506,15 +506,39 @@ $env:ALIASAGENT_CALLER = $registration.callerId
 '{"group":"编辑部","clientRequestId":"note-01","text":"校对已结束。"}' | .\aliasagent.exe --profile dev participant post
 '{"group":"编辑部","clientRequestId":"ask-02","text":"请概括最新修改。"}' | .\aliasagent.exe --profile dev participant delegate
 '{"group":"编辑部","clientRequestId":"ask-02"}' | .\aliasagent.exe --profile dev participant receipt
+'{"group":"编辑部","requestId":"<服务端 requestId>"}' | .\aliasagent.exe --profile dev participant receipt
 '{"group":"编辑部","waitMs":30000}' | .\aliasagent.exe --profile dev participant events
 ```
 
-同名群按 whoami 的结果用 groupId 替代 group。read 只读公开文字，可传 afterSeq 翻页、requestId 限定本人的请求。post 用 canNotify 中的 participantId 作为 notifyParticipantId 点名，不请求本群回复。delegate 需要发言和委托权限。新委托回执中的 `deadline` 为 `null`，没有固定执行时限。历史回执保留原值。退出事件等待不会取消工作。断线重试用原键和相同参数，只取原回执。追问使用新键及 previousRequestId。显式 `participant receipt` 在调用者拥有 `can_read` 权限时附带只读公开 `delivery.{publicSeqs, works}` 摘要（严守 `historyAfterSeq` 且不含私有工具正文）。events 返回引用，不含正文，读取后保存 cursor，下次原样传回，按 Ctrl+C 停止等待。旧游标重放仍返回原事件 ID。
+同名群按 whoami 的结果用 groupId 替代 group。read 只读公开文字，可传 afterSeq 翻页、requestId 限定本人的请求。post 用 canNotify 中的 participantId 作为 notifyParticipantId 点名，不请求本群回复。delegate 需要发言和委托权限。新委托回执中的 `deadline` 为 `null`，没有固定执行时限。历史回执保留原值。退出事件等待不会取消工作。断线重试用原键和相同参数，只取原回执。追问使用新键及 previousRequestId。显式 `participant receipt` 支持传 `clientRequestId` 或服务端 `requestId`（至少提供其一；同时提供两者时须指向同一条回执），并始终限定在当前未撤销的参与 ID 范围内；在调用者拥有 `can_read` 权限时附带只读公开 `delivery.{publicSeqs, works}` 摘要（严守 `historyAfterSeq` 且不含私有工具正文）。返回的 `clientRequestId` 为表内真实键值，不随入参回显。events 返回引用，不含正文，读取后保存 cursor，下次原样传回，按 Ctrl+C 停止等待。旧游标重放仍返回原事件 ID。
 
 ### 外部编程 Agent 组合命令与本机 MCP（`dev-group` / `mcp-server`）
 
-- `aliasagent [--profile ...] dev-group open | delegate-wait | summary`：客户端组合建开发群（校验 `atomicGroupCreate`、携带 `clientRequestId` 并可选授予 `read`/`send`/`delegate`）、按 `ALIASAGENT_CALLER` 委托并等待交付（默认超时 `60000` 毫秒）及读取正式工作与公开交付汇总。
-- `aliasagent [--profile ...] mcp-server [--participant-only]`：本机 stdio MCP JSON-RPC 2.0 服务端，默认暴露 9 个标准工具（`aliasagent_dev_group_{open,delegate_wait,summary}` 与 `aliasagent_participant_{whoami,read,post,delegate,receipt,events}`），传入 `--participant-only` 时仅暴露 6 个受限 participant 工具。完整用法与配置示例见 [外部编程 Agent 协作流](external-dev-workflow.md)。
+`dev-group` 共 **6 个子命令**：`open`、`list`、`delegate-wait`、`wait`、`status`、`summary`（均为本机管理 CLI 的客户端组合命令，不新增核心 RPC）：
+
+- `open`：校验 `atomicGroupCreate`、携带 `clientRequestId` 原子建群并可选授予 `read`/`send`/`delegate`。
+- `list`：按工作区过滤并列出既有开发群。
+- `delegate-wait`：按 `ALIASAGENT_CALLER` 以真实外部作者身份委托并等待交付（默认超时 `60000` 毫秒）；正文用 `--text 内容`、`--text -`（标准输入至 EOF）或 `--text-file 路径`（UTF-8 文件，可带 BOM）三选一且严格互斥。
+- `wait`：`--group G --request-id K` 纯只读续等既有委托，`K` 可传 `clientRequestId` 或服务端 `requestId`（先按 `clientRequestId` 查，仅核心返回 `-32602` +「找不到这条回执」时回退按 `requestId` 重查一次，回填规范双 ID）。
+- `status`：`--group G [--request-id K] [--send-id S]` 纯只读输出群链状态、工单与重启阻塞诊断（`restartBlocked` / `hasUnknownOperation` 与标准 `group.work.resolve` `{groupId, id, requestId}` 模板）。
+- `summary`：读取正式工作与公开交付汇总。
+
+```powershell
+$OutputEncoding = [System.Text.UTF8Encoding]::new($false)
+# 含多行与双引号的正文写入 UTF-8 文件，委托时无需手工转义；也可用 --text - 从标准输入读至 EOF
+& .\scripts\aliasagent.cmd --profile dev dev-group delegate-wait --group $groupId --text-file .\requirement.txt --timeout-ms 60000
+# 超时（退出 5）后把返回的 clientRequestId 或服务端 requestId 任一传给 --request-id 即可续等
+& .\scripts\aliasagent.cmd --profile dev dev-group wait --group $groupId --request-id $requestId --timeout-ms 120000
+# 只读查看进度与重启残留阻塞诊断
+& .\scripts\aliasagent.cmd --profile dev dev-group status --group $groupId --request-id $requestId
+& .\scripts\aliasagent.cmd --profile dev dev-group status --group $groupId
+```
+
+- `aliasagent [--profile ...] mcp-server [--participant-only]`：本机 stdio MCP JSON-RPC 2.0 服务端，默认暴露 **12 个标准工具**（`aliasagent_dev_group_{open,list,delegate_wait,wait,status,summary}` 与 `aliasagent_participant_{whoami,read,post,delegate,receipt,events}`），传入 `--participant-only` 时仅暴露 6 个受限 participant 工具且 6 个 `aliasagent_dev_group_*` 全部以 `-32601` 拒绝。
+  - `aliasagent_dev_group_wait`：`groupId` + `clientRequestId?` / `requestId?`（至少其一；双传一并透传由核心校验一致）。
+  - `aliasagent_dev_group_status`：参数 `groupId` / `requestId?` / `clientSendId?`，返回与 CLI `dev-group status` 相同的只读结构。
+  - `aliasagent_participant_receipt`：`clientRequestId?` / `requestId?` 至少其一。
+- 完整用法、`dev-group status` 输出示例与配置见 [外部编程 Agent 协作流](external-dev-workflow.md)。
 
 单个群撤权用 `group.participant.revoke` 的 groupId 和 participantId。撤销整个绑定用 `caller.revoke` 的 callerId，会停止所有群授权。原消息与署名保留，重加按新的参与 ID 和可见起点执行，原游标失效。遇到拒绝先核对绑定和群权限，不要切换为用户代发。
 

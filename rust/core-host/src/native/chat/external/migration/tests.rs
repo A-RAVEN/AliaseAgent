@@ -83,16 +83,19 @@ async fn codex_storage_guarded_delivery_and_archive_counts() {
             if failure == "wrong-path" {
                 assert!(opened.is_err());
             } else {
-                assert_eq!(opened.unwrap(), (id.clone(), false));
+                let opened = opened.unwrap();
+                assert_eq!(opened.id, id);
+                assert!(!opened.fresh);
+                assert!(!opened.recovered);
                 if failure == "cancelled" {
                     turn.state.active.lock().unwrap().get("A").unwrap().send(true).unwrap();
                 } else {
                     db(&core).unwrap().execute_batch("CREATE TRIGGER fail_save BEFORE UPDATE OF external_last_seq ON group_members BEGIN SELECT RAISE(ABORT,'watermark'); END;").unwrap();
                 }
                 let delivery = Delivery { previous:Some(id.clone()), watermark:Some(11), thread:Some(id.clone()),
-                    retry:false, bootstrap:"full".into(), increment:"delta".into() };
+                    retry:false, bootstrap:"full".into(), increment:"delta".into(), trigger_seq: None };
                 let outcome = deliver(&turn, &cfg, &mut Meter::default(), &mut model::Attempt::default(),
-                    delivery, (Runner::Codex(server), guard, id.clone(), false)).await;
+                    delivery, (Runner::Codex(server), guard, ThreadOpen{ id: id.clone(), fresh: false, recovered: false })).await;
                 assert!(outcome.is_err());
                 if failure == "watermark" {
                     assert!(outcome.err().unwrap().message.contains("watermark"));

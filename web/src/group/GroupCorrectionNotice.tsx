@@ -63,7 +63,7 @@ export function GroupCorrectionNotice({ step, member, groupId, client, offline, 
   const ownerFailure = !correction && step.status === 'failed' && step.error?.includes('群主工具同步失败');
   const summary = blocked ? '操作受阻'
     : noticeFailure ? '后台命令结果回报失败'
-    : ownerFailure ? 'group_route 工具同步' + (step.error?.includes('超时') ? '超时' : '失败')
+    : ownerFailure ? '群主路由同步' + (step.error?.includes('超时') ? '超时' : '失败')
     : resolved === 'ended' ? '本次纠正已结束'
     : resolved === 'expired' ? '本次已结束，可重新点名'
     : resolved === 'retrying' ? '正在重试此步骤'

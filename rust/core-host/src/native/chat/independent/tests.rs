@@ -201,7 +201,7 @@ async fn delegation_lifetime_and_followup() {
         assert!(!prepare(&c, "solo", "delegate", &p).unwrap().1);
         p["previousRequestId"] = json!("unknown");
         assert!(prepare(&c, "solo", "delegate", &p).is_err());
-        let receipt_before = receipt(&c, &json!({"id":a}), "k").unwrap();
+        let receipt_before = receipt(&c, &json!({"id":a}), Some("k"), None).unwrap();
         assert_eq!(receipt_before.get("deadline"), Some(&Value::Null));
         c.execute("UPDATE delegations SET created=?", [now_ms() - 300_000]).unwrap();
         cross::live(&c, &t).unwrap();
@@ -209,7 +209,7 @@ async fn delegation_lifetime_and_followup() {
             .unwrap();
         assert!(cross::live(&c, &t).is_err());
         // Old receipts remain readable and replay never resurrects a cancelled request.
-        let old = receipt(&c, &json!({"id":a}), "k").unwrap();
+        let old = receipt(&c, &json!({"id":a}), Some("k"), None).unwrap();
         assert_eq!(old["deadline"], 1);
         assert_eq!(old["status"], "cancelled");
     }
@@ -443,4 +443,165 @@ async fn explicit_receipt_delivery_respects_can_read_and_preserves_replay_and_te
     .unwrap();
     assert_eq!(blind_receipt["clientRequestId"], "req-blind");
     assert!(blind_receipt.get("delivery").is_none());
+}
+
+#[tokio::test]
+async fn receipt_matches_client_or_server_id_within_current_participant_only() {
+    let tmp = Scratch::new();
+    let core = fixture::core(&tmp.0);
+    let sid = tracked_group(&core);
+    db(&core)
+        .unwrap()
+        .execute(
+            "INSERT INTO independent_callers VALUES('one','one',1,NULL),('two','two',1,NULL)",
+            [],
+        )
+        .unwrap();
+    let a = grant(&core, &sid, "one", true).await;
+    let b = grant(&core, &sid, "two", true).await;
+    assert_ne!(a, b);
+    // Delegate as caller `one` so a `delegations` row and a caller receipt exist.
+    let p = json!({"participantId":a,"groupId":sid,"text":"go","clientRequestId":"k-one"});
+    let (d, _) = prepare(&db(&core).unwrap(), "one", "delegate", &p).unwrap();
+    let req = d["requestId"].as_str().unwrap().to_owned();
+    ledger::accept(
+        &core,
+        &sid,
+        Some("go"),
+        &[],
+        false,
+        None,
+        ledger::Target::External(None, &d),
+    )
+    .unwrap();
+    // Positive: clientRequestId, server requestId, and both together hit the same receipt,
+    // and the returned clientRequestId is the real table value.
+    let by_key = invoke(
+        &core,
+        "one",
+        "receipt",
+        &json!({"groupId":sid,"clientRequestId":"k-one"}),
+    )
+    .await
+    .unwrap();
+    let by_req = invoke(
+        &core,
+        "one",
+        "receipt",
+        &json!({"groupId":sid,"requestId":req}),
+    )
+    .await
+    .unwrap();
+    let both = invoke(
+        &core,
+        "one",
+        "receipt",
+        &json!({"groupId":sid,"clientRequestId":"k-one","requestId":req}),
+    )
+    .await
+    .unwrap();
+    assert_eq!(by_req, by_key);
+    assert_eq!(both, by_key);
+    assert_eq!(by_req["clientRequestId"], "k-one");
+    assert_eq!(by_req["requestId"], req);
+    assert_eq!(by_req["participantId"], a);
+    // Neither key is an input error, not a lookup.
+    let missing = invoke(&core, "one", "receipt", &json!({"groupId":sid}))
+        .await
+        .unwrap_err();
+    assert_eq!(missing.code, -32602);
+    // Negative: another caller cannot read `one`'s receipt by either id.
+    for query in [
+        json!({"groupId":sid,"requestId":req}),
+        json!({"groupId":sid,"clientRequestId":"k-one"}),
+        json!({"groupId":sid,"clientRequestId":"k-one","requestId":req}),
+    ] {
+        let err = invoke(&core, "two", "receipt", &query).await.unwrap_err();
+        assert_eq!(err.code, -32602);
+        assert!(err.message.contains("找不到这条回执"));
+    }
+    // Negative: both ids must hit the SAME row of the same participant.
+    let mut p2 = p.clone();
+    p2["clientRequestId"] = json!("k-two");
+    p2["text"] = json!("go again");
+    let (d2, _) = prepare(&db(&core).unwrap(), "one", "delegate", &p2).unwrap();
+    let req2 = d2["requestId"].as_str().unwrap().to_owned();
+    ledger::accept(
+        &core,
+        &sid,
+        Some("go again"),
+        &[],
+        false,
+        None,
+        ledger::Target::External(None, &d2),
+    )
+    .unwrap();
+    let mismatch = invoke(
+        &core,
+        "one",
+        "receipt",
+        &json!({"groupId":sid,"clientRequestId":"k-one","requestId":req2}),
+    )
+    .await
+    .unwrap_err();
+    assert_eq!(mismatch.code, -32602);
+    assert!(mismatch.message.contains("找不到这条回执"));
+    // Negative: a plain `post` receipt has no server requestId (published), so requestId never matches it.
+    invoke(
+        &core,
+        "one",
+        "post",
+        &json!({"groupId":sid,"text":"hello","clientRequestId":"k-post"}),
+    )
+    .await
+    .unwrap();
+    let posted = invoke(
+        &core,
+        "one",
+        "receipt",
+        &json!({"groupId":sid,"clientRequestId":"k-post"}),
+    )
+    .await
+    .unwrap();
+    assert_eq!(posted["status"], "published");
+    assert!(posted["requestId"].is_null());
+    for query in [
+        json!({"groupId":sid,"requestId":"k-post"}),
+        json!({"groupId":sid,"clientRequestId":"k-post","requestId":req}),
+    ] {
+        let err = invoke(&core, "one", "receipt", &query).await.unwrap_err();
+        assert_eq!(err.code, -32602);
+        assert!(err.message.contains("找不到这条回执"));
+    }
+    // Negative: revoking and re-granting yields a new participantId that cannot read old receipts.
+    store::handle(
+        &core,
+        "group.participant.revoke",
+        &json!({"groupId":sid,"participantId":a}),
+    )
+    .await
+    .unwrap()
+    .unwrap();
+    let a2 = grant(&core, &sid, "one", true).await;
+    assert_ne!(a2, a);
+    for query in [
+        json!({"groupId":sid,"requestId":req}),
+        json!({"groupId":sid,"clientRequestId":"k-one"}),
+        json!({"groupId":sid,"clientRequestId":"k-one","requestId":req}),
+    ] {
+        let err = invoke(&core, "one", "receipt", &query).await.unwrap_err();
+        assert_eq!(err.code, -32602);
+        assert!(err.message.contains("找不到这条回执"));
+    }
+    // The other participant is unaffected by that revoke.
+    let other = invoke(
+        &core,
+        "two",
+        "receipt",
+        &json!({"groupId":sid,"clientRequestId":"k-two"}),
+    )
+    .await
+    .unwrap_err();
+    assert_eq!(other.code, -32602);
+    assert!(other.message.contains("找不到这条回执"));
 }

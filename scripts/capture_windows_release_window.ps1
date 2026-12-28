@@ -19,14 +19,16 @@ public static class ReleaseWindow {
     [DllImport("user32.dll")] private static extern uint GetWindowThreadProcessId(IntPtr hwnd, out uint pid);
     [DllImport("user32.dll")] private static extern IntPtr GetWindow(IntPtr hwnd, uint kind);
     [DllImport("user32.dll")] private static extern int GetWindowLong(IntPtr hwnd, int index);
-    public static IntPtr Main(uint pid) {
+    public static IntPtr FindMain(uint pid) {
         long best = 0;
         IntPtr found = IntPtr.Zero;
         EnumWindows((hwnd, _) => {
-            GetWindowThreadProcessId(hwnd, out var owner);
+            uint owner = 0;
+            GetWindowThreadProcessId(hwnd, out owner);
+            Rect r = new Rect();
             if (owner == pid && IsWindowVisible(hwnd) && !IsIconic(hwnd)
                 && GetWindow(hwnd, 4) == IntPtr.Zero && (GetWindowLong(hwnd, -20) & 0x80) == 0
-                && GetWindowRect(hwnd, out var r) && r.right-r.left >= 250 && r.bottom-r.top >= 200) {
+                && GetWindowRect(hwnd, out r) && r.right-r.left >= 250 && r.bottom-r.top >= 200) {
                 var area = (long)(r.right-r.left)*(r.bottom-r.top);
                 if (area > best) { best = area; found = hwnd; }
             }
@@ -39,7 +41,7 @@ public static class ReleaseWindow {
 '@
 [void][ReleaseWindow]::SetProcessDPIAware()
 $process = Get-Process -Id $WindowPid
-$window = [ReleaseWindow]::Main($WindowPid)
+$window = [ReleaseWindow]::FindMain($WindowPid)
 if ($process.Path -ine (Resolve-Path -LiteralPath $ShellPath).Path -or $window -eq 0 -or
     ![ReleaseWindow]::IsWindowVisible($window) -or [ReleaseWindow]::IsIconic($window)) {
     throw "The owned release window is not visible. pid=$WindowPid path=$($process.Path) expected=$ShellPath hwnd=$window visible=$([ReleaseWindow]::IsWindowVisible($window)) minimized=$([ReleaseWindow]::IsIconic($window))"

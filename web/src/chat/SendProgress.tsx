@@ -1,4 +1,5 @@
 import { sendIsTerminal, type SendTracker, type TrackedSend } from './sendTracker';
+import { userErrorMessage } from './userError';
 import type { GroupChainResult } from '../protocol';
 import { useEffect, useRef } from 'react';
 
@@ -20,7 +21,7 @@ function progressText(send: TrackedSend) {
     if (send.reasonCode === 'job_notice_failed') return '后台命令结果回报失败';
     return '群聊执行失败，请查看本次群聊的执行状态';
   }
-  return labels[send.phase] + (send.error ? '：' + send.error : '');
+  return labels[send.phase] + (send.error ? '：' + userErrorMessage(send.error) : '');
 }
 
 export function SendProgress({ tracker, sends, online, messageSeqs, chain, failedWorkSends }: {

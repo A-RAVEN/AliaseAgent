@@ -823,6 +823,93 @@ fn work_restart_never_resurrects_grants() {
     );
 }
 
+#[tokio::test]
+async fn work_restart_status_rpc_reports_same_row_core_restarted_and_avoids_false_positive() {
+    let root = Temp::new();
+    {
+        let c = root.db();
+        c.execute_batch(
+            "INSERT INTO sessions(id,kind,created_at,updated_at) VALUES('g','group',0,0);
+          INSERT INTO group_work(id,sid,title,publisher,state,runner,execution,updated) VALUES
+          ('w1','g','one','a','active','a','e1',1),
+          ('w3','g','video','c','active','c','e3',1),
+          ('w4','g','reconciled-then-live','d','active','d','e4_old',1);
+          INSERT INTO work_grants(execution,work,member,scope,started_at)
+           SELECT execution,id,runner,'request',updated FROM group_work;
+          INSERT INTO work_audit(sid,member,run,call_id,tool,work,execution,policy,decision,at)
+          VALUES('g','a','run','c1','write_file','w1','e1','policy','started',1),
+                ('g','c','run','c3','generate_video','w3','e3','policy','started',1),
+                ('g','d','run','c4_old','write_file','w4','e4_old','policy','started',1)",
+        )
+        .unwrap();
+    }
+    // Create Core and perform first RPC to run real restart recovery once (core_restarted + video unknown).
+    let core = crate::native::fixture::core(&root.0);
+    let _ = crate::native::chat::handle(&core, "group.work.list", &json!({"groupId": "g"}))
+        .await
+        .unwrap()
+        .unwrap();
+    // After restart recovery, reconcile w4's old execution and start a fresh live execution on w4.
+    {
+        let c = Connection::open(root.file()).unwrap();
+        c.execute_batch(
+            "UPDATE work_audit SET decision='operator_reconciled' WHERE execution='e4_old';
+          UPDATE group_work SET execution='e4_new', updated=2 WHERE id='w4';
+          INSERT INTO work_grants(execution,work,member,scope,live,started_at)
+          VALUES('e4_new','w4','d','request',1,2);
+          INSERT INTO work_audit(sid,member,run,call_id,tool,work,execution,policy,decision,at)
+          VALUES('g','d','run2','c4_new','write_file','w4','e4_new','policy','started',2)",
+        )
+        .unwrap();
+    }
+    let listed = crate::native::chat::handle(&core, "group.work.list", &json!({"groupId": "g"}))
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(listed["work"].as_array().unwrap().len(), 3);
+    let same_row_restart = |detail: &Value| {
+        detail["executions"].as_array().into_iter().flatten().any(|e| {
+            e["decision"] == "started"
+                && e["live"] == false
+                && e["endReason"] == "core_restarted"
+        })
+    };
+    let has_unknown = |detail: &Value| {
+        detail["executions"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .any(|e| e["decision"] == "unknown")
+    };
+    let d1 = crate::native::chat::handle(
+        &core,
+        "group.work.get",
+        &json!({"groupId": "g", "id": "w1"}),
+    )
+    .await
+    .unwrap()
+    .unwrap();
+    assert!(same_row_restart(&d1) && !has_unknown(&d1));
+    let d3 = crate::native::chat::handle(
+        &core,
+        "group.work.get",
+        &json!({"groupId": "g", "id": "w3"}),
+    )
+    .await
+    .unwrap()
+    .unwrap();
+    assert!(!same_row_restart(&d3) && has_unknown(&d3));
+    let d4 = crate::native::chat::handle(
+        &core,
+        "group.work.get",
+        &json!({"groupId": "g", "id": "w4"}),
+    )
+    .await
+    .unwrap()
+    .unwrap();
+    assert!(!same_row_restart(&d4) && !has_unknown(&d4));
+}
+
 #[test]
 fn work_v21_migrates_existing_groups_without_claiming_from_text() {
     let root = Temp::new();

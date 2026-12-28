@@ -284,35 +284,28 @@
 
 ### S-42c566c01005f38c.c2950d25a5be316a 取消优先走中断 RPC
 
-**取消、进程回收与 thread 丢失恢复** · 主规格 / improve-chat-error-clarity-and-external-resume (MODIFIED)
+**取消、进程回收与 thread 丢失恢复** · 主规格
 
 - **WHEN** 一个外部 turn 在途时用户取消
 - **THEN** 适配器发出中断 RPC；收到 `interrupted` 后该轮以 cancelled 结束，没有公开回复行
 
 ### S-df1ad64bbd4e4727.219c2ad6e58feb0b 中断失败兜底杀进程
 
-**取消、进程回收与 thread 丢失恢复** · 主规格 / improve-chat-error-clarity-and-external-resume (MODIFIED)
+**取消、进程回收与 thread 丢失恢复** · 主规格
 
 - **WHEN** 中断 RPC 超时或报错
 - **THEN** 适配器终止该进程树，该轮以 cancelled 结束；后续再次起跑会重新启动进程
 
-### S-09221ffe8f3e49a4.6ef10715a3f08818 thread 丢失后新 thread 恢复
+### S-50b7331b61b5b581.8594b8a4cb1a3599 thread 丢失后新 thread 恢复并发出不被覆写的瞬态恢复提示
 
 **取消、进程回收与 thread 丢失恢复** · 主规格
 
-- **WHEN** 持久化的 thread id 已失效，下一次 `thread/resume` 返回错误
-- **THEN** 系统开新 thread、发 bootstrap、把新 thread id 与水位置回数据库；日志点名旧 id 与失败原因，该轮正常完成而不是失败
-
-### S-842ac485e1c180c3.067b8b488666ce36 恢复不伪造历史
-
-**取消、进程回收与 thread 丢失恢复** · 主规格
-
-- **WHEN** thread 丢失后恢复并再次提问
-- **THEN** bootstrap/文档明确说明更早的 native 历史不在新 thread 里；MUST NOT 声称「已恢复全部历史」
+- **WHEN** 持久化的 thread/session id 已失效，下一次 `thread/resume`（或 ACP `session/resume`）返回缺失错误
+- **THEN** 系统开新会话、在首轮发请求前发出瞬态 `external.phase`（`phase="recovered"`，不被首轮 `"sending"` 覆写）、向新会话发送含恢复点声明与权限内有界近期公开对话片段的 bootstrap、把新 id 与水位置回数据库；日志点名旧 id 与失败原因，该轮正常完成而不是失败，且不泄露他人私有行、早于 `history_after_seq` 行或超出 `visibilitySeq` 的消息
 
 ### S-842ac485e1c180c3.09b70758dc31badd 恢复不伪造历史
 
-**取消、进程回收与 thread 丢失恢复** · improve-chat-error-clarity-and-external-resume (MODIFIED)
+**取消、进程回收与 thread 丢失恢复** · 主规格
 
 - **WHEN** thread 丢失后恢复并再次提问
 - **THEN** bootstrap/文档明确说明更早的 native 历史不在新 thread 里且不可恢复、所附片段仅为近期可见公开对话；MUST NOT 声称「已恢复全部历史」
@@ -638,10 +631,3 @@
 
 - **WHEN** 请求来自无效绑定，或合法成员提交非法发言或路由
 - **THEN** 无效绑定不得进入成员上下文或写入任何消息。非法交卷按原规则纠正和去重，工具纠错不能规避交卷限制或暴露令牌
-
-### S-50b7331b61b5b581.8594b8a4cb1a3599 thread 丢失后新 thread 恢复并发出不被覆写的瞬态恢复提示
-
-**取消、进程回收与 thread 丢失恢复** · improve-chat-error-clarity-and-external-resume (MODIFIED)
-
-- **WHEN** 持久化的 thread/session id 已失效，下一次 `thread/resume`（或 ACP `session/resume`）返回缺失错误
-- **THEN** 系统开新会话、在首轮发请求前发出瞬态 `external.phase`（`phase="recovered"`，不被首轮 `"sending"` 覆写）、向新会话发送含恢复点声明与权限内有界近期公开对话片段的 bootstrap、把新 id 与水位置回数据库；日志点名旧 id 与失败原因，该轮正常完成而不是失败，且不泄露他人私有行、早于 `history_after_seq` 行或超出 `visibilitySeq` 的消息

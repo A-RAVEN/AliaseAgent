@@ -1,5 +1,6 @@
 //! Client-composed `dev-group` workflows for external coding agents.
 use super::*;
+use std::path::PathBuf;
 use uuid::Uuid;
 
 /// Reuses the existing `task wait` 60-second default timeout.
@@ -63,9 +64,49 @@ pub(super) struct OpenArgs {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) enum DelegateTextSource {
+    Inline(String),
+    Stdin,
+    File(PathBuf),
+}
+
+/// Loads the delegated requirement text from an inline value, stdin (`--text -`)
+/// or a UTF-8 file (`--text-file`). Every failure is an input error (exit 2).
+pub(super) fn resolve_delegate_text(source: &DelegateTextSource) -> Result<String> {
+    match source {
+        DelegateTextSource::Inline(text) => normalize_delegate_text(text),
+        DelegateTextSource::Stdin => {
+            let mut raw = Vec::new();
+            std::io::stdin()
+                .read_to_end(&mut raw)
+                .map_err(|e| Error::Input(format!("读取标准输入失败：{e}")))?;
+            let text = std::str::from_utf8(&raw)
+                .map_err(|_| Error::Input("标准输入不是有效的 UTF-8 文本".into()))?;
+            normalize_delegate_text(text)
+        }
+        DelegateTextSource::File(path) => {
+            let text = std::fs::read_to_string(path)
+                .map_err(|e| Error::Input(format!("读取 --text-file 文件失败：{e}")))?;
+            normalize_delegate_text(&text)
+        }
+    }
+}
+
+/// Strips one optional leading UTF-8 BOM, then rejects blank bodies (keeps the rest verbatim).
+fn normalize_delegate_text(raw: &str) -> Result<String> {
+    let text = raw.strip_prefix('\u{feff}').unwrap_or(raw);
+    if text.trim().is_empty() {
+        return Err(Error::Input(
+            "委托正文不能为空（仅 BOM 或空白也不允许）".into(),
+        ));
+    }
+    Ok(text.to_owned())
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct DelegateWaitArgs {
     pub group: String,
-    pub text: String,
+    pub text: DelegateTextSource,
     pub client_request_id: String,
     pub previous_request_id: Option<String>,
     pub caller_id: Option<String>,
@@ -78,12 +119,46 @@ pub(super) struct ListArgs {
     pub limit: usize,
 }
 
+/// How a receipt lookup is addressed. CLI `--request-id <K>` is ambiguous (it may
+/// be either id), so it probes `clientRequestId` first and only falls back to the
+/// server `requestId` on a precise not-found; MCP fields are passed through as-is.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) enum ReceiptKey {
+    Probe(String),
+    Explicit {
+        client_request_id: Option<String>,
+        request_id: Option<String>,
+    },
+}
+
+impl ReceiptKey {
+    fn describe(&self) -> String {
+        match self {
+            ReceiptKey::Probe(id) => id.clone(),
+            ReceiptKey::Explicit {
+                client_request_id,
+                request_id,
+            } => client_request_id
+                .clone()
+                .or_else(|| request_id.clone())
+                .unwrap_or_default(),
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct WaitArgs {
     pub group: String,
-    pub client_request_id: String,
+    pub key: ReceiptKey,
     pub caller_id: Option<String>,
     pub timeout_ms: u64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) struct StatusArgs {
+    pub group: String,
+    pub request_id: Option<String>,
+    pub send_id: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -181,7 +256,8 @@ pub(super) fn parse_open_args(args: &[String]) -> Result<OpenArgs> {
 
 pub(super) fn parse_delegate_wait_args(args: &[String]) -> Result<DelegateWaitArgs> {
     let mut group = None;
-    let mut text = None;
+    let mut text: Option<DelegateTextSource> = None;
+    let mut text_flag: Option<&'static str> = None;
     let mut client_request_id = None;
     let mut previous_request_id = None;
     let mut caller_id = None;
@@ -201,10 +277,22 @@ pub(super) fn parse_delegate_wait_args(args: &[String]) -> Result<DelegateWaitAr
                     return Err(Error::Input("重复选项 --group".into()));
                 }
             }
-            "--text" => {
-                if text.replace(val.clone()).is_some() {
-                    return Err(Error::Input("重复选项 --text".into()));
+            "--text" | "--text-file" => {
+                if let Some(previous) = text_flag {
+                    return Err(Error::Input(if previous == key {
+                        format!("重复选项 {key}")
+                    } else {
+                        "--text 与 --text-file 不能同时使用".into()
+                    }));
                 }
+                text_flag = Some(if key == "--text" { "--text" } else { "--text-file" });
+                text = Some(if key == "--text-file" {
+                    DelegateTextSource::File(PathBuf::from(val))
+                } else if val == "-" {
+                    DelegateTextSource::Stdin
+                } else {
+                    DelegateTextSource::Inline(val.clone())
+                });
             }
             "--request-id" | "--client-request-id" => {
                 if client_request_id.replace(val.clone()).is_some() {
@@ -238,7 +326,11 @@ pub(super) fn parse_delegate_wait_args(args: &[String]) -> Result<DelegateWaitAr
     }
     Ok(DelegateWaitArgs {
         group: group.ok_or_else(|| Error::Input("dev-group delegate-wait 需要 --group".into()))?,
-        text: text.ok_or_else(|| Error::Input("dev-group delegate-wait 需要 --text".into()))?,
+        text: text.ok_or_else(|| {
+            Error::Input(
+                "dev-group delegate-wait 需要 --text <内容>、--text - 或 --text-file <路径>".into(),
+            )
+        })?,
         client_request_id: client_request_id.unwrap_or_else(|| Uuid::new_v4().to_string()),
         previous_request_id,
         caller_id: caller_id.or_else(|| env::var("ALIASAGENT_CALLER").ok().filter(|s| !s.trim().is_empty())),
@@ -287,7 +379,7 @@ pub(super) fn parse_list_args(args: &[String]) -> Result<ListArgs> {
 
 pub(super) fn parse_wait_args(args: &[String]) -> Result<WaitArgs> {
     let mut group = None;
-    let mut client_request_id = None;
+    let mut request_id = None;
     let mut caller_id = None;
     let mut timeout_ms = None;
     let mut i = 0;
@@ -306,7 +398,7 @@ pub(super) fn parse_wait_args(args: &[String]) -> Result<WaitArgs> {
                 }
             }
             "--request-id" | "--client-request-id" => {
-                if client_request_id.replace(val.clone()).is_some() {
+                if request_id.replace(val.clone()).is_some() {
                     return Err(Error::Input("重复选项 --request-id".into()));
                 }
             }
@@ -332,12 +424,54 @@ pub(super) fn parse_wait_args(args: &[String]) -> Result<WaitArgs> {
     }
     Ok(WaitArgs {
         group: group.ok_or_else(|| Error::Input("dev-group wait 需要 --group".into()))?,
-        client_request_id: client_request_id.ok_or_else(|| {
-            Error::Input("dev-group wait 需要 --request-id <clientRequestId>".into())
-        })?,
+        key: ReceiptKey::Probe(request_id.ok_or_else(|| {
+            Error::Input(
+                "dev-group wait 需要 --request-id <clientRequestId 或 requestId>".into(),
+            )
+        })?),
         caller_id: caller_id
             .or_else(|| env::var("ALIASAGENT_CALLER").ok().filter(|s| !s.trim().is_empty())),
         timeout_ms: timeout_ms.unwrap_or(DEFAULT_WAIT_TIMEOUT_MS),
+    })
+}
+
+pub(super) fn parse_status_args(args: &[String]) -> Result<StatusArgs> {
+    let mut group = None;
+    let mut request_id = None;
+    let mut send_id = None;
+    let mut i = 0;
+    while i < args.len() {
+        let key = args[i].as_str();
+        let val = args
+            .get(i + 1)
+            .ok_or_else(|| Error::Input(format!("选项 {key} 缺少参数")))?;
+        if val.trim().is_empty() {
+            return Err(Error::Input(format!("选项 {key} 参数不能为空")));
+        }
+        match key {
+            "--group" => {
+                if group.replace(val.clone()).is_some() {
+                    return Err(Error::Input("重复选项 --group".into()));
+                }
+            }
+            "--request-id" => {
+                if request_id.replace(val.clone()).is_some() {
+                    return Err(Error::Input("重复选项 --request-id".into()));
+                }
+            }
+            "--send-id" => {
+                if send_id.replace(val.clone()).is_some() {
+                    return Err(Error::Input("重复选项 --send-id".into()));
+                }
+            }
+            _ => return Err(Error::Input(format!("未知选项：{key}"))),
+        }
+        i += 2;
+    }
+    Ok(StatusArgs {
+        group: group.ok_or_else(|| Error::Input("dev-group status 需要 --group".into()))?,
+        request_id,
+        send_id,
     })
 }
 
@@ -717,10 +851,64 @@ fn delegation_exit_code(status: &str) -> Option<u8> {
     }
 }
 
+fn receipt_not_found(err: &Error) -> bool {
+    match err {
+        Error::Method(v) => {
+            v["code"] == -32602
+                && v["message"]
+                    .as_str()
+                    .is_some_and(|message| message.contains("找不到这条回执"))
+        }
+        _ => false,
+    }
+}
+
+/// Resolves the receipt lookup once and returns the exact query to reuse for polling.
+async fn resolve_receipt<F, Fut>(
+    group: &str,
+    key: &ReceiptKey,
+    invoke: &mut F,
+) -> Result<(Value, Value)>
+where
+    F: FnMut(&'static str, Value) -> Fut,
+    Fut: std::future::Future<Output = Result<Value>>,
+{
+    match key {
+        ReceiptKey::Explicit {
+            client_request_id,
+            request_id,
+        } => {
+            let mut query = json!({"groupId": group});
+            if let Some(client) = client_request_id {
+                query["clientRequestId"] = json!(client);
+            }
+            if let Some(request) = request_id {
+                query["requestId"] = json!(request);
+            }
+            let value = invoke("receipt", query.clone()).await?;
+            Ok((query, value))
+        }
+        ReceiptKey::Probe(id) => {
+            let probe = json!({"groupId": group, "clientRequestId": id});
+            match invoke("receipt", probe.clone()).await {
+                Ok(value) => Ok((probe, value)),
+                // Only a precise "receipt not found" switches to the server id;
+                // permission denials and other -32602 stay untouched.
+                Err(err) if receipt_not_found(&err) => {
+                    let fallback = json!({"groupId": group, "requestId": id});
+                    let value = invoke("receipt", fallback.clone()).await?;
+                    Ok((fallback, value))
+                }
+                Err(err) => Err(err),
+            }
+        }
+    }
+}
+
 pub(super) async fn wait_for_delegation_with<F, Fut, N>(
     group: &str,
     caller_id: &str,
-    client_request_id: &str,
+    key: &ReceiptKey,
     initial_request_id: Option<String>,
     timeout_ms: u64,
     mut on_wait_notice: N,
@@ -736,18 +924,17 @@ where
     let mut cursor: Option<String> = None;
     let mut notice_emitted = false;
 
-    let mut latest = invoke(
-        "receipt",
-        json!({"groupId": group, "clientRequestId": client_request_id}),
-    )
-    .await?;
+    let (query, mut latest) = resolve_receipt(group, key, &mut invoke).await?;
 
-    let mut request_id = initial_request_id
-        .or_else(|| latest["requestId"].as_str().map(str::to_owned));
+    let mut request_id = latest["requestId"]
+        .as_str()
+        .map(str::to_owned)
+        .or(initial_request_id);
 
     if request_id.is_none() && latest["status"].as_str() == Some("published") {
         return Err(Error::Input(format!(
-            "请求 {client_request_id} 属于普通发言（published）而非委托，无法等待执行终态"
+            "请求 {} 属于普通发言（published）而非委托，无法等待执行终态",
+            key.describe()
         )));
     }
 
@@ -785,17 +972,14 @@ where
             .filter_map(|ev| ev["status"].as_str().and_then(delegation_exit_code))
             .next_back();
 
-        latest = invoke(
-            "receipt",
-            json!({"groupId": group, "clientRequestId": client_request_id}),
-        )
-        .await?;
-        if request_id.is_none() {
-            request_id = latest["requestId"].as_str().map(str::to_owned);
+        latest = invoke("receipt", query.clone()).await?;
+        if let Some(req) = latest["requestId"].as_str() {
+            request_id = Some(req.to_owned());
         }
         if request_id.is_none() && latest["status"].as_str() == Some("published") {
             return Err(Error::Input(format!(
-                "请求 {client_request_id} 属于普通发言（published）而非委托，无法等待执行终态"
+                "请求 {} 属于普通发言（published）而非委托，无法等待执行终态",
+                key.describe()
             )));
         }
         terminal_code = latest["status"]
@@ -804,14 +988,23 @@ where
             .or(matched_event_code);
     }
 
+    // Canonical ids always come from the latest receipt, never from the input echo.
+    let canonical_client = latest.get("clientRequestId").cloned().unwrap_or(Value::Null);
+    let canonical_request = latest
+        .get("requestId")
+        .cloned()
+        .filter(|value| !value.is_null())
+        .or_else(|| request_id.as_deref().map(|id| json!(id)))
+        .unwrap_or(Value::Null);
+
     let Some(code) = terminal_code else {
         return Ok((
             5,
             json!({
                 "groupId": group,
                 "callerId": caller_id,
-                "clientRequestId": client_request_id,
-                "requestId": request_id,
+                "clientRequestId": canonical_client,
+                "requestId": canonical_request,
                 "clientSendId": latest["clientSendId"],
                 "status": latest["status"],
                 "timedOut": true,
@@ -832,8 +1025,8 @@ where
     let mut out = json!({
         "groupId": group,
         "callerId": caller_id,
-        "clientRequestId": client_request_id,
-        "requestId": request_id,
+        "clientRequestId": canonical_client,
+        "requestId": canonical_request,
         "clientSendId": latest["clientSendId"],
         "status": latest["status"],
         "receipt": latest,
@@ -852,13 +1045,15 @@ async fn run_delegate_wait_mode(
     args: DelegateWaitArgs,
     emit_cli_notice: bool,
 ) -> Result<(u8, Value)> {
+    // Resolve text (file/stdin/BOM/blank checks) before connecting to the core.
+    let text = resolve_delegate_text(&args.text)?;
     let caller_id = args.caller_id.ok_or_else(|| {
         Error::Input("dev-group delegate-wait 需要 --caller-id 或设置 ALIASAGENT_CALLER".into())
     })?;
     let mut delegate_input = json!({
         "groupId": args.group,
         "clientRequestId": args.client_request_id,
-        "text": args.text,
+        "text": text,
     });
     if let Some(prev) = &args.previous_request_id {
         delegate_input["previousRequestId"] = json!(prev);
@@ -867,10 +1062,14 @@ async fn run_delegate_wait_mode(
         participant::invoke_action_quiet(endpoint, &caller_id, "delegate", delegate_input).await?;
     let request_id = initial["requestId"].as_str().map(str::to_owned);
     let caller_owned = caller_id.clone();
+    let key = ReceiptKey::Explicit {
+        client_request_id: Some(args.client_request_id.clone()),
+        request_id: None,
+    };
     wait_for_delegation_with(
         &args.group,
         &caller_id,
-        &args.client_request_id,
+        &key,
         request_id,
         args.timeout_ms,
         || {
@@ -912,7 +1111,7 @@ async fn run_wait_mode(
     wait_for_delegation_with(
         &args.group,
         &caller_id,
-        &args.client_request_id,
+        &args.key,
         None,
         args.timeout_ms,
         || {
@@ -934,6 +1133,319 @@ pub(super) async fn run_wait(endpoint: &Endpoint, args: WaitArgs) -> Result<(u8,
 
 pub(super) async fn run_wait_quiet(endpoint: &Endpoint, args: WaitArgs) -> Result<(u8, Value)> {
     run_wait_mode(endpoint, args, false).await
+}
+
+pub(super) const STATUS_TASK_PAGE_SIZE: u64 = 100;
+pub(super) const STATUS_TASK_PAGE_LIMIT: usize = 20;
+
+fn array_len(value: &Value, key: &str) -> u64 {
+    value
+        .get(key)
+        .and_then(Value::as_array)
+        .map(|rows| rows.len() as u64)
+        .unwrap_or(0)
+}
+
+/// Fetches every `group.task.get` page (`pageSize: 100`, at most 20 pages) and
+/// aggregates counts; reaching the page limit with more pages sets `truncated`.
+pub(super) async fn fetch_task_summary_with<F, Fut>(
+    group: &str,
+    send_id: &str,
+    mut invoke: F,
+) -> Result<Value>
+where
+    F: FnMut(&'static str, Value) -> Fut,
+    Fut: std::future::Future<Output = Result<Value>>,
+{
+    let mut cursor: Option<i64> = None;
+    let mut pages = 0usize;
+    let mut status = Value::Null;
+    let mut public_messages = 0u64;
+    let mut tool_summaries = 0u64;
+    let mut work_events = 0u64;
+    let mut truncated = false;
+    let next_cursor;
+    loop {
+        let mut params = json!({
+            "groupId": group,
+            "clientSendId": send_id,
+            "pageSize": STATUS_TASK_PAGE_SIZE,
+        });
+        if let Some(c) = cursor {
+            params["cursor"] = json!(c);
+        }
+        let page = invoke("group.task.get", params).await?;
+        pages += 1;
+        if status.is_null() {
+            status = page["status"].clone();
+        }
+        public_messages += array_len(&page, "publicMessages");
+        tool_summaries += array_len(&page, "toolSummaries");
+        work_events += array_len(&page, "workEvents");
+        let page_next = page.get("nextCursor").cloned().unwrap_or(Value::Null);
+        match page_next.as_i64() {
+            Some(next) if pages < STATUS_TASK_PAGE_LIMIT => cursor = Some(next),
+            Some(_) => {
+                truncated = true;
+                next_cursor = page_next;
+                break;
+            }
+            None => {
+                next_cursor = page_next;
+                break;
+            }
+        }
+    }
+    Ok(json!({
+        "clientSendId": send_id,
+        "status": status,
+        "pages": pages,
+        "publicMessageCount": public_messages,
+        "toolSummaryCount": tool_summaries,
+        "workEventCount": work_events,
+        "nextCursor": next_cursor,
+        "truncated": truncated,
+    }))
+}
+
+fn pick_delegation<'a>(lookup: &'a Value, group: &str, caller_id: Option<&str>) -> Option<&'a Value> {
+    let rows = lookup["requests"].as_array()?;
+    let in_group = rows
+        .iter()
+        .filter(|row| row["groupId"].as_str() == Some(group))
+        .collect::<Vec<_>>();
+    if let Some(caller) = caller_id
+        && let Some(found) = in_group.iter().find(|row| {
+            row["callerId"].as_str() == Some(caller)
+                || row["sourceMemberId"].as_str() == Some(caller)
+        })
+    {
+        return Some(found);
+    }
+    in_group.first().copied()
+}
+
+/// Resolves a delegation by `requestId` first, then by the `@caller` client key.
+pub(super) async fn find_delegation_with<F, Fut>(
+    group: &str,
+    request_id: &str,
+    caller_id: Option<&str>,
+    mut invoke: F,
+) -> Result<Option<Value>>
+where
+    F: FnMut(&'static str, Value) -> Fut,
+    Fut: std::future::Future<Output = Result<Value>>,
+{
+    let direct = invoke("group.delegation.get", json!({"requestId": request_id})).await?;
+    if let Some(found) = pick_delegation(&direct, group, caller_id) {
+        return Ok(Some(found.clone()));
+    }
+    let fallback = invoke(
+        "group.delegation.get",
+        json!({"sourceGroupId": "@caller", "clientRequestId": request_id}),
+    )
+    .await?;
+    Ok(pick_delegation(&fallback, group, caller_id).cloned())
+}
+
+fn needs_work_detail(work: &Value) -> bool {
+    let count = |decision: &str| {
+        work.get("operations")
+            .and_then(|operations| operations.get(decision))
+            .and_then(Value::as_i64)
+            .unwrap_or(0)
+            > 0
+    };
+    count("started") || count("unknown")
+}
+
+pub(super) struct StatusReportInput<'a> {
+    pub group: &'a str,
+    pub chain: &'a Value,
+    pub work_list: &'a Value,
+    pub work_details: &'a [Value],
+    pub requested_request_id: Option<&'a str>,
+    pub delegation: Option<&'a Value>,
+    pub task: Option<&'a Value>,
+}
+
+/// Pure aggregation of the read-only status report (no network, no writes).
+pub(super) fn build_status_report(input: &StatusReportInput<'_>) -> Value {
+    let works = input
+        .work_list
+        .get("work")
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default();
+    let mut work_rows = Vec::with_capacity(works.len());
+    for work in &works {
+        let id = work["id"].as_str().unwrap_or_default();
+        let executions = input
+            .work_details
+            .iter()
+            .find(|detail| detail["id"].as_str() == Some(id))
+            .and_then(|detail| detail.get("executions"))
+            .and_then(Value::as_array)
+            .cloned()
+            .unwrap_or_default();
+        let mut restart_blocked = false;
+        let mut has_unknown_operation = false;
+        let mut execution_ids: Vec<Value> = Vec::new();
+        for execution in &executions {
+            let decision = execution["decision"].as_str();
+            // Evaluate both predicates within ONE executions[] row to avoid cross-row false positives.
+            let blocked = decision == Some("started")
+                && execution["live"] == false
+                && execution["endReason"].as_str() == Some("core_restarted");
+            let unknown = decision == Some("unknown");
+            restart_blocked |= blocked;
+            has_unknown_operation |= unknown;
+            if (blocked || unknown)
+                && let Some(execution_id) = execution["executionId"].as_str()
+                && !execution_ids
+                    .iter()
+                    .any(|seen| seen.as_str() == Some(execution_id))
+            {
+                execution_ids.push(json!(execution_id));
+            }
+        }
+        let mut row = json!({
+            "id": work["id"],
+            "title": work["title"],
+            "state": work["state"],
+            "runner": work["runner"],
+            "executionId": work["executionId"],
+            "updatedAt": work["updatedAt"],
+            "restartBlocked": restart_blocked,
+            "hasUnknownOperation": has_unknown_operation,
+        });
+        if let Some(operations) = work.get("operations") {
+            row["operations"] = operations.clone();
+        }
+        if restart_blocked || has_unknown_operation {
+            row["executionIds"] = json!(execution_ids);
+            row["resolveHint"] = json!({
+                "method": "group.work.resolve",
+                "params": {
+                    "groupId": input.group,
+                    "id": work["id"],
+                    "requestId": "<new-idempotency-key>",
+                },
+                "executionIds": execution_ids,
+            });
+        }
+        work_rows.push(row);
+    }
+
+    let chain = json!({
+        "status": input.chain["status"],
+        "rounds": input.chain["rounds"],
+        "triggerSeq": input.chain["triggerSeq"],
+        "stopReason": input.chain["stopReason"],
+        "error": input.chain["error"],
+        "runningMemberIds": input.chain["runningMemberIds"],
+        "stepCount": input.chain["steps"].as_array().map(Vec::len).unwrap_or(0),
+    });
+    let delegation = input
+        .delegation
+        .map(|d| {
+            json!({
+                "requestId": d["requestId"],
+                "clientRequestId": d["clientRequestId"],
+                "clientSendId": d["clientSendId"],
+                "groupId": d["groupId"],
+                "participantId": d["participantId"],
+                "status": d["status"],
+                "operation": d["operation"],
+                "callerId": d.get("callerId").cloned().unwrap_or(Value::Null),
+                "sourceKind": d.get("sourceKind").cloned().unwrap_or(Value::Null),
+                "createdAt": d["createdAt"],
+            })
+        })
+        .unwrap_or(Value::Null);
+    let mut report = json!({
+        "groupId": input.group,
+        "chain": chain,
+        "works": work_rows,
+        "pendingDirectOperations": input
+            .work_list
+            .get("pendingDirectOperations")
+            .cloned()
+            .unwrap_or_else(|| json!([])),
+        "delegation": delegation,
+        "task": input.task.cloned().unwrap_or(Value::Null),
+    });
+    if let Some(request_id) = input.requested_request_id {
+        report["requestedRequestId"] = json!(request_id);
+    }
+    report
+}
+
+/// Collects the read-only status inputs and folds them into the report.
+pub(super) async fn collect_status_with<F, Fut>(
+    group: &str,
+    request_id: Option<&str>,
+    send_id: Option<&str>,
+    caller_id: Option<&str>,
+    mut invoke: F,
+) -> Result<Value>
+where
+    F: FnMut(&'static str, Value) -> Fut,
+    Fut: std::future::Future<Output = Result<Value>>,
+{
+    let chain = invoke("group.chain", json!({"groupId": group})).await?;
+    let work_list = invoke("group.work.list", json!({"groupId": group})).await?;
+    let mut work_details = Vec::new();
+    for work in work_list["work"].as_array().into_iter().flatten() {
+        if !needs_work_detail(work) {
+            continue;
+        }
+        let Some(id) = work["id"].as_str() else {
+            continue;
+        };
+        work_details.push(
+            invoke("group.work.get", json!({"groupId": group, "id": id})).await?,
+        );
+    }
+    let delegation = match request_id {
+        Some(key) => find_delegation_with(group, key, caller_id, &mut invoke).await?,
+        None => None,
+    };
+    let resolved_send = send_id.map(str::to_owned).or_else(|| {
+        delegation
+            .as_ref()
+            .and_then(|d| d["clientSendId"].as_str())
+            .map(str::to_owned)
+    });
+    let task = match resolved_send.as_deref() {
+        Some(send) => Some(fetch_task_summary_with(group, send, &mut invoke).await?),
+        None => None,
+    };
+    Ok(build_status_report(&StatusReportInput {
+        group,
+        chain: &chain,
+        work_list: &work_list,
+        work_details: &work_details,
+        requested_request_id: request_id,
+        delegation: delegation.as_ref(),
+        task: task.as_ref(),
+    }))
+}
+
+pub(super) async fn run_status(endpoint: &Endpoint, args: StatusArgs) -> Result<Value> {
+    let caller_id = env::var("ALIASAGENT_CALLER")
+        .ok()
+        .filter(|s| !s.trim().is_empty());
+    collect_status_with(
+        &args.group,
+        args.request_id.as_deref(),
+        args.send_id.as_deref(),
+        caller_id.as_deref(),
+        |method: &'static str, params: Value| async move {
+            call(endpoint, method, &params, false).await
+        },
+    )
+    .await
 }
 
 pub(super) async fn run_summary(endpoint: &Endpoint, args: SummaryArgs) -> Result<Value> {
@@ -1047,6 +1559,12 @@ pub(super) async fn execute(endpoint: &Endpoint, args: &[String]) -> Result<u8> 
             println!("{value}");
             Ok(code)
         }
+        "status" => {
+            let parsed = parse_status_args(rest)?;
+            let value = run_status(endpoint, parsed).await?;
+            println!("{value}");
+            Ok(0)
+        }
         "summary" => {
             let parsed = parse_summary_args(rest)?;
             let value = run_summary(endpoint, parsed).await?;
@@ -1054,7 +1572,7 @@ pub(super) async fn execute(endpoint: &Endpoint, args: &[String]) -> Result<u8> 
             Ok(0)
         }
         _ => Err(Error::Input(
-            "dev-group open | list | delegate-wait | wait | summary。详见 --help。".into(),
+            "dev-group open | list | delegate-wait | wait | status | summary。详见 --help。".into(),
         )),
     }
 }

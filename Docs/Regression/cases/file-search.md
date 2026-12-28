@@ -179,7 +179,7 @@
 
 ### S-00960aac3b18b427.f0206bda0864df7b 多文件命中按路径升序稳定返回
 
-**`grep_file` 多文件匹配结果按路径确定性排序** · fix-sidecar-determinism-and-tooling-gaps (ADDED)
+**`grep_file` 多文件匹配结果按路径确定性排序** · 主规格
 
 - **WHEN** 在包含多个匹配文件的工作区中重复调用 `grep_file`
 - **THEN** 返回的匹配条目 SHALL 按相对路径升序排列，且多次调用的文件与行顺序完全一致

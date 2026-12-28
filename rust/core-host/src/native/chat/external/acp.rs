@@ -399,7 +399,8 @@ impl Client {
         mut params: Value,
         old: Option<&str>,
         preserve: bool,
-    ) -> Result<(String, bool), RpcError> {
+    ) -> Result<ThreadOpen, RpcError> {
+        let mut recovered = false;
         if let Some(sid) = old {
             let mut resume = params.clone();
             resume["sessionId"] = json!(sid);
@@ -422,16 +423,28 @@ impl Client {
                     }
                     result["sessionId"] = json!(sid);
                     self.session = result;
-                    return Ok((sid.to_string(), false));
+                    return Ok(ThreadOpen {
+                        id: sid.to_string(),
+                        fresh: false,
+                        recovered: false,
+                    });
                 }
                 Err(e) if e.code == -32002 && !preserve => {
-                    eprintln!("[native] ACP session missing, starting from current context");
+                    eprintln!(
+                        "[native] ACP session missing, starting from current context session={sid} reason={}",
+                        e.message
+                    );
+                    recovered = true;
                 }
                 Err(e) => return Err(e),
             }
         }
         self.session = self.request("session/new", params.take()).await?;
-        Ok((required(&self.session, "sessionId")?.to_string(), true))
+        Ok(ThreadOpen {
+            id: required(&self.session, "sessionId")?.to_string(),
+            fresh: true,
+            recovered,
+        })
     }
     pub(super) async fn close(mut self) {
         let mut clean = true;
@@ -620,7 +633,7 @@ pub(super) async fn setup(
     system: &str,
     delivery: &Delivery,
     guard: &Guard,
-) -> Result<(Client, String, bool), RpcError> {
+) -> Result<(Client, ThreadOpen), RpcError> {
     let role = if turn.member().is_some() {
         Some(acp_group::Role::create(turn, system)?)
     } else {
@@ -655,12 +668,12 @@ pub(super) async fn setup(
     }
     client.instructions(&mut params, system)?;
     super::emit_phase(turn, "thread", "正在建立外部会话…");
-    let (id, fresh) = client
+    let opened = client
         .session(params, delivery.thread.as_deref(), delivery.retry)
         .await?;
     client.configure("model", &cfg.model).await?;
     client.configure("thought_level", &cfg.effort).await?;
-    Ok((client, id, fresh))
+    Ok((client, opened))
 }
 
 #[cfg(test)]

@@ -4,11 +4,13 @@ import { describe, expect, it } from 'vitest';
 
 import type { ToolCardModel } from './model';
 import {
+  commandBackendMeta,
   commandResultView,
   commandStatus,
   commandStatusDetail,
   commandStatusLabel,
   effectiveToolStatus,
+  extractCommandDir,
   hunkLines,
   hunkStats,
   hunkSummary,
@@ -192,5 +194,92 @@ describe('差异：行号 / 增删统计 / 逐行展示', () => {
 
   it('状态文案是单一来源', () => {
     expect(toolStatusText).toEqual({ executing: '执行中', done: '完成', error: '失败' });
+  });
+});
+
+describe('命令工具卡：后端归属与执行目录（真实 input 形状）', () => {
+  it('内置 run_command：顶层 workdir（去首尾空白）与无 workdir 两种形状', () => {
+    const withDir = commandBackendMeta('run_command', {
+      command: 'git status',
+      workdir: '  rust/core-host  ',
+    });
+    expect(withDir).toEqual({
+      backendLabel: '内置命令 · 工作区范围',
+      isExternalNative: false,
+      directory: 'rust/core-host',
+    });
+    const withoutDir = commandBackendMeta('run_command', { command: 'git status' });
+    expect(withoutDir).toEqual({
+      backendLabel: '内置命令 · 工作区范围',
+      isExternalNative: false,
+      directory: null,
+    });
+    // 空串 / 纯空白 / 非字符串视为无目录。
+    expect(extractCommandDir({ workdir: '   ' })).toBeNull();
+    expect(extractCommandDir({ workdir: '' })).toBeNull();
+    expect(extractCommandDir({ workdir: 7 })).toBeNull();
+  });
+
+  it('应用桥 mcp:aliasagent/run_command：嵌套 arguments.workdir', () => {
+    const meta = commandBackendMeta('mcp:aliasagent/run_command', {
+      arguments: { command: 'dir', workdir: ' web ' },
+    });
+    expect(meta).toEqual({
+      backendLabel: '应用桥命令 · 工作区范围',
+      isExternalNative: false,
+      directory: 'web',
+    });
+    expect(
+      extractCommandDir({ arguments: { cwd: ' C:/repo ' } }),
+    ).toBe('C:/repo');
+    expect(extractCommandDir({ arguments: 'not-an-object' })).toBeNull();
+  });
+
+  it('Codex 原生 command：顶层 cwd，不受工作区范围限制', () => {
+    const meta = commandBackendMeta('command', { command: 'ls', cwd: ' C:/repo ' });
+    expect(meta).toEqual({
+      backendLabel: 'Codex 原生命令 · 不受工作区限制',
+      isExternalNative: true,
+      directory: 'C:/repo',
+    });
+    expect(commandBackendMeta('command', { command: 'ls' })?.directory).toBeNull();
+  });
+
+  it('目录优先级：顶层 cwd → 顶层 workdir → 嵌套 cwd → 嵌套 workdir', () => {
+    expect(extractCommandDir({
+      cwd: 'top-cwd',
+      workdir: 'top-workdir',
+      arguments: { cwd: 'nested-cwd', workdir: 'nested-workdir' },
+    })).toBe('top-cwd');
+    expect(extractCommandDir({
+      workdir: 'top-workdir',
+      arguments: { workdir: 'nested-workdir' },
+    })).toBe('top-workdir');
+    expect(extractCommandDir({ cwd: '  ', arguments: { workdir: 'nested-workdir' } })).toBe(
+      'nested-workdir',
+    );
+  });
+
+  it('历史旧记录与非命令工具兼容', () => {
+    // 旧的 run_command 记录没有 workdir / 连 input 都缺失：仍能标注后端，只是无目录。
+    expect(commandBackendMeta('run_command', { command: 'echo hi' })).toMatchObject({
+      backendLabel: '内置命令 · 工作区范围',
+      directory: null,
+    });
+    expect(commandBackendMeta('run_command', null)).toMatchObject({
+      backendLabel: '内置命令 · 工作区范围',
+      directory: null,
+    });
+    expect(commandBackendMeta('run_command', undefined)?.directory).toBeNull();
+    expect(commandBackendMeta('mcp:aliasagent/run_command', {})).toMatchObject({
+      backendLabel: '应用桥命令 · 工作区范围',
+      directory: null,
+    });
+    expect(extractCommandDir(null)).toBeNull();
+    expect(extractCommandDir([])).toBeNull();
+    // 非命令工具不改展示。
+    expect(commandBackendMeta('read_file', { path: 'a.txt' })).toBeNull();
+    expect(commandBackendMeta(null, {})).toBeNull();
+    expect(commandBackendMeta('mcp__other__run_command', {})).toBeNull();
   });
 });

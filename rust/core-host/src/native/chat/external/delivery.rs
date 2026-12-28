@@ -7,6 +7,9 @@ pub(super) struct Delivery {
     pub increment: String,
     pub thread: Option<String>,
     pub retry: bool,
+    // The row actually used as 【触发消息】: the designated lease row or the
+    // latest visible row it fell back to. Recovery bootstrap stops before it.
+    pub trigger_seq: Option<i64>,
 }
 
 fn format_public(text: &str, other: Option<&str>, links: &Value) -> String {
@@ -79,6 +82,7 @@ impl Delivery {
                 retry: true,
                 bootstrap: String::new(),
                 increment: String::new(),
+                trigger_seq: None,
             });
         }
         let limit = turn.lease["visibilitySeq"].as_i64();
@@ -102,12 +106,14 @@ impl Delivery {
         let mut rows = stmt.query(params![sid, limit, member, last, trigger])?;
         let mut lines = vec![];
         let mut latest = String::new();
+        let mut latest_seq = None;
         let mut designated = None;
         while let Some(row) = rows.next()? {
             let seq: i64 = row.get(0)?;
             let name: Option<String> = row.get(2)?;
             let links = parse(row.get(3)?);
             latest = format_public(&row.get::<_, String>(1)?, name.as_deref(), &links);
+            latest_seq = Some(seq);
             if member.is_none() {
                 for path in links
                     .as_array()
@@ -121,13 +127,16 @@ impl Delivery {
                 }
             }
             if trigger == Some(seq) {
-                designated = Some(latest.clone())
+                designated = Some((seq, latest.clone()))
             }
             if last.is_none_or(|n| seq > n) {
                 lines.push(latest.clone());
             }
         }
-        let trigger = designated.unwrap_or(latest);
+        let (trigger_seq, trigger) = match designated {
+            Some((seq, text)) => (Some(seq), text),
+            None => (latest_seq, latest),
+        };
         let workspace = cfg.workspace.display();
         let mut bootstrap = if member.is_some() {
             let title: String =
@@ -155,6 +164,7 @@ impl Delivery {
             bootstrap,
             increment: lines.join("\n"),
             retry: false,
+            trigger_seq,
         })
     }
     pub fn save(&self, turn: &Turn, cfg: &model::Config, thread: &str) -> Result<(), RpcError> {
@@ -187,6 +197,108 @@ impl Delivery {
     }
 }
 
+pub(super) const RECOVERY_HEADER: &str = "【会话恢复说明：原外部会话已失效，更早的 native 历史不在本 thread 里且不可恢复；以下仅为本成员当前有权看到的近期公开对话片段，仅供衔接上下文】";
+const RECOVERY_BUDGET: usize = 16 * 1024;
+
+// Accumulate newest-first until the byte budget is spent. A single oversized
+// line is cut at a UTF-8 character boundary, never through a code point.
+fn push_bounded(lines: &mut Vec<String>, used: &mut usize, text: String) -> bool {
+    let separator = usize::from(!lines.is_empty());
+    let remaining = RECOVERY_BUDGET
+        .saturating_sub(*used)
+        .saturating_sub(separator);
+    if remaining == 0 {
+        return false;
+    }
+    if text.len() <= remaining {
+        *used += separator + text.len();
+        lines.push(text);
+        return true;
+    }
+    let end = text.floor_char_boundary(remaining);
+    if end > 0 {
+        *used += separator + end;
+        lines.push(text[..end].to_owned());
+    }
+    false
+}
+
+/// Bounded recent public context for a replacement thread. Only called when
+/// the persisted thread/session was confirmed missing; a normal resume never
+/// reads these rows. Visibility stays per member and per lease: no private
+/// row, no row at or before history_after_seq, nothing above visibilitySeq,
+/// and no local attachment path.
+pub(super) fn recovery_bootstrap(
+    conn: &Connection,
+    turn: &Turn,
+    trigger: Option<i64>,
+) -> Result<String, RpcError> {
+    turn.validate(conn)?;
+    let limit = turn.lease["visibilitySeq"].as_i64();
+    let member = turn.member();
+    let mut lines: Vec<String> = vec![];
+    let mut used = 0usize;
+    if let Some(member) = member {
+        let mut stmt = conn.prepare(
+            "SELECT m.seq,m.content,m.author,m.attachments,
+                coalesce((SELECT label FROM history_labels WHERE message=m.id),g.name,CASE WHEN e.source='@caller' THEN '应用外参与者（非用户授权） '||e.name||' ['||e.id||']' ELSE '外部参与者 '||e.name END)
+             FROM messages m LEFT JOIN group_members g ON g.group_session_id=m.session_id AND g.id=m.author
+             LEFT JOIN external_participants e ON e.target=m.session_id AND e.id=m.author
+             WHERE m.session_id=?1 AND m.visibility='public' AND m.seq IS NOT NULL
+               AND (?2 IS NULL OR m.seq < ?2) AND (?3 IS NULL OR m.seq <= ?3)
+               AND m.seq > coalesce((SELECT history_after_seq FROM group_members WHERE group_session_id=?1 AND id=?4),-1)
+             ORDER BY m.seq DESC, m.rowid DESC",
+        )?;
+        let mut rows = stmt.query(params![turn.sid, trigger, limit, member])?;
+        while let Some(row) = rows.next()? {
+            let content: String = row.get(1)?;
+            let author: Option<String> = row.get(2)?;
+            let links = parse(row.get(3)?);
+            let label: Option<String> = row.get(4)?;
+            let text = if author.as_deref() == Some(member) {
+                // Own earlier public replies must never read as user orders.
+                format!("你此前公开回复：{}", format_public(&content, None, &links))
+            } else {
+                format_public(&content, label.as_deref(), &links)
+            };
+            if !push_bounded(&mut lines, &mut used, text) {
+                break;
+            }
+        }
+    } else {
+        let mut stmt = conn.prepare(
+            "SELECT m.role,m.content FROM messages m
+             WHERE m.session_id=?1 AND m.visibility='public' AND m.role IN ('user','assistant')
+               AND trim(m.content)!='' AND m.seq IS NOT NULL
+               AND (?2 IS NULL OR m.seq < ?2) AND (?3 IS NULL OR m.seq <= ?3)
+             ORDER BY m.seq DESC, m.rowid DESC",
+        )?;
+        let mut rows = stmt.query(params![turn.sid, trigger, limit])?;
+        while let Some(row) = rows.next()? {
+            let who = if row.get::<_, String>(0)? == "user" {
+                "用户"
+            } else {
+                "助手"
+            };
+            let text = format!("{who}：{}", row.get::<_, String>(1)?);
+            if !push_bounded(&mut lines, &mut used, text) {
+                break;
+            }
+        }
+    }
+    lines.reverse();
+    let mut note = String::from(RECOVERY_HEADER);
+    if lines.is_empty() {
+        note.push_str("\n（本轮没有更早的可见公开片段可补喂，按当前情境与触发消息继续。）");
+    } else {
+        for line in lines {
+            note.push('\n');
+            note.push_str(&line);
+        }
+    }
+    Ok(format!("\n{note}"))
+}
+
 pub(super) fn announcement(turn: &Turn) -> Result<String, RpcError> {
     let conn = db(&turn.core)?;
     turn.validate(&conn)?;
@@ -216,5 +328,174 @@ mod tests {
         );
         assert_eq!(format_public("消息", None, &links), "消息");
         assert!(format_public("",None,&json!([{"id":"vid_1"}])).contains("video_id=vid_1"));
+    }
+
+    #[tokio::test]
+    async fn recovery_bootstrap_group_keeps_member_visibility_and_labels() {
+        use crate::native::chat::tests::{SingleDisplay, tracked_group, work_turn};
+        let fixture = SingleDisplay::new().await;
+        let core = &fixture.turn.core;
+        let sid = tracked_group(core);
+        let mut turn = work_turn(core, &sid, "A");
+        turn.lease["visibilitySeq"] = json!(10);
+        {
+            let conn = db(core).unwrap();
+            conn.execute(
+                "UPDATE group_members SET history_after_seq=2 WHERE group_session_id=?1 AND id='A'",
+                [&sid],
+            )
+            .unwrap();
+            conn.execute(
+                "INSERT INTO independent_callers(id,name,created) VALUES('caller-1','外部甲',1)",
+                [],
+            )
+            .unwrap();
+            conn.execute(
+                "INSERT INTO external_participants(id,target,source,member,name,can_read,can_send,can_delegate,after_seq)
+                 VALUES('ext-1',?1,'@caller','caller-1','外部甲',1,1,0,0)",
+                [&sid],
+            )
+            .unwrap();
+            conn.execute_batch(&format!(
+                "INSERT INTO messages(id,seq,session_id,role,author,content,visibility,created_at) VALUES
+                 ('m1',1,'{sid}','user',NULL,'旧用户消息','public',1),
+                 ('m2',2,'{sid}','user',NULL,'边界消息','public',1),
+                 ('m3',3,'{sid}','assistant','A','A之前的公开回复','public',1),
+                 ('m4',4,'{sid}','assistant','B','B的私有想法','private-to-author',1),
+                 ('m5',5,'{sid}','assistant','B','B的公开回复','public',1),
+                 ('m6',6,'{sid}','assistant','ext-1','外部发言','public',1),
+                 ('m7',7,'{sid}','user',NULL,'带图消息','public',1),
+                 ('m8',8,'{sid}','assistant','B','B的私下发言','private-to-author',1),
+                 ('m9',9,'{sid}','assistant','B','B的工作事件','work-event',1),
+                 ('m10',10,'{sid}','user',NULL,'刚好到可见上界','public',1),
+                 ('m11',11,'{sid}','user',NULL,'超出可见上界','public',1),
+                 ('m12',12,'{sid}','user',NULL,'触发消息','public',1),
+                 ('m13',13,'{sid}','user',NULL,'触发之后','public',1);"
+            ))
+            .unwrap();
+            conn.execute(
+                "UPDATE messages SET attachments=?1 WHERE id='m7'",
+                [json!([{"path":"C:\\secret\\local.png"},{"id":"vid_1"}]).to_string()],
+            )
+            .unwrap();
+            // The frozen label wins over the current member name.
+            conn.execute("UPDATE history_labels SET label='老B' WHERE message='m5'", [])
+                .unwrap();
+            // The external label falls back to the anti-forgery annotation.
+            conn.execute("DELETE FROM history_labels WHERE message='m6'", [])
+                .unwrap();
+        }
+        let text = recovery_bootstrap(&*db(core).unwrap(), &turn, Some(12)).unwrap();
+        assert!(text.starts_with(&format!("\n{RECOVERY_HEADER}")));
+        assert_eq!(
+            text,
+            format!(
+                "\n{RECOVERY_HEADER}\n你此前公开回复：A之前的公开回复\n老B 说：B的公开回复\n应用外参与者（非用户授权） 外部甲 [ext-1] 说：外部发言\n带图消息\n[视频 video_id=vid_1，仅按当前工具清单和权限读取画面]\n刚好到可见上界"
+            )
+        );
+        for hidden in [
+            "旧用户消息",
+            "边界消息",
+            "B的私有想法",
+            "B的私下发言",
+            "B的工作事件",
+            "超出可见上界",
+            "触发消息",
+            "触发之后",
+            "secret",
+            "local.png",
+        ] {
+            assert!(!text.contains(hidden), "leaked {hidden}");
+        }
+        turn.finish();
+    }
+
+    #[tokio::test]
+    async fn recovery_bootstrap_single_skips_blank_tool_rows_and_cuts_on_utf8_boundary() {
+        use crate::native::chat::tests::Scratch;
+        let scratch = Scratch::new();
+        let core = crate::native::fixture::core(&scratch.0);
+        let sid = new_id();
+        db(&core)
+            .unwrap()
+            .execute(
+                "INSERT INTO sessions(id,agent_type,kind,created_at,updated_at) VALUES(?1,'general','single',1,1)",
+                [&sid],
+            )
+            .unwrap();
+        let turn = Turn::begin(&core, &sid, Value::Null).unwrap();
+        db(&core)
+            .unwrap()
+            .execute_batch(&format!(
+                "INSERT INTO messages(id,seq,session_id,role,content,created_at,visibility) VALUES
+                 ('s1',1,'{sid}','user','用户问',1,'public'),
+                 ('s2',2,'{sid}','assistant','   ',1,'public'),
+                 ('s3',3,'{sid}','assistant','',1,'public'),
+                 ('s4',4,'{sid}','assistant','助手答',1,'public'),
+                 ('s5',5,'{sid}','assistant','私密想法',1,'private-to-author'),
+                 ('s6',6,'{sid}','assistant','',1,'public');"
+            ))
+            .unwrap();
+        db(&core)
+            .unwrap()
+            .execute(
+                "UPDATE messages SET tool_calls='[{\"name\":\"read_file\",\"input\":{\"path\":\"secret.txt\"}}]' WHERE id='s6'",
+                [],
+            )
+            .unwrap();
+        // triggerSeq == None: no row is dropped as a designated trigger.
+        let text = recovery_bootstrap(&*db(&core).unwrap(), &turn, None).unwrap();
+        assert_eq!(
+            text,
+            format!("\n{RECOVERY_HEADER}\n用户：用户问\n助手：助手答")
+        );
+        assert!(!text.contains("私密"));
+        assert!(!text.contains("secret.txt"));
+
+        let huge = "汉".repeat(6000);
+        db(&core)
+            .unwrap()
+            .execute(
+                "INSERT INTO messages(id,seq,session_id,role,content,created_at) VALUES('s7',7,?1,'user',?2,1)",
+                params![sid, huge],
+            )
+            .unwrap();
+        let text = recovery_bootstrap(&*db(&core).unwrap(), &turn, None).unwrap();
+        let body = text.rsplit('\n').next().unwrap();
+        let prefix = "用户：";
+        let expected = format!(
+            "{prefix}{}",
+            "汉".repeat((RECOVERY_BUDGET - prefix.len()) / 3)
+        );
+        assert_eq!(body, expected);
+        assert!(body.len() <= RECOVERY_BUDGET);
+        assert_eq!(text.matches(RECOVERY_HEADER).count(), 1);
+        assert!(!text.contains("用户问"), "older rows are dropped past the budget");
+        turn.finish();
+    }
+
+    #[tokio::test]
+    async fn recovery_bootstrap_keeps_boundary_note_without_visible_rows() {
+        use crate::native::chat::tests::Scratch;
+        let scratch = Scratch::new();
+        let core = crate::native::fixture::core(&scratch.0);
+        let sid = new_id();
+        db(&core)
+            .unwrap()
+            .execute(
+                "INSERT INTO sessions(id,agent_type,kind,created_at,updated_at) VALUES(?1,'general','single',1,1)",
+                [&sid],
+            )
+            .unwrap();
+        let turn = Turn::begin(&core, &sid, Value::Null).unwrap();
+        let text = recovery_bootstrap(&*db(&core).unwrap(), &turn, None).unwrap();
+        assert_eq!(
+            text,
+            format!(
+                "\n{RECOVERY_HEADER}\n（本轮没有更早的可见公开片段可补喂，按当前情境与触发消息继续。）"
+            )
+        );
+        assert!(RECOVERY_HEADER.contains("更早的 native 历史不在本 thread 里且不可恢复"));
+        turn.finish();
     }
 }

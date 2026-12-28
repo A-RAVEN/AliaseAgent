@@ -545,7 +545,7 @@ async fn mcp_server_handshake_and_participant_only_filtering() {
         .is_none()
     );
 
-    // Default mode exposes exact 11 canonical tools
+    // Default mode exposes exact 12 canonical tools
     let full = mcp_server::handle_rpc(
         None,
         false,
@@ -566,6 +566,7 @@ async fn mcp_server_handshake_and_participant_only_filtering() {
             "aliasagent_dev_group_list",
             "aliasagent_dev_group_delegate_wait",
             "aliasagent_dev_group_wait",
+            "aliasagent_dev_group_status",
             "aliasagent_dev_group_summary",
             "aliasagent_participant_whoami",
             "aliasagent_participant_read",
@@ -613,6 +614,10 @@ async fn mcp_server_handshake_and_participant_only_filtering() {
             "aliasagent_dev_group_wait",
             json!({"groupId":"g1","clientRequestId":"r1"}),
         ),
+        (
+            "aliasagent_dev_group_status",
+            json!({"groupId":"g1"}),
+        ),
     ]
     .into_iter()
     .enumerate()
@@ -646,7 +651,10 @@ fn dev_group_list_and_wait_parsing_and_workspace_filtering() {
     ))
     .unwrap();
     assert_eq!(wait_args.group, "g1");
-    assert_eq!(wait_args.client_request_id, "creq-1");
+    assert_eq!(
+        wait_args.key,
+        dev_group::ReceiptKey::Probe("creq-1".to_owned())
+    );
     assert_eq!(wait_args.caller_id.as_deref(), Some("c1"));
     assert_eq!(wait_args.timeout_ms, 12000);
     assert!(dev_group::parse_wait_args(&args("--group g1")).is_err());
@@ -736,7 +744,10 @@ async fn dev_group_wait_backfills_request_id_ignores_unrelated_results_and_avoid
     let (code, out) = dev_group::wait_for_delegation_with(
         "g1",
         "caller-1",
-        "creq-target",
+        &dev_group::ReceiptKey::Explicit {
+            client_request_id: Some("creq-target".into()),
+            request_id: None,
+        },
         None,
         5000,
         move || {
@@ -752,12 +763,14 @@ async fn dev_group_wait_backfills_request_id_ignores_unrelated_results_and_avoid
                         if n < 2 {
                             Ok(json!({
                                 "status": "running",
+                                "clientRequestId": "creq-target",
                                 "requestId": "req-target",
                                 "clientSendId": "send-1"
                             }))
                         } else {
                             Ok(json!({
                                 "status": "completed",
+                                "clientRequestId": "creq-target",
                                 "requestId": "req-target",
                                 "clientSendId": "send-1",
                                 "delivery": {"publicSeqs": [12], "works": [{"id": "W1", "state": "done"}]}
@@ -793,6 +806,7 @@ async fn dev_group_wait_backfills_request_id_ignores_unrelated_results_and_avoid
     assert_eq!(notices.load(Ordering::SeqCst), 1);
     assert_eq!(events_calls.load(Ordering::SeqCst), 2);
     assert_eq!(out["requestId"], "req-target");
+    assert_eq!(out["clientRequestId"], "creq-target");
     assert_eq!(out["delivery"]["publicSeqs"], json!([12]));
     assert_eq!(out["messages"][0]["content"], "ok");
 
@@ -800,13 +814,16 @@ async fn dev_group_wait_backfills_request_id_ignores_unrelated_results_and_avoid
     let err = dev_group::wait_for_delegation_with(
         "g1",
         "caller-1",
-        "creq-post",
+        &dev_group::ReceiptKey::Explicit {
+            client_request_id: Some("creq-post".into()),
+            request_id: None,
+        },
         None,
         5000,
         || {},
         |action, _| async move {
             assert_eq!(action, "receipt");
-            Ok(json!({"status": "published", "requestId": null}))
+            Ok(json!({"status": "published", "requestId": null, "clientRequestId": "creq-post"}))
         },
     )
     .await
@@ -817,13 +834,16 @@ async fn dev_group_wait_backfills_request_id_ignores_unrelated_results_and_avoid
     let (fail_code, _) = dev_group::wait_for_delegation_with(
         "g1",
         "caller-1",
-        "creq-fail",
+        &dev_group::ReceiptKey::Explicit {
+            client_request_id: Some("creq-fail".into()),
+            request_id: None,
+        },
         Some("req-fail".into()),
         5000,
         || {},
         |action, _| async move {
             match action {
-                "receipt" => Ok(json!({"status": "running", "requestId": "req-fail"})),
+                "receipt" => Ok(json!({"status": "running", "clientRequestId": "creq-fail", "requestId": "req-fail"})),
                 "events" => Ok(json!({
                     "cursor": "c1",
                     "events": [{"event": "result", "requestId": "req-fail", "status": "failed"}]
@@ -964,4 +984,646 @@ async fn mcp_server_open_schema_exposes_role_preset_and_validates_it() {
     .await
     .unwrap();
     assert_eq!(listing["result"]["tools"].as_array().unwrap().len(), 6);
+}
+
+#[test]
+fn dev_group_delegate_wait_text_sources_and_resolution() {
+    // --text - is stdin, --text-file is File, inline stays Inline.
+    let stdin = dev_group::parse_delegate_wait_args(&args("--group g1 --text -")).unwrap();
+    assert_eq!(stdin.text, dev_group::DelegateTextSource::Stdin);
+    let file = dev_group::parse_delegate_wait_args(&args("--group g1 --text-file C:/tmp/text.txt"))
+        .unwrap();
+    assert_eq!(
+        file.text,
+        dev_group::DelegateTextSource::File(PathBuf::from("C:/tmp/text.txt"))
+    );
+    let inline = dev_group::parse_delegate_wait_args(&args("--group g1 --text 内联正文")).unwrap();
+    assert_eq!(
+        inline.text,
+        dev_group::DelegateTextSource::Inline("内联正文".into())
+    );
+    // --text and --text-file are strictly exclusive; repeating either is rejected.
+    for bad in [
+        "--group g1 --text hi --text-file f.txt",
+        "--group g1 --text-file f.txt --text hi",
+        "--group g1 --text a --text b",
+        "--group g1 --text-file a.txt --text-file b.txt",
+        "--group g1",
+    ] {
+        assert!(
+            matches!(
+                dev_group::parse_delegate_wait_args(&args(bad)),
+                Err(Error::Input(_))
+            ),
+            "{bad}"
+        );
+    }
+    // Inline: optional BOM is stripped, BOM/blank-only bodies are input errors.
+    assert_eq!(
+        dev_group::resolve_delegate_text(&dev_group::DelegateTextSource::Inline(
+            "\u{feff}第一行\n\"quoted\"".into()
+        ))
+        .unwrap(),
+        "第一行\n\"quoted\""
+    );
+    for blank in ["", "   \n", "\u{feff}", "\u{feff}  \n"] {
+        assert!(matches!(
+            dev_group::resolve_delegate_text(&dev_group::DelegateTextSource::Inline(blank.into())),
+            Err(Error::Input(_))
+        ));
+    }
+    // File: UTF-8 BOM stripped, quotes and newlines preserved; missing/non-UTF-8/blank are input errors.
+    let dir = std::env::temp_dir().join("aliasagent-dev-group-text-tests");
+    std::fs::create_dir_all(&dir).unwrap();
+    let good = dir.join("good.txt");
+    std::fs::write(&good, "\u{feff}第一行\n\"double quoted\" 文本").unwrap();
+    assert_eq!(
+        dev_group::resolve_delegate_text(&dev_group::DelegateTextSource::File(good)).unwrap(),
+        "第一行\n\"double quoted\" 文本"
+    );
+    let blank_file = dir.join("blank.txt");
+    std::fs::write(&blank_file, "\u{feff}   \n").unwrap();
+    let bad_utf8 = dir.join("bad-utf8.txt");
+    std::fs::write(&bad_utf8, [0xff, 0xfe, 0x41]).unwrap();
+    for path in [blank_file, bad_utf8, dir.join("missing.txt")] {
+        assert!(matches!(
+            dev_group::resolve_delegate_text(&dev_group::DelegateTextSource::File(path)),
+            Err(Error::Input(_))
+        ));
+    }
+}
+
+#[tokio::test]
+async fn dev_group_wait_request_id_fallback_only_on_precise_not_found() {
+    use std::sync::{Arc, Mutex};
+    let calls: Arc<Mutex<Vec<(String, Value)>>> = Arc::new(Mutex::new(Vec::new()));
+
+    // A) CLI single id that is actually a server requestId: probe clientRequestId,
+    //    precise -32602 not-found falls back to requestId once, then stays on that key.
+    let c = calls.clone();
+    let (code, out) = dev_group::wait_for_delegation_with(
+        "g1",
+        "caller-1",
+        &dev_group::ReceiptKey::Probe("server-req-1".into()),
+        None,
+        5000,
+        || {},
+        move |action, input| {
+            let c = c.clone();
+            async move {
+                c.lock().unwrap().push((action.to_owned(), input.clone()));
+                match action {
+                    "receipt" => {
+                        if input.get("clientRequestId").and_then(Value::as_str)
+                            == Some("server-req-1")
+                        {
+                            Err(Error::Method(json!({
+                                "code": -32602,
+                                "message": "当前参与身份下找不到这条回执"
+                            })))
+                        } else {
+                            assert_eq!(input["requestId"], "server-req-1");
+                            assert!(input.get("clientRequestId").is_none());
+                            Ok(json!({
+                                "status": "completed",
+                                "clientRequestId": "canonical-key",
+                                "requestId": "server-req-1",
+                                "clientSendId": "send-1"
+                            }))
+                        }
+                    }
+                    "read" => Ok(json!({"messages": [{"seq": 7, "content": "done"}]})),
+                    other => panic!("unexpected {other}"),
+                }
+            }
+        },
+    )
+    .await
+    .unwrap();
+    assert_eq!(code, 0);
+    // Canonical ids come from the latest receipt, never echoed from the probe input.
+    assert_eq!(out["clientRequestId"], "canonical-key");
+    assert_eq!(out["requestId"], "server-req-1");
+    let recorded = calls.lock().unwrap().clone();
+    assert_eq!(recorded.len(), 3);
+    assert_eq!(recorded[0].0, "receipt");
+    assert_eq!(recorded[0].1["clientRequestId"], "server-req-1");
+    assert!(recorded[0].1.get("requestId").is_none());
+    assert_eq!(recorded[1].0, "receipt");
+    assert_eq!(recorded[1].1["requestId"], "server-req-1");
+    assert!(recorded[1].1.get("clientRequestId").is_none());
+    assert_eq!(recorded[2].0, "read");
+
+    // B) Permission denials and other -32602 must never trigger the requestId retry.
+    for message in [
+        "此身份没有有效授权，请核对调用环境和群权限",
+        "调用者不能执行此操作",
+        "缺少有效字符串 clientRequestId 或 requestId",
+    ] {
+        calls.lock().unwrap().clear();
+        let c = calls.clone();
+        let err = dev_group::wait_for_delegation_with(
+            "g1",
+            "caller-1",
+            &dev_group::ReceiptKey::Probe("k".into()),
+            None,
+            5000,
+            || {},
+            move |action, input| {
+                let c = c.clone();
+                async move {
+                    c.lock().unwrap().push((action.to_owned(), input));
+                    Err(Error::Method(json!({"code": -32602, "message": message})))
+                }
+            },
+        )
+        .await
+        .unwrap_err();
+        assert!(matches!(err, Error::Method(_)));
+        assert_eq!(calls.lock().unwrap().len(), 1, "must not retry for {message}");
+    }
+
+    // C) Both the client key and the server id miss: exactly one fallback, then exit 4 error.
+    calls.lock().unwrap().clear();
+    let c = calls.clone();
+    let err = dev_group::wait_for_delegation_with(
+        "g1",
+        "caller-1",
+        &dev_group::ReceiptKey::Probe("missing".into()),
+        None,
+        5000,
+        || {},
+        move |action, input| {
+            let c = c.clone();
+            async move {
+                c.lock().unwrap().push((action.to_owned(), input));
+                Err(Error::Method(json!({
+                    "code": -32602,
+                    "message": "当前参与身份下找不到这条回执"
+                })))
+            }
+        },
+    )
+    .await
+    .unwrap_err();
+    assert!(matches!(err, Error::Method(_)));
+    assert_eq!(calls.lock().unwrap().len(), 2);
+
+    // D) MCP dual ids: both fields go out together and a mismatch is never retried.
+    calls.lock().unwrap().clear();
+    let c = calls.clone();
+    let err = dev_group::wait_for_delegation_with(
+        "g1",
+        "caller-1",
+        &dev_group::ReceiptKey::Explicit {
+            client_request_id: Some("ck".into()),
+            request_id: Some("rq".into()),
+        },
+        None,
+        5000,
+        || {},
+        move |action, input| {
+            let c = c.clone();
+            async move {
+                c.lock().unwrap().push((action.to_owned(), input));
+                Err(Error::Method(json!({
+                    "code": -32602,
+                    "message": "当前参与身份下找不到这条回执"
+                })))
+            }
+        },
+    )
+    .await
+    .unwrap_err();
+    assert!(matches!(err, Error::Method(_)));
+    let recorded = calls.lock().unwrap().clone();
+    assert_eq!(recorded.len(), 1);
+    assert_eq!(recorded[0].1["clientRequestId"], "ck");
+    assert_eq!(recorded[0].1["requestId"], "rq");
+
+    // E) MCP requestId only: query by requestId directly.
+    calls.lock().unwrap().clear();
+    let c = calls.clone();
+    let (code, out) = dev_group::wait_for_delegation_with(
+        "g1",
+        "caller-1",
+        &dev_group::ReceiptKey::Explicit {
+            client_request_id: None,
+            request_id: Some("rq-only".into()),
+        },
+        None,
+        5000,
+        || {},
+        move |action, input| {
+            let c = c.clone();
+            async move {
+                c.lock().unwrap().push((action.to_owned(), input.clone()));
+                match action {
+                    "receipt" => {
+                        assert_eq!(input["requestId"], "rq-only");
+                        assert!(input.get("clientRequestId").is_none());
+                        Ok(json!({
+                            "status": "completed",
+                            "clientRequestId": "derived-key",
+                            "requestId": "rq-only"
+                        }))
+                    }
+                    "read" => Ok(json!({"messages": []})),
+                    other => panic!("unexpected {other}"),
+                }
+            }
+        },
+    )
+    .await
+    .unwrap();
+    assert_eq!(code, 0);
+    assert_eq!(out["clientRequestId"], "derived-key");
+    assert_eq!(calls.lock().unwrap().len(), 2);
+}
+
+#[test]
+fn dev_group_status_report_diagnostics_and_resolve_hint() {
+    let chain = json!({
+        "groupId": "g1", "status": "running", "rounds": 2, "triggerSeq": 9,
+        "stopReason": null, "error": null, "runningMemberIds": ["m-coder"],
+        "steps": [{"memberId":"m-coder"},{"memberId":"m-reviewer"}]
+    });
+    let work_list = json!({
+        "groupId": "g1",
+        "work": [
+            {"id":"W-restart","title":"重启阻塞","state":"active","runner":"m-coder","executionId":"E-old","updatedAt":10,"operations":{"started":1}},
+            {"id":"W-history","title":"历史已核销+新执行","state":"active","runner":"m-coder","executionId":"E-new","updatedAt":20,"operations":{"started":1}},
+            {"id":"W-unknown","title":"视频未知操作","state":"stopping","runner":"m-coder","executionId":"E-unknown","updatedAt":30,"operations":{"unknown":1}},
+            {"id":"W-clean","title":"无异常","state":"open","runner":null,"executionId":null,"updatedAt":40}
+        ],
+        "pendingDirectOperations": ["W-direct"]
+    });
+    let details = vec![
+        json!({"id":"W-restart","executions":[
+            {"executionId":"E-old","memberId":"m-coder","live":false,"endReason":"core_restarted","decision":"started"}
+        ]}),
+        json!({"id":"W-history","executions":[
+            {"executionId":"E-old","memberId":"m-coder","live":false,"endReason":"core_restarted","decision":"operator_reconciled"},
+            {"executionId":"E-new","memberId":"m-coder","live":true,"endReason":null,"decision":"started"}
+        ]}),
+        json!({"id":"W-unknown","executions":[
+            {"executionId":"E-unknown","memberId":"m-coder","live":false,"endReason":"core_restarted","decision":"unknown"}
+        ]}),
+        // Cross-row guard: a started-not-restarted row plus an exempt-core_restarted row must NOT report restartBlocked.
+        json!({"id":"W-clean","executions":[
+            {"executionId":"E-a","memberId":"m-coder","live":false,"endReason":"released","decision":"started"},
+            {"executionId":"E-b","memberId":"m-coder","live":false,"endReason":"core_restarted","decision":"exempt"}
+        ]})
+    ];
+    let delegation = json!({
+        "requestId":"req-1","clientRequestId":"ck-1","clientSendId":"send-1","groupId":"g1",
+        "participantId":"p-1","status":"running","operation":"send","callerId":"caller-1",
+        "sourceKind":"independent","createdAt":123
+    });
+    let task = json!({
+        "clientSendId":"send-1","status":"running","pages":2,
+        "publicMessageCount":3,"toolSummaryCount":4,"workEventCount":5,
+        "nextCursor":null,"truncated":false
+    });
+    let report = dev_group::build_status_report(&dev_group::StatusReportInput {
+        group: "g1",
+        chain: &chain,
+        work_list: &work_list,
+        work_details: &details,
+        requested_request_id: Some("ck-1"),
+        delegation: Some(&delegation),
+        task: Some(&task),
+    });
+    assert_eq!(report["groupId"], "g1");
+    assert_eq!(report["chain"]["status"], "running");
+    assert_eq!(report["chain"]["rounds"], 2);
+    assert_eq!(report["chain"]["triggerSeq"], 9);
+    assert_eq!(report["chain"]["stepCount"], 2);
+    assert_eq!(report["chain"]["runningMemberIds"][0], "m-coder");
+    assert_eq!(report["pendingDirectOperations"], json!(["W-direct"]));
+    assert_eq!(report["requestedRequestId"], "ck-1");
+    assert_eq!(report["delegation"]["clientSendId"], "send-1");
+    assert_eq!(report["task"]["publicMessageCount"], 3);
+    let works = report["works"].as_array().unwrap();
+    assert_eq!(works.len(), 4);
+    // Restart blocked: hint uses exactly {groupId, id, requestId} plus read-only executionIds.
+    assert_eq!(works[0]["restartBlocked"], true);
+    assert_eq!(works[0]["hasUnknownOperation"], false);
+    assert_eq!(works[0]["resolveHint"]["method"], "group.work.resolve");
+    assert_eq!(works[0]["resolveHint"]["params"]["groupId"], "g1");
+    assert_eq!(works[0]["resolveHint"]["params"]["id"], "W-restart");
+    assert!(works[0]["resolveHint"]["params"]["requestId"].is_string());
+    let keys: std::collections::BTreeSet<String> = works[0]["resolveHint"]["params"]
+        .as_object()
+        .unwrap()
+        .keys()
+        .cloned()
+        .collect();
+    assert_eq!(
+        keys,
+        ["groupId", "id", "requestId"]
+            .into_iter()
+            .map(str::to_owned)
+            .collect()
+    );
+    assert_eq!(works[0]["resolveHint"]["executionIds"], json!(["E-old"]));
+    // Reconciled history + current live execution: must not false-positive.
+    assert_eq!(works[1]["restartBlocked"], false);
+    assert_eq!(works[1]["hasUnknownOperation"], false);
+    assert!(works[1].get("resolveHint").is_none());
+    // Unknown video operation.
+    assert_eq!(works[2]["restartBlocked"], false);
+    assert_eq!(works[2]["hasUnknownOperation"], true);
+    assert_eq!(works[2]["resolveHint"]["params"]["id"], "W-unknown");
+    // Cross-row guard.
+    assert_eq!(works[3]["restartBlocked"], false);
+    assert_eq!(works[3]["hasUnknownOperation"], false);
+    assert!(works[3].get("resolveHint").is_none());
+    // Without a task/delegation the report still carries null placeholders.
+    let bare = dev_group::build_status_report(&dev_group::StatusReportInput {
+        group: "g1",
+        chain: &chain,
+        work_list: &work_list,
+        work_details: &[],
+        requested_request_id: None,
+        delegation: None,
+        task: None,
+    });
+    assert_eq!(bare["delegation"], Value::Null);
+    assert_eq!(bare["task"], Value::Null);
+    assert!(bare.get("requestedRequestId").is_none());
+    assert_eq!(bare["works"][0]["restartBlocked"], false);
+}
+
+#[tokio::test]
+async fn dev_group_status_collects_needed_details_and_paginates_task() {
+    use std::sync::{Arc, Mutex};
+    let calls: Arc<Mutex<Vec<(String, Value)>>> = Arc::new(Mutex::new(Vec::new()));
+    let c = calls.clone();
+    let report = dev_group::collect_status_with(
+        "g1",
+        Some("ck-1"),
+        None,
+        Some("caller-1"),
+        move |method, input| {
+            let c = c.clone();
+            async move {
+                c.lock().unwrap().push((method.to_owned(), input.clone()));
+                match method {
+                    "group.chain" => {
+                        Ok(json!({"status":"idle","rounds":0,"triggerSeq":0,"steps":[]}))
+                    }
+                    "group.work.list" => Ok(json!({
+                        "work": [
+                            {"id":"W1","title":"t1","state":"active","runner":"m1","executionId":"e1","updatedAt":1,"operations":{"started":2}},
+                            {"id":"W2","title":"t2","state":"done","runner":"m1","executionId":"e2","updatedAt":2,"operations":{"exempt":3}},
+                            {"id":"W3","title":"t3","state":"active","runner":"m1","executionId":"e3","updatedAt":3,"operations":{"unknown":1}}
+                        ],
+                        "pendingDirectOperations": []
+                    })),
+                    "group.work.get" => {
+                        let id = input["id"].as_str().unwrap();
+                        Ok(json!({"id": id, "executions": []}))
+                    }
+                    "group.delegation.get" => {
+                        if input.get("requestId").is_some() {
+                            Ok(json!({"requests": [], "audit": []}))
+                        } else {
+                            assert_eq!(input["sourceGroupId"], "@caller");
+                            assert_eq!(input["clientRequestId"], "ck-1");
+                            Ok(json!({"requests": [
+                                {"requestId":"r-other","groupId":"g-other","clientSendId":"s-other","callerId":"caller-1"},
+                                {"requestId":"r-2","groupId":"g1","clientSendId":"s-wrong","callerId":"other-caller"},
+                                {"requestId":"r-1","groupId":"g1","clientSendId":"s-right","callerId":"caller-1"}
+                            ], "audit": []}))
+                        }
+                    }
+                    "group.task.get" => {
+                        assert_eq!(input["pageSize"], 100);
+                        assert_eq!(input["clientSendId"], "s-right");
+                        match input.get("cursor").and_then(Value::as_i64) {
+                            None => Ok(json!({
+                                "status":"running","publicMessages":[{},{}],"toolSummaries":[{}],"workEvents":[],
+                                "nextCursor": 50
+                            })),
+                            Some(50) => Ok(json!({
+                                "status":"running","publicMessages":[{}],"toolSummaries":[],"workEvents":[{},{}],
+                                "nextCursor": null
+                            })),
+                            other => panic!("unexpected cursor {other:?}"),
+                        }
+                    }
+                    other => panic!("unexpected method {other}"),
+                }
+            }
+        },
+    )
+    .await
+    .unwrap();
+    let recorded = calls.lock().unwrap().clone();
+    // Only works with operations.started > 0 or operations.unknown > 0 trigger group.work.get.
+    let gets: Vec<_> = recorded
+        .iter()
+        .filter(|(m, _)| m == "group.work.get")
+        .collect();
+    assert_eq!(gets.len(), 2);
+    assert_eq!(gets[0].1["id"], "W1");
+    assert_eq!(gets[1].1["id"], "W3");
+    // Direct requestId lookup missed, then the @caller fallback was used and filtered by groupId + caller.
+    let delegations: Vec<_> = recorded
+        .iter()
+        .filter(|(m, _)| m == "group.delegation.get")
+        .collect();
+    assert_eq!(delegations.len(), 2);
+    assert!(delegations[0].1.get("requestId").is_some());
+    assert_eq!(delegations[1].1["sourceGroupId"], "@caller");
+    assert_eq!(report["delegation"]["requestId"], "r-1");
+    assert_eq!(report["delegation"]["clientSendId"], "s-right");
+    assert_eq!(report["task"]["pages"], 2);
+    assert_eq!(report["task"]["publicMessageCount"], 3);
+    assert_eq!(report["task"]["toolSummaryCount"], 1);
+    assert_eq!(report["task"]["workEventCount"], 2);
+    assert_eq!(report["task"]["truncated"], false);
+    assert_eq!(report["requestedRequestId"], "ck-1");
+}
+
+#[tokio::test]
+async fn dev_group_status_task_pagination_caps_and_marks_truncated() {
+    use std::sync::{Arc, atomic::{AtomicUsize, Ordering}};
+    let pages = Arc::new(AtomicUsize::new(0));
+    let p = pages.clone();
+    let summary = dev_group::fetch_task_summary_with("g1", "send-1", move |method, input| {
+        let p = p.clone();
+        async move {
+            assert_eq!(method, "group.task.get");
+            assert_eq!(input["pageSize"], 100);
+            let n = p.fetch_add(1, Ordering::SeqCst);
+            Ok(json!({
+                "status": "running",
+                "publicMessages": [{}],
+                "toolSummaries": [],
+                "workEvents": [{}],
+                "nextCursor": 1000 + n as i64
+            }))
+        }
+    })
+    .await
+    .unwrap();
+    assert_eq!(pages.load(Ordering::SeqCst), 20);
+    assert_eq!(summary["pages"], 20);
+    assert_eq!(summary["truncated"], true);
+    assert_eq!(summary["publicMessageCount"], 20);
+    assert_eq!(summary["toolSummaryCount"], 0);
+    assert_eq!(summary["workEventCount"], 20);
+    assert_eq!(summary["nextCursor"], 1019);
+
+    // A fully drained pagination ends with nextCursor null and truncated false.
+    let pages = Arc::new(AtomicUsize::new(0));
+    let p = pages.clone();
+    let summary = dev_group::fetch_task_summary_with("g1", "send-1", move |_, _| {
+        let p = p.clone();
+        async move {
+            let n = p.fetch_add(1, Ordering::SeqCst);
+            Ok(json!({"status": "completed", "nextCursor": if n == 0 { json!(7) } else { Value::Null }}))
+        }
+    })
+    .await
+    .unwrap();
+    assert_eq!(pages.load(Ordering::SeqCst), 2);
+    assert_eq!(summary["truncated"], false);
+    assert_eq!(summary["status"], "completed");
+}
+
+#[tokio::test]
+async fn mcp_server_status_catalog_and_dual_id_validation() {
+    let ep = Endpoint {
+        profile: "dev".into(),
+        port: 1,
+        root: None,
+    };
+    let catalog = mcp_server::tools_catalog(false);
+    let tools = catalog.as_array().unwrap();
+    assert_eq!(tools.len(), 12);
+    let status = tools
+        .iter()
+        .find(|t| t["name"] == "aliasagent_dev_group_status")
+        .unwrap();
+    assert_eq!(status["inputSchema"]["required"], json!(["groupId"]));
+    for field in ["groupId", "requestId", "clientSendId"] {
+        assert_eq!(status["inputSchema"]["properties"][field]["type"], "string");
+    }
+    let wait = tools
+        .iter()
+        .find(|t| t["name"] == "aliasagent_dev_group_wait")
+        .unwrap();
+    assert_eq!(wait["inputSchema"]["required"], json!(["groupId"]));
+    assert_eq!(wait["inputSchema"]["properties"]["clientRequestId"]["type"], "string");
+    assert_eq!(wait["inputSchema"]["properties"]["requestId"]["type"], "string");
+    let receipt = tools
+        .iter()
+        .find(|t| t["name"] == "aliasagent_participant_receipt")
+        .unwrap();
+    assert!(receipt["inputSchema"].get("required").is_none());
+    assert_eq!(receipt["inputSchema"]["properties"]["requestId"]["type"], "string");
+    // --participant-only stays strictly 6 tools and hides all 6 dev_group tools.
+    let restricted = mcp_server::tools_catalog(true);
+    let names: Vec<_> = restricted
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|t| t["name"].as_str().unwrap())
+        .collect();
+    assert_eq!(names.len(), 6);
+    assert!(names.iter().all(|n| n.starts_with("aliasagent_participant_")));
+    assert!(
+        names
+            .iter()
+            .all(|n| !n.starts_with("aliasagent_dev_group_"))
+    );
+
+    // dev_group_wait with neither id is an input error before any connection.
+    let neither = mcp_server::handle_rpc(
+        Some(&ep),
+        false,
+        &json!({"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"aliasagent_dev_group_wait","arguments":{"groupId":"g1"}}}),
+    )
+    .await
+    .unwrap();
+    let text = neither["result"]["content"][0]["text"].as_str().unwrap();
+    assert_eq!(neither["result"]["isError"], true);
+    assert!(text.contains("clientRequestId"), "{text}");
+    // requestId alone passes id validation and reaches the timeout validation.
+    let request_only = mcp_server::handle_rpc(
+        Some(&ep),
+        false,
+        &json!({"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"aliasagent_dev_group_wait","arguments":{"groupId":"g1","requestId":"rq-1","timeoutMs":0}}}),
+    )
+    .await
+    .unwrap();
+    assert!(
+        request_only["result"]["content"][0]["text"]
+            .as_str()
+            .unwrap()
+            .contains("timeoutMs")
+    );
+    // Non-string or blank ids are input errors too.
+    for bad in [
+        json!({"callerId":"caller-1","groupId":"g1","requestId":7}),
+        json!({"callerId":"caller-1","groupId":"g1","requestId":"  "}),
+        json!({"callerId":"caller-1","groupId":"g1","clientRequestId":""}),
+    ] {
+        let reply = mcp_server::handle_rpc(
+            Some(&ep),
+            false,
+            &json!({"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"aliasagent_participant_receipt","arguments":bad}}),
+        )
+        .await
+        .unwrap();
+        assert_eq!(reply["result"]["isError"], true, "{bad}");
+    }
+    // participant_receipt with neither id fails before any connection.
+    let receipt_none = mcp_server::handle_rpc(
+        Some(&ep),
+        false,
+        &json!({"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"aliasagent_participant_receipt","arguments":{"callerId":"caller-1","groupId":"g1"}}}),
+    )
+    .await
+    .unwrap();
+    assert_eq!(receipt_none["result"]["isError"], true);
+    assert!(
+        receipt_none["result"]["content"][0]["text"]
+            .as_str()
+            .unwrap()
+            .contains("clientRequestId")
+    );
+    // status requires groupId.
+    let status_missing = mcp_server::handle_rpc(
+        Some(&ep),
+        false,
+        &json!({"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":"aliasagent_dev_group_status","arguments":{}}}),
+    )
+    .await
+    .unwrap();
+    assert_eq!(status_missing["result"]["isError"], true);
+    assert!(
+        status_missing["result"]["content"][0]["text"]
+            .as_str()
+            .unwrap()
+            .contains("groupId")
+    );
+    // status argument validation accepts requestId/clientSendId without connecting.
+    let status_bad = mcp_server::handle_rpc(
+        Some(&ep),
+        false,
+        &json!({"jsonrpc":"2.0","id":6,"method":"tools/call","params":{"name":"aliasagent_dev_group_status","arguments":{"groupId":"g1","clientSendId":"  "}}}),
+    )
+    .await
+    .unwrap();
+    assert_eq!(status_bad["result"]["isError"], true);
+    assert!(
+        status_bad["result"]["content"][0]["text"]
+            .as_str()
+            .unwrap()
+            .contains("clientSendId")
+    );
 }

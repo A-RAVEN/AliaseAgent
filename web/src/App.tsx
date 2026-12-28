@@ -13,6 +13,7 @@ import { historyReader, historyCapability } from './chat/history';
 import { useCallback, useEffect, useEffectEvent, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 
 import { applyAgentEvent, type AgentEventLike } from './chat/events';
+import { userErrorMessage } from './chat/userError';
 import { DraftStore } from './chat/drafts';
 import { VideoPlayer, type VideoTarget } from './components/Video';
 import { canShowEditor, inspectEditor, isEditor, type EditorRequest } from './workspaceEditor';
@@ -149,7 +150,7 @@ function createChatStorage(client: RpcClient, scope: string | undefined, isVerif
 }
 
 function errorText(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
+  return userErrorMessage(error);
 }
 
 /**
@@ -1080,7 +1081,7 @@ export default function App() {
         break;
       }
       case 'turn.failed': {
-        setError(`整轮失败：${String(data.error ?? '(没有错误文本)')}`);
+        setError(`整轮失败：${userErrorMessage(data.error, '(没有错误文本)')}`);
         setView((previous) => applyAgentEvent(previous, event as AgentEventLike));
         break;
       }

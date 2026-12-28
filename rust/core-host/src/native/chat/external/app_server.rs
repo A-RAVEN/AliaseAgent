@@ -886,7 +886,10 @@ mod tests {
             }
             let result = open_thread(&mut server, &cfg, "", Some("old"), preserve, true, &guard).await;
             if fresh {
-                assert_eq!(result.unwrap(), ("new".into(), true));
+                let opened = result.unwrap();
+                assert_eq!(opened.id, "new");
+                assert!(opened.fresh);
+                assert!(opened.recovered);
             } else {
                 assert!(result.is_err());
             }

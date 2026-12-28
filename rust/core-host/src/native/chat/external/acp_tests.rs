@@ -16,6 +16,7 @@ async fn acp_exit_before_started_retries_once_but_job_error_does_not() {
         increment: String::new(),
         thread: Some("prior".into()),
         retry: false,
+        trigger_seq: None,
     };
     for (event, attempts, message) in [
         (json!({"kind":"exit","exitCode":15}), 2, "退出码 15"),
@@ -91,14 +92,17 @@ async fn acp_reconnect_before_delivery_rotates_bridge_and_prompts_once() {
         increment: String::new(),
         thread: Some("prior".into()),
         retry: false,
+        trigger_seq: None,
     };
     let worker = async {
-        let (runner, guard, id, fresh) =
+        let (runner, guard, opened) =
             super::super::setup(&turn, &cfg, &json!([]), "role", &delivery)
                 .await
                 .unwrap();
-        assert!(!fresh);
-        assert_eq!(id, "prior");
+        assert!(!opened.fresh);
+        assert!(!opened.recovered);
+        assert_eq!(opened.id, "prior");
+        let id = opened.id;
         let Runner::Antigravity(mut client) = runner else {
             panic!("wrong runner")
         };
@@ -505,9 +509,10 @@ async fn acp_load_replay_late_reply_and_changed_model_options() {
             json!({"id":3,"result":{"configOptions":[{"id":"thought_level","currentValue":"high"}]}}),
         ],
     );
-    let (sid, fresh) = c.session(json!({}), Some("old"), false).await.unwrap();
-    assert_eq!(sid, "old");
-    assert!(!fresh);
+    let opened = c.session(json!({}), Some("old"), false).await.unwrap();
+    assert_eq!(opened.id, "old");
+    assert!(!opened.fresh);
+    assert!(!opened.recovered);
     c.configure("model", "next").await.unwrap();
     c.configure("thought_level", "high").await.unwrap();
     assert_eq!(
@@ -551,7 +556,10 @@ async fn acp_only_rebuilds_confirmed_missing_sessions_and_preserves_retries() {
         c.capabilities = json!({"sessionCapabilities":{"resume":{}}});
         let response = c.session(json!({}), Some("old"), retry).await;
         if rebuild {
-            assert_eq!(response.unwrap(), ("new".into(), true));
+            let opened = response.unwrap();
+            assert_eq!(opened.id, "new");
+            assert!(opened.fresh);
+            assert!(opened.recovered);
         } else {
             assert_eq!(response.unwrap_err().code, code);
             assert_eq!(c.serial, 1);
@@ -607,10 +615,10 @@ async fn acp_interrupt_each_request_phase_and_discard_old_generation() {
             json!({"generation":core.generation,"run":replacement.run.id,"sequence":1,
             "event":{"kind":"message","message":{"id":1,"result":{"sessionId":"current"}}}}),
         );
-        assert_eq!(
-            replacement.session(json!({}), None, false).await.unwrap(),
-            ("current".into(), true)
-        );
+        let opened = replacement.session(json!({}), None, false).await.unwrap();
+        assert_eq!(opened.id, "current");
+        assert!(opened.fresh);
+        assert!(!opened.recovered);
     }
     fixture.turn.finish();
 }

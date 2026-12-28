@@ -2073,12 +2073,16 @@ std::string grep_file(const std::string& request_json) {
     return error_result("rg not found — install ripgrep or place rg.exe in tools/");
   }
 
-  // rg --json -n --no-require-git [--glob <glob>] [-i] [-m N] -- <pattern> <root>
+  // rg --json -n --no-require-git --sort path [--glob <glob>] [-i] [-m N] -- <pattern> <root>
   std::vector<std::string> argv;
   argv.push_back(rg);
   argv.push_back("--json");
   argv.push_back("-n");
   argv.push_back("--no-require-git");
+  // Deterministic output: --sort path walks in per-directory ascending name
+  // order (depth-first), so repeated calls return identical file/match order.
+  argv.push_back("--sort");
+  argv.push_back("path");
   if (!glob.empty()) {
     argv.push_back("--glob");
     argv.push_back(glob);

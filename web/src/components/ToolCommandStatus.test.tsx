@@ -392,3 +392,94 @@ describe('空流引用过滤：只动空流，不动正文', () => {
     );
   });
 });
+
+describe('命令卡：后端归属与执行目录标注', () => {
+  it('内置 run_command 带 workdir：显示内置命令标注与目录行，input 折叠不变', () => {
+    renderCard(tool({ input: { command: 'git status', workdir: 'rust/core-host' } }));
+    const badge = screen.getByTestId('tool-card-command-backend');
+    console.log(`[命令卡] 内置后端=${badge.textContent} 目录=${screen.getByTestId('tool-card-command-dir').textContent}`);
+    expect(badge.textContent).toBe('内置命令 · 工作区范围');
+    expect(badge.dataset.externalNative).toBe('false');
+    expect(screen.getByTestId('tool-card-command-dir').textContent).toBe('目录：rust/core-host');
+    // 原始 input 折叠区仍然完整保留参数。
+    expect(screen.getByTestId('tool-card-details').textContent).toContain(
+      '"workdir": "rust/core-host"',
+    );
+  });
+
+  it('内置 run_command 不带 workdir：有后端标注、无目录行', () => {
+    renderCard(tool());
+    expect(screen.getByTestId('tool-card-command-backend').textContent).toBe('内置命令 · 工作区范围');
+    expect(screen.queryByTestId('tool-card-command-dir')).toBeNull();
+  });
+
+  it('应用桥 mcp:aliasagent/run_command：嵌套 arguments.workdir 同样展示目录', () => {
+    const raw = JSON.stringify({
+      content: [{ type: 'text', text: 'ok\n[exit code: 0]' }],
+      isError: false,
+    });
+    renderCard(
+      tool({
+        id: 't-bridge-dir',
+        toolName: 'mcp:aliasagent/run_command',
+        input: { arguments: { command: 'dir', workdir: 'web' } },
+        result: raw,
+        resultPreview: raw,
+      }),
+    );
+    const badge = screen.getByTestId('tool-card-command-backend');
+    console.log(`[命令卡] 应用桥后端=${badge.textContent} 目录=${screen.getByTestId('tool-card-command-dir').textContent}`);
+    expect(badge.textContent).toBe('应用桥命令 · 工作区范围');
+    expect(badge.dataset.externalNative).toBe('false');
+    expect(screen.getByTestId('tool-card-command-dir').textContent).toBe('目录：web');
+    expect(screen.getByTestId('tool-card-details').textContent).toContain('"arguments"');
+  });
+
+  it('Codex 原生命令 command：醒目样式标注并显示 cwd 目录', () => {
+    renderCard(
+      tool({
+        id: 't-native-dir',
+        toolName: 'command',
+        input: { command: 'ls', cwd: 'C:/repo' },
+        result: 'ok',
+        resultPreview: 'ok',
+      }),
+    );
+    const badge = screen.getByTestId('tool-card-command-backend');
+    console.log(`[命令卡] 原生命令后端=${badge.textContent} class=${badge.className}`);
+    expect(badge.textContent).toBe('Codex 原生命令 · 不受工作区限制');
+    expect(badge.dataset.externalNative).toBe('true');
+    expect(badge.className).toContain('text-warn');
+    expect(screen.getByTestId('tool-card-command-dir').textContent).toBe('目录：C:/repo');
+  });
+
+  it('历史旧记录：input 不可用时仍标后端，不伪造目录', () => {
+    renderCard(
+      tool({
+        id: 't-legacy-command',
+        toolName: 'run_command',
+        input: {},
+        inputAvailable: false,
+        result: '旧结果',
+        resultPreview: '旧结果',
+      }),
+    );
+    expect(screen.getByTestId('tool-card-command-backend').textContent).toBe('内置命令 · 工作区范围');
+    expect(screen.queryByTestId('tool-card-command-dir')).toBeNull();
+    expect(screen.getByTestId('tool-input-unavailable')).toBeTruthy();
+  });
+
+  it('非命令工具卡不出现命令后端标注', () => {
+    renderCard(
+      tool({
+        id: 't-read-file',
+        toolName: 'read_file',
+        input: { path: 'a.txt' },
+        result: '内容',
+        resultPreview: '内容',
+      }),
+    );
+    expect(screen.queryByTestId('tool-card-command-backend')).toBeNull();
+    expect(screen.queryByTestId('tool-card-command-dir')).toBeNull();
+  });
+});
