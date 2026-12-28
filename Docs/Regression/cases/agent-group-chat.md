@@ -2783,3 +2783,17 @@
 
 - **WHEN** 群主在本步骤已经认领工作，后来发起的正式发布被拒
 - **THEN** 不得声称新工作已经派出或据此交接。已有工作的授权、执行、交付和如实结束仍可用，不放开同轮发布
+
+### S-efdd9438d0d99a1a.a8f214af7df32bef `session.list` 批量返回忙碌态、最新公开序号与需关注状态
+
+**`session.list` 返回轻量会话活动状态并广播无正文 `session.activity`** · add-sidebar-group-status-and-completion-notices (ADDED)
+
+- **WHEN** 存在一个正在运行的群 A、一个刚产生新公开回复的空闲群 B 与一个最新任务失败的群 C，调用 `session.list`
+- **THEN** 返回结果中群 A 的 `busy=true` 且 `runningCount>=1`，群 B 的 `busy=false` 且 `latestPublicSeq>0`，群 C 的 `needsAttention=true` 且带有效 `attentionKey`，且不破坏原有字段契约
+
+### S-fc919c9045f342f4.56ba97b7663b6375 群对话完成与正式任务完成广播无正文 `session.activity`
+
+**`session.list` 返回轻量会话活动状态并广播无正文 `session.activity`** · add-sidebar-group-status-and-completion-notices (ADDED)
+
+- **WHEN** 某顶级群完成一轮产生公开回复的对话或非自动正式 `group_work` 标记为 `done`
+- **THEN** 核心广播 `session.activity`（含更新后的状态与仅发给本机非配对连接的 `completionNotice`，普通群发送的 `delegationRequestId` 为 `null`，不含正文与路径），`messages` 表不新增通知行；全员 `[PASS]` 无公开回复或 `cancelled`/`superseded` 时不附 `completionNotice`

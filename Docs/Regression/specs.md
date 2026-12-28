@@ -6,7 +6,7 @@
 | --- | ---: | ---: | ---: |
 | [agent-config](cases/agent-config.md) | 48 | 0 | 48 |
 | [agent-conversation-history](cases/agent-conversation-history.md) | 5 | 0 | 5 |
-| [agent-group-chat](cases/agent-group-chat.md) | 395 | 0 | 395 |
+| [agent-group-chat](cases/agent-group-chat.md) | 395 | 2 | 397 |
 | [agent-image-generation](cases/agent-image-generation.md) | 12 | 0 | 12 |
 | [agent-instance-overrides](cases/agent-instance-overrides.md) | 22 | 0 | 22 |
 | [agent-management-cli](cases/agent-management-cli.md) | 58 | 3 | 61 |
@@ -42,7 +42,7 @@
 | [deepseek-search-provider](cases/deepseek-search-provider.md) | 20 | 0 | 20 |
 | [deepseek-search-provider-tests](cases/deepseek-search-provider-tests.md) | 9 | 0 | 9 |
 | [desktop-build](cases/desktop-build.md) | 14 | 0 | 14 |
-| [desktop-shell](cases/desktop-shell.md) | 47 | 6 | 53 |
+| [desktop-shell](cases/desktop-shell.md) | 47 | 8 | 55 |
 | [extended-thinking](cases/extended-thinking.md) | 22 | 0 | 22 |
 | [external-harness-agent](cases/external-harness-agent.md) | 90 | 0 | 90 |
 | [fake-sidecar](cases/fake-sidecar.md) | 8 | 0 | 8 |
@@ -106,9 +106,9 @@
 | [web-chat-screen](cases/web-chat-screen.md) | 118 | 0 | 118 |
 | [web-core-shim](cases/web-core-shim.md) | 96 | 0 | 96 |
 | [web-fetch](cases/web-fetch.md) | 45 | 0 | 45 |
-| [web-management-ui](cases/web-management-ui.md) | 87 | 0 | 87 |
+| [web-management-ui](cases/web-management-ui.md) | 87 | 2 | 89 |
 | [web-search](cases/web-search.md) | 11 | 0 | 11 |
 | [widget-interaction-tests](cases/widget-interaction-tests.md) | 7 | 0 | 7 |
 | [widget-ui-tests](cases/widget-ui-tests.md) | 8 | 0 | 8 |
 | [windows-release-directory](cases/windows-release-directory.md) | 20 | 0 | 20 |
-| **合计** | 2922 | 21 | 2943 |
+| **合计** | 2922 | 27 | 2949 |

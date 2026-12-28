@@ -53,7 +53,7 @@
   - **本机定向与防背压丢弃（`native/mod.rs`）**：在 `native/mod.rs` 广播路径中，对 `delegation.notice` 仅向本机非配对连接发送（跳过 `peer.device.is_some()` 的配对手机端），并将 `"delegation.notice"` 加入 `terminal` 不丢弃集合（`native/mod.rs:253`），避免高频流式输出背压丢弃通知；
   - **隐私红线**：载荷仅含 `{ kind, groupId, groupTitle, callerName, requestId, stopReason? }`，绝不包含委托正文、回复正文、工具参数/输出、附件路径或凭据；仅走瞬态广播，不写 `messages` 表。
 - **桌面壳监听与去重策略（`CoreDelegationWatcher.cs` + `DelegationBalloonPolicy`）**：
-  - `CoreDelegationWatcher` 在独立后台任务连接 `ws://127.0.0.1:<port>/ws`，先发 `core.ping` 校验 `launchId` / `profile` 归属（防误连其他实例），随后持续接收服务端推送的 `agent.event`（单帧上限 64 KiB；断线指数退避重连，随 `ExitAsync` / `RestartCoreAsync` 取消释放）；
+  - `CoreDelegationWatcher` 在独立后台任务连接 `ws://127.0.0.1:<port>/ws`，先发 `core.ping`（带 `compactEvents: true` 减少大负载）校验 `launchId` / `profile` 归属（防误连其他实例），随后持续接收服务端推送的 `agent.event`：仅在合理上限（64 KiB）内缓冲并解析候选通知帧，遇到超大非通知帧（如 `context.snapshot` 或大工具结果）时安全排空丢弃而不主动断连（断线指数退避重连，随 `ExitAsync` / `RestartCoreAsync` 取消释放）；
   - 纯函数策略类 `DelegationBalloonPolicy`：
     - 校验事件类型与必需字段（`groupId`/`requestId`/`kind`），按 `(requestId, kind)` 有限集合（上限 256，FIFO 淘汰）去重；
     - 当窗口当前可见且处于系统前台焦点时（`isWindowForeground == true`）抑制重复气泡；
