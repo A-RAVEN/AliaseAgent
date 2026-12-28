@@ -14,6 +14,12 @@ import { useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { sessionKindBadge, sessionKindLabel } from '../layout/model';
 import type { Session } from '../protocol';
 import { ancestors, sessionTree, visibleRows } from './sessionTree';
+import {
+  aggregateSessionVisualStates,
+  emptySessionReadState,
+  statusDescription,
+  type SessionReadState,
+} from './sidebarStatus';
 
 /** 行高：text-sm(20) + py-2(8×2) = 36。 */
 const ROW_HEIGHT = typeof window !== 'undefined' && window.matchMedia?.('(pointer: coarse)')?.matches ? 48 : 36;
@@ -30,6 +36,10 @@ export interface SessionListProps {
   onDelete: (session: Session) => void;
   /** 断线 / 忙碌时禁用写操作。 */
   disabled?: boolean;
+  /** 侧栏已读水位与已确认告警状态（可选，缺省时按空状态计算）。 */
+  readState?: SessionReadState;
+  /** 当前文档是否可见（后台标签页时当前群收到新消息暂不消退）。 */
+  documentVisible?: boolean;
 }
 
 export function SessionList({
@@ -40,6 +50,8 @@ export function SessionList({
   onRename,
   onDelete,
   disabled = false,
+  readState,
+  documentVisible = true,
 }: SessionListProps) {
   const scrollRef = useRef<HTMLDivElement | null>(null);
   const [menu, setMenu] = useState<string | null>(null);
@@ -51,6 +63,18 @@ export function SessionList({
   const [collapsed, setCollapsed] = useState<Set<string>>(() => new Set());
   const tree = useMemo(() => sessionTree(sessions), [sessions]);
   const rows = useMemo(() => visibleRows(tree.roots, collapsed), [tree, collapsed]);
+  const effectiveReadState = readState ?? emptySessionReadState();
+  const visualStates = useMemo(
+    () =>
+      aggregateSessionVisualStates(
+        tree.nodes,
+        collapsed,
+        effectiveReadState,
+        currentSessionId,
+        documentVisible,
+      ),
+    [tree, collapsed, effectiveReadState, currentSessionId, documentVisible],
+  );
   const selectedParents = useMemo(() => ancestors(tree, currentSessionId), [tree, currentSessionId]);
   const lastPath = useRef<string | null>(null);
   const virtualizer = useVirtualizer({
@@ -151,6 +175,9 @@ export function SessionList({
               const selected = session.id === currentSessionId;
               const editing = session.id === editingId;
               const badge = allGroups ? null : sessionKindBadge(session);
+              const agg = visualStates.get(session.id) ?? { state: 'idle' as const, fromDescendant: false, runningCount: 0 };
+              const statusText = statusDescription(agg);
+              const isHighlighted = selected || agg.state === 'unread' || agg.state === 'attention';
               return (
                 <div
                   key={session.id}
@@ -231,10 +258,10 @@ export function SessionList({
                         data-kind={session.kind}
                         data-session-id={session.id}
                         aria-current={selected ? 'true' : undefined}
-                        title={(parent ? parent.session.title + ' / ' : '') + `${session.title}（${sessionKindLabel(session)} · ${session.agentType}）`}
+                        title={(parent ? parent.session.title + ' / ' : '') + `${session.title}（${sessionKindLabel(session)} · ${session.agentType}${statusText ? ` · ${statusText}` : ''}）`}
                         onClick={() => onSelect(session.id)}
                         className={
-                          selected
+                          isHighlighted
                             ? 'h-full min-w-0 flex-1 truncate text-left text-sm font-medium text-fg'
                             : 'h-full min-w-0 flex-1 truncate text-left text-sm text-muted hover:text-fg'
                         }
@@ -248,14 +275,43 @@ export function SessionList({
                               {badge}
                             </span>
                           )}
-                        <span
-                          data-testid="session-title"
-                          className="min-w-0 truncate"
-                        >
-                          {session.title}
+                          <span
+                            data-testid="session-title"
+                            className="min-w-0 flex-1 truncate"
+                          >
+                            {session.title}
+                          </span>
+                          {agg.state !== 'idle' && (
+                            <span
+                              data-testid="session-status-indicator"
+                              data-status={agg.state}
+                              data-from-descendant={agg.fromDescendant ? 'true' : undefined}
+                              aria-label={statusText ?? undefined}
+                              title={statusText ?? undefined}
+                              className="ml-1 flex shrink-0 items-center gap-1"
+                            >
+                              {agg.state === 'working' && (
+                                <span className="flex items-center gap-1 text-xs text-accent">
+                                  <span className="inline-block h-2 w-2 animate-pulse rounded-full bg-accent" aria-hidden="true" />
+                                  {agg.runningCount > 1 && <span aria-hidden="true">{agg.runningCount}</span>}
+                                </span>
+                              )}
+                              {agg.state === 'attention' && (
+                                <span
+                                  className="inline-block h-2 w-2 rounded-full bg-danger"
+                                  aria-hidden="true"
+                                />
+                              )}
+                              {agg.state === 'unread' && (
+                                <span
+                                  className="inline-block h-2 w-2 rounded-full bg-accent"
+                                  aria-hidden="true"
+                                />
+                              )}
+                            </span>
+                          )}
                         </span>
-                      </span>
-                    </button>
+                      </button>
                       <button type="button" aria-label={'更多操作 ' + session.title} aria-expanded={menu === session.id}
                         className="session-more min-h-11 min-w-11 text-muted" onClick={() => setMenu(menu === session.id ? null : session.id)}>•••</button>
                       <button

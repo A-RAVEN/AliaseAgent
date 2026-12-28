@@ -4,6 +4,24 @@
 
 > **权限边界**：`?chat=participant` 通道始终严格非管理化（禁止执行管理 RPC），`participant events` 保持纯事件无正文；`dev-group`（`open` / `list` / `delegate-wait` / `wait` / `status` / `summary`，共 6 个子命令）与 `mcp-server` 是本机管理 CLI 的客户端组合命令。
 
+## 1.5 按需后台静默拉起桌面壳（`--auto-start-background`）
+
+默认情况下，`aliasagent dev-group` 与 `mcp-server` **不会**擅自启停任何桌面实例，只连接已运行的本机核心。
+
+若希望在目标环境尚未启动时由外部 Agent 自动在后台托盘拉起（零全屏弹窗、不抢当前输入焦点，并在委托派发与完成时在右下角弹出可点击直达目标群的托盘提示气泡），可显式开启：
+
+- **CLI**：`dev-group` 全部 6 个子命令（`open` / `list` / `delegate-wait` / `wait` / `status` / `summary`）支持无值布尔开关 `--auto-start-background`（默认关闭，重复传报退出码 `2`）：
+
+```powershell
+& .\scripts\aliasagent.cmd --profile dev dev-group list --auto-start-background
+```
+
+- **MCP 完整模式**：6 个 `aliasagent_dev_group_*` 工具支持可选布尔字段 `autoStartBackground`（默认 `false`）；`--participant-only` 受限模式仍严格只暴露 6 个 `aliasagent_participant_*` 工具，**不提供**后台拉起能力。
+- **同源与安全边界**：
+  - 仅支持 `daily` 或 `dev`，拒绝 `--profile test`（退出码 `2`）；外部编程 Agent 无人值守规范下仍不得擅自对 `--profile daily` 启用。
+  - 先做目标端口 TCP 探测：端口已有监听时**绝不拉起新进程**，直接走既有 `core.ping` 身份/数据根校验（不符时保持退出码 `3`）。
+  - 仅在 TCP 不可达时按严格同源布局定位 `AliasAgent.Desktop.exe`（发布目录须与 `release-manifest.json` 同目录；开发版仅使用同仓 `shell/dist/AliasAgent.Desktop.exe`），以分离进程启动 `--profile <daily|dev> --background` 并原样透传显式 `--port`/`--config`（不传 `--exit-stdin`），轮询 `core.ping` 最多 30 秒核验通过后继续原操作。
+
 ## 1. 登记外部调用者身份
 
 先在当前环境登记一次外部调用者身份，获取 `callerId`（本机 Windows 凭据绑定自动创建）：
@@ -213,7 +231,7 @@ $OutputEncoding = [System.Text.UTF8Encoding]::new($false)
 }
 ```
 
-- **默认模式（12 个标准工具，等待过程不向 stderr 输出提示）**：
+- **默认模式（12 个标准工具，等待过程不向 stderr 输出提示；6 个 `aliasagent_dev_group_*` 均支持可选布尔 `autoStartBackground`，默认 `false`）**：
   - `aliasagent_dev_group_open`（`owner` 与 `members[]` 支持可选字符串 `rolePreset`，取值 `dev-owner` / `dev-coder` / `dev-reviewer`；返回 JSON 同样带 `appliedPresets`）
   - `aliasagent_dev_group_list`（按可选 `workspace` 与 `limit` 1..=200 列出现有开发群）
   - `aliasagent_dev_group_delegate_wait`

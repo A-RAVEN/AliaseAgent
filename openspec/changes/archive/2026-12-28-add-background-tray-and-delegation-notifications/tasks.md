@@ -1,0 +1,22 @@
+## 1. 实施前审查与准备
+
+- [x] 1.1 启动独立只读子 Agent（`9c9540a0`）对本 change 执行实施前审查并逐项修订 8 处代码级发现（`--background` 禁用阻塞模态 `MessageBox`、`CreateMainForm` 单点创建与 `ShellRestartAndTrayTests` 守卫对齐、启动期 `PendingOpen`/后台无窗重启/`CoreCrashed` 延迟开窗边界、`workspace.show` 优先 `group` 回退 `groupComposer`、`delegation.notice` `started` 置于 `admit` 后 `advance` 前且仅本机不丢弃、`Endpoint` 透传显式 `--port`/`--config` 与 TCP 占用不误拉及 6 处布尔开关解析、Web `?openGroup` 挂载 ref + `loadSessions` 消费、以及验收 Task `4.1` 拆分为 Phase A/B），已交回 `9c9540a0` 复核并获 `VERDICT: PASS`。
+
+## 2. 核心事件、桌面壳后台托盘模式与 Web 跳转实现
+
+- [x] 2.1 在 `rust/core-host/src/native/chat/group.rs`（`send` 内 `admit` 之后 `chain.advance` 之前、`settle` 之后）与 `rust/core-host/src/native/mod.rs` 为 `@caller` 独立调用者的委托派发（非重放）与终态结算新增无正文瞬态 `delegation.notice` 本机广播事件（仅向非配对连接发送并加入 `terminal` 防背压丢弃，不落 `messages` 表，普通 `group.send` 不触发），并补齐 Rust 单元测试。
+- [x] 2.2 在 `shell/AliasAgent.Desktop/{Program.cs,DesktopOptions.cs,LifecyclePolicies.cs,ShellApplication.cs,MainForm.cs}` 实现 `--background` 启动模式：与 `--selftest` 互斥、预检/启动失败禁用阻塞模态 `MessageBox.Show`、带 `--background` 第二实例不唤起已有窗口、启动期提前检测 `PendingOpen`、后台启动与无窗重启（含 Watchdog 自动重启）直入 `HiddenToTray` 延迟初始化 WebView2、首次后台就绪发一次 `Info` 气泡、以单点 `CreateMainForm` 支撑按需开窗（含防重入、`CoreCrashed` 直接显示错误页、`Stopping`/`FatalDialog` 跳过、延迟开窗 WebView2 失败不杀运行中核心），同步更新 `ShellRestartAndTrayTests.cs` 与 `DesktopOptionsTests.cs` 守卫。
+- [x] 2.3 新增 `shell/AliasAgent.Desktop/CoreDelegationWatcher.cs`（含纯函数 `DelegationBalloonPolicy`）校验归属并监听所托管核心的 `delegation.notice`，实现 `(requestId, kind)` 有界去重、主窗口前台获焦抑制、右下角托盘气泡展示（直走 `PresentBalloon` 严禁误触 `desktop.alert`）、非委托气泡清空目标群防误跳，以及点击气泡打开并定位目标群（热窗口优先 `workspace.show { target: "group", id }` 回退 `groupComposer`，冷开窗走 `?openGroup=<groupId>`）；在 `web/src/App.tsx` 挂载时捕获 `pendingOpenGroupRef` 并在 `loadSessions()` 收到会话列表后消费定位及 `replaceState` 清理查询串。
+- [x] 2.4 在 `rust/core-host/src/bin/aliasagent/{profile.rs,dev_group.rs,mcp_server.rs,usage.txt}` 扩展 `Endpoint` 保存 `explicit_port`/`explicit_config`，为全部 6 个 `dev-group` 子命令解析器新增无值布尔开关 `--auto-start-background`（重复报错），为完整模式 MCP `aliasagent_dev_group_*` 新增可选布尔字段 `autoStartBackground`（`--participant-only` 严守 6 工具不变）；仅在 TCP 连接探测不可达时按严格同源定位分离拉起 `AliasAgent.Desktop.exe --profile <daily|dev> --background`（拒绝 `test`，端口已占用或身份不符直接退出 `3` 不拉起），等待 `core.ping` 核验通过后继续；同步更新 `Docs/user-guide/{desktop-shell.md,external-dev-workflow.md,agent-management-cli.md}`（保留 `CoreHealthDocumentationTests` 守卫字符串）。
+
+## 3. 确定性单测与全量工程回归
+
+- [x] 3.1 补齐三端确定性单测：Desktop Shell xUnit（`--background` 解析/互斥/无模态失败、`CoreReadyBackground` 状态迁移、后台不建窗+就绪气泡、后台无窗重启、`CoreCrashed` 延迟开窗、后台第二实例不唤起、`DelegationBalloonPolicy` 映射/去重/前台抑制/零 `desktop.alert`、点击气泡直达群与清空保护、延迟开窗防重入与单点建窗守卫）；Rust 单测（`delegation.notice` `started` 先于 `settle`/零正文/非重放/来源隔离/跳过配对手机、`--auto-start-background` 6 子命令布尔解析与透传、TCP 占用不误拉、`test` 拒绝、同源定位、MCP 12/6 契约）；Web Vitest（`?openGroup` 挂载 ref + `loadSessions` 消费与 `replaceState` 清理、重连重试不丢及无效 ID 回退）。
+- [x] 3.2 运行全量 Rust 6-crate `cargo test --workspace`（0 警告）、Desktop Shell `dotnet test shell/AliasAgent.Desktop.sln`、Web `tsc --noEmit && npm run build && npm test`，确认 `compaction_plan.rs`、`database.rs`、`web/src/protocol.ts` 零修改。
+
+## 4. 唯一开发版真实路径验收与独立复审
+
+- [x] 4.1 原地构建唯一开发版（`E:/Projects/AliasAgent/shell/dist/AliasAgent.Desktop.exe`），在 `%USERPROFILE%/.aliasagent-dev` 下分两阶段串行完成唯一实例验收（保留所有原群聊天不删、每阶段收尾释放端口 `16706`）：
+  - **Phase A（分离式 CLI `--auto-start-background` 验收）**：端口 `16706` 未监听时运行 `aliasagent --profile dev dev-group open ... --auto-start-background`，核实分离拉起的开发版 `AliasAgent.Desktop.exe --profile dev --background` 存活、`core.ping` 就绪、Win32 枚举零可见主窗口，且 `desktop-shell.log` 中本次 PID/启动无 `"event":"desktop.alert"` 记录；随后经 `core.shutdown` 礼停并确认端口 `16706` 释放；
+  - **Phase B（实时 stderr 监控 `--background --exit-stdin` + 真实委托 + 实窗截图验收）**：以持续读取 stderr 的 `DesktopMonitor` 启动 `AliasAgent.Desktop.exe --profile dev --background --exit-stdin`（须 `ALERTS=0`），核实零可见主窗口且二次带 `--background` 启动退出 `0` 不弹窗；发起真实网关委托 `dev-group delegate-wait`，核对壳日志收到 `delegation.notice`（`started` → `completed`）并触发托盘气泡（零 `desktop.alert`）及原群 `group.view` + `message.query` 真实上下文；随后经无 `--background` 二次启动 + `workspace.show` 唤起同根唯一开发版实窗并用 Windows PowerShell 5.1 `scripts/capture_windows_release_window.ps1` 截存实窗 GUI 截图，礼停 `core.shutdown` 释放端口 `16706`。
+- [x] 4.2 运行 `python scripts/sync_regression_cases.py` 同步回归手册并核对新增场景，再运行 `python scripts/sync_regression_cases.py --check`、`python scripts/check_native_sources.py` 与 `openspec validate add-background-tray-and-delegation-notifications --strict`，由未参与实施的独立子 Agent 完成交付复审并获 `VERDICT: PASS`。

@@ -1,10 +1,16 @@
 //! Client-composed `dev-group` workflows for external coding agents.
 use super::*;
-use std::path::PathBuf;
+use std::ffi::OsString;
+use std::path::{Path, PathBuf};
+#[cfg(not(windows))]
+use std::process::{Command, Stdio};
 use uuid::Uuid;
 
 /// Reuses the existing `task wait` 60-second default timeout.
 pub(super) const DEFAULT_WAIT_TIMEOUT_MS: u64 = 60_000;
+const AUTO_START_READY_BUDGET: Duration = Duration::from_secs(30);
+const AUTO_START_POLL_INTERVAL: Duration = Duration::from_millis(300);
+const TCP_PROBE_TIMEOUT: Duration = Duration::from_millis(250);
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct MemberSpec {
@@ -61,6 +67,7 @@ pub(super) struct OpenArgs {
     pub caller_id: Option<String>,
     pub client_request_id: String,
     pub common_notes: Option<String>,
+    pub auto_start_background: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -111,12 +118,14 @@ pub(super) struct DelegateWaitArgs {
     pub previous_request_id: Option<String>,
     pub caller_id: Option<String>,
     pub timeout_ms: u64,
+    pub auto_start_background: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct ListArgs {
     pub workspace: Option<String>,
     pub limit: usize,
+    pub auto_start_background: bool,
 }
 
 /// How a receipt lookup is addressed. CLI `--request-id <K>` is ambiguous (it may
@@ -152,6 +161,7 @@ pub(super) struct WaitArgs {
     pub key: ReceiptKey,
     pub caller_id: Option<String>,
     pub timeout_ms: u64,
+    pub auto_start_background: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -159,6 +169,7 @@ pub(super) struct StatusArgs {
     pub group: String,
     pub request_id: Option<String>,
     pub send_id: Option<String>,
+    pub auto_start_background: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -167,6 +178,7 @@ pub(super) struct SummaryArgs {
     pub request_id: Option<String>,
     pub send_id: Option<String>,
     pub limit: u64,
+    pub auto_start_background: bool,
 }
 
 /// Backwards compatible `<名称>:<模板>[:<角色预设>]` member spec parser.
@@ -197,9 +209,18 @@ pub(super) fn parse_open_args(args: &[String]) -> Result<OpenArgs> {
     let mut caller_id = None;
     let mut client_request_id = None;
     let mut common_notes = None;
+    let mut auto_start_background = false;
     let mut i = 0;
     while i < args.len() {
         let key = args[i].as_str();
+        if key == "--auto-start-background" {
+            if auto_start_background {
+                return Err(Error::Input("重复选项 --auto-start-background".into()));
+            }
+            auto_start_background = true;
+            i += 1;
+            continue;
+        }
         let val = args
             .get(i + 1)
             .ok_or_else(|| Error::Input(format!("选项 {key} 缺少参数")))?;
@@ -251,6 +272,7 @@ pub(super) fn parse_open_args(args: &[String]) -> Result<OpenArgs> {
         caller_id: caller_id.or_else(|| env::var("ALIASAGENT_CALLER").ok().filter(|s| !s.trim().is_empty())),
         client_request_id: client_request_id.unwrap_or_else(|| Uuid::new_v4().to_string()),
         common_notes,
+        auto_start_background,
     })
 }
 
@@ -262,9 +284,18 @@ pub(super) fn parse_delegate_wait_args(args: &[String]) -> Result<DelegateWaitAr
     let mut previous_request_id = None;
     let mut caller_id = None;
     let mut timeout_ms = None;
+    let mut auto_start_background = false;
     let mut i = 0;
     while i < args.len() {
         let key = args[i].as_str();
+        if key == "--auto-start-background" {
+            if auto_start_background {
+                return Err(Error::Input("重复选项 --auto-start-background".into()));
+            }
+            auto_start_background = true;
+            i += 1;
+            continue;
+        }
         let val = args
             .get(i + 1)
             .ok_or_else(|| Error::Input(format!("选项 {key} 缺少参数")))?;
@@ -335,15 +366,25 @@ pub(super) fn parse_delegate_wait_args(args: &[String]) -> Result<DelegateWaitAr
         previous_request_id,
         caller_id: caller_id.or_else(|| env::var("ALIASAGENT_CALLER").ok().filter(|s| !s.trim().is_empty())),
         timeout_ms: timeout_ms.unwrap_or(DEFAULT_WAIT_TIMEOUT_MS),
+        auto_start_background,
     })
 }
 
 pub(super) fn parse_list_args(args: &[String]) -> Result<ListArgs> {
     let mut workspace = None;
     let mut limit = None;
+    let mut auto_start_background = false;
     let mut i = 0;
     while i < args.len() {
         let key = args[i].as_str();
+        if key == "--auto-start-background" {
+            if auto_start_background {
+                return Err(Error::Input("重复选项 --auto-start-background".into()));
+            }
+            auto_start_background = true;
+            i += 1;
+            continue;
+        }
         let val = args
             .get(i + 1)
             .ok_or_else(|| Error::Input(format!("选项 {key} 缺少参数")))?;
@@ -374,6 +415,7 @@ pub(super) fn parse_list_args(args: &[String]) -> Result<ListArgs> {
     Ok(ListArgs {
         workspace,
         limit: limit.unwrap_or(20),
+        auto_start_background,
     })
 }
 
@@ -382,9 +424,18 @@ pub(super) fn parse_wait_args(args: &[String]) -> Result<WaitArgs> {
     let mut request_id = None;
     let mut caller_id = None;
     let mut timeout_ms = None;
+    let mut auto_start_background = false;
     let mut i = 0;
     while i < args.len() {
         let key = args[i].as_str();
+        if key == "--auto-start-background" {
+            if auto_start_background {
+                return Err(Error::Input("重复选项 --auto-start-background".into()));
+            }
+            auto_start_background = true;
+            i += 1;
+            continue;
+        }
         let val = args
             .get(i + 1)
             .ok_or_else(|| Error::Input(format!("选项 {key} 缺少参数")))?;
@@ -432,6 +483,7 @@ pub(super) fn parse_wait_args(args: &[String]) -> Result<WaitArgs> {
         caller_id: caller_id
             .or_else(|| env::var("ALIASAGENT_CALLER").ok().filter(|s| !s.trim().is_empty())),
         timeout_ms: timeout_ms.unwrap_or(DEFAULT_WAIT_TIMEOUT_MS),
+        auto_start_background,
     })
 }
 
@@ -439,9 +491,18 @@ pub(super) fn parse_status_args(args: &[String]) -> Result<StatusArgs> {
     let mut group = None;
     let mut request_id = None;
     let mut send_id = None;
+    let mut auto_start_background = false;
     let mut i = 0;
     while i < args.len() {
         let key = args[i].as_str();
+        if key == "--auto-start-background" {
+            if auto_start_background {
+                return Err(Error::Input("重复选项 --auto-start-background".into()));
+            }
+            auto_start_background = true;
+            i += 1;
+            continue;
+        }
         let val = args
             .get(i + 1)
             .ok_or_else(|| Error::Input(format!("选项 {key} 缺少参数")))?;
@@ -472,7 +533,218 @@ pub(super) fn parse_status_args(args: &[String]) -> Result<StatusArgs> {
         group: group.ok_or_else(|| Error::Input("dev-group status 需要 --group".into()))?,
         request_id,
         send_id,
+        auto_start_background,
     })
+}
+
+/// Strictly resolves the same-origin `AliasAgent.Desktop.exe` for `profile`.
+/// Never falls back across packaged release and dev source layouts.
+pub(super) fn locate_desktop_exe(current_exe: &Path, profile: &str) -> Result<PathBuf> {
+    if profile == "test" {
+        return Err(Error::Input(
+            "--auto-start-background 不支持 --profile test，请使用 daily 或 dev".into(),
+        ));
+    }
+    let exe_dir = current_exe
+        .parent()
+        .ok_or_else(|| Error::Connection("无法确定当前 aliasagent 可执行文件目录".into()))?;
+    let packaged_desktop = exe_dir.join("AliasAgent.Desktop.exe");
+    let packaged_manifest = exe_dir.join("release-manifest.json");
+    if packaged_desktop.is_file() && packaged_manifest.is_file() {
+        return Ok(packaged_desktop);
+    }
+    if profile == "dev" {
+        for ancestor in exe_dir.ancestors() {
+            let candidate = ancestor
+                .join("shell")
+                .join("dist")
+                .join("AliasAgent.Desktop.exe");
+            let repo_marker = ancestor.join("rust").join("Cargo.toml");
+            if candidate.is_file() && repo_marker.is_file() {
+                return Ok(candidate);
+            }
+        }
+    }
+    Err(Error::Connection(format!(
+        "无法为 --profile {profile} 定位同源 AliasAgent.Desktop.exe（当前 CLI：{}）；请先构建或从对应发布目录运行",
+        current_exe.display()
+    )))
+}
+
+/// Builds the detached desktop shell arguments, forwarding explicit `--port`/`--config` only.
+pub(super) fn build_background_launch_args(endpoint: &Endpoint) -> Vec<OsString> {
+    let mut args = vec![
+        OsString::from("--profile"),
+        OsString::from(&endpoint.profile),
+        OsString::from("--background"),
+    ];
+    if let Some(port) = endpoint.explicit_port {
+        args.push(OsString::from("--port"));
+        args.push(OsString::from(port.to_string()));
+    }
+    if let Some(cfg) = &endpoint.explicit_config {
+        args.push(OsString::from("--config"));
+        args.push(cfg.as_os_str().to_os_string());
+    }
+    args
+}
+
+async fn tcp_port_listening(port: u16) -> bool {
+    timeout(TCP_PROBE_TIMEOUT, TcpStream::connect(("127.0.0.1", port)))
+        .await
+        .is_ok_and(|res| res.is_ok())
+}
+
+/// Ensures the target background desktop shell is running when explicitly opted in.
+/// If anything is already listening on `endpoint.port`, never spawns a new process so
+/// existing identity/profile/data-root checks preserve exit code 3.
+pub(super) async fn ensure_background_ready(
+    endpoint: &Endpoint,
+    auto_start_background: bool,
+) -> Result<()> {
+    if !auto_start_background {
+        return Ok(());
+    }
+    if endpoint.profile == "test" {
+        return Err(Error::Input(
+            "--auto-start-background 不支持 --profile test，请使用 daily 或 dev".into(),
+        ));
+    }
+    if tcp_port_listening(endpoint.port).await {
+        return Ok(());
+    }
+
+    let current_exe = env::current_exe().map_err(connection)?;
+    let desktop_exe = locate_desktop_exe(&current_exe, &endpoint.profile)?;
+    let launch_args = build_background_launch_args(endpoint);
+    spawn_detached_desktop(&desktop_exe, &launch_args)?;
+
+    let started = Instant::now();
+    while started.elapsed() < AUTO_START_READY_BUDGET {
+        if call(endpoint, "core.ping", &json!({}), false).await.is_ok() {
+            return Ok(());
+        }
+        let remaining = AUTO_START_READY_BUDGET.saturating_sub(started.elapsed());
+        if remaining.is_zero() {
+            break;
+        }
+        sleep(remaining.min(AUTO_START_POLL_INTERVAL)).await;
+    }
+
+    let log_hint = endpoint
+        .root
+        .as_ref()
+        .map(|r| r.join("logs").join("desktop-shell.log").display().to_string())
+        .unwrap_or_else(|| "desktop-shell.log".to_owned());
+    Err(Error::Connection(format!(
+        "后台拉起桌面壳后在 30 秒内未就绪（{}）；请查看日志 {}",
+        endpoint.url(),
+        log_hint
+    )))
+}
+
+#[cfg(windows)]
+pub(super) fn quote_windows_arg(arg: &str) -> String {
+    if !arg.is_empty() && !arg.chars().any(|c| matches!(c, ' ' | '\t' | '\n' | '\x0b' | '"')) {
+        return arg.to_owned();
+    }
+    let mut out = String::with_capacity(arg.len() + 2);
+    out.push('"');
+    let mut backslashes = 0usize;
+    for ch in arg.chars() {
+        if ch == '\\' {
+            backslashes += 1;
+        } else if ch == '"' {
+            for _ in 0..(backslashes * 2 + 1) {
+                out.push('\\');
+            }
+            out.push('"');
+            backslashes = 0;
+        } else {
+            for _ in 0..backslashes {
+                out.push('\\');
+            }
+            backslashes = 0;
+            out.push(ch);
+        }
+    }
+    for _ in 0..(backslashes * 2) {
+        out.push('\\');
+    }
+    out.push('"');
+    out
+}
+
+#[cfg(windows)]
+fn spawn_detached_desktop(desktop_exe: &Path, launch_args: &[OsString]) -> Result<()> {
+    use std::os::windows::ffi::OsStrExt;
+    use windows_sys::Win32::Foundation::CloseHandle;
+    use windows_sys::Win32::System::Threading::{
+        CREATE_NEW_PROCESS_GROUP, CREATE_NO_WINDOW, CreateProcessW, DETACHED_PROCESS,
+        PROCESS_INFORMATION, STARTUPINFOW,
+    };
+
+    let exe_str = desktop_exe.to_string_lossy();
+    let mut cmdline = quote_windows_arg(&exe_str);
+    for arg in launch_args {
+        cmdline.push(' ');
+        cmdline.push_str(&quote_windows_arg(&arg.to_string_lossy()));
+    }
+    let app_wide: Vec<u16> = desktop_exe
+        .as_os_str()
+        .encode_wide()
+        .chain(std::iter::once(0))
+        .collect();
+    let mut cmd_wide: Vec<u16> = OsString::from(cmdline)
+        .encode_wide()
+        .chain(std::iter::once(0))
+        .collect();
+
+    let mut si: STARTUPINFOW = unsafe { std::mem::zeroed() };
+    si.cb = std::mem::size_of::<STARTUPINFOW>() as u32;
+    let mut pi: PROCESS_INFORMATION = unsafe { std::mem::zeroed() };
+
+    // bInheritHandles = 0 (FALSE): never inherit parent stdout/stderr pipes, so shells
+    // capturing `aliasagent dev-group ... --auto-start-background` receive EOF immediately
+    // when the CLI exits while the desktop shell keeps running in the tray.
+    let ok = unsafe {
+        CreateProcessW(
+            app_wide.as_ptr(),
+            cmd_wide.as_mut_ptr(),
+            std::ptr::null(),
+            std::ptr::null(),
+            0,
+            CREATE_NEW_PROCESS_GROUP | CREATE_NO_WINDOW | DETACHED_PROCESS,
+            std::ptr::null(),
+            std::ptr::null(),
+            &si,
+            &mut pi,
+        )
+    };
+    if ok == 0 {
+        let err = std::io::Error::last_os_error();
+        return Err(connection(format!(
+            "后台启动桌面壳失败（{}）：{err}",
+            desktop_exe.display()
+        )));
+    }
+    unsafe {
+        let _ = CloseHandle(pi.hThread);
+        let _ = CloseHandle(pi.hProcess);
+    }
+    Ok(())
+}
+
+#[cfg(not(windows))]
+fn spawn_detached_desktop(desktop_exe: &Path, launch_args: &[OsString]) -> Result<()> {
+    let mut cmd = Command::new(desktop_exe);
+    cmd.args(launch_args)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null());
+    cmd.spawn()
+        .map_err(|e| connection(format!("后台启动桌面壳失败（{}）：{e}", desktop_exe.display())))?;
+    Ok(())
 }
 
 pub(super) fn normalize_workspace_path(raw: &str) -> String {
@@ -573,6 +845,7 @@ pub(super) fn filter_and_sort_groups(
 }
 
 pub(super) async fn run_list(endpoint: &Endpoint, args: ListArgs) -> Result<Value> {
+    ensure_background_ready(endpoint, args.auto_start_background).await?;
     let listing = call(endpoint, "group.list", &json!({}), false).await?;
     Ok(filter_and_sort_groups(
         &listing,
@@ -586,9 +859,18 @@ pub(super) fn parse_summary_args(args: &[String]) -> Result<SummaryArgs> {
     let mut request_id = None;
     let mut send_id = None;
     let mut limit = None;
+    let mut auto_start_background = false;
     let mut i = 0;
     while i < args.len() {
         let key = args[i].as_str();
+        if key == "--auto-start-background" {
+            if auto_start_background {
+                return Err(Error::Input("重复选项 --auto-start-background".into()));
+            }
+            auto_start_background = true;
+            i += 1;
+            continue;
+        }
         let val = args
             .get(i + 1)
             .ok_or_else(|| Error::Input(format!("选项 {key} 缺少参数")))?;
@@ -631,6 +913,7 @@ pub(super) fn parse_summary_args(args: &[String]) -> Result<SummaryArgs> {
         request_id,
         send_id,
         limit: limit.unwrap_or(20),
+        auto_start_background,
     })
 }
 
@@ -790,6 +1073,7 @@ pub(super) fn build_grant_params(group_id: &str, caller_id: &str) -> Value {
 }
 
 pub(super) async fn run_open(endpoint: &Endpoint, args: OpenArgs) -> Result<Value> {
+    ensure_background_ready(endpoint, args.auto_start_background).await?;
     // Zero presets keeps the legacy path: no extra `template.list` RPC at all.
     let applied = if args.owner.role_preset.is_some()
         || args.members.iter().any(|m| m.role_preset.is_some())
@@ -1050,6 +1334,7 @@ async fn run_delegate_wait_mode(
     let caller_id = args.caller_id.ok_or_else(|| {
         Error::Input("dev-group delegate-wait 需要 --caller-id 或设置 ALIASAGENT_CALLER".into())
     })?;
+    ensure_background_ready(endpoint, args.auto_start_background).await?;
     let mut delegate_input = json!({
         "groupId": args.group,
         "clientRequestId": args.client_request_id,
@@ -1107,6 +1392,7 @@ async fn run_wait_mode(
     let caller_id = args.caller_id.ok_or_else(|| {
         Error::Input("dev-group wait 需要 --caller-id 或设置 ALIASAGENT_CALLER".into())
     })?;
+    ensure_background_ready(endpoint, args.auto_start_background).await?;
     let caller_owned = caller_id.clone();
     wait_for_delegation_with(
         &args.group,
@@ -1433,6 +1719,7 @@ where
 }
 
 pub(super) async fn run_status(endpoint: &Endpoint, args: StatusArgs) -> Result<Value> {
+    ensure_background_ready(endpoint, args.auto_start_background).await?;
     let caller_id = env::var("ALIASAGENT_CALLER")
         .ok()
         .filter(|s| !s.trim().is_empty());
@@ -1449,6 +1736,7 @@ pub(super) async fn run_status(endpoint: &Endpoint, args: StatusArgs) -> Result<
 }
 
 pub(super) async fn run_summary(endpoint: &Endpoint, args: SummaryArgs) -> Result<Value> {
+    ensure_background_ready(endpoint, args.auto_start_background).await?;
     let mut resolved_send_id = args.send_id.clone();
     let mut delegation_status = Value::Null;
     if resolved_send_id.is_none()

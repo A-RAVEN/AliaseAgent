@@ -60,6 +60,17 @@ internal sealed class ShellApplication : ApplicationContext
     private Task? _secondInstanceWatcher;
     private bool _exitRequested;
     private bool _hiddenHintShown;
+    private bool _backgroundReadyHintShown;
+    private bool _openingWindow;
+    private string? _pendingOpenGroupId;
+    private string? _pendingBalloonGroupId;
+    private string? _lastCrashExitDetail;
+    private readonly DelegationBalloonPolicy _delegationPolicy = new();
+    private CancellationTokenSource? _delegationWatcherCts;
+    private Task? _delegationWatcherTask;
+    private bool _suppressDelegationWatcher;
+    private Func<MainForm, WebView2FailurePolicy, string, bool, Task<bool>>? _webViewInitializerForTests;
+    private Func<int, string?, string, Task<bool>>? _navigateToGroupForTests;
     private bool _started;
     private int _port;
     private string? _videoWorkspace;
@@ -314,6 +325,7 @@ internal sealed class ShellApplication : ApplicationContext
 
         // ④ 先建托盘图标（核心还没起来），让冷启动等待可见。
         CreateTray();
+        StartSecondInstanceWatcher();
         _state.Transition(ShellEvent.StartCoreRequested);
         RefreshTrayMenu();
 
@@ -404,13 +416,24 @@ internal sealed class ShellApplication : ApplicationContext
             return;
         }
 
-        // ⑦ 就绪后接线：窗口（重启时复用）、窗口显示、托盘菜单、运行态崩溃订阅。
+        // ⑦ 就绪后接线：后台模式（且启动期间无显式开窗请求、且当前无既有窗口）直入托盘，否则开窗/复用窗口。
+        if (_singleInstance.WaitForOpenRequest(TimeSpan.Zero))
+        {
+            _state.Transition(ShellEvent.SecondInstanceOpenRequested);
+        }
+
+        if (_options.Background && _form == null && !_state.PendingOpen && _pendingOpenGroupId == null)
+        {
+            EnterBackgroundAfterReady(launcher, showReadyBalloon: mode == StartupMode.FirstLaunch && !_backgroundReadyHintShown);
+            return;
+        }
+
         if (!await ShowWindowAfterReadyAsync(launcher, showWindow: true, mode).ConfigureAwait(true))
         {
             return;
         }
 
-        // ⑧ 开始处理启动期间排队及后续的「打开窗口」事件。
+        // ⑧ 确保第二实例监听已启动。
         StartSecondInstanceWatcher();
         Log(_state.State == ShellState.CoreCrashed
             ? "[shell] 窗口初始化期间核心已退出：显示崩溃状态"
@@ -428,15 +451,31 @@ internal sealed class ShellApplication : ApplicationContext
         if (!cleanup.Confirmed) { core.Dispose(); return false; }
         // 自动恢复由监控循环发起，切到独立核心时不等待自己的回调。
         await StopHealthMonitoringAsync(waitForLoop: !_automaticRestart);
+        StopDelegationNotificationWatcher();
         if (_exitRequested) { core.Dispose(); return true; }
         _standaloneCore = core;
         CreateTray();
+        StartSecondInstanceWatcher();
         if (_state.State != ShellState.WaitingReady)
         {
             _state.Transition(ShellEvent.StartCoreRequested);
             _state.Transition(ShellEvent.CoreProcessStarted);
         }
         Log($"[shell] 已验证开发版独立核心 pid={core.Id}，退出桌面窗口时保留核心");
+        if (_singleInstance.WaitForOpenRequest(TimeSpan.Zero))
+        {
+            _state.Transition(ShellEvent.SecondInstanceOpenRequested);
+        }
+        if (_options.Background && _form == null && !_state.PendingOpen && _pendingOpenGroupId == null)
+        {
+            EnterBackgroundAfterReady(null, showReadyBalloon: mode == StartupMode.FirstLaunch && !_backgroundReadyHintShown);
+            if (!_exitRequested && ReferenceEquals(core, _standaloneCore))
+            {
+                core.Exited += OnStandaloneExited;
+                core.EnableRaisingEvents = true;
+            }
+            return true;
+        }
         if (await ShowWindowAfterReadyAsync(null, showWindow: true, mode) &&
             !_exitRequested && ReferenceEquals(core, _standaloneCore))
         {
@@ -478,6 +517,56 @@ internal sealed class ShellApplication : ApplicationContext
     /// <see cref="FailRestartAsync"/>「回收本次核心 + 回崩溃态、壳不退出」（任务 6.1e）；
     /// 两种情况下调用方都不许继续写 pid / 开监听。
     /// </summary>
+    private string BuildShellUrl(string? openGroupId = null) =>
+        string.IsNullOrWhiteSpace(openGroupId)
+            ? $"http://127.0.0.1:{_port}/"
+            : $"http://127.0.0.1:{_port}/?openGroup={Uri.EscapeDataString(openGroupId)}";
+
+    /// <summary>全类唯一创建 <see cref="MainForm"/> 的工厂方法（供首次启动与后台延迟开窗共用）。</summary>
+    private MainForm CreateMainForm(string url)
+    {
+        var form = new MainForm(url, Log, Brand, _videoWorkspace);
+        form.FormClosing += OnFormClosing;
+        return form;
+    }
+
+    private Task<bool> InitializeFormWebView2Async(
+        MainForm form,
+        WebView2FailurePolicy policy,
+        bool navigateOnInit)
+    {
+        if (_webViewInitializerForTests != null)
+            return _webViewInitializerForTests(form, policy, ShellPaths.WebView2UserDataFolder, navigateOnInit);
+        return form.InitializeWebView2Async(policy, ShellPaths.WebView2UserDataFolder, navigateOnInit);
+    }
+
+    private void EnterBackgroundAfterReady(CoreLauncher? launcher, bool showReadyBalloon)
+    {
+        _state.Transition(ShellEvent.CoreReadyBackground);
+        if (launcher != null) AttachCoreCrashHandler(launcher);
+        if (_exitRequested) return;
+        RefreshTrayMenu();
+        if (launcher != null && !ReferenceEquals(_handledCrashLauncher, launcher)) StartHealthMonitoring();
+        StartDelegationNotificationWatcher();
+        StartSecondInstanceWatcher();
+        if (showReadyBalloon)
+        {
+            _backgroundReadyHintShown = true;
+            PresentBalloon(
+                $"{Brand.Name} 已在后台运行",
+                "外部 Agent 任务将静默执行；双击托盘图标可随时打开窗口。",
+                ToolTipIcon.Info);
+        }
+        Log("[shell] 启动完成：已进入后台托盘模式（未创建窗口，WebView2 延迟初始化）");
+    }
+
+    internal void EnterBackgroundAfterReadyForTests(CoreLauncher? launcher, bool showReadyBalloon = true)
+    {
+        _suppressHealthMonitoring = true;
+        _suppressDelegationWatcher = true;
+        EnterBackgroundAfterReady(launcher, showReadyBalloon);
+    }
+
     private async Task<bool> ShowWindowAfterReadyAsync(
         CoreLauncher? launcher,
         bool showWindow,
@@ -487,15 +576,16 @@ internal sealed class ShellApplication : ApplicationContext
 
         // 6.1d：重启会重走这里。旧窗口还在就复用（重新导航），不许再 new 一个留在屏幕上。
         var reused = TryReuseExistingWindow();
+        var pendingGroup = _pendingOpenGroupId;
+        _pendingOpenGroupId = null;
         if (!reused)
         {
             // 首次启动（或旧窗口已释放）：WebView2 初始化失败要**先回收**（停核心 + 放锁）
             // 再弹可归因对话框；重启路径则回崩溃态、壳继续运行（6.1e）。
-            _form = new MainForm($"http://127.0.0.1:{_port}/", Log, Brand, _videoWorkspace);
-            _form.FormClosing += OnFormClosing;
+            _form = CreateMainForm(BuildShellUrl(pendingGroup));
             var policy = new WebView2FailurePolicy(() =>
                 throw new InvalidOperationException("生产路径用异步初始化（见 MainForm.InitializeWebView2Async）"));
-            var webViewOk = await _form.InitializeWebView2Async(policy, ShellPaths.WebView2UserDataFolder)
+            var webViewOk = await InitializeFormWebView2Async(_form, policy, navigateOnInit: true)
                 .ConfigureAwait(true);
             if (_exitRequested || _form == null || _form.IsDisposed) return false;
             if (!webViewOk)
@@ -518,6 +608,10 @@ internal sealed class ShellApplication : ApplicationContext
                 ExitThread();
                 return false;
             }
+        }
+        else if (!string.IsNullOrWhiteSpace(pendingGroup))
+        {
+            _ = NavigateHotWindowToGroupAsync(pendingGroup);
         }
 
         if (_exitRequested || _form == null || _form.IsDisposed) return false;
@@ -544,6 +638,7 @@ internal sealed class ShellApplication : ApplicationContext
 
         // 自动重启仍在原监控循环中。显式重启从旧监控退出后重新接线。
         if (launcher != null && !ReferenceEquals(_handledCrashLauncher, launcher)) StartHealthMonitoring();
+        StartDelegationNotificationWatcher();
         return true;
     }
 
@@ -781,10 +876,111 @@ internal sealed class ShellApplication : ApplicationContext
         bool showWindow = false)
     {
         _suppressHealthMonitoring = true;
+        _suppressDelegationWatcher = true;
         return ShowWindowAfterReadyAsync(
             launcher,
             showWindow: showWindow,
             mode: restartAfterCrash ? StartupMode.RestartAfterCrash : StartupMode.FirstLaunch);
+    }
+
+    internal void ConfigureLazyWindowTests(
+        int port,
+        Func<MainForm, WebView2FailurePolicy, string, bool, Task<bool>>? webViewInitializer = null,
+        Func<int, string?, string, Task<bool>>? navigateToGroup = null)
+    {
+        _port = port;
+        _suppressHealthMonitoring = true;
+        _suppressDelegationWatcher = true;
+        _webViewInitializerForTests = webViewInitializer;
+        _navigateToGroupForTests = navigateToGroup;
+    }
+
+    internal MainForm? CurrentFormForTests => _form;
+    internal string? PendingBalloonGroupIdForTests => _pendingBalloonGroupId;
+    internal string? PendingOpenGroupIdForTests => _pendingOpenGroupId;
+    internal Task OpenWindowForTestsAsync(string? targetGroupId = null, bool showWindow = false) =>
+        OpenWindowAsync(targetGroupId, showWindow);
+    internal void HandleDelegationNoticeForTests(DelegationNotice notice, bool isForeground) =>
+        HandleDelegationNotice(notice, isForegroundOverride: isForeground);
+    internal void HandleGroupCompletionNoticeForTests(GroupCompletionNotice notice, bool isForeground) =>
+        HandleGroupCompletionNotice(notice, isForegroundOverride: isForeground);
+    internal void SimulateBalloonClickedForTests() => OnBalloonTipClicked();
+    internal void ShowNonDelegationBalloonForTests(string title, string text, ToolTipIcon icon = ToolTipIcon.Info) =>
+        PresentBalloon(title, text, icon);
+
+    private void StartDelegationNotificationWatcher()
+    {
+        if (_suppressDelegationWatcher || _exitRequested || _port <= 0) return;
+        StopDelegationNotificationWatcher();
+        var cts = CancellationTokenSource.CreateLinkedTokenSource(_cts.Token);
+        _delegationWatcherCts = cts;
+        var watcher = new CoreDelegationWatcher(
+            _port,
+            _launcher?.Command.LaunchId,
+            _profile?.Name ?? _options.Profile,
+            notice => _uiMarshaller.Post(() => HandleDelegationNotice(notice)),
+            Log,
+            onCompletionNotice: completion => _uiMarshaller.Post(() => HandleGroupCompletionNotice(completion)));
+        _delegationWatcherTask = watcher.RunAsync(cts.Token);
+    }
+
+    private void StopDelegationNotificationWatcher()
+    {
+        var cts = _delegationWatcherCts;
+        _delegationWatcherCts = null;
+        _delegationWatcherTask = null;
+        if (cts == null) return;
+        try { cts.Cancel(); } catch { }
+        cts.Dispose();
+    }
+
+    private void HandleDelegationNotice(DelegationNotice notice, bool? isForegroundOverride = null)
+    {
+        if (_exitRequested) return;
+        Log($"[shell] 收到外部委托通知：kind={notice.Kind} group={notice.GroupId} request={notice.RequestId}");
+        var isForeground = isForegroundOverride ??
+            (_form != null && !_form.IsDisposed && _form.IsForegroundWindow());
+        var balloon = _delegationPolicy.Evaluate(notice, isForeground);
+        if (balloon == null) return;
+        // 业务委托通知直走 PresentBalloon，绝不调用 ShowBalloon / DesktopAlert.Report。
+        PresentBalloon(balloon.Title, balloon.Text, balloon.Icon, delegationGroupId: balloon.GroupId);
+    }
+
+    private void HandleGroupCompletionNotice(GroupCompletionNotice notice, bool? isForegroundOverride = null)
+    {
+        if (_exitRequested) return;
+        Log($"[shell] 收到群完成通知：kind={notice.Kind} group={notice.GroupId} dedupe={notice.DedupeKey} viewed={notice.ViewedInActiveDesktop}");
+        var isForeground = isForegroundOverride ??
+            (_form != null && !_form.IsDisposed && _form.IsForegroundWindow());
+        var balloon = _delegationPolicy.EvaluateCompletion(notice, isForeground);
+        if (balloon == null) return;
+        // 业务群完成通知直走 PresentBalloon，绝不调用 ShowBalloon / DesktopAlert.Report。
+        PresentBalloon(balloon.Title, balloon.Text, balloon.Icon, delegationGroupId: balloon.GroupId);
+    }
+
+    private void OnBalloonTipClicked()
+    {
+        var groupId = _pendingBalloonGroupId;
+        _pendingBalloonGroupId = null;
+        if (string.IsNullOrWhiteSpace(groupId)) return;
+        Log($"[shell] 用户点击委托提示气泡，打开并定位群 {groupId}");
+        _ = OpenWindowAsync(groupId);
+    }
+
+    private async Task NavigateHotWindowToGroupAsync(string groupId)
+    {
+        if (string.IsNullOrWhiteSpace(groupId) || _exitRequested || _port <= 0) return;
+        if (_navigateToGroupForTests != null)
+        {
+            await _navigateToGroupForTests(_port, _launcher?.Command.LaunchId, groupId).ConfigureAwait(true);
+            return;
+        }
+        await CoreDelegationWatcher.NavigateToGroupAsync(
+            _port,
+            _launcher?.Command.LaunchId,
+            groupId,
+            Log,
+            _cts.Token).ConfigureAwait(true);
     }
 
     // ---------------------------------------------------------------------
@@ -803,6 +999,7 @@ internal sealed class ShellApplication : ApplicationContext
             Visible = true,
         };
         _tray.DoubleClick += (_, _) => OnOpenWindowRequested();
+        _tray.BalloonTipClicked += (_, _) => OnBalloonTipClicked();
         RefreshTrayMenu();
         Log("[shell] 托盘图标已创建（启动期可见）");
     }
@@ -853,8 +1050,9 @@ internal sealed class ShellApplication : ApplicationContext
         PresentBalloon(title, text, icon);
     }
 
-    private void PresentBalloon(string title, string text, ToolTipIcon icon)
+    private void PresentBalloon(string title, string text, ToolTipIcon icon, string? delegationGroupId = null)
     {
+        _pendingBalloonGroupId = delegationGroupId;
         LastBalloonForTests = (title, text, icon);
         _tray?.ShowBalloonTip(kBalloonTipTimeoutMs, title, text, icon);
     }
@@ -941,21 +1139,112 @@ internal sealed class ShellApplication : ApplicationContext
         }
     }
 
-    private void OnOpenWindowRequested()
+    private void OnOpenWindowRequested(string? targetGroupId = null) =>
+        _ = OpenWindowAsync(targetGroupId);
+
+    private async Task OpenWindowAsync(string? targetGroupId = null, bool showWindow = true)
     {
-        if (_form == null || _state.State is ShellState.StartingCore or ShellState.WaitingReady
-                or ShellState.Resolving)
+        if (_exitRequested || _state.State is ShellState.Stopping or ShellState.FatalDialog)
+        {
+            return;
+        }
+
+        if (_state.State is ShellState.StartingCore or ShellState.WaitingReady or ShellState.Resolving)
         {
             _state.Transition(ShellEvent.SecondInstanceOpenRequested);
+            if (!string.IsNullOrWhiteSpace(targetGroupId)) _pendingOpenGroupId = targetGroupId;
             Log($"[shell] 打开窗口请求先记下（窗口未就绪，pendingOpen={_state.PendingOpen}）");
             return;
         }
 
-        _state.Transition(ShellEvent.TrayOpenRequested);
-        RefreshTrayMenu();
-        _form.ShowAndActivate();
-        _state.ConsumePendingOpen();
-        Log("[shell] 窗口已从托盘显示并激活");
+        if (_form != null && !_form.IsDisposed)
+        {
+            _state.Transition(ShellEvent.TrayOpenRequested);
+            RefreshTrayMenu();
+            if (showWindow) _form.ShowAndActivate();
+            _state.ConsumePendingOpen();
+            if (!string.IsNullOrWhiteSpace(targetGroupId))
+                await NavigateHotWindowToGroupAsync(targetGroupId).ConfigureAwait(true);
+            Log("[shell] 窗口已从托盘显示并激活");
+            return;
+        }
+
+        if (_openingWindow)
+        {
+            if (!string.IsNullOrWhiteSpace(targetGroupId)) _pendingOpenGroupId = targetGroupId;
+            Log("[shell] 窗口正在延迟初始化，已合并本次打开请求");
+            return;
+        }
+
+        _openingWindow = true;
+        try
+        {
+            var groupId = !string.IsNullOrWhiteSpace(targetGroupId) ? targetGroupId : _pendingOpenGroupId;
+            _pendingOpenGroupId = null;
+            var wasCrashed = _state.State == ShellState.CoreCrashed;
+            var form = CreateMainForm(BuildShellUrl(wasCrashed ? null : groupId));
+            _form = form;
+            var policy = new WebView2FailurePolicy(() =>
+                throw new InvalidOperationException("生产路径用异步初始化（见 MainForm.InitializeWebView2Async）"));
+            var webViewOk = await InitializeFormWebView2Async(form, policy, navigateOnInit: !wasCrashed)
+                .ConfigureAwait(true);
+            if (_exitRequested || _form == null || _form.IsDisposed) return;
+            if (!webViewOk)
+            {
+                var abort = form.AbortDecision;
+                var detail = abort?.Message ?? "初始化 WebView2 失败。";
+                Log($"[shell] 延迟开窗 WebView2 初始化失败（保留后台核心继续运行）：{abort?.Describe()}");
+                _form = null;
+                MainForm = null;
+                try { form.Dispose(); } catch { }
+                DesktopAlert.Report("runtime", "error", $"{Brand.Name} 无法打开窗口", detail,
+                    _profile?.Name ?? _options.Profile, _logger, _launcher?.Command.LaunchId);
+                PresentBalloon($"{Brand.Name} 无法打开窗口",
+                    $"{detail} 后台核心仍在运行；日志：{_logger.LogPath}",
+                    ToolTipIcon.Error);
+                RefreshTrayMenu();
+                return;
+            }
+
+            MainForm = form;
+            form.Text = Brand.WindowTitle(_standaloneCore != null);
+            if (wasCrashed || _state.State == ShellState.CoreCrashed)
+            {
+                form.ShowErrorPage(
+                    "核心已退出",
+                    _lastCrashExitDetail ?? "核心进程非预期退出。",
+                    $"日志：{_logger.LogPath}。右键托盘菜单点「重启核心」重试。");
+                if (showWindow)
+                {
+                    form.Show();
+                    form.ShowAndActivate();
+                }
+                RefreshTrayMenu();
+                Log("[shell] 已在崩溃态按需打开错误页窗口（保持 CoreCrashed 与重启入口）");
+                return;
+            }
+
+            _state.Transition(ShellEvent.TrayOpenRequested);
+            if (showWindow)
+            {
+                form.Show();
+                form.ShowAndActivate();
+            }
+            _state.ConsumePendingOpen();
+            RefreshTrayMenu();
+            Log("[shell] 后台模式延迟创建窗口并已显示");
+
+            if (!string.IsNullOrWhiteSpace(_pendingOpenGroupId))
+            {
+                var queuedGroup = _pendingOpenGroupId;
+                _pendingOpenGroupId = null;
+                await NavigateHotWindowToGroupAsync(queuedGroup).ConfigureAwait(true);
+            }
+        }
+        finally
+        {
+            _openingWindow = false;
+        }
     }
 
     private void StartSecondInstanceWatcher()
@@ -1061,6 +1350,8 @@ internal sealed class ShellApplication : ApplicationContext
     {
         if (_exitRequested) return;
         ++_recoveryGeneration;
+        _lastCrashExitDetail = $"核心进程非预期退出（退出码 {exitCode}）。";
+        StopDelegationNotificationWatcher();
         _state.Transition(ShellEvent.CoreUnexpectedExit);
         RefreshTrayMenu();
         Log($"[shell] 核心非预期退出（exit={exitCode}）：进入崩溃态（不自动重启）");
@@ -1102,6 +1393,7 @@ internal sealed class ShellApplication : ApplicationContext
         {
             // 手动重启时旧循环可能已退出或处于抑制状态。就绪后重建并延续冷却计时。
             if (!automatic) await StopHealthMonitoringAsync().ConfigureAwait(true);
+            StopDelegationNotificationWatcher();
             if (_exitRequested) return;
             var previous = await StopCoreAndReleaseJobAsync("重启前回收").ConfigureAwait(true);
             if (_exitRequested) return;
@@ -1160,6 +1452,7 @@ internal sealed class ShellApplication : ApplicationContext
         DetachStandalone();
         // 先停监控再礼停核心：否则「我们自己让核心停」会被双信号读成假死。
         await StopHealthMonitoringAsync().ConfigureAwait(true);
+        StopDelegationNotificationWatcher();
         Log(wasAttached ? "[shell] 桌面壳退出，保留独立运行的核心" : "[shell] 用户要求退出：先礼停核心");
 
         var shutdown = await StopCoreAndReleaseJobAsync("退出").ConfigureAwait(true);
@@ -1259,7 +1552,7 @@ internal sealed class ShellApplication : ApplicationContext
         var fullTitle = $"{Brand.Name} {title}";
         DesktopAlert.Report("startup", "error", fullTitle, text, _profile?.Name ?? _options.Profile,
             _logger, _launcher?.Command.LaunchId);
-        if (_options.ExitFromStdin) return;
+        if (_options.ExitFromStdin || _options.Background) return;
         if (_startupFailureDialog != null)
         {
             _startupFailureDialog(fullTitle, text);

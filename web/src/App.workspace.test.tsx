@@ -294,3 +294,152 @@ it('单聊 external.phase 经 App 转发到流式指示器并在正文输出或�
     expect(screen.queryByTestId('streaming-indicator')).toBeNull();
   });
 });
+
+it('冷启动 ?openGroup 在 loadSessions 收到会话列表后定位目标群并清理 URL，无效 ID 回退首会话', async () => {
+  const mkGroup = (id: string, title: string) => ({
+    id,
+    title,
+    kind: 'group',
+    agentType: 'general',
+    createdAt: 1,
+    updatedAt: 2,
+    ownerMemberId: 'm-a',
+    busy: false,
+    members: [
+      { id: 'm-a', name: '甲', template: 'general', overrides: null, removedAt: null, configRevision: 'r1', effective: { tools: [] } },
+    ],
+  });
+  const g1 = mkGroup('g-first', '第一群');
+  const g2 = mkGroup('g-target', '目标委托群');
+  const makeSocketClass = (failFirstSessionList: boolean, openedGroups: string[]) => {
+    let sessionListCalls = 0;
+    return class Socket {
+      readyState = 1;
+      onopen?: () => void;
+      onmessage?: (event: { data: string }) => void;
+      constructor() { queueMicrotask(() => this.onopen?.()); }
+      send(data: string) {
+        const { method, id, params } = JSON.parse(data);
+        if (method === 'group.chain' && params?.groupId) openedGroups.push(params.groupId);
+        if (method === 'session.list' && failFirstSessionList && sessionListCalls++ === 0) {
+          queueMicrotask(() => this.onmessage?.({ data: JSON.stringify({ jsonrpc: '2.0', id, error: { code: -32603, message: 'transient' } }) }));
+          return;
+        }
+        const responses: Record<string, unknown> = {
+          'core.ping': { profile: 'test', dataRoot: 'test-opengroup', sessionListEvents: true },
+          'template.list': { templates: [{ name: 'general', provider: 'gateway', system_prompt: '', tools: [] }], tools: [], providers: ['gateway'], defaultTools: [], thinkingEfforts: [] },
+          'session.list': { sessions: [g1, g2] },
+          'group.list': { groups: [g1, g2] },
+          'group.chain': { status: 'idle', runningMemberIds: [], steps: [] },
+          'group.work.list': { work: [] },
+          'message.query': { messages: [], hasEarlier: false, earlierCursor: null },
+          'config.get': { missing: false, providers: { gateway: { models: [] } } },
+        };
+        queueMicrotask(() => this.onmessage?.({ data: JSON.stringify({ jsonrpc: '2.0', id, result: responses[method] ?? {} }) }));
+      }
+      close() { this.readyState = 3; }
+    };
+  };
+
+  // Case 1: valid ?openGroup=g-target with another query param preserved & openGroup cleaned up
+  window.history.replaceState(null, '', '/?openGroup=g-target&foo=1');
+  const opened1: string[] = [];
+  vi.stubGlobal('WebSocket', makeSocketClass(false, opened1));
+  render(<App />);
+  await waitFor(() => expect(opened1).toContain('g-target'));
+  expect(window.location.search).toBe('?foo=1');
+  cleanup();
+
+  // Case 2: invalid ?openGroup=missing falls back cleanly to sessions[0] (g-first) and cleans URL
+  window.history.replaceState(null, '', '/?openGroup=missing');
+  const opened2: string[] = [];
+  vi.stubGlobal('WebSocket', makeSocketClass(false, opened2));
+  render(<App />);
+  await waitFor(() => expect(opened2).toContain('g-first'));
+  expect(window.location.search).toBe('');
+  cleanup();
+  window.history.replaceState(null, '', '/');
+});
+
+it('非选中群收到 session.activity 仅 O(1) 更新侧栏状态不触发重拉，且 workspace.attach 先发空对象兼容旧核心', async () => {
+  const mkGroup = (id: string, title: string, seq: number) => ({
+    id,
+    title,
+    kind: 'group',
+    agentType: 'general',
+    createdAt: 1,
+    updatedAt: 2,
+    ownerMemberId: 'm-a',
+    busy: false,
+    runningCount: 0,
+    latestPublicSeq: seq,
+    needsAttention: false,
+    attentionKey: null,
+    members: [
+      { id: 'm-a', name: '甲', template: 'general', overrides: null, removedAt: null, configRevision: 'r1', effective: { tools: [] } },
+    ],
+  });
+  const gA = mkGroup('g-a', '群A', 10);
+  const gB = mkGroup('g-b', '群B', 20);
+  const attachParams: unknown[] = [];
+  const groupListCalls: string[] = [];
+  let socket!: Socket;
+  class Socket {
+    readyState = 1;
+    onopen?: () => void;
+    onmessage?: (event: { data: string }) => void;
+    constructor() { socket = this; queueMicrotask(() => this.onopen?.()); }
+    send(data: string) {
+      const { method, id, params } = JSON.parse(data);
+      if (method === 'workspace.attach') attachParams.push(params);
+      if (method === 'group.list') groupListCalls.push('group.list');
+      const responses: Record<string, unknown> = {
+        'core.ping': { profile: 'test', dataRoot: `test-l2-${Math.random()}`, sessionListEvents: true },
+        'template.list': { templates: [{ name: 'general', provider: 'gateway', system_prompt: '', tools: [] }], tools: [], providers: ['gateway'], defaultTools: [], thinkingEfforts: [] },
+        'session.list': { sessions: [gA, gB] },
+        'group.list': { groups: [gA, gB] },
+        'group.chain': { status: 'idle', runningMemberIds: [], steps: [] },
+        'group.work.list': { work: [] },
+        'message.query': { messages: [], hasEarlier: false, earlierCursor: null },
+        'config.get': { missing: false, providers: { gateway: { models: [] } } },
+      };
+      queueMicrotask(() => this.onmessage?.({ data: JSON.stringify({ jsonrpc: '2.0', id, result: responses[method] ?? {} }) }));
+    }
+    close() { this.readyState = 3; }
+    notify(method: string, params: unknown) {
+      this.onmessage?.({ data: JSON.stringify({ jsonrpc: '2.0', method, params }) });
+    }
+  }
+  vi.stubGlobal('WebSocket', Socket);
+  render(<App />);
+  await waitFor(() => expect(attachParams.length).toBeGreaterThanOrEqual(2));
+  // First attach MUST be empty {} for old-core compatibility, second syncs activeSessionId='g-a'.
+  expect(attachParams[0]).toEqual({});
+  expect(attachParams[1]).toEqual({ activeSessionId: 'g-a' });
+
+  const callsBefore = groupListCalls.length;
+  // Non-selected group g-b receives working -> unread activity without triggering loadGroup/group.list
+  await act(async () => {
+    socket.notify('agent.event', {
+      sessionId: 'g-b',
+      type: 'session.activity',
+      data: { busy: true, runningCount: 1 },
+    });
+  });
+  const rowB = () =>
+    screen.getAllByTestId('session-row').find((el) => el.dataset.sessionId === 'g-b');
+  await waitFor(() =>
+    expect(rowB()?.querySelector('[data-testid="session-status-indicator"]')?.getAttribute('data-status')).toBe('working'),
+  );
+  await act(async () => {
+    socket.notify('agent.event', {
+      sessionId: 'g-b',
+      type: 'session.activity',
+      data: { busy: false, runningCount: 0, latestPublicSeq: 25 },
+    });
+  });
+  await waitFor(() =>
+    expect(rowB()?.querySelector('[data-testid="session-status-indicator"]')?.getAttribute('data-status')).toBe('unread'),
+  );
+  expect(groupListCalls.length).toBe(callsBefore);
+});

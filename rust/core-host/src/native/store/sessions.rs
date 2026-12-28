@@ -467,20 +467,82 @@ fn list(core: &Core, db: &Connection, cfg: &Value, groups: bool) -> RpcResult {
     let mut items = q
         .query_map([groups], row)?
         .collect::<rusqlite::Result<Vec<_>>>()?;
+
+    let mut latest_seqs = std::collections::HashMap::<String, i64>::new();
+    {
+        let mut seq_q = db.prepare(
+            "SELECT session_id, MAX(seq) FROM messages \
+             WHERE visibility='public' AND seq IS NOT NULL \
+               AND (trim(content) != '' OR attachments IS NOT NULL) \
+             GROUP BY session_id",
+        )?;
+        let rows = seq_q.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?)))?;
+        for row in rows {
+            let (sid, seq) = row?;
+            latest_seqs.insert(sid, seq);
+        }
+    }
+
+    let mut attention = std::collections::HashMap::<String, (bool, Option<String>)>::new();
+    {
+        let mut att_q = db.prepare(
+            "SELECT t.group_id, t.client_send_id, t.status \
+             FROM group_tasks t \
+             JOIN (SELECT group_id, MAX(rowid) AS max_rowid FROM group_tasks GROUP BY group_id) latest \
+               ON t.group_id = latest.group_id AND t.rowid = latest.max_rowid",
+        )?;
+        let rows = att_q.query_map([], |r| {
+            Ok((
+                r.get::<_, String>(0)?,
+                r.get::<_, String>(1)?,
+                r.get::<_, String>(2)?,
+            ))
+        })?;
+        for row in rows {
+            let (gid, client_send_id, status) = row?;
+            if status == "failed" {
+                attention.insert(gid, (true, Some(client_send_id)));
+            } else {
+                attention.insert(gid, (false, None));
+            }
+        }
+    }
+
     for g in &mut items {
         cross::decorate(db, g)?;
+        let id = field(g, "id").to_owned();
+        let is_grp = g["kind"] == "group";
+        let busy = core.is_busy(&id);
+        let runs = if is_grp { chat::running(&id) } else { Vec::new() };
+        let running_count = if is_grp {
+            if !runs.is_empty() {
+                runs.len()
+            } else {
+                usize::from(busy)
+            }
+        } else {
+            usize::from(busy)
+        };
+        let latest_public_seq = latest_seqs.get(&id).copied().unwrap_or(0);
+        let (needs_attention, attention_key) = if is_grp {
+            attention.get(&id).cloned().unwrap_or((false, None))
+        } else {
+            (false, None)
+        };
+        g["busy"] = json!(busy);
+        g["runningCount"] = json!(running_count);
+        g["latestPublicSeq"] = json!(latest_public_seq);
+        g["needsAttention"] = json!(needs_attention);
+        g["attentionKey"] = json!(attention_key);
+        if groups {
+            g["commonNotes"] = json!(notes(db, &id)?);
+            g["members"] = members::list(db, cfg, &id)?;
+            g["runningMemberId"] = json!(runs.first());
+            g["runningMemberIds"] = json!(runs);
+        }
     }
     if !groups {
         return Ok(json!({"sessions":items}));
-    }
-    for g in &mut items {
-        let id = field(g, "id").to_owned();
-        let runs = chat::running(&id);
-        g["commonNotes"] = json!(notes(db, &id)?);
-        g["members"] = members::list(db, cfg, &id)?;
-        g["busy"] = json!(core.is_busy(&id));
-        g["runningMemberId"] = json!(runs.first());
-        g["runningMemberIds"] = json!(runs);
     }
     Ok(json!({"groups":items}))
 }

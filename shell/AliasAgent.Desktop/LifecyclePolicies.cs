@@ -84,6 +84,7 @@ public enum ShellEvent
     StartCoreRequested,
     CoreProcessStarted,
     CoreReady,
+    CoreReadyBackground,
     UserClosedWindow,
     TrayOpenRequested,
     SecondInstanceOpenRequested,
@@ -177,6 +178,9 @@ public sealed class ShellStateMachine
 
             case ShellEvent.CoreReady:
                 return ShellState.WindowShown;
+
+            case ShellEvent.CoreReadyBackground:
+                return ShellState.HiddenToTray;
 
             case ShellEvent.UserClosedWindow:
                 return current == ShellState.WindowShown ? ShellState.HiddenToTray : current;

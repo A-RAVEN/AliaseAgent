@@ -5,6 +5,7 @@ use tokio::sync::oneshot;
 #[derive(Default)]
 pub(super) struct Window {
     query: Option<(String, oneshot::Sender<Value>)>,
+    pub(super) active_session_id: Option<String>,
     #[cfg(feature = "mobile-fixture")]
     pub(super) drop_ping: bool,
 }
@@ -301,8 +302,23 @@ pub(super) fn from_window(core: &Core, id: u64, method: &str, p: &Value) -> RpcR
     let peer = peers
         .get_mut(&id)
         .ok_or_else(|| RpcError::invalid("工作区已断开"))?;
-    if method == "workspace.attach" && p == &json!({}) {
-        peer.workspace.get_or_insert_with(Window::default);
+    if method == "workspace.attach" {
+        let map = p
+            .as_object()
+            .ok_or_else(|| RpcError::invalid("无效的工作区附加参数"))?;
+        if map.keys().any(|k| k != "activeSessionId") {
+            return Err(RpcError::invalid("无效的工作区附加参数"));
+        }
+        let next_active = match map.get("activeSessionId") {
+            None => None,
+            Some(Value::Null) => Some(None),
+            Some(Value::String(s)) if !s.trim().is_empty() => Some(Some(s.trim().to_owned())),
+            Some(_) => return Err(RpcError::invalid("无效的工作区附加参数")),
+        };
+        let window = peer.workspace.get_or_insert_with(Window::default);
+        if let Some(active) = next_active {
+            window.active_session_id = active;
+        }
         return Ok(json!({"attached":true}));
     }
     let window = peer

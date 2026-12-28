@@ -11,7 +11,7 @@ Windows 版本目录在桌面程序旁提供 Rust 管理 CLI `aliasagent.exe`。
 .\aliasagent.exe --profile daily call group.list --empty
 ```
 
-开发版在仓库根运行 `.\run.bat` 构建并启动。只构建时用 `pwsh -File scripts/start_development.ps1 -BuildOnly`。`scripts/aliasagent.cmd` 调用 `rust/core-host/target/debug/aliasagent.exe`。使用开发数据时显式指定 `--profile dev`，测试环境用 `--profile test --port <实测端口>`。管理命令连接已有核心，不会另开应用。
+开发版在仓库根运行 `.\run.bat` 构建并启动。只构建时用 `pwsh -File scripts/start_development.ps1 -BuildOnly`。`scripts/aliasagent.cmd` 调用 `rust/core-host/target/debug/aliasagent.exe`。使用开发数据时显式指定 `--profile dev`，测试环境用 `--profile test --port <实测端口>`。普通 `call` / `task` / `mobile` 管理命令只连接已有核心，不会另开应用；`dev-group` 仅在显式传入 `--auto-start-background`（或完整模式 MCP 传 `autoStartBackground: true`）且目标端口未监听时，按严格同源方式后台托盘静默拉起 `AliasAgent.Desktop.exe --background`（详见[外部编程 Agent 协作流](external-dev-workflow.md)）。
 
 ```powershell
 & .\scripts\aliasagent.cmd --profile dev methods

@@ -45,7 +45,8 @@ pub(super) fn tools_catalog(participant_only: bool) -> Value {
                     },
                     "callerId": { "type": "string" },
                     "clientRequestId": { "type": "string" },
-                    "commonNotes": { "type": "string" }
+                    "commonNotes": { "type": "string" },
+                    "autoStartBackground": { "type": "boolean" }
                 },
                 "required": ["title", "owner"]
             }
@@ -57,7 +58,8 @@ pub(super) fn tools_catalog(participant_only: bool) -> Value {
                 "type": "object",
                 "properties": {
                     "workspace": { "type": "string" },
-                    "limit": { "type": "integer", "minimum": 1, "maximum": 200 }
+                    "limit": { "type": "integer", "minimum": 1, "maximum": 200 },
+                    "autoStartBackground": { "type": "boolean" }
                 }
             }
         }));
@@ -72,7 +74,8 @@ pub(super) fn tools_catalog(participant_only: bool) -> Value {
                     "clientRequestId": { "type": "string" },
                     "previousRequestId": { "type": "string" },
                     "callerId": { "type": "string" },
-                    "timeoutMs": { "type": "integer", "minimum": 1 }
+                    "timeoutMs": { "type": "integer", "minimum": 1 },
+                    "autoStartBackground": { "type": "boolean" }
                 },
                 "required": ["groupId", "text"]
             }
@@ -87,7 +90,8 @@ pub(super) fn tools_catalog(participant_only: bool) -> Value {
                     "clientRequestId": { "type": "string" },
                     "requestId": { "type": "string" },
                     "callerId": { "type": "string" },
-                    "timeoutMs": { "type": "integer", "minimum": 1 }
+                    "timeoutMs": { "type": "integer", "minimum": 1 },
+                    "autoStartBackground": { "type": "boolean" }
                 },
                 "required": ["groupId"]
             }
@@ -100,7 +104,8 @@ pub(super) fn tools_catalog(participant_only: bool) -> Value {
                 "properties": {
                     "groupId": { "type": "string" },
                     "requestId": { "type": "string" },
-                    "clientSendId": { "type": "string" }
+                    "clientSendId": { "type": "string" },
+                    "autoStartBackground": { "type": "boolean" }
                 },
                 "required": ["groupId"]
             }
@@ -114,7 +119,8 @@ pub(super) fn tools_catalog(participant_only: bool) -> Value {
                     "groupId": { "type": "string" },
                     "requestId": { "type": "string" },
                     "clientSendId": { "type": "string" },
-                    "limit": { "type": "integer", "minimum": 1, "maximum": 200 }
+                    "limit": { "type": "integer", "minimum": 1, "maximum": 200 },
+                    "autoStartBackground": { "type": "boolean" }
                 },
                 "required": ["groupId"]
             }
@@ -262,6 +268,15 @@ fn parse_optional_timeout_ms(v: Option<&Value>, default: u64) -> Result<u64> {
             .as_u64()
             .filter(|n| *n > 0 && *n <= i64::MAX as u64 / 1000)
             .ok_or_else(|| Error::Input("timeoutMs 必须是正整数毫秒".into())),
+    }
+}
+
+/// Optional boolean field: absent/null is false, non-bool is an input error.
+fn optional_bool_field(v: &Value, field: &str) -> Result<bool> {
+    match v.get(field) {
+        None | Some(Value::Null) => Ok(false),
+        Some(Value::Bool(flag)) => Ok(*flag),
+        Some(_) => Err(Error::Input(format!("{field} 必须是布尔值"))),
     }
 }
 
@@ -413,6 +428,10 @@ pub(super) async fn handle_rpc(
                                 .as_str()
                                 .filter(|s| !s.trim().is_empty())
                                 .map(str::to_owned),
+                            auto_start_background: optional_bool_field(
+                                &arguments,
+                                "autoStartBackground",
+                            )?,
                         })
                     })();
                     match parsed {
@@ -437,7 +456,13 @@ pub(super) async fn handle_rpc(
                             Some(_) => return Err(Error::Input("workspace 必须是字符串".into())),
                         };
                         let limit = parse_optional_limit(arguments.get("limit"), 20)?;
-                        Ok(dev_group::ListArgs { workspace, limit })
+                        let auto_start_background =
+                            optional_bool_field(&arguments, "autoStartBackground")?;
+                        Ok(dev_group::ListArgs {
+                            workspace,
+                            limit,
+                            auto_start_background,
+                        })
                     })();
                     match parsed {
                         Ok(list_args) => match dev_group::run_list(ep, list_args).await {
@@ -489,6 +514,10 @@ pub(super) async fn handle_rpc(
                                 .map(str::to_owned),
                             caller_id,
                             timeout_ms,
+                            auto_start_background: optional_bool_field(
+                                &arguments,
+                                "autoStartBackground",
+                            )?,
                         })
                     })();
                     match parsed {
@@ -539,6 +568,10 @@ pub(super) async fn handle_rpc(
                             },
                             caller_id,
                             timeout_ms,
+                            auto_start_background: optional_bool_field(
+                                &arguments,
+                                "autoStartBackground",
+                            )?,
                         })
                     })();
                     match parsed {
@@ -561,6 +594,10 @@ pub(super) async fn handle_rpc(
                             group,
                             request_id: optional_string_field(&arguments, "requestId")?,
                             send_id: optional_string_field(&arguments, "clientSendId")?,
+                            auto_start_background: optional_bool_field(
+                                &arguments,
+                                "autoStartBackground",
+                            )?,
                         })
                     })();
                     match parsed {
@@ -595,6 +632,10 @@ pub(super) async fn handle_rpc(
                                 .filter(|s| !s.trim().is_empty())
                                 .map(str::to_owned),
                             limit,
+                            auto_start_background: optional_bool_field(
+                                &arguments,
+                                "autoStartBackground",
+                            )?,
                         })
                     })();
                     match parsed {

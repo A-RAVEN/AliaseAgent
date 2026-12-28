@@ -9,7 +9,7 @@
 
 ---
 
-## 当前主线执行队列（阶段 A → L，含阶段 G 探索）
+## 当前主线执行队列（阶段 A → M，含阶段 G 探索）
 
 - [x] **阶段 A**：[对话无损保存与 WIP 止血](openspec/changes/archive/2026-12-26-preserve-lossless-agent-history/tasks.md)（已通过开发版核心真实验收与独立后审并归档；全产品大回归解耦至阶段 D）。
 - [x] **阶段 B**：清理僵尸变更（`verify-group-work-before-completion`、`fix-member-mcp-registration` 已按 `--skip-specs` 归档），原题复测 `simplify-group-tools-from-chat-evidence` 6.2（B 通过，A/C1 仍失败故保留活跃），其余未放行变更如实保留开放。
@@ -32,9 +32,10 @@
 - [x] **阶段 K1（已完成、独立后审 PASS 并归档）**：[开发群长任务委托稳健化与只读进度诊断](openspec/changes/archive/2026-12-28-harden-dev-group-long-task-workflow/execution.md)（AliasAgent 开发群 `df46b329` 实施，`--text-file`/`--text -`、双 ID 兼容、只读 `dev-group status` 与 MCP 12/6 工具、Rust 6-crate 523/523、唯一开发版 `9a1aa91b` + 实测既有 `core_restarted` `Wdee99df1` 与截图 `stage-k1-dev-accept.png` `ALERTS=0`，独立后审 `6a930e88` PASS）。
 - [x] **阶段 K2（已完成、独立后审 PASS 并归档）**：[侧车搜索确定性、命令工具卡后端标注与脚本/竞态清债](openspec/changes/archive/2026-12-28-fix-sidecar-determinism-and-tooling-gaps/execution.md)（AliasAgent 开发群 `3ae498af` 实施 2.1–2.3，`grep_file --sort path` Catch2 445/6,619、`AddMemberDialog` 刷新竞态与命令工具卡后端/目录标注、PS 5.1 截图脚本与 CI `-CargoTargetDirectory`、顺手根因修复 `ShellApplication.cs` 启动期 `MainForm` `ObjectDisposedException` 竞态 xUnit 210/210，唯一开发版 `32ca3ff6` + PS 5.1 截图 `stage-k2-dev-accept.png` `ALERTS=0`，独立后审 `4c0d1085` PASS）。
 - [x] **阶段 K3（已完成、独立后审 PASS 并归档；整批终审 `da1940f5` PASS 并已发布 Windows `1.8.4` 正式版）**：[聊天错误清晰化与外部执行器失效重建恢复体验](openspec/changes/archive/2026-12-28-improve-chat-error-clarity-and-external-resume/execution.md)（AliasAgent 开发群 `49fbb09a` 实施 Rust 2.1+3.1a，`web/src/chat/userError.ts` 归口 + 严守 3 处原始串守卫与 `<details>` + `'群主路由同步'`、Codex/ACP `recovered` 首轮不被 `"sending"` 覆写 + 16 KiB 权限内公开片段补喂、`compaction_plan.rs` / `protocol.ts` 零修改，Rust 6-crate 530/530 + Web 69 文件 770/770，唯一开发版 `9a892b20` + PS 5.1 截图 `stage-k3-dev-accept.png` `ALERTS=0`、`codex.auth.status=signedOut` 如实留边界，独立后审 `b8ee2d78` PASS；并已安装 `AliasAgent-1.8.4-win-x64` 及产出往返校验通过的 `1.8.4` ZIP 归档）。
-- [ ] **阶段 L1（已立项并通过前审 `9c9540a0` PASS，待开工）**：[后台托盘模式、外部委托右下角提示与 CLI 显式后台拉起](openspec/changes/add-background-tray-and-delegation-notifications/tasks.md)（`AliasAgent.Desktop.exe --background` 静默托盘与延迟开窗、`delegation.notice` 无正文瞬态事件与右下角气泡点击直达目标群、`aliasagent dev-group` / MCP 显式 opt-in `--auto-start-background`）。
-- [ ] **阶段 L2（已立项并通过前审 `91c9a201` PASS，按序在 L1 归档后串行执行）**：[左侧会话/群聊列表状态辨识度与群对话/任务完成右下角提示](openspec/changes/add-sidebar-group-status-and-completion-notices/tasks.md)（`session.list` 批量聚合状态 + 顶级会话瞬态 `session.activity`、侧栏 `working > attention > unread > idle` 与首升基线/`attentionKey` 重亮/折叠子群上卷、以及承接 L1 气泡链路实现同群前台抑制+异群/后台提醒与 L1 严格去重的通用群对话/任务完成右下角提示）。
-- [ ] **阶段 L3（未立项，已记入 RoadMap 待后续设计）**：多外部 Agent 独立建群与自建群生命周期隔离（在受限 `participant` / `--participant-only` 通道支持按 `callerId` 显式授权自建群、工作区/模板白名单、不可伪造 `created_by_caller_id` 归属、自建群归档或受限真删除边界、窄范围模板发现与活跃群配额；详见 `Docs/RoadMap.md`）。
+- [x] **阶段 L1（已完成、独立后审 PASS 并归档）**：[后台托盘模式、外部委托右下角提示与 CLI 显式后台拉起](openspec/changes/archive/2026-12-28-add-background-tray-and-delegation-notifications/execution.md)（`AliasAgent.Desktop.exe --background` 零弹窗延迟开窗、无正文瞬态 `delegation.notice` 与右下角气泡点击直达目标群、`dev-group`/MCP 显式 opt-in `--auto-start-background` + Windows `CreateProcessW` 零管道继承、唯一开发版 Phase A/B + 截图 `stage-l1-dev-accept.png` `ALERTS=0`，独立后审 `6a6dad20` PASS）。
+- [x] **阶段 L2（已完成、独立后审 PASS 并归档）**：[左侧会话/群聊列表状态辨识度与群对话/任务完成右下角提示](openspec/changes/archive/2026-12-28-add-sidebar-group-status-and-completion-notices/execution.md)（`session.list` 批量聚合状态 + 顶级会话瞬态 `session.activity`、侧栏 `working > attention > unread > idle` 与首升基线/`attentionKey` 重亮/折叠子群上卷、通用群对话/任务完成右下角提示与 L1 严格去重；Rust 6-crate 544/544 0 警告、Desktop Shell xUnit 223/223、Web Vitest 70 文件 776/776、唯一开发版双实窗截图 `stage-l2-unread.png` → `stage-l2-cleared.png` `ALERTS=0`，独立后审 `bd62c293` PASS）。
+- [ ] **阶段 M（当前最高优先级，未立项，排在阶段 L3 之前）**：彻底移除过度设计的 `aliasagent mcp-server`（回归纯 CLI，仅移除对外 `mcp-server` 子命令与相关规格/文档/单测，不动 AliasAgent 的 MCP 客户端能力），并落地纯 CLI 版无人值守长任务委派规范（`.agent/skills/unattended-long-task/SKILL.md` 及 `.claude/skills/` 同步；详见 `Docs/RoadMap.md`）。
+- [ ] **阶段 L3（未立项，已记入 RoadMap 待阶段 M 后设计）**：多外部 Agent 独立建群与自建群生命周期隔离（在受限 `?chat=participant` / `aliasagent participant` 纯 CLI 通道支持按 `callerId` 显式授权自建群、工作区/模板白名单、不可伪造 `created_by_caller_id` 归属、自建群归档或受限真删除边界、窄范围模板发现与活跃群配额；详见 `Docs/RoadMap.md`）。
 - [ ] **阶段 G（低优先级探索，未立项）**：群级工作区隔离（不与 Git 强绑定：代码可选 Git Worktree，美术/音视频等非代码资产走隔离目录与版本选版推广）× 子群（`group.child.create`）× 规格驱动协同工作流探索（详见 `Docs/RoadMap.md`）。
 
 ---

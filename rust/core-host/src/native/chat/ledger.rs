@@ -211,7 +211,10 @@ pub(super) fn accept(
         return Ok(seq);
     }
     if let Some(v) = message {
-        event(core, sid, group, None, "user.message", v)
+        event(core, sid, group, None, "user.message", v);
+        if let Some(n) = seq {
+            core.notify_session_activity(sid, json!({"latestPublicSeq": n}));
+        }
     }
     work::notify(core, sid, None, None, notices);
     if let Some(title) = title {
@@ -336,6 +339,10 @@ fn store_reply(
     } else { Vec::new() };
     tx.commit()?;
     drop(conn);
+    if !private && (!reply.text.trim().is_empty() || !reply.attachments.is_empty()) {
+        turn.core
+            .notify_session_activity(sid, json!({"latestPublicSeq": n}));
+    }
     work::notify(&turn.core,sid,member,None,auto_events);
     // Keep only committed public messages of this exact owner attempt.
     // Sends without a client receipt have no group_task_evidence rows.

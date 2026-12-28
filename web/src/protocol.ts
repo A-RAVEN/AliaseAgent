@@ -73,6 +73,12 @@ export interface Session {
   /** 旧群缺主时仅可修复，不能发送。 */
   ownerRequired?: boolean;
   ownerMemberId: string | null;
+  /** 侧栏轻量状态字段（可选，向后兼容旧核心）。 */
+  busy?: boolean;
+  runningCount?: number;
+  latestPublicSeq?: number;
+  needsAttention?: boolean;
+  attentionKey?: string | null;
 }
 
 /**

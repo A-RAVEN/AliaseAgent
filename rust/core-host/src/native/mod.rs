@@ -98,6 +98,22 @@ pub fn new_id() -> String {
     uuid::Uuid::new_v4().to_string()
 }
 
+/// Terminal events and body-free local notices must survive output pressure:
+/// they travel on the control channel instead of the droppable event budget.
+/// `delegation.notice` has no `type` field; its discriminator is the method.
+fn terminal_notification(method: &str, params: &Value) -> bool {
+    method == "delegation.notice"
+        || matches!(
+            params["type"].as_str().unwrap_or_default(),
+            "turn.completed"
+                | "turn.failed"
+                | "turn.cancelled"
+                | "group.chain.completed"
+                | "command.settled"
+                | "session.activity"
+        )
+}
+
 struct Peer {
     participant: Option<chat::independent::Channel>,
     workspace: Option<workspace::Window>,
@@ -201,12 +217,52 @@ impl Core {
         let _=self.notify_checked(method,params);
     }
     fn notify_checked(&self,method:&str,params:Value)->Result<(),RpcError>{
-        let full = json!({"jsonrpc":"2.0","method":method,"params":params}).to_string();
-        let mut compact = None;
+        let is_activity_notice = method == "agent.event"
+            && params["type"] == "session.activity"
+            && params["data"]["completionNotice"].is_object();
         let peers = self.peers.lock().unwrap();
+        let desktop_params;
+        let mobile_params;
+        let (desktop_view, mobile_view) = if is_activity_notice {
+            let notice_group = params["data"]["completionNotice"]["groupId"]
+                .as_str()
+                .or_else(|| params["sessionId"].as_str());
+            let viewed = notice_group.is_some_and(|gid| {
+                peers.values().any(|p| {
+                    p.device.is_none()
+                        && p.workspace
+                            .as_ref()
+                            .and_then(|w| w.active_session_id.as_deref())
+                            == Some(gid)
+                })
+            });
+            let mut d = params.clone();
+            if let Some(obj) = d["data"]["completionNotice"].as_object_mut() {
+                obj.insert("viewedInActiveDesktop".into(), json!(viewed));
+            }
+            let mut m = params.clone();
+            if let Some(obj) = m["data"].as_object_mut() {
+                obj.remove("completionNotice");
+            }
+            desktop_params = d;
+            mobile_params = m;
+            (&desktop_params, &mobile_params)
+        } else {
+            (&params, &params)
+        };
+        let full = json!({"jsonrpc":"2.0","method":method,"params":desktop_view}).to_string();
+        let mut compact = None;
+        let mut mobile_full = None;
+        let mut mobile_compact = None;
         for (&id, peer) in peers.iter() {
             if peer.participant.is_some(){continue}
+            let is_mobile = peer.device.is_some();
             if let Some(device) = &peer.device {
+                // Delegation notices describe local external activity only and
+                // are never mirrored to paired mobile connections.
+                if method == "delegation.notice" {
+                    continue;
+                }
                 // Only the isolated pairing fixture may mirror a local CLI
                 // workspace selection. Mobile callers cannot issue workspace.show.
                 let fixture_group = cfg!(feature = "mobile-fixture")
@@ -217,9 +273,25 @@ impl Core {
                     continue;
                 }
             }
-            let text = if peer.compact && method == "agent.event" {
+            let text = if is_mobile && is_activity_notice {
+                if peer.compact {
+                    mobile_compact
+                        .get_or_insert_with(|| {
+                            json!({"jsonrpc":"2.0","method":method,"params":rpc::compact(mobile_view)})
+                                .to_string()
+                        })
+                        .as_str()
+                } else {
+                    mobile_full
+                        .get_or_insert_with(|| {
+                            json!({"jsonrpc":"2.0","method":method,"params":mobile_view})
+                                .to_string()
+                        })
+                        .as_str()
+                }
+            } else if peer.compact && method == "agent.event" {
                 compact.get_or_insert_with(|| {
-                    json!({"jsonrpc":"2.0","method":method,"params":rpc::compact(&params)})
+                    json!({"jsonrpc":"2.0","method":method,"params":rpc::compact(desktop_view)})
                         .to_string()
                 }).as_str()
             } else {
@@ -249,9 +321,7 @@ impl Core {
                 let fallback=json!({"jsonrpc":"2.0","method":method,"params":rpc::compact(&params)}).to_string();
                 self.send(id,&fallback);
             } else {
-                let terminal=matches!(kind, "turn.completed" | "turn.failed" | "turn.cancelled"
-                    | "group.chain.completed" | "command.settled");
-                self.send_text(id,text,terminal);
+                self.send_text(id,text,terminal_notification(method,&params));
             }
         }
         Ok(())
@@ -264,12 +334,42 @@ impl Core {
     pub fn is_busy(&self, id: &str) -> bool {
         self.busy.lock().unwrap().contains(id)
     }
+    pub fn is_top_level_session(&self, id: &str) -> bool {
+        let Ok(conn) = self.db.lock() else {
+            return false;
+        };
+        conn.query_row(
+            "SELECT parent_session_id IS NULL FROM sessions WHERE id=?1",
+            [id],
+            |r| r.get::<_, bool>(0),
+        )
+        .unwrap_or(false)
+    }
+    pub fn notify_session_activity(&self, id: &str, data: Value) {
+        if !self.is_top_level_session(id) {
+            return;
+        }
+        self.notify(
+            "agent.event",
+            json!({"sessionId": id, "type": "session.activity", "data": data}),
+        );
+    }
     pub fn set_busy(&self, id: &str, busy: bool) {
-        let mut set = self.busy.lock().unwrap();
-        if busy {
-            set.insert(id.to_owned());
-        } else {
-            set.remove(id);
+        let changed = {
+            let mut set = self.busy.lock().unwrap();
+            if busy {
+                set.insert(id.to_owned())
+            } else {
+                set.remove(id)
+            }
+        };
+        if changed {
+            let active = chat::running(id).len();
+            let running_count = if busy { active.max(1) } else { active };
+            self.notify_session_activity(
+                id,
+                json!({"busy": busy, "runningCount": running_count}),
+            );
         }
     }
     fn command(&self, run: &str, action: &str, payload: Value) -> Result<(), RpcError> {
@@ -607,4 +707,246 @@ pub async fn serve(args: Vec<OsString>) -> io::Result<()> {
     eprintln!("[rust-worker] output drained");
     serving?;
     contexts.map_err(io::Error::other)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn delegation_notice_is_terminal_without_relying_on_type() {
+        assert!(terminal_notification(
+            "delegation.notice",
+            &json!({"kind":"started","groupId":"g"})
+        ));
+        assert!(terminal_notification(
+            "delegation.notice",
+            &json!({"kind":"completed","stopReason":"all_passed"})
+        ));
+        for kind in [
+            "turn.completed",
+            "turn.failed",
+            "turn.cancelled",
+            "group.chain.completed",
+            "command.settled",
+        ] {
+            assert!(terminal_notification("agent.event", &json!({"type": kind})));
+        }
+        assert!(!terminal_notification(
+            "agent.event",
+            &json!({"type":"assistant.message"})
+        ));
+        // A bare `kind` never upgrades an agent.event, and the method name is
+        // the only discriminator for the body-free notice.
+        assert!(!terminal_notification(
+            "agent.event",
+            &json!({"kind":"started"})
+        ));
+        assert!(!terminal_notification(
+            "workspace.show",
+            &json!({"target":"group"})
+        ));
+    }
+
+    #[test]
+    fn delegation_notice_reaches_unpaired_local_peers_only() {
+        let root = std::env::temp_dir().join(format!("aliasagent-notice-{}", new_id()));
+        fs::create_dir_all(&root).unwrap();
+        let (core, mut frames) = fixture::with_pipe(&root);
+        for id in [7, 8, 9] {
+            rpc::incoming(
+                &core,
+                json!({"id": id, "kind": "open", "participant": id == 9}),
+            );
+        }
+        core.peers.lock().unwrap().get_mut(&8).unwrap().device = Some("phone".into());
+        let params = json!({"kind":"started","groupId":"g","groupTitle":"群",
+            "callerName":"甲","requestId":"r"});
+        core.notify("delegation.notice", params.clone());
+        let frame: Value = serde_json::from_slice(&frames.try_recv().unwrap()).unwrap();
+        assert_eq!(frame["kind"], "text");
+        assert_eq!(frame["id"], 7);
+        let message: Value = serde_json::from_str(frame["text"].as_str().unwrap()).unwrap();
+        assert_eq!(
+            message,
+            json!({"jsonrpc":"2.0","method":"delegation.notice","params":params})
+        );
+        assert!(frames.try_recv().is_err());
+        drop(core);
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[tokio::test]
+    async fn session_list_workspace_attach_and_activity_mobile_stripping_work_end_to_end() {
+        let root = std::env::temp_dir().join(format!("aliasagent-l2-{}", new_id()));
+        fs::create_dir_all(&root).unwrap();
+        let (core, mut frames) = fixture::with_pipe(&root);
+        assert!(terminal_notification(
+            "agent.event",
+            &json!({"type":"session.activity"})
+        ));
+
+        {
+            let db = core.db.lock().unwrap();
+            db.execute(
+                "INSERT INTO sessions(id,title,kind,created_at,updated_at) VALUES \
+                 ('g-fail','失败群','group',1,10), \
+                 ('g-ok','恢复群','group',1,20), \
+                 ('s-one','单聊','single',1,30)",
+                [],
+            )
+            .unwrap();
+            db.execute(
+                "INSERT INTO messages(id,session_id,role,content,seq,created_at,visibility) VALUES \
+                 ('m1','g-fail','assistant','hi',11,1,'public'), \
+                 ('m2','g-fail','assistant','',12,2,'public'), \
+                 ('m3','g-fail','assistant','priv',13,3,'private-to-author'), \
+                 ('m4','g-ok','assistant','done',25,4,'public')",
+                [],
+            )
+            .unwrap();
+            db.execute(
+                "INSERT INTO send_receipts(session_id,client_send_id,kind,fingerprint,user_seq,status) VALUES \
+                 ('g-fail','send-1','group','fp1',11,'completed'), \
+                 ('g-fail','send-2','group','fp2',12,'failed'), \
+                 ('g-ok','send-a','group','fpa',24,'failed'), \
+                 ('g-ok','send-b','group','fpb',25,'completed')",
+                [],
+            )
+            .unwrap();
+            db.execute(
+                "UPDATE group_tasks SET status='completed', stop_reason='all_passed' WHERE group_id='g-fail' AND client_send_id='send-1'",
+                [],
+            ).unwrap();
+            db.execute(
+                "UPDATE group_tasks SET status='failed', stop_reason='model_error' WHERE group_id='g-fail' AND client_send_id='send-2'",
+                [],
+            ).unwrap();
+            db.execute(
+                "UPDATE group_tasks SET status='failed', stop_reason='model_error' WHERE group_id='g-ok' AND client_send_id='send-a'",
+                [],
+            ).unwrap();
+            db.execute(
+                "UPDATE group_tasks SET status='completed', stop_reason='all_passed' WHERE group_id='g-ok' AND client_send_id='send-b'",
+                [],
+            ).unwrap();
+        }
+        core.set_busy("g-ok", true);
+        let listed = store::handle(&core, "session.list", &json!({}))
+            .await
+            .unwrap()
+            .unwrap();
+        let sessions = listed["sessions"].as_array().unwrap();
+        let g_fail = sessions.iter().find(|s| s["id"] == "g-fail").unwrap();
+        assert_eq!(g_fail["latestPublicSeq"], 11);
+        assert_eq!(g_fail["needsAttention"], true);
+        assert_eq!(g_fail["attentionKey"], "send-2");
+        assert_eq!(g_fail["busy"], false);
+        assert_eq!(g_fail["runningCount"], 0);
+
+        let g_ok = sessions.iter().find(|s| s["id"] == "g-ok").unwrap();
+        assert_eq!(g_ok["latestPublicSeq"], 25);
+        assert_eq!(g_ok["needsAttention"], false);
+        assert!(g_ok["attentionKey"].is_null());
+        assert_eq!(g_ok["busy"], true);
+        assert_eq!(g_ok["runningCount"], 1);
+
+        // workspace.attach: {} preserves active_session_id, {activeSessionId} updates it, unknown keys rejected.
+        rpc::incoming(&core, json!({"id": 7, "kind": "open"}));
+        rpc::incoming(&core, json!({"id": 8, "kind": "open"}));
+        // Register mobile session token so peer 8 is considered valid paired mobile.
+        let phone_hash = core.mobile.grant_test_session(&root);
+        core.peers.lock().unwrap().get_mut(&8).unwrap().device = Some(phone_hash);
+        assert!(workspace::from_window(&core, 7, "workspace.attach", &json!({})).is_ok());
+        assert!(
+            workspace::from_window(&core, 7, "workspace.attach", &json!({"activeSessionId": "g-fail"}))
+                .is_ok()
+        );
+        // Empty {} must preserve "g-fail".
+        assert!(workspace::from_window(&core, 7, "workspace.attach", &json!({})).is_ok());
+        assert_eq!(
+            core.peers.lock().unwrap()[&7]
+                .workspace
+                .as_ref()
+                .unwrap()
+                .active_session_id
+                .as_deref(),
+            Some("g-fail")
+        );
+        // Paired mobile peer claiming activeSessionId='g-ok' must NOT count as viewedInActiveDesktop.
+        assert!(
+            workspace::from_window(&core, 8, "workspace.attach", &json!({"activeSessionId": "g-ok"}))
+                .is_ok()
+        );
+        assert!(
+            workspace::from_window(&core, 7, "workspace.attach", &json!({"bogus": 1})).is_err()
+        );
+
+        while frames.try_recv().is_ok() {}
+        core.notify_session_activity(
+            "g-ok",
+            json!({
+                "latestPublicSeq": 26,
+                "completionNotice": {
+                    "kind": "group_completed",
+                    "groupId": "g-ok",
+                    "groupTitle": "恢复群",
+                    "dedupeKey": "send:k1:completed",
+                    "delegationRequestId": null
+                }
+            }),
+        );
+        let mut desktop_msg = None;
+        let mut mobile_msg = None;
+        while let Ok(raw) = frames.try_recv() {
+            let f: Value = serde_json::from_slice(&raw).unwrap();
+            let peer_id = f["id"].as_u64().unwrap();
+            let m: Value = serde_json::from_str(f["text"].as_str().unwrap()).unwrap();
+            if peer_id == 7 {
+                desktop_msg = Some(m);
+            } else if peer_id == 8 {
+                mobile_msg = Some(m);
+            }
+        }
+        let dm = desktop_msg.expect("desktop peer receives session.activity");
+        assert_eq!(dm["params"]["data"]["completionNotice"]["viewedInActiveDesktop"], false);
+        let mm = mobile_msg.expect("mobile peer receives sidebar fields");
+        assert_eq!(mm["params"]["data"]["latestPublicSeq"], 26);
+        assert!(
+            mm["params"]["data"].get("completionNotice").is_none(),
+            "paired mobile must not receive completionNotice"
+        );
+
+        // Now switch desktop peer 7 to g-ok -> viewedInActiveDesktop becomes true.
+        assert!(
+            workspace::from_window(&core, 7, "workspace.attach", &json!({"activeSessionId": "g-ok"}))
+                .is_ok()
+        );
+        core.notify_session_activity(
+            "g-ok",
+            json!({
+                "completionNotice": {
+                    "kind": "group_completed",
+                    "groupId": "g-ok",
+                    "groupTitle": "恢复群",
+                    "dedupeKey": "send:k2:completed",
+                    "delegationRequestId": null
+                }
+            }),
+        );
+        let raw = frames.try_recv().unwrap();
+        let f: Value = serde_json::from_slice(&raw).unwrap();
+        let first_m: Value = serde_json::from_str(f["text"].as_str().unwrap()).unwrap();
+        let dm2 = if f["id"] == 7 {
+            first_m
+        } else {
+            let raw2 = frames.try_recv().unwrap();
+            let f2: Value = serde_json::from_slice(&raw2).unwrap();
+            serde_json::from_str(f2["text"].as_str().unwrap()).unwrap()
+        };
+        assert_eq!(dm2["params"]["data"]["completionNotice"]["viewedInActiveDesktop"], true);
+
+        drop(core);
+        fs::remove_dir_all(root).unwrap();
+    }
 }

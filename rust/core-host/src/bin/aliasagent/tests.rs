@@ -137,6 +137,8 @@ fn matching_service_profile_protocol_and_root_are_all_required() {
         profile: "test".into(),
         port: 10002,
         root: Some(root.clone()),
+        explicit_port: None,
+        explicit_config: None,
     };
     let identity = json!({"ok":true,"protocolVersion":1,"service":"alias-agent-headless-core",
         "profile":"test","dataRoot":root});
@@ -864,6 +866,8 @@ async fn mcp_server_validates_list_and_wait_numeric_arguments() {
         profile: "dev".into(),
         port: 1,
         root: None,
+        explicit_port: None,
+        explicit_config: None,
     };
     let bad_limit = mcp_server::handle_rpc(
         Some(&ep),
@@ -1500,6 +1504,8 @@ async fn mcp_server_status_catalog_and_dual_id_validation() {
         profile: "dev".into(),
         port: 1,
         root: None,
+        explicit_port: None,
+        explicit_config: None,
     };
     let catalog = mcp_server::tools_catalog(false);
     let tools = catalog.as_array().unwrap();
@@ -1625,5 +1631,236 @@ async fn mcp_server_status_catalog_and_dual_id_validation() {
             .as_str()
             .unwrap()
             .contains("clientSendId")
+    );
+}
+
+#[test]
+fn dev_group_auto_start_background_flag_parses_all_six_subcommands_and_rejects_duplicates() {
+    let open = dev_group::parse_open_args(&args(
+        "--auto-start-background --title T --owner 甲:general",
+    ))
+    .unwrap();
+    assert!(open.auto_start_background);
+    assert!(matches!(
+        dev_group::parse_open_args(&args(
+            "--title T --owner 甲:general --auto-start-background --auto-start-background"
+        )),
+        Err(Error::Input(_))
+    ));
+
+    let list = dev_group::parse_list_args(&args("--auto-start-background --limit 5")).unwrap();
+    assert!(list.auto_start_background);
+    assert_eq!(list.limit, 5);
+    assert!(matches!(
+        dev_group::parse_list_args(&args("--auto-start-background --auto-start-background")),
+        Err(Error::Input(_))
+    ));
+
+    let delegate = dev_group::parse_delegate_wait_args(&args(
+        "--group g1 --text 你好 --auto-start-background",
+    ))
+    .unwrap();
+    assert!(delegate.auto_start_background);
+    assert!(matches!(
+        dev_group::parse_delegate_wait_args(&args(
+            "--group g1 --text 你好 --auto-start-background --auto-start-background"
+        )),
+        Err(Error::Input(_))
+    ));
+
+    let wait = dev_group::parse_wait_args(&args(
+        "--group g1 --request-id k1 --auto-start-background",
+    ))
+    .unwrap();
+    assert!(wait.auto_start_background);
+    assert!(matches!(
+        dev_group::parse_wait_args(&args(
+            "--group g1 --request-id k1 --auto-start-background --auto-start-background"
+        )),
+        Err(Error::Input(_))
+    ));
+
+    let status = dev_group::parse_status_args(&args(
+        "--group g1 --auto-start-background",
+    ))
+    .unwrap();
+    assert!(status.auto_start_background);
+    assert!(matches!(
+        dev_group::parse_status_args(&args(
+            "--group g1 --auto-start-background --auto-start-background"
+        )),
+        Err(Error::Input(_))
+    ));
+
+    let summary = dev_group::parse_summary_args(&args(
+        "--auto-start-background --group g1 --limit 10",
+    ))
+    .unwrap();
+    assert!(summary.auto_start_background);
+    assert_eq!(summary.limit, 10);
+    assert!(matches!(
+        dev_group::parse_summary_args(&args(
+            "--group g1 --auto-start-background --auto-start-background"
+        )),
+        Err(Error::Input(_))
+    ));
+}
+
+#[test]
+fn locate_desktop_exe_is_strictly_same_origin_and_forwards_explicit_overrides() {
+    let base = std::env::temp_dir().join(format!("aliasagent-locate-{}", uuid::Uuid::new_v4()));
+    let pkg_dir = base.join("pkg");
+    let dev_repo = base.join("repo");
+    let dev_cli_dir = dev_repo.join("rust").join("target").join("debug");
+    let dev_shell_dist = dev_repo.join("shell").join("dist");
+    std::fs::create_dir_all(&pkg_dir).unwrap();
+    std::fs::create_dir_all(&dev_cli_dir).unwrap();
+    std::fs::create_dir_all(&dev_shell_dist).unwrap();
+    std::fs::write(pkg_dir.join("AliasAgent.Desktop.exe"), b"").unwrap();
+    std::fs::write(pkg_dir.join("release-manifest.json"), b"{}").unwrap();
+    std::fs::write(dev_repo.join("rust").join("Cargo.toml"), b"").unwrap();
+    std::fs::write(dev_shell_dist.join("AliasAgent.Desktop.exe"), b"").unwrap();
+
+    // Packaged layout resolves sibling exe for both daily and dev, rejects test.
+    let pkg_cli = pkg_dir.join("aliasagent.exe");
+    assert_eq!(
+        dev_group::locate_desktop_exe(&pkg_cli, "daily").unwrap(),
+        pkg_dir.join("AliasAgent.Desktop.exe")
+    );
+    assert_eq!(
+        dev_group::locate_desktop_exe(&pkg_cli, "dev").unwrap(),
+        pkg_dir.join("AliasAgent.Desktop.exe")
+    );
+    assert!(matches!(
+        dev_group::locate_desktop_exe(&pkg_cli, "test"),
+        Err(Error::Input(_))
+    ));
+
+    // Dev source layout resolves repo shell/dist for dev only, never falls back for daily!
+    let dev_cli = dev_cli_dir.join("aliasagent.exe");
+    assert_eq!(
+        dev_group::locate_desktop_exe(&dev_cli, "dev").unwrap(),
+        dev_shell_dist.join("AliasAgent.Desktop.exe")
+    );
+    assert!(matches!(
+        dev_group::locate_desktop_exe(&dev_cli, "daily"),
+        Err(Error::Connection(_))
+    ));
+
+    // Explicit --port and --config are forwarded; --exit-stdin is never added.
+    let ep = Endpoint {
+        profile: "dev".into(),
+        port: 17777,
+        root: Some(base.clone()),
+        explicit_port: Some(17777),
+        explicit_config: Some(base.join("custom.json")),
+    };
+    let launch_args: Vec<String> = dev_group::build_background_launch_args(&ep)
+        .into_iter()
+        .map(|s| s.to_string_lossy().into_owned())
+        .collect();
+    assert_eq!(
+        launch_args,
+        vec![
+            "--profile",
+            "dev",
+            "--background",
+            "--port",
+            "17777",
+            "--config",
+            &base.join("custom.json").display().to_string(),
+        ]
+    );
+    assert!(!launch_args.iter().any(|a| a == "--exit-stdin"));
+    #[cfg(windows)]
+    {
+        assert_eq!(dev_group::quote_windows_arg("--background"), "--background");
+        assert_eq!(
+            dev_group::quote_windows_arg(r"C:\Program Files\Alias Agent\config.json"),
+            r#""C:\Program Files\Alias Agent\config.json""#
+        );
+        assert_eq!(
+            dev_group::quote_windows_arg(r#"a"b\"#),
+            r#""a\"b\\""#
+        );
+    }
+
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+#[tokio::test]
+async fn ensure_background_ready_rejects_test_and_never_spawns_on_occupied_port() {
+    let test_ep = Endpoint {
+        profile: "test".into(),
+        port: 1,
+        root: None,
+        explicit_port: None,
+        explicit_config: None,
+    };
+    assert!(matches!(
+        dev_group::ensure_background_ready(&test_ep, true).await,
+        Err(Error::Input(_))
+    ));
+
+    // Occupied non-AliasAgent TCP port: ensure_background_ready returns Ok(()) without spawning,
+    // letting normal WS verification fail with Error::Connection (exit code 3).
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let occupied_port = listener.local_addr().unwrap().port();
+    let ep = Endpoint {
+        profile: "daily".into(),
+        port: occupied_port,
+        root: None,
+        explicit_port: Some(occupied_port),
+        explicit_config: None,
+    };
+    // Because daily has no packaged manifest next to the test runner binary, spawning would fail;
+    // returning Ok(()) proves TCP probe short-circuited without spawning.
+    dev_group::ensure_background_ready(&ep, true).await.unwrap();
+    drop(listener);
+}
+
+#[tokio::test]
+async fn mcp_server_exposes_auto_start_background_only_on_dev_group_tools() {
+    let full = mcp_server::tools_catalog(false);
+    let tools = full.as_array().unwrap();
+    assert_eq!(tools.len(), 12);
+    for tool in tools {
+        let name = tool["name"].as_str().unwrap();
+        let prop = tool["inputSchema"]["properties"].get("autoStartBackground");
+        if name.starts_with("aliasagent_dev_group_") {
+            assert_eq!(prop.unwrap()["type"], "boolean", "{name}");
+        } else {
+            assert!(prop.is_none(), "{name} must not expose autoStartBackground");
+        }
+    }
+
+    let restricted = mcp_server::tools_catalog(true);
+    let rtools = restricted.as_array().unwrap();
+    assert_eq!(rtools.len(), 6);
+    assert!(rtools
+        .iter()
+        .all(|t| t["inputSchema"]["properties"].get("autoStartBackground").is_none()));
+
+    // Non-boolean autoStartBackground is rejected as input error before connecting.
+    let ep = Endpoint {
+        profile: "dev".into(),
+        port: 1,
+        root: None,
+        explicit_port: None,
+        explicit_config: None,
+    };
+    let bad_bool = mcp_server::handle_rpc(
+        Some(&ep),
+        false,
+        &json!({"jsonrpc":"2.0","id":9,"method":"tools/call","params":{"name":"aliasagent_dev_group_list","arguments":{"autoStartBackground":"yes"}}}),
+    )
+    .await
+    .unwrap();
+    assert_eq!(bad_bool["result"]["isError"], true);
+    assert!(
+        bad_bool["result"]["content"][0]["text"]
+            .as_str()
+            .unwrap()
+            .contains("autoStartBackground")
     );
 }

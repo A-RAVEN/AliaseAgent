@@ -4,7 +4,7 @@
 > **可以勾选的待办条目只有一份，在根目录 `TODO.md`** —— 这里不复制清单，避免两处真相打架。
 > 每个阶段做完，回来改本节的状态行，并在 `TODO.md` 里勾掉对应条目。
 
-## 2026-12-26 全仓审计后的统一执行顺序（阶段 A → L，含阶段 G 探索）
+## 2026-12-26 全仓审计后的统一执行顺序（阶段 A → M，含阶段 G 探索）
 
 > 基线 `d6a2430` 及当前未提交的 `preserve-lossless-agent-history` WIP。本次为全仓只读静态审计，均核实生产可达路径，未运行产品或改动既有聊天与归档证据；可勾选待办另按需落入 `TODO.md`，确认缺陷详目落入 `Docs/known-bugs.md`。2026-12-26 用户明确同意按下列 A → B → C → D → E 顺序推进，并将「无损历史核心能力收口」与「整仓 3,552 项全产品大回归」解耦（不降低全产品回归判据，改为在修完跨端 P0 崩溃/死锁后的阶段 D 独立执行）。下方「对话无损保存…」「2026-12-26 群聊工作简化」「2026-12-25 活跃变更」三节分别对应本节的**阶段 A / 阶段 D**、**阶段 B**、**阶段 B / 阶段 D 收尾**。
 
@@ -144,26 +144,39 @@
 3. **K3 · [聊天错误清晰化与外部执行器失效重建恢复体验](../openspec/changes/archive/2026-12-28-improve-chat-error-clarity-and-external-resume/execution.md)**（**已完成、独立后审 `b8ee2d78` PASS 并归档**）：新增 `web/src/chat/userError.ts` 归口用户可见 RPC/16 类内部错误码与 Codex/Antigravity 协议报错并将 `'group_route 工具同步'` 改为 `'群主路由同步'`（`protocol.ts` 零修改，严守 3 处原始错误串判断与折叠 `<details>` 原文诊断）；Codex/ACP `thread/resume`/`session/resume` 缺失重建时经 `ThreadOpen::merge` 在 catalog 重试保留 `recovered` 标记并在 `turns()` 首轮发出不被 `"sending"` 覆写的瞬态 `external.phase="recovered"` 恢复提示，在 `deliver()` 按需以 16 KiB UTF-8 `floor_char_boundary` 预算分单聊/群聊分支补喂权限内近期公开对话片段（严守 `visibility='public'`/`history_after_seq`/`visibilitySeq`/外部参与者防伪造标注/`format_public` 零本地路径，保留「更早的 native 历史不在本 thread 里且不可恢复」声明，零触碰 `compaction_plan.rs`）；Rust 6-crate **530 通过 / 0 失败 / 0 警告**、Web Vitest **69 文件 / 770 用例全绿**，唯一开发版群 `9a892b20` 实测无副作用错误探测与真实网关对话并用 PS 5.1 截存 `stage-k3-dev-accept.png`（`ALERTS=0`，如实记录本机 `codex.auth.status=signedOut` 未发起登录）。
 4. **阶段 K 收尾与 Windows `1.8.4` 正式版（已完成）**：基于提交 `22121ac` 完整编译桌面壳、Rust Release 核心/CLI、Release `sidecar.dll` 与 `web/dist`；备份日常数据根至 `%USERPROFILE%\.aliasagent\backups\pre-1.8.4-20261228`，安装至 `%LOCALAPPDATA%\Programs\AliasAgent\AliasAgent-1.8.4-win-x64`（保留 `1.8.3` 等历史版本可回滚，开始菜单快捷方式 `AliasAgent.Desktop.lnk` 已指向 `1.8.4`），通过 `test_windows_release.ps1` 逐文件清单校验（572 文件，`manifest SHA256=E6081819...`、`core SHA256=6E7ED966...`、`cli SHA256=9EB27492...`、`desktop SHA256=57C0E7EE...`、`sidecar SHA256=04F72C44...`）、无窗口 `AliasAgent.Desktop.exe --selftest`（`exit=0`）、`aliasagent.exe --help`（`AliasAgent CLI 1.8.4`）及 `package_windows_release_zip.ps1 -VerifyRoundTrip` 归档校验（`build/release-packages/AliasAgent-1.8.4-win-x64.zip`，`zipSha256=ba5af231...`）；遵循规则未自动启动日常正式版 GUI。
 
-### 阶段 L · L1 与 L2 已立项并通过前审待执行 / L3 已记入规划（2026-12-28）：后台托盘静默执行、状态辨识度与多外部 Agent 建群隔离
+### 阶段 L · L1 与 L2 已完成、独立复审 PASS 并归档 / L3 保持规划（2026-12-28）：后台托盘静默执行、状态辨识度与多外部 Agent 建群隔离
 
-> **状态**：**L1（`9c9540a0`）与 L2（`91c9a201`）完整 OpenSpec 工件已出齐、通过严格校验并双双获独立只读前审复核 `VERDICT: PASS`，待用户授权按 L1 → L2 串行开工**；**L3 保持未立项规划态**。L1 与 L2 共享 `desktop-shell` 能力及 `CoreDelegationWatcher.cs`/`ShellApplication.cs`/`group.rs`，须严格按 **L1 归档 → L2 实施归档** 顺序串行推进；两项均无外部登录或真机阻塞，优先交由 AliasAgent 开发群配合外部主 Agent 审计、全量三端回归、唯一开发版实窗验收与独立终审闭环。
+> **状态**：**L1（`2026-12-28-add-background-tray-and-delegation-notifications`，独立后审 `6a6dad20` `VERDICT: PASS`）与 L2（`2026-12-28-add-sidebar-group-status-and-completion-notices`，独立后审 `bd62c293` `VERDICT: PASS`）均已严格按 L1 → L2 串行实施、完成唯一开发版真实路径与实窗截图验收并归档**（主规格 `106/106` 严格校验通过、回归手册 `2,949` 条用例同步通过、`check_native_sources.py` `4,749` 文件通过；Rust 6-crate `544/544` 0 警告、Desktop Shell xUnit `223/223`、Web Vitest `70 文件 / 776 用例` 全绿；`compaction_plan.rs` 与 `database.rs` 零修改）；**L3 保持未立项规划态**，待用户确认后可提交本地 git 并打包发布 Windows `1.8.5` 正式版。
 > **为什么排在阶段 K 之后**：阶段 K 与 `1.8.4` 正式版已把 `dev-group` 长任务委托链路（`--text-file` / `status` / 双 ID）彻底跑通，下一步日常最大摩擦点集中在「外部委托频弹全屏窗」与「切回界面后在左侧群列表看不清哪个群在跑、哪个群刚出新结果或需要关注」；L1 先解决不打扰，L2 再补齐多群并行时的全局状态一眼可辨。
 
-1. **L1 · [后台托盘模式、外部委托右下角提示与 CLI 显式后台拉起](../openspec/changes/add-background-tray-and-delegation-notifications/proposal.md)**（前审 `9c9540a0` `PASS`）：
+1. **L1 · [后台托盘模式、外部委托右下角提示与 CLI 显式后台拉起](../openspec/changes/archive/2026-12-28-add-background-tray-and-delegation-notifications/execution.md)**（**已完成、独立后审 `6a6dad20` PASS 并归档**）：
    - **桌面壳 `--background` 后台托盘模式**：支持 `AliasAgent.Desktop.exe --background`（禁与 `--selftest` 同用、失败不弹阻塞模态 `MessageBox`、带 `--background` 第二实例不唤起已有窗口、启动期提前检测 `PendingOpen`、首次启动与无窗重启均直入 `HiddenToTray` 延迟初始化 WebView2、仅发一次 `Info` 就绪气泡、经单点 `CreateMainForm` 按需开窗并防重入）；
-   - **外部委托右下角气泡与点击直达目标群**：Rust 核心对 `@caller` 独立委托在 `admit` 后 `advance` 前及 `settle` 后向本机非配对连接广播不受背压丢弃的无正文瞬态 `delegation.notice`；桌面壳 `CoreDelegationWatcher` + `DelegationBalloonPolicy` 实现有界去重、前台获焦抑制、零误触 `desktop.alert`、非委托气泡清空防误跳，点击气泡直达对应群（热窗优先 `workspace.show { target: "group", id }` 回退 `groupComposer`，冷窗走 `?openGroup=<groupId>` 挂载 ref + `loadSessions` 消费清理）；
-   - **CLI / MCP 显式 `--auto-start-background`**：`aliasagent dev-group` 全 6 个子命令与完整模式 MCP `aliasagent_dev_group_*` 新增显式 opt-in 后台拉起开关（默认关闭、`--participant-only` 不暴露、拒绝 `test`、`Endpoint` 透传显式 `--port`/`--config`、仅在 TCP 不可达时按严格同源定位分离拉起，端口已占用或身份不符立即退出 `3`）。
-2. **L2 · [左侧会话/群聊列表状态辨识度与群对话/任务完成右下角提示](../openspec/changes/add-sidebar-group-status-and-completion-notices/proposal.md)**（前审 `91c9a201` `PASS`，承接 L1 归档后串行实施）：
+   - **外部委托右下角气泡与点击直达目标群**：Rust 核心（由 AliasAgent 开发群 `af9da45b` 实施 Work A）对 `@caller` 独立委托在 `admit` 后 `advance` 前及 `settle` 后向本机非配对连接广播不受背压丢弃的无正文瞬态 `delegation.notice`；桌面壳 `CoreDelegationWatcher` + `DelegationBalloonPolicy` 实现有界去重、前台获焦抑制、零误触 `desktop.alert`、非委托气泡清空防误跳，点击气泡直达对应群（热窗优先 `workspace.show { target: "group", id }` 回退 `groupComposer`，冷窗走 `?openGroup=<groupId>` 挂载 ref + `loadSessions` 消费清理）；
+   - **CLI / MCP 显式 `--auto-start-background`**：`aliasagent dev-group` 全 6 个子命令与完整模式 MCP `aliasagent_dev_group_*` 新增显式 opt-in 后台拉起开关（默认关闭、`--participant-only` 不暴露、拒绝 `test`、`Endpoint` 透传显式 `--port`/`--config`、仅在 TCP 不可达时按严格同源定位并经 Windows `CreateProcessW(..., bInheritHandles=FALSE, ...)` 分离拉起不继承父管道句柄，端口已占用或身份不符立即退出 `3`）；唯一开发版 Phase A/B 实证 `VISIBLE_WINDOW_COUNT=0`、`started → completed` 严格保序、原群 `35b62b01` 真实网关回复与唤醒实窗截图 `build/history-review/stage-l1-dev-accept.png`（`ALERTS=0`）。
+2. **L2 · [左侧会话/群聊列表状态辨识度与群对话/任务完成右下角提示](../openspec/changes/archive/2026-12-28-add-sidebar-group-status-and-completion-notices/execution.md)**（**已完成、独立后审 `bd62c293` PASS 并归档**）：
    - **核心轻量聚合与实时事件**：`session.list` 单次聚合返回向后兼容的 `busy` / `runningCount` / `latestPublicSeq` / `needsAttention` / `attentionKey`（按 `group_tasks` `MAX(rowid)` 判定，零 schema 迁移、零 N+1）；仅针对顶级会话广播不受背压丢弃的无正文瞬态 `session.activity`（配对手机按连接剥离 `completionNotice`，`delegationRequestId` 严限 `@caller` 委托，`workspace.attach` 空 `{}` 兼容旧核心并支持可选 `activeSessionId` 算 `viewedInActiveDesktop`）；
    - **左侧 `SessionList` 四态辨识与折叠子群上卷**：新增 `web/src/components/sidebarStatus.ts`（按数据根持久化 `readSeq` 与 `dismissedAttention`、首次升级基线化历史未读与历史 `attentionKey` 防刷屏、新失败凭新 `attentionKey` 重亮、`working > attention > unread > idle` 优先级与折叠子群上卷聚合）；`App.tsx` 对非选中群 O(1) 更新零整群重拉，`SessionList.tsx` 严守 36px 行高与 `tokens.test.ts` 间距白名单且不与 `.session-action` 重叠；
-   - **通用群对话完成/失败与正式任务完成右下角提示**：复用 L1 `CoreDelegationWatcher`（`compactEvents:true` + 安全排空超大非通知帧）与点击气泡直达目标群链路，无条件跳过非空 `delegationRequestId`（与 L1 零竞态去重），主窗口前台同群自动抑制、后台/失焦/前台异群照常提醒，同群 `work_completed` 3 秒短冷却（终态不抑制）且零误触 `desktop.alert`。
-3. **L3 · 多外部 Agent 独立建群与自建群生命周期隔离（未立项，待后续设计）**：
-   - **用户痛点与场景（2026-12-28）**：目前受限的外部 Agent 通道（`?chat=participant` / `aliasagent participant` / `mcp-server --participant-only`）仅开放 6 个群内读写委托动作，不能独自建群也不能清理自己建的群；外部 Agent 若要建群只能走全权本机管理通道，当未来有多个外部 Agent（如 Antigravity、Codex、Claude Code 等）共同使用同一个 AliasAgent 在不同群里派发任务时，会存在越权看到或误操作用户日常群及其他外部 Agent 群的风险。
+   - **通用群对话完成/失败与正式任务完成右下角提示**：复用 L1 `CoreDelegationWatcher`（`compactEvents:true` + 安全排空 >64 KiB 超大非通知帧不断连）与点击气泡直达目标群链路，无条件跳过非空 `delegationRequestId`（与 L1 零竞态去重），主窗口前台同群自动抑制、后台/失焦/前台异群照常提醒，同群 `work_completed` 3 秒短冷却（终态不抑制）且零误触 `desktop.alert`；唯一开发版实证 Group A（`35b62b01`）前台驻留期间向 Group B（`deb0e56d`）发真实网关提问，壳日志记录 `group_completed ... viewed=False`（`ALERTS=0`），双实窗截图 `build/history-review/stage-l2-unread.png`（B 群亮未读点、历史群零假未读）→ `build/history-review/stage-l2-cleared.png`（切到 B 群未读点消退）。
+3. **L3 · 多外部 Agent 独立建群与自建群生命周期隔离（未立项，待阶段 M 后设计）**：
+   - **用户痛点与场景（2026-12-28）**：目前受限的外部 Agent 通道（`?chat=participant` / `aliasagent participant` 纯 CLI 入口）仅开放 6 个群内读写委托动作，不能独自建群也不能清理自己建的群；外部 Agent 若要建群只能走全权本机管理通道，当未来有多个外部 Agent（如 Antigravity、Codex、Claude Code 等）共同使用同一个 AliasAgent 在不同群里派发任务时，会存在越权看到或误操作用户日常群及其他外部 Agent 群的风险。
    - **待设计的候选方向与核心安全边界**：
      - **显式最小授权（登记 ≠ 能建群）**：在 `independent_callers` 增加由用户在 GUI / 管理 CLI 显式授予的权限位（如 `can_create_group`、`can_delete_own_group` / 归档权），并支持按调用者限定允许绑定的**工作区白名单**与**模板白名单**；
      - **不可伪造的群归属（Ownership）**：在 `sessions`（或独立归属表）持久化由服务端按已验签 `callerId` 写入且不可篡改的 `created_by_caller_id`，建群时自动为该调用者授予本群 `read`/`send`/`delegate` 权限，不同外部 Agent 天然隔离；
      - **自建群清理策略（归档 vs 受限真删除，待立项时拍板）**：严格校验 `created_by_caller_id == 当前未撤销 callerId` 且群内无运行中任务、无未清理子群；立项前确定默认采用「归档/收起（从主列表隐藏但保留无损历史，用户随时可查可恢复）」还是「仅在群内无用户本人手动发言时允许真删除」，避免误删包含用户介入的珍贵对话记录；
      - **窄范围只读模板发现与防刷屏配额**：为受限通道补齐极窄的 `participant templates`（仅返回获准使用的模板名、角色预设与工具摘要，绝不暴露密钥、配置或其他群），并为单个外部调用者提供活跃自建群数量上限，防止异常循环建群刷爆侧栏。
+
+### 阶段 M · 当前最高优先级（未立项，2026-12-28 用户明确裁定）：彻底移除 `aliasagent mcp-server`，回归纯 CLI 外部协作与无人值守委派规范
+
+> **状态**：**当前最高优先级（未立项，排在阶段 L3、阶段 G 与其余待办之前）**。
+> **为什么排最高优先级**：`aliasagent mcp-server` 是阶段 F3 额外封装的一层本机 stdio MCP 入口，与 `aliasagent dev-group` / `aliasagent participant` CLI 能力 100% 重叠；在编程 Agent 驱动分钟级开发群任务的场景下没有实质速度优势，反而持续占用宿主上下文 token、在 Windows 重编替换二进制时存在进程锁文件与旧版滞留风险，并且过去 4 次 CLI 迭代每次都被迫同步双写 schema、实现与单测。尽早清掉这层冗余协议面，再叠加纯 CLI 版无人值守委派 skill，能立刻降低后续所有迭代的维护成本并固化「优先委派给 AliasAgent 开发群」的执行习惯。
+
+- **M1 · 彻底移除 `aliasagent mcp-server`（保留 AliasAgent 作为 MCP 客户端的能力不变）**：
+  - 删除 `rust/core-host/src/bin/aliasagent/mcp_server.rs`、`aliasagent.rs` 中的 `mcp-server` 子命令分发、`usage.txt` 对应帮助段与 `tests.rs` 中的 MCP server 单测；
+  - 清理 `openspec/specs/agent-management-cli/spec.md`、`AGENTS.md`、`Docs/user-guide/{external-dev-workflow.md,agent-management-cli.md}`、`README.md` 与 `Docs/Regression/` 中对 `aliasagent mcp-server` 的条目（历史 `openspec/changes/archive/` 原件保持只读不篡改）；
+  - **严格边界**：仅移除对外暴露的 `aliasagent mcp-server` CLI 子命令，**不得影响** AliasAgent 核心与群成员作为 **MCP 客户端**连接外部 MCP 工具的能力（`mcp-client` / `mcp_register_*`）。
+- **M2 · 落地纯 CLI 版无人值守长任务委派规范（`unattended-long-task` skill）**：
+  - 新建 `.agent/skills/unattended-long-task/SKILL.md`（同步镜像至 `.claude/skills/unattended-long-task/SKILL.md`，并在 `openspec-apply-change` 补充引用），彻底标准化纯 CLI 协作入口（`aliasagent --profile <daily|dev> dev-group ... --auto-start-background` + UTF-8 `--text-file`），明确禁止再引入或推荐 `mcp-server`；
+  - 把「实施前在 `tasks.md` 逐项标注归属（委派 AliasAgent 开发群 vs 主 Agent 直做及理由）、实施中在 `execution.md` 留存委派核对表、独立后审检查是否跳过合理委派」落成固定检查门禁。
 
 ### 阶段 G · 低优先级探索（未立项）：群级工作区隔离（不与 Git 强绑定）× 子群 × 规格驱动协同工作流
 

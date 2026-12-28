@@ -63,7 +63,7 @@ internal static class Program
                 Console.Error.WriteLine($"[SELFTEST] 预检失败：{e.Message}");
             else
                 DesktopAlert.Report("preflight", "error", "AliasAgent 启动失败", e.Message, options.Profile);
-            if (!options.SelfTest && !options.ExitFromStdin)
+            if (!options.SelfTest && !options.ExitFromStdin && !options.Background)
                 MessageBox.Show(e.Message, "AliasAgent 启动失败", MessageBoxButtons.OK, MessageBoxIcon.Error);
             return ExitCodeOptionError;
         }
@@ -96,6 +96,11 @@ internal static class Program
             SingleInstance.DefaultStateName + suffix);
         if (!singleInstance.IsFirst)
         {
+            if (options.Background)
+            {
+                logger.Write("[shell] 本进程以 --background 启动且已有同环境实例运行：不唤起现有窗口，静默退出 0");
+                return 0;
+            }
             // 第二实例：允许第一个实例抢前台 → 置「打开窗口」事件 → 自己退出 0。
             singleInstance.NotifyExistingInstance();
             logger.Write("[shell] 本进程是第二个实例：已把「打开窗口」请求转给第一个实例，退出 0");

@@ -112,7 +112,7 @@ pwsh -File scripts/start_development.ps1 -BuildOnly
 双击即可。也可以带参数：
 
 ```text
-AliasAgent.Desktop.exe [--profile daily|dev|test] [--data-root <测试父目录>] [--config <path>] [--port <n>] [--repo-root <path>] [--selftest] [--exit-stdin]
+AliasAgent.Desktop.exe [--profile daily|dev|test] [--data-root <测试父目录>] [--config <path>] [--port <n>] [--repo-root <path>] [--selftest] [--background] [--exit-stdin]
 ```
 
 | 参数 | 作用 |
@@ -122,8 +122,9 @@ AliasAgent.Desktop.exe [--profile daily|dev|test] [--data-root <测试父目录>
 | `--profile <name>` | 指定 daily、dev 或 test。每个环境的默认路径和端口见上表 |
 | `--data-root <path>` | 指定 test 模式的临时父目录，每次启动创建并清理自己的子目录 |
 | `--repo-root <path>` | 源码壳可显式指定仓库根。发布壳从自身目录读取版本清单 |
-| `--selftest` | 无窗口自检（见下） |
-| `--exit-stdin` | 仅限显式指定 `--profile dev` 或 `--profile test` 的验收。启动方重定向标准输入并写入一行 `exit <壳 PID>`，走托盘退出流程。启动失败直接报告原因并非零退出，不等待人工关闭对话框。 |
+| `--selftest` | 无窗口自检（见下）；与 `--background` 互斥 |
+| `--background` | 后台托盘模式：仅创建托盘图标并静默启动核心，不弹出主窗口、不抢焦点、延迟初始化 WebView2；首次就绪后在右下角弹一次轻量气泡提示；失败时同样不弹阻塞模态对话框（仅写日志、`desktop.alert` 并回收退出）。重复以 `--background` 启动同环境第二实例时直接静默退出 `0`，不把已有窗口唤起；双击托盘图标、正常无 `--background` 再次启动或点击委托提示气泡时再按需创建并打开窗口。 |
+| `--exit-stdin` | 仅限显式指定 `--profile dev` 或 `--profile test` 的验收（可与 `--background` 组合）。启动方重定向标准输入并写入一行 `exit <壳 PID>`，走托盘退出流程。启动失败直接报告原因并非零退出，不等待人工关闭对话框。 |
 
 ### 调用方接收异常通知
 
@@ -145,7 +146,9 @@ PowerShell 调用方可复用 `scripts/desktop_alerts.ps1`。点载脚本后用 
 
 - **关窗口**：窗口消失、托盘图标还在、核心继续跑（此时访问固定端口仍返回 200）。
   第一次关窗会弹一次气泡说明「仍在后台运行」。
-- **双击托盘图标**：窗口回来并获得焦点（不用重新起核心）。
+- **外部委托右下角托盘提示**：应用外独立调用者（`@caller`）通过 `dev-group` / `participant delegate` 派发或结算委托时，核心仅向本机桌面推送无正文的瞬态 `delegation.notice`（不含正文、工具细节与凭据，不落 `messages` 表）。桌面壳在主窗口未处于前台焦点时，在右下角弹出托盘气泡（「收到外部委托」「外部委托已完成」「外部委托未完成」等；业务委托失败不触发 `desktop.alert`），**点击气泡即可直接打开主窗口并切换到对应群**。
+- **群对话与正式任务完成右下角托盘提示**：任意群聊一轮对话产生新公开回复、本轮失败需关注或正式 `group_work` 任务标记完成时，若主窗口缩在托盘、处于后台或前台正在查看**其他群**，右下角会弹出简洁托盘气泡（「群对话已完成」「群任务需要关注」「群任务已完成」），点击即可直接打开并切换到该群；若前台正停留在同一群则自动免打扰，且与 `@caller` 外部委托提示严格去重（不重复弹两条，也不触发 `desktop.alert`）。
+- **双击托盘图标**：窗口回来并获得焦点（后台模式首次打开时按需初始化 WebView2；不用重新起核心）。
 - **右键托盘菜单**：
   - 「打开窗口」——同双击；
   - 「退出」——真正退出（见下）；

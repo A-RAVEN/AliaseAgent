@@ -673,12 +673,16 @@ pub(super) fn notify(
         let _ = tx.send(true);
     }
     for row in messages {
+        let public_seq = (row["visibility"] == "public").then(|| row["seq"].as_i64()).flatten();
         let kind = if row["visibility"] == "public" {
             "assistant.message"
         } else {
             "group.work"
         };
         event(core, sid, true, actor, kind, row);
+        if let Some(seq) = public_seq {
+            core.notify_session_activity(sid, json!({"latestPublicSeq": seq}));
+        }
     }
 }
 
@@ -1070,6 +1074,53 @@ fn manage_one(turn: &Turn, call: &Value) -> RpcResult {
     if input["action"] == "publish" && msg.is_empty() && dispatch::pending(turn) {
         return Err(invalid("此前已发布的工作不能代替这次纠正"));
     }
+    let completion_notice = if input["action"] == "complete" && !msg.is_empty() {
+        let work_id = job["id"].as_str().unwrap_or_default();
+        if !work_id.is_empty() {
+            let meta: Option<(String, Option<String>, String, bool, bool)> = tx
+                .query_row(
+                    "SELECT w.title, w.request_id, coalesce(s.title, ''), \
+                            s.parent_session_id IS NULL, \
+                            EXISTS(SELECT 1 FROM automatic_work WHERE work = w.id) \
+                     FROM group_work w JOIN sessions s ON s.id = w.sid \
+                     WHERE w.sid = ?1 AND w.id = ?2",
+                    params![sid, work_id],
+                    |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)),
+                )
+                .optional()?;
+            if let Some((work_title, req_id, group_title, top_level, is_auto)) = meta
+                && top_level
+                && !is_auto
+            {
+                let delegation_request_id: Option<String> = if let Some(req) = req_id.as_deref() {
+                    tx.query_row(
+                        "SELECT id FROM delegations WHERE id = ?1 AND source = '@caller'",
+                        [req],
+                        |r| r.get(0),
+                    )
+                    .optional()?
+                } else {
+                    None
+                };
+                let safe_title: String = work_title.trim().chars().take(60).collect();
+                Some(json!({
+                    "kind": "work_completed",
+                    "groupId": sid,
+                    "groupTitle": group_title,
+                    "workId": work_id,
+                    "workTitle": safe_title,
+                    "dedupeKey": format!("work:{work_id}:done"),
+                    "delegationRequestId": delegation_request_id,
+                }))
+            } else {
+                None
+            }
+        } else {
+            None
+        }
+    } else {
+        None
+    };
     tx.commit()?;
     drop(conn);
     if input["action"] == "claim" && !msg.is_empty() {
@@ -1104,6 +1155,10 @@ fn manage_one(turn: &Turn, call: &Value) -> RpcResult {
         .find(|m| m["workId"] == job["id"] && m["action"] == input["action"])
         .and_then(|m| m["seq"].as_i64());
     notify(&turn.core, sid, Some(actor), stop.filter(|_| changed), msg);
+    if let Some(notice) = completion_notice {
+        turn.core
+            .notify_session_activity(sid, json!({"completionNotice": notice}));
+    }
     if changed
         && input["action"] == "claim"
         && let Some(speech) = &turn.speech

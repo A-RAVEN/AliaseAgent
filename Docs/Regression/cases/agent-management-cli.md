@@ -411,21 +411,21 @@
 
 ### S-859391d4dcaa35d8.87e5bf42e353df46 未运行开发版时通过 `--auto-start-background` 静默后台拉起并完成建群
 
-**`dev-group` 与完整模式 MCP 支持显式 `--auto-start-background` 后台拉起** · add-background-tray-and-delegation-notifications (ADDED)
+**`dev-group` 与完整模式 MCP 支持显式 `--auto-start-background` 后台拉起** · 主规格
 
 - **WHEN** 开发版端口 `16706` 未监听，外部编程 Agent 运行 `aliasagent --profile dev dev-group open --auto-start-background ...`
 - **THEN** CLI 定位同仓 `shell/dist/AliasAgent.Desktop.exe` 并以 `--profile dev --background` 分离拉起，等待 `core.ping` 核验通过后完成建群与授权返回合法 JSON，且屏幕不弹出可见主窗口、CLI 退出后开发版继续在托盘常驻
 
 ### S-b20a22348e9b9121.5dd67c06f6d63ce5 未传 `--auto-start-background` 或端口身份冲突时不拉起进程
 
-**`dev-group` 与完整模式 MCP 支持显式 `--auto-start-background` 后台拉起** · add-background-tray-and-delegation-notifications (ADDED)
+**`dev-group` 与完整模式 MCP 支持显式 `--auto-start-background` 后台拉起** · 主规格
 
 - **WHEN** 目标端口未监听且未传 `--auto-start-background`，或目标端口已被不匹配的实例占用且传了 `--auto-start-background`
 - **THEN** CLI 均直接返回连接/身份错误（退出码 `3`），不启动任何新进程也不干扰既有进程
 
 ### S-f12ba102b8e6951e.0450827585f4e11f `--profile test` 与 `--participant-only` 受限边界
 
-**`dev-group` 与完整模式 MCP 支持显式 `--auto-start-background` 后台拉起** · add-background-tray-and-delegation-notifications (ADDED)
+**`dev-group` 与完整模式 MCP 支持显式 `--auto-start-background` 后台拉起** · 主规格
 
 - **WHEN** 调用方对 `--profile test` 传入 `--auto-start-background`，或在 `mcp-server --participant-only` 下查询工具清单
 - **THEN** `--profile test` 以输入错误（退出码 `2`）拒绝；`--participant-only` 仍仅暴露 6 个受限 participant 工具且不含后台拉起参数

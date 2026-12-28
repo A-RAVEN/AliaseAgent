@@ -236,20 +236,23 @@ public class ShellRestartAndTrayTests
     {
         var source = ReadShellApplicationSource();
         var body = ExtractMethodBody(source, "private async Task<bool> ShowWindowAfterReadyAsync");
+        var factoryBody = ExtractMethodBody(source, "private MainForm CreateMainForm(");
         var reuse = body.IndexOf("TryReuseExistingWindow();", StringComparison.Ordinal);
-        var create = body.IndexOf("new MainForm(", StringComparison.Ordinal);
+        var create = body.IndexOf("CreateMainForm(", StringComparison.Ordinal);
         var newFormSites = CountOccurrences(source, "new MainForm(");
+        var newFormInFactory = CountOccurrences(factoryBody, "new MainForm(");
 
         _output.WriteLine(
-            $"[6.1d] ShowWindowAfterReadyAsync：复用判断位置={reuse} 新建窗口位置={create}");
-        _output.WriteLine($"[6.1d] 全文件 new MainForm( 出现次数={newFormSites}（只允许新建兜底的一处）");
+            $"[6.1d] ShowWindowAfterReadyAsync：复用判断位置={reuse} 新建窗口工厂调用位置={create}");
+        _output.WriteLine($"[6.1d] 全文件 new MainForm( 出现次数={newFormSites}（只允许 CreateMainForm 工厂内的一处）");
 
         Assert.True(reuse >= 0,
             "ShowWindowAfterReadyAsync 没有复用既有窗口：重启会再 new 一个，" +
             "旧崩溃错误页窗口留在屏幕上（6.1d 的缺陷）");
         Assert.True(create > reuse,
-            "新建窗口不在复用判断之后：复用必须短路掉新建，否则重启仍会出现两个窗口");
+            "新建窗口工厂调用不在复用判断之后：复用必须短路掉新建，否则重启仍会出现两个窗口");
         Assert.Equal(1, newFormSites);
+        Assert.Equal(1, newFormInFactory);
     }
 
     // ---------------------------------------------------------------------

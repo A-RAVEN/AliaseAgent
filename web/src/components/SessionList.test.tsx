@@ -157,4 +157,49 @@ describe('会话树', () => {
     fireEvent.click(button('折叠 乙'));
     expect(ids()).toEqual(['乙','普通群']);
   });
+
+  it('渲染四态状态指示并在父群折叠时上卷子群状态（idle 不渲染多余 DOM）', () => {
+    const items: Session[] = [
+      { ...group('idle群'), latestPublicSeq: 5 },
+      { ...group('工作群'), busy: true, runningCount: 2, latestPublicSeq: 5 },
+      { ...group('失败群'), needsAttention: true, attentionKey: 'k-fail', latestPublicSeq: 5 },
+      { ...group('未读群'), latestPublicSeq: 10 },
+      { ...group('父群'), latestPublicSeq: 2 },
+      { ...group('子群忙', '父群'), busy: true, runningCount: 1, latestPublicSeq: 3 },
+    ];
+    const readState = {
+      baselineInitialized: true,
+      readSeq: { idle群: 5, 工作群: 5, 失败群: 5, 未读群: 4, 父群: 2, 子群忙: 3 },
+      dismissedAttention: {},
+    };
+    render(
+      <SessionList
+        sessions={items}
+        currentSessionId="idle群"
+        onSelect={vi.fn()}
+        onCreate={vi.fn()}
+        onRename={vi.fn()}
+        onDelete={vi.fn()}
+        readState={readState}
+      />,
+    );
+    const indicatorFor = (id: string) =>
+      screen
+        .getAllByTestId('session-row')
+        .find((el) => el.dataset.sessionId === id)
+        ?.querySelector('[data-testid="session-status-indicator"]');
+
+    expect(indicatorFor('idle群')).toBeNull();
+    expect(indicatorFor('工作群')?.getAttribute('data-status')).toBe('working');
+    expect(indicatorFor('工作群')?.getAttribute('aria-label')).toContain('2 位成员');
+    expect(indicatorFor('失败群')?.getAttribute('data-status')).toBe('attention');
+    expect(indicatorFor('未读群')?.getAttribute('data-status')).toBe('unread');
+    expect(indicatorFor('父群')).toBeNull();
+
+    // 折叠父群后，子群忙的状态上卷到父群
+    fireEvent.click(button('折叠 父群'));
+    expect(indicatorFor('父群')?.getAttribute('data-status')).toBe('working');
+    expect(indicatorFor('父群')?.getAttribute('data-from-descendant')).toBe('true');
+    expect(indicatorFor('父群')?.getAttribute('aria-label')).toBe('含子群正在工作');
+  });
 });

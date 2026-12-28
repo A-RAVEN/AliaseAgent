@@ -17,6 +17,8 @@ pub(super) struct Endpoint {
     pub profile: String,
     pub port: u16,
     pub root: Option<PathBuf>,
+    pub explicit_port: Option<u16>,
+    pub explicit_config: Option<PathBuf>,
 }
 
 fn profile_name(value: &str) -> Result<String> {
@@ -110,6 +112,8 @@ impl Options {
                 isolated(root, program)?;
             }
         }
+        let explicit_port = self.port;
+        let explicit_config_supplied = self.config.is_some();
         let config = match self.config {
             Some(path) if profile == "daily" => {
                 let path = std::path::absolute(path).map_err(connection)?;
@@ -162,6 +166,8 @@ impl Options {
             profile,
             port,
             root: if check_root { root } else { None },
+            explicit_port,
+            explicit_config: if explicit_config_supplied { config } else { None },
         })
     }
 }

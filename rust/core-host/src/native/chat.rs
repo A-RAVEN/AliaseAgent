@@ -290,7 +290,7 @@ impl Turn {
             let _ = previous.send(true);
         }
         let (tx, rx) = watch::channel(false);
-        {
+        let active_count = {
             let mut active = state.active.lock().unwrap();
             if active.contains_key(&key) {
                 return Err(failed("成员已有在途请求"));
@@ -299,8 +299,16 @@ impl Turn {
                 request: lease["requestId"].as_str().map(str::to_owned),
                 stop: tx,
             });
-        }
+            active.len()
+        };
+        let was_busy = core.is_busy(sid);
         core.set_busy(sid, true);
+        if was_busy {
+            core.notify_session_activity(
+                sid,
+                json!({"busy": true, "runningCount": active_count.max(1)}),
+            );
+        }
         let turn = Self {
             _writing: Arc::new(writing),
             effects: Default::default(),
@@ -378,11 +386,17 @@ impl Turn {
                 ),
             }
         }
-        self.state
-            .active
-            .lock()
-            .unwrap()
-            .remove(self.member().unwrap_or(""));
+        let remaining = {
+            let mut active = self.state.active.lock().unwrap();
+            active.remove(self.member().unwrap_or(""));
+            active.len()
+        };
+        if self.core.is_busy(&self.sid) {
+            self.core.notify_session_activity(
+                &self.sid,
+                json!({"busy": true, "runningCount": remaining.max(1)}),
+            );
+        }
         self.event("agent.streaming", json!({"streaming":false}));
         if self.member().is_none() {
             self.core.set_busy(&self.sid, false)

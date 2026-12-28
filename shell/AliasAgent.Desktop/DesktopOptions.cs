@@ -40,6 +40,8 @@ public sealed class DesktopOptions
 
     /// <summary>`--selftest`：无窗口自检模式（不取壳互斥体、不读用户配置）。</summary>
     public bool SelfTest { get; private init; }
+    /// <summary>`--background`：后台托盘模式启动（不弹出主窗口、延迟初始化 WebView2）。</summary>
+    public bool Background { get; private init; }
     public bool ExitFromStdin { get; private init; }
 
     /// <summary>`--help` / `-h`。</summary>
@@ -58,6 +60,7 @@ public sealed class DesktopOptions
           --port <n>         显式端口（1–65535）。0 仅核心调试可用，壳不接受
           --repo-root <path> 指定仓库根（默认从可执行文件目录向上找 Rust / Web 项目标记）
           --selftest         无窗口自检：起核心 → core.ping → 静态页 → 停机（不开窗、不建托盘）
+          --background       后台托盘模式：仅在托盘静默启动核心，不弹出主窗口，点击托盘或气泡时按需开窗
           --exit-stdin       dev/test 验收专用，启动方通过重定向标准输入发送 exit <壳 PID> 礼停
           -h, --help         显示本帮助
         """;
@@ -73,6 +76,7 @@ public sealed class DesktopOptions
         int? cliPort = null;
         string? repoRoot = null;
         var selfTest = false;
+        var background = false;
         var exitFromStdin = false;
         var help = false;
 
@@ -112,6 +116,9 @@ public sealed class DesktopOptions
                 case "--selftest":
                     selfTest = true;
                     break;
+                case "--background":
+                    background = true;
+                    break;
                 case "--exit-stdin":
                     exitFromStdin = true;
                     break;
@@ -124,6 +131,8 @@ public sealed class DesktopOptions
             }
         }
 
+        if (background && selfTest)
+            throw new DesktopOptionException("--background 与 --selftest 不能同时使用");
         if (exitFromStdin && (profile is not ("dev" or "test") || selfTest))
             throw new DesktopOptionException("--exit-stdin 仅支持显式 dev/test 桌面验收");
         return new DesktopOptions
@@ -134,6 +143,7 @@ public sealed class DesktopOptions
             CliPort = cliPort,
             RepoRoot = repoRoot,
             SelfTest = selfTest,
+            Background = background,
             ExitFromStdin = exitFromStdin,
             Help = help,
         };

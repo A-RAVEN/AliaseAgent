@@ -48,6 +48,14 @@ import { MobileAccess } from './components/MobileAccess';
 import { GeneratedImageClient, ReadChatAttachment } from './components/GeneratedImage';
 import { isPhoneViewport } from './layout/phone';
 import { SessionList } from './components/SessionList';
+import {
+  emptySessionReadState,
+  ensureReadBaseline,
+  loadSessionReadState,
+  markSessionRead,
+  saveSessionReadState,
+  type SessionReadState,
+} from './components/sidebarStatus';
 import { UserAvatarBlock } from './components/UserAvatarBlock';
 import type { AvatarData } from './components/Avatar';
 import { GroupView, type GroupComposerDraft } from './group/GroupView';
@@ -230,6 +238,24 @@ export default function App() {
   const trackedSends = useSyncExternalStore(sendTracker.subscribe, sendTracker.getSnapshot);
   const [status, setStatus] = useState<ConnectionStatus>('connecting');
   const [sessions, setSessions] = useState<Session[]>([]);
+  const sessionsRef = useRef<Session[]>([]);
+  sessionsRef.current = sessions;
+  const [sessionReadState, setSessionReadState] = useState<SessionReadState>(emptySessionReadState);
+  const sessionReadScopeRef = useRef<string | null>(null);
+  const workspaceAttachedRef = useRef(false);
+  const [documentVisible, setDocumentVisible] = useState<boolean>(
+    () => typeof document === 'undefined' || document.visibilityState === 'visible',
+  );
+  const updateSessionReadState = useCallback(
+    (updater: (previous: SessionReadState) => SessionReadState) => {
+      setSessionReadState((previous) => {
+        const next = updater(previous);
+        if (next !== previous) saveSessionReadState(sessionReadScopeRef.current, next);
+        return next;
+      });
+    },
+    [],
+  );
   const [currentSessionId, setCurrentSessionId] = useState<string | null>(null);
   const [creatingSession, setCreatingSession] = useState(false);
   const creatingSessionRef = useRef(false);
@@ -344,6 +370,13 @@ export default function App() {
   // `group.chain.completed` 事件计数：只在事件到达时给一次性提示（刷新不显示）。
   const [groupChainCompletedTick, setGroupChainCompletedTick] = useState(0);
   const currentSessionIdRef = useRef<string | null>(null);
+  const pendingOpenGroupRef = useRef<string | null>(
+    (() => {
+      if (typeof window === 'undefined') return null;
+      const value = new URLSearchParams(window.location.search).get('openGroup')?.trim();
+      return value ? value : null;
+    })(),
+  );
   // 群加载请求代次（D2）：每次 `loadGroup` 自增，过期响应在每个 await 后丢弃。
   const loadGenerationRef = useRef(0);
   const lane = useRef(new RefreshLane());
@@ -826,6 +859,14 @@ export default function App() {
       // 先同步写 ref，再写 state：守卫读的是 ref，不能读到旧 id。
       currentSessionIdRef.current = session?.id ?? null;
       setCurrentSessionId(session?.id ?? null);
+      if (session && (typeof document === 'undefined' || document.visibilityState === 'visible')) {
+        updateSessionReadState((previous) => markSessionRead(previous, session));
+      }
+      if (workspaceEnabled && workspaceAttachedRef.current) {
+        void client
+          .request('workspace.attach', { activeSessionId: session?.id ?? null })
+          .catch(() => {});
+      }
       resetGroupReads();
       // 聊天侧
       setView(emptyChatView);
@@ -865,20 +906,37 @@ export default function App() {
         }
       }
     },
-    [loadGroup, loadLatestPage, resetGroupReads],
+    [client, loadGroup, loadLatestPage, resetGroupReads, updateSessionReadState],
   );
 
   const loadSessions = useCallback(async () => {
     const result = await client.request<{ sessions: Session[] }>('session.list');
     setSessions(result.sessions);
+    updateSessionReadState((previous) => ensureReadBaseline(previous, result.sessions));
+    const pendingGroupId = pendingOpenGroupRef.current;
+    if (pendingGroupId !== null) {
+      pendingOpenGroupRef.current = null;
+      if (typeof window !== 'undefined') {
+        const url = new URL(window.location.href);
+        if (url.searchParams.has('openGroup')) {
+          url.searchParams.delete('openGroup');
+          const nextSearch = url.searchParams.toString();
+          const nextUrl = `${url.pathname}${nextSearch ? `?${nextSearch}` : ''}${url.hash}`;
+          window.history.replaceState(window.history.state, '', nextUrl);
+        }
+      }
+    }
     if (result.sessions.length === 0) {
       await activateSession(null);
       setNotice('还没有会话：点左侧的 + 新建一个。');
       return;
     }
     setNotice(null);
-    await activateSession(result.sessions[0]);
-  }, [client, activateSession]);
+    const preferred = pendingGroupId
+      ? result.sessions.find((session) => session.id === pendingGroupId && session.kind === 'group')
+      : undefined;
+    await activateSession(preferred ?? result.sessions[0]);
+  }, [client, activateSession, updateSessionReadState]);
 
   /** 模板 / 工具目录 / 思考档位（覆盖层编辑器用）。 */
   const loadGroupOptions = useCallback(async () => {
@@ -904,7 +962,16 @@ export default function App() {
     const scope = verifiedStorage.current;
     const result = await client.request<{ sessions: Session[] }>('session.list');
     if (scope && verifiedStorage.current === scope && (isCurrent?.() ?? true)) {
-      setSessions(result.sessions);
+      setSessions((previous) => {
+        const prevById = new Map(previous.map((item) => [item.id, item]));
+        return result.sessions.map((incoming) => {
+          const prev = prevById.get(incoming.id);
+          if (!prev) return incoming;
+          const prevSeq = typeof prev.latestPublicSeq === 'number' ? prev.latestPublicSeq : 0;
+          const nextSeq = typeof incoming.latestPublicSeq === 'number' ? incoming.latestPublicSeq : 0;
+          return prevSeq > nextSeq ? { ...incoming, latestPublicSeq: prevSeq } : incoming;
+        });
+      });
       if (result.sessions.length && !currentSessionIdRef.current) setNotice(null);
     }
     return result.sessions;
@@ -947,6 +1014,55 @@ export default function App() {
       setGroupSummary((previous) =>
         previous && previous.id === event.sessionId ? { ...previous, title } : previous,
       );
+      return;
+    }
+    if (event.type === 'session.activity') {
+      const sid = event.sessionId;
+      if (!sid) return;
+      const hasBusy = typeof data.busy === 'boolean';
+      const hasRunning = typeof data.runningCount === 'number';
+      const hasSeq = typeof data.latestPublicSeq === 'number';
+      const hasAttention = typeof data.needsAttention === 'boolean';
+      const hasAttentionKey = 'attentionKey' in data;
+      const nextAttentionKey =
+        typeof data.attentionKey === 'string' && data.attentionKey.length > 0
+          ? data.attentionKey
+          : null;
+      const exists = sessionsRef.current.some((item) => item.id === sid);
+      if (!exists) {
+        void reloadSessions().catch(() => undefined);
+      } else {
+        setSessions((previous) =>
+          previous.map((session) => {
+            if (session.id !== sid) return session;
+            const currentSeq = typeof session.latestPublicSeq === 'number' ? session.latestPublicSeq : 0;
+            const nextSeq = hasSeq ? Math.max(currentSeq, data.latestPublicSeq as number) : session.latestPublicSeq;
+            return {
+              ...session,
+              ...(hasBusy ? { busy: data.busy as boolean } : {}),
+              ...(hasRunning ? { runningCount: data.runningCount as number } : {}),
+              ...(hasSeq ? { latestPublicSeq: nextSeq } : {}),
+              ...(hasAttention ? { needsAttention: data.needsAttention as boolean } : {}),
+              ...(hasAttentionKey ? { attentionKey: nextAttentionKey } : {}),
+            };
+          }),
+        );
+      }
+      if (
+        sid === currentSessionIdRef.current &&
+        (typeof document === 'undefined' || document.visibilityState === 'visible')
+      ) {
+        updateSessionReadState((previous) =>
+          markSessionRead(
+            previous,
+            {
+              id: sid,
+              latestPublicSeq: hasSeq ? (data.latestPublicSeq as number) : undefined,
+              attentionKey: hasAttentionKey ? nextAttentionKey : undefined,
+            },
+          ),
+        );
+      }
       return;
     }
     if (event.sessionId !== currentSessionIdRef.current) return;
@@ -1093,7 +1209,7 @@ export default function App() {
         // 未消费的事件（元数据等）忽略；事件本身仍在通道里可见。
         break;
     }
-  }, [reloadSessions, activateSession, loadGroup, refreshChatConfiguration]);
+  }, [reloadSessions, activateSession, loadGroup, refreshChatConfiguration, updateSessionReadState]);
 
   /**
    * 重连成功后补状态（design D12）：重拉会话列表 + 尾锚页，并按 id 合并进现有消息
@@ -1179,6 +1295,11 @@ export default function App() {
       const scope = coreChatStorageScope(coreWsUrl, import.meta.env.MODE, identity);
       const previous = knownStorage.current;
       const sameCore = previous !== null && previous.scope === scope;
+      const nextScope = scope ?? null;
+      if (!sameCore || sessionReadScopeRef.current !== nextScope) {
+        sessionReadScopeRef.current = nextScope;
+        setSessionReadState(loadSessionReadState(nextScope));
+      }
       const next: typeof storage = sameCore ? previous : createChatStorage(client, scope,
         () => verifiedStorage.current === next);
       verifiedStorage.current = next;
@@ -1215,6 +1336,7 @@ export default function App() {
       resetGroupReads();
       const generation = ++connectionGeneration;
       workspaceReady = false;
+      workspaceAttachedRef.current = false;
       latestWorkspaceRequest = null;
       setVideoCommand(undefined);
       setEditorRequest(undefined);
@@ -1237,8 +1359,18 @@ export default function App() {
           document.documentElement.dataset.aliasagentMobile = 'ready';
         }
         workspaceReady = true;
-        // An older core still supports ordinary workspace.show navigation.
-        if (workspaceEnabled) void client.request('workspace.attach').catch(() => {});
+        // Send empty {} first so older cores still accept attach, then sync activeSessionId.
+        if (workspaceEnabled) {
+          workspaceAttachedRef.current = true;
+          void client
+            .request('workspace.attach')
+            .then(() =>
+              client.request('workspace.attach', {
+                activeSessionId: currentSessionIdRef.current,
+              }),
+            )
+            .catch(() => {});
+        }
         if (latestWorkspaceRequest) setWorkspaceRequest(latestWorkspaceRequest);
       }).catch((error: unknown) => {
         if (generation !== connectionGeneration) return;
@@ -1265,8 +1397,19 @@ export default function App() {
       if (verifiedStorage.current) onEvent(event);
     });
     const onForeground = () => {
-      if (document.visibilityState === 'visible' && client.resumeHeartbeat()) {
-        void refreshAfterReconnect();
+      const visible = document.visibilityState === 'visible';
+      setDocumentVisible(visible);
+      if (visible) {
+        const activeId = currentSessionIdRef.current;
+        if (activeId) {
+          const current = sessionsRef.current.find((s) => s.id === activeId);
+          if (current) {
+            updateSessionReadState((previous) => markSessionRead(previous, current));
+          }
+        }
+        if (client.resumeHeartbeat()) {
+          void refreshAfterReconnect();
+        }
       }
     };
     document.addEventListener('visibilitychange', onForeground);
@@ -1824,6 +1967,8 @@ export default function App() {
           onRename={(sessionId, title) => void renameSession(sessionId, title)}
           onDelete={(session) => void deleteSession(session)}
           disabled={status !== 'open'}
+          readState={sessionReadState}
+          documentVisible={documentVisible}
         />
       }
       sidebarFooter={

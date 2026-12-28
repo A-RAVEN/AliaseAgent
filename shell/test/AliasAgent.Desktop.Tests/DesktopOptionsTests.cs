@@ -149,10 +149,27 @@ public class DesktopOptionsTests
     {
         _output.WriteLine("[OPTIONS] Usage:");
         _output.WriteLine(DesktopOptions.Usage);
-        foreach (var flag in new[] { "--config", "--port", "--repo-root", "--selftest", "--help", "--exit-stdin" })
+        foreach (var flag in new[] { "--config", "--port", "--repo-root", "--selftest", "--background", "--help", "--exit-stdin" })
         {
             Assert.Contains(flag, DesktopOptions.Usage);
         }
         Assert.Contains("仅核心调试", DesktopOptions.Usage);
+    }
+
+    [Fact]
+    public void BackgroundFlagParsesAndConflictsWithSelfTest()
+    {
+        var bg = DesktopOptions.Parse(["--profile", "dev", "--background"]);
+        Assert.True(bg.Background);
+        Assert.False(bg.SelfTest);
+
+        var bgStdin = DesktopOptions.Parse(["--profile", "dev", "--background", "--exit-stdin"]);
+        Assert.True(bgStdin.Background);
+        Assert.True(bgStdin.ExitFromStdin);
+
+        var err = Assert.Throws<DesktopOptionException>(
+            () => DesktopOptions.Parse(["--background", "--selftest"]));
+        Assert.Contains("--background", err.Message);
+        Assert.Contains("--selftest", err.Message);
     }
 }

@@ -37,6 +37,7 @@ struct Request {
     settled: bool,
     meter: Meter,
     final_text: Option<String>,
+    had_public_reply: bool,
 }
 struct Pause {
     lease: Value,
@@ -245,6 +246,43 @@ impl Chain {
                 r.get::<_, String>(0)
             })
             .optional()?;
+        let top_level: bool = tx
+            .query_row(
+                "SELECT parent_session_id IS NULL FROM sessions WHERE id=?1",
+                [sid],
+                |r| r.get(0),
+            )
+            .optional()?
+            .unwrap_or(false);
+        let group_title: String = tx
+            .query_row("SELECT coalesce(title,'') FROM sessions WHERE id=?1", [sid], |r| r.get(0))
+            .optional()?
+            .unwrap_or_default();
+        let latest_public_seq: i64 = tx
+            .query_row(
+                "SELECT coalesce(MAX(seq),0) FROM messages \
+                 WHERE session_id=?1 AND visibility='public' AND seq IS NOT NULL \
+                   AND (trim(content)!='' OR attachments IS NOT NULL)",
+                [sid],
+                |r| r.get(0),
+            )?;
+        let caller_delegation_id: Option<String> = tx
+            .query_row(
+                "SELECT id FROM delegations WHERE id=?1 AND source='@caller'",
+                [id],
+                |r| r.get(0),
+            )
+            .optional()?;
+        let has_public_reply = request.had_public_reply
+            || request.final_text.is_some()
+            || match client {
+                Some(c) => tx.query_row(
+                    "SELECT EXISTS(SELECT 1 FROM group_task_evidence WHERE group_id=?1 AND client_send_id=?2 AND kind='publicMessages')",
+                    params![sid, c],
+                    |r| r.get::<_, bool>(0),
+                )?,
+                None => false,
+            };
         tx.commit()?;
         drop(conn);
         if let Some(source) = source {
@@ -257,6 +295,47 @@ impl Chain {
                 "group.settings.changed",
                 json!({}),
             );
+        }
+        caller_notice(core, sid, task_status, id, Some(task_reason));
+        if top_level {
+            let live_busy = core.is_busy(sid);
+            let active = running(sid).len();
+            let live_running = if active > 0 {
+                active
+            } else {
+                usize::from(live_busy)
+            };
+            let mut activity = json!({
+                "busy": live_busy,
+                "runningCount": live_running,
+                "latestPublicSeq": latest_public_seq,
+            });
+            if task_status == "failed" {
+                let key = client.unwrap_or(id);
+                activity["needsAttention"] = json!(true);
+                activity["attentionKey"] = json!(key);
+                activity["completionNotice"] = json!({
+                    "kind": "group_failed",
+                    "groupId": sid,
+                    "groupTitle": group_title,
+                    "dedupeKey": format!("send:{key}:failed"),
+                    "delegationRequestId": caller_delegation_id,
+                });
+            } else if task_status == "completed" {
+                activity["needsAttention"] = json!(false);
+                activity["attentionKey"] = Value::Null;
+                if has_public_reply {
+                    let key = client.unwrap_or(id);
+                    activity["completionNotice"] = json!({
+                        "kind": "group_completed",
+                        "groupId": sid,
+                        "groupTitle": group_title,
+                        "dedupeKey": format!("send:{key}:completed"),
+                        "delegationRequestId": caller_delegation_id,
+                    });
+                }
+            }
+            core.notify_session_activity(sid, activity);
         }
         if latest {
             self.latest_outcome = Some((task_status.into(), task_reason.into(), error));
@@ -737,6 +816,9 @@ impl Chain {
         request.meter.output += meter.output;
         request.meter.tools += meter.tools;
         request.meter.requests += meter.requests;
+        if step["publicSeq"].is_i64() {
+            request.had_public_reply = true;
+        }
         if let Some(text) = step["finalText"].as_str().filter(|s| !s.is_empty()) {
             request.final_text = Some(text.to_owned());
         }
@@ -821,6 +903,51 @@ impl Chain {
         event(core, sid, true, None, "group.step.changed", json!({}));
         Ok(self.snapshot(sid))
     }
+}
+
+/// Transient, body-free notice for an external `@caller` delegation. The
+/// delegation row is the only source of truth: ordinary group sends and
+/// cross-group delegations never match, so they never broadcast.
+fn caller_notice(core: &Core, sid: &str, kind: &str, request: &str, stop_reason: Option<&str>) {
+    let payload = {
+        let Ok(conn) = db(core) else {
+            return;
+        };
+        match conn
+            .query_row(
+                "SELECT d.id, s.title, c.name FROM delegations d JOIN sessions s ON s.id = d.target LEFT JOIN independent_callers c ON c.id = d.member WHERE d.id = ?1 AND d.source = '@caller'",
+                [request],
+                |r| {
+                    Ok((
+                        r.get::<_, String>(0)?,
+                        r.get::<_, String>(1)?,
+                        r.get::<_, Option<String>>(2)?,
+                    ))
+                },
+            )
+            .optional()
+        {
+            Ok(Some((id, title, caller))) => {
+                let mut payload = json!({
+                    "kind": kind,
+                    "groupId": sid,
+                    "groupTitle": title,
+                    "callerName": caller.unwrap_or_default(),
+                    "requestId": id,
+                });
+                if let Some(reason) = stop_reason {
+                    payload["stopReason"] = json!(reason);
+                }
+                payload
+            }
+            Ok(None) => return,
+            Err(error) => {
+                eprintln!("[rust-worker] group={sid} phase=delegation_notice error={error}");
+                return;
+            }
+        }
+    };
+    core.notify("delegation.notice", payload);
 }
 
 pub(super) async fn compat(core: &Core, sid: &str, p: &Value) -> RpcResult {
@@ -1057,8 +1184,14 @@ async fn send(
             settled: false,
             meter: Meter::default(),
             final_text: None,
+            had_public_reply: false,
         },
     );
+    // Only external `@caller` delegations carry a requestId; the notice query
+    // below rejects anything that is not a live `@caller` delegation row.
+    let caller_request = external
+        .and_then(|(_, d)| d["requestId"].as_str())
+        .map(str::to_owned);
     let admitted=async{
         if chain.run.is_none(){chain.start(core,sid,false)?}
         let args=json!({"groupId":sid,"requestId":request_id,"clientSendId":client,
@@ -1070,6 +1203,11 @@ async fn send(
         if chain.call("admit",args).await?["accepted"]!=true{return Err(failed("group_admission_refused"))}
         if let Some(client)=&client{
             db(core)?.execute("UPDATE group_tasks SET status='running' WHERE group_id=?1 AND client_send_id=?2",params![sid,client])?;
+        }
+        // After admission commits and before the chain advances: `started`
+        // must always precede any terminal notice that advance may settle.
+        if let Some(request) = &caller_request {
+            caller_notice(core, sid, "started", request, None);
         }
         chain.advance(core,sid).await
     }.await;
@@ -1089,7 +1227,7 @@ async fn send(
 mod tests {
     use super::*;
     use crate::native::chat::tests::{
-        SingleDisplay, publish_input, tracked_group, work_call, work_turn,
+        Scratch, SingleDisplay, publish_input, tracked_group, work_call, work_turn,
     };
 
     fn tracked_chain() -> Chain {
@@ -1107,6 +1245,7 @@ mod tests {
                 settled: false,
                 meter: Meter::default(),
                 final_text: None,
+                had_public_reply: false,
             },
         );
         chain
@@ -1325,6 +1464,7 @@ mod tests {
                 settled: false,
                 meter: Meter::default(),
                 final_text: None,
+                had_public_reply: false,
             },
         );
         chain.reserve(&first, "job-a").unwrap();
@@ -1350,6 +1490,621 @@ mod tests {
             mentions("@甲二三 ＠甲 @甲二，@A@甲! @甲 @甲二", &members),
             ["甲二", "A@甲", "甲"]
         );
+    }
+
+    /// Deterministic stand-in for the group.chain execution host. It answers
+    /// `admit`/`next`/`finish` only and records notification frames in exactly
+    /// the order this core emits them.
+    struct CallerHost {
+        notices: Arc<Mutex<Vec<(u64, Value)>>>,
+        events: Arc<Mutex<Vec<String>>>,
+        stop: Option<tokio::sync::oneshot::Sender<()>>,
+        task: tokio::task::JoinHandle<()>,
+    }
+
+    impl CallerHost {
+        fn start(
+            core: &Core,
+            mut frames: tokio::sync::mpsc::Receiver<crate::native::output::Frame>,
+            admit: bool,
+        ) -> Self {
+            let core = core.clone();
+            let notices = Arc::new(Mutex::new(Vec::new()));
+            let events = Arc::new(Mutex::new(Vec::new()));
+            let (seen, log) = (notices.clone(), events.clone());
+            let (stop_tx, mut stop_rx) = tokio::sync::oneshot::channel();
+            let task = tokio::spawn(async move {
+                let mut sequence = 0u64;
+                let mut request = String::new();
+                let mut handle_frame = |frame: crate::native::output::Frame| {
+                    let bytes: &[u8] = &frame;
+                    let frame: Value = serde_json::from_slice(bytes).unwrap();
+                    match frame["kind"].as_str().unwrap_or("") {
+                        "text" => {
+                            let Ok(message) = serde_json::from_str::<Value>(
+                                frame["text"].as_str().unwrap_or(""),
+                            ) else {
+                                return;
+                            };
+                            let method = message["method"].as_str().unwrap_or("").to_owned();
+                            let kind = if method == "agent.event" {
+                                message["params"]["type"].as_str().unwrap_or("")
+                            } else {
+                                message["params"]["kind"].as_str().unwrap_or("")
+                            };
+                            log.lock().unwrap().push(format!("{method}:{kind}"));
+                            if method == "delegation.notice" {
+                                seen.lock().unwrap().push((
+                                    frame["id"].as_u64().unwrap_or_default(),
+                                    message["params"].clone(),
+                                ));
+                            }
+                        }
+                        "execution.command" => {
+                            let action = frame["action"].as_str().unwrap_or("");
+                            let payload = &frame["payload"];
+                            let reply = match (action, payload["method"].as_str().unwrap_or("")) {
+                                ("group", "admit") => {
+                                    request = payload["params"]["requestId"]
+                                        .as_str()
+                                        .unwrap_or("")
+                                        .to_owned();
+                                    Some(json!({"kind":"groupReply","id":payload["id"],
+                                        "result":{"accepted":admit}}))
+                                }
+                                ("group", "next") => Some(json!({"kind":"groupReply",
+                                    "id":payload["id"],"result":{
+                                        "status":"completed","idle":true,"reason":"all_passed",
+                                        "rounds":0,"triggerSeq":null,
+                                        "settled":[{"requestId":request,"status":"completed",
+                                            "reason":"all_passed","latest":true}],
+                                        "dispatch":[],"retryable":0}})),
+                                ("finish", _) => Some(json!({"kind":"complete"})),
+                                _ => None,
+                            };
+                            if let Some(event) = reply {
+                                sequence += 1;
+                                core.event(json!({"generation": core.generation,
+                                    "run": frame["run"], "sequence": sequence, "event": event}));
+                            }
+                        }
+                        _ => {}
+                    }
+                };
+                loop {
+                    tokio::select! {
+                        biased;
+                        maybe = frames.recv() => {
+                            let Some(frame) = maybe else {
+                                break;
+                            };
+                            handle_frame(frame);
+                        }
+                        _ = &mut stop_rx => {
+                            while let Ok(frame) = frames.try_recv() {
+                                handle_frame(frame);
+                            }
+                            break;
+                        }
+                    }
+                }
+            });
+            Self { notices, events, stop: Some(stop_tx), task }
+        }
+
+        async fn stop(mut self) -> (Vec<(u64, Value)>, Vec<String>) {
+            if let Some(stop) = self.stop.take() {
+                let _ = stop.send(());
+            }
+            let _ = self.task.await;
+            let notices = self.notices.lock().unwrap().clone();
+            let events = self.events.lock().unwrap().clone();
+            (notices, events)
+        }
+    }
+
+    async fn grant_caller(core: &Core, sid: &str) -> Value {
+        db(core)
+            .unwrap()
+            .execute(
+                "INSERT INTO independent_callers VALUES('solo','外部甲',1,NULL)",
+                [],
+            )
+            .unwrap();
+        store::handle(
+            core,
+            "group.participant.grant",
+            &json!({"groupId":sid,"callerId":"solo","read":true,"send":true,"delegate":true}),
+        )
+        .await
+        .unwrap()
+        .unwrap()["participantId"]
+            .clone()
+    }
+
+    fn keys(v: &Value) -> Vec<String> {
+        let mut keys: Vec<String> = v.as_object().unwrap().keys().cloned().collect();
+        keys.sort();
+        keys
+    }
+
+    #[tokio::test]
+    async fn caller_delegation_notice_brackets_the_chain_without_any_body() {
+        let scratch = Scratch::new();
+        let (core, frames) = crate::native::fixture::with_pipe(&scratch.0);
+        let sid = tracked_group(&core);
+        db(&core)
+            .unwrap()
+            .execute("UPDATE sessions SET title='夜间开发群' WHERE id=?", [&sid])
+            .unwrap();
+        let participant = grant_caller(&core, &sid).await;
+        // One local desktop peer, one paired phone and one restricted caller.
+        for id in [7u64, 8, 9] {
+            crate::native::rpc::incoming(
+                &core,
+                json!({"id": id, "kind": "open", "participant": id == 9}),
+            );
+        }
+        core.peers.lock().unwrap().get_mut(&8).unwrap().device = Some("phone".into());
+        let host = CallerHost::start(&core, frames, true);
+        let delegate = json!({"participantId":participant,"groupId":sid,
+            "text":"秘密委托正文 SECRET_BODY","clientRequestId":"k1"});
+        let first = independent_send(&core, "solo", "delegate", &delegate)
+            .await
+            .unwrap();
+        assert_eq!(first["groupId"], sid);
+
+        // The same clientRequestId replays the receipt without another notice.
+        let replay = independent_send(&core, "solo", "delegate", &delegate)
+            .await
+            .unwrap();
+        assert_eq!(replay, first);
+        let (notices, events) = host.stop().await;
+
+        assert_eq!(notices.len(), 2);
+        assert!(notices.iter().all(|(peer, _)| *peer == 7));
+        let started = &notices[0].1;
+        let settled = &notices[1].1;
+        assert_eq!(started["kind"], "started");
+        assert_eq!(settled["kind"], "completed");
+        assert_eq!(settled["stopReason"], "all_passed");
+        for notice in [started, settled] {
+            assert_eq!(notice["groupId"], sid);
+            assert_eq!(notice["groupTitle"], "夜间开发群");
+            assert_eq!(notice["callerName"], "外部甲");
+        }
+        assert_eq!(started["requestId"], settled["requestId"]);
+        assert_eq!(
+            keys(started),
+            ["callerName", "groupId", "groupTitle", "kind", "requestId"]
+        );
+        assert_eq!(
+            keys(settled),
+            ["callerName", "groupId", "groupTitle", "kind", "requestId", "stopReason"]
+        );
+        let wire = format!("{started}{settled}");
+        assert!(!wire.contains("SECRET_BODY"));
+        assert!(!wire.contains("C:\\"));
+        assert!(wire.len() < 1024);
+
+        // `started` is emitted after admission and before the synchronous
+        // settle that the same `advance` performs.
+        let started_at = events
+            .iter()
+            .position(|event| event == "delegation.notice:started")
+            .unwrap();
+        let completed_at = events
+            .iter()
+            .position(|event| event == "delegation.notice:completed")
+            .unwrap();
+        assert!(started_at < completed_at);
+        assert_eq!(events.last().unwrap(), "agent.event:group.chain.completed");
+
+        // Nothing was persisted beyond the caller prompt itself.
+        let rows: Vec<String> = db(&core)
+            .unwrap()
+            .prepare("SELECT content FROM messages WHERE session_id=? ORDER BY seq")
+            .unwrap()
+            .query_map([&sid], |r| r.get(0))
+            .unwrap()
+            .collect::<rusqlite::Result<Vec<String>>>()
+            .unwrap();
+        assert_eq!(rows, ["request", "秘密委托正文 SECRET_BODY"]);
+        for _ in 0..200 {
+            if Arc::strong_count(&core.db) == 1 {
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+        drop(core);
+    }
+
+    #[tokio::test]
+    async fn refused_admission_reports_only_the_terminal_notice() {
+        let scratch = Scratch::new();
+        let (core, frames) = crate::native::fixture::with_pipe(&scratch.0);
+        let sid = tracked_group(&core);
+        let participant = grant_caller(&core, &sid).await;
+        crate::native::rpc::incoming(&core, json!({"id": 7, "kind": "open"}));
+        let host = CallerHost::start(&core, frames, false);
+        let delegate = json!({"participantId":participant,"groupId":sid,
+            "text":"go","clientRequestId":"k1"});
+        let error = independent_send(&core, "solo", "delegate", &delegate)
+            .await
+            .unwrap_err();
+        assert_eq!(error.message, "group_admission_refused");
+        let (notices, events) = host.stop().await;
+        assert_eq!(notices.len(), 1);
+        assert_eq!(notices[0].1["kind"], "failed");
+        assert_eq!(notices[0].1["stopReason"], "failed");
+        assert!(events
+            .iter()
+            .all(|event| event != "delegation.notice:started"));
+        drop(core);
+    }
+
+    #[tokio::test]
+    async fn caller_settle_notice_uses_task_status_and_tolerates_missing_name() {
+        let scratch = Scratch::new();
+        let (core, mut frames) = crate::native::fixture::with_pipe(&scratch.0);
+        let sid = tracked_group(&core);
+        db(&core)
+            .unwrap()
+            .execute("UPDATE sessions SET title='结算测试群' WHERE id=?", [&sid])
+            .unwrap();
+        let participant = grant_caller(&core, &sid).await;
+        // A caller row that no longer resolves still yields an empty name.
+        db(&core)
+            .unwrap()
+            .execute("DELETE FROM independent_callers WHERE id='solo'", [])
+            .unwrap();
+        db(&core)
+            .unwrap()
+            .execute(
+                "INSERT INTO delegations(id,source,member,client_key,fingerprint,operation,target,participant,target_send,trigger_seq,status,created)
+                 VALUES('request','@caller','solo','k','fp','send',?1,?2,'task',1,'accepted',1)",
+                params![sid, participant.as_str().unwrap()],
+            )
+            .unwrap();
+        crate::native::rpc::incoming(&core, json!({"id": 7, "kind": "open"}));
+        let mut chain = tracked_chain();
+        chain
+            .settle(&core, &sid, "request", "cancelled", "cancelled", true)
+            .unwrap();
+        let frame: Value = serde_json::from_slice(&frames.try_recv().unwrap()).unwrap();
+        assert_eq!(frame["kind"], "text");
+        assert_eq!(frame["id"], 7);
+        let message: Value = serde_json::from_str(frame["text"].as_str().unwrap()).unwrap();
+        assert_eq!(message["method"], "delegation.notice");
+        let params = &message["params"];
+        assert_eq!(params["kind"], "cancelled");
+        assert_eq!(params["stopReason"], "cancelled");
+        assert_eq!(params["groupTitle"], "结算测试群");
+        assert_eq!(params["callerName"], "");
+        assert_eq!(params["requestId"], "request");
+        assert_eq!(params["groupId"], sid);
+        // Settle also emits a terminal-channel session.activity update (no completionNotice for cancelled).
+        let activity_frame: Value = serde_json::from_slice(&frames.try_recv().unwrap()).unwrap();
+        let activity_msg: Value = serde_json::from_str(activity_frame["text"].as_str().unwrap()).unwrap();
+        assert_eq!(activity_msg["method"], "agent.event");
+        assert_eq!(activity_msg["params"]["type"], "session.activity");
+        assert!(activity_msg["params"]["data"].get("completionNotice").is_none());
+        assert!(frames.try_recv().is_err());
+        drop(core);
+    }
+
+    #[tokio::test]
+    async fn plain_and_cross_group_settles_never_emit_delegation_notice() {
+        for source in [None, Some("parent-group")] {
+            let scratch = Scratch::new();
+            let (core, mut frames) = crate::native::fixture::with_pipe(&scratch.0);
+            let sid = tracked_group(&core);
+            if let Some(source) = source {
+                db(&core)
+                    .unwrap()
+                    .execute(
+                        "INSERT INTO delegations(id,source,member,client_key,fingerprint,operation,target,participant,target_send,trigger_seq,status,created)
+                         VALUES('request',?1,'M','k','fp','send',?2,'p','task',1,'accepted',1)",
+                        params![source, sid],
+                    )
+                    .unwrap();
+            }
+            crate::native::rpc::incoming(&core, json!({"id": 7, "kind": "open"}));
+            let mut chain = tracked_chain();
+            chain
+                .settle(&core, &sid, "request", "completed", "all_passed", true)
+                .unwrap();
+            let messages: Vec<Value> = std::iter::from_fn(|| frames.try_recv().ok())
+                .map(|frame| {
+                    let frame: Value = serde_json::from_slice(&frame).unwrap();
+                    serde_json::from_str(frame["text"].as_str().unwrap_or("{}")).unwrap()
+                })
+                .collect();
+            assert!(
+                messages
+                    .iter()
+                    .all(|message| message["method"] != "delegation.notice")
+            );
+            let non_activity: Vec<&Value> = messages
+                .iter()
+                .filter(|m| m["params"]["type"] != "session.activity")
+                .collect();
+            if let Some(source) = source {
+                assert_eq!(non_activity.len(), 1);
+                assert_eq!(non_activity[0]["method"], "agent.event");
+                assert_eq!(non_activity[0]["params"]["type"], "group.settings.changed");
+                assert_eq!(non_activity[0]["params"]["groupId"], source);
+            } else {
+                assert!(non_activity.is_empty());
+            }
+            // Silent completed round without public reply emits session.activity with no completionNotice.
+            let activity = messages
+                .iter()
+                .find(|m| m["params"]["type"] == "session.activity")
+                .unwrap();
+            assert!(activity["params"]["data"].get("completionNotice").is_none());
+            drop(core);
+        }
+    }
+
+    #[tokio::test]
+    async fn session_activity_settle_distinguishes_caller_preserves_live_busy_and_covers_attachments() {
+        let scratch = Scratch::new();
+        let (core, mut frames) = crate::native::fixture::with_pipe(&scratch.0);
+        let sid = tracked_group(&core);
+        db(&core)
+            .unwrap()
+            .execute("UPDATE sessions SET title='通用群' WHERE id=?", [&sid])
+            .unwrap();
+        crate::native::rpc::incoming(&core, json!({"id": 7, "kind": "open"}));
+
+        // 1) Plain group completed with attachment-only public reply (had_public_reply=true, final_text=None, client=None)
+        //    while core is STILL busy (multi-request chain) -> busy stays true, delegationRequestId is null, dedupeKey falls back to request id.
+        core.set_busy(&sid, true);
+        while frames.try_recv().is_ok() {}
+        let mut chain = tracked_chain();
+        let req = chain.requests.get_mut("request").unwrap();
+        req.client = None;
+        req.had_public_reply = true;
+        chain
+            .settle(&core, &sid, "request", "completed", "all_passed", true)
+            .unwrap();
+        let frame: Value = serde_json::from_slice(&frames.try_recv().unwrap()).unwrap();
+        let msg: Value = serde_json::from_str(frame["text"].as_str().unwrap()).unwrap();
+        assert_eq!(msg["params"]["type"], "session.activity");
+        assert_eq!(msg["params"]["data"]["busy"], true);
+        assert_eq!(msg["params"]["data"]["needsAttention"], false);
+        let notice = &msg["params"]["data"]["completionNotice"];
+        assert_eq!(notice["kind"], "group_completed");
+        assert_eq!(notice["dedupeKey"], "send:request:completed");
+        assert!(notice["delegationRequestId"].is_null());
+
+        // 2) Failed round emits needsAttention=true, attentionKey, group_failed notice, and non-null delegationRequestId ONLY for @caller.
+        let participant = grant_caller(&core, &sid).await;
+        db(&core)
+            .unwrap()
+            .execute(
+                "INSERT INTO delegations(id,source,member,client_key,fingerprint,operation,target,participant,target_send,trigger_seq,status,created)
+                 VALUES('req-caller','@caller','solo','k','fp','send',?1,?2,'send-fail',1,'accepted',1)",
+                params![sid, participant.as_str().unwrap()],
+            )
+            .unwrap();
+        chain.requests.insert(
+            "req-caller".into(),
+            Request {
+                continuation: None,
+                direct_owner: false,
+                board: Default::default(),
+                experiment: String::new(),
+                claims: HashMap::new(),
+                client: Some("send-fail".into()),
+                failures: HashMap::new(),
+                settled: false,
+                meter: Meter::default(),
+                final_text: None,
+                had_public_reply: false,
+            },
+        );
+        chain
+            .settle(&core, &sid, "req-caller", "failed", "model_error", true)
+            .unwrap();
+        let mut got_activity = None;
+        while let Ok(raw) = frames.try_recv() {
+            let f: Value = serde_json::from_slice(&raw).unwrap();
+            let m: Value = serde_json::from_str(f["text"].as_str().unwrap_or("{}")).unwrap();
+            if m["params"]["type"] == "session.activity" {
+                got_activity = Some(m);
+            }
+        }
+        let failed_act = got_activity.expect("expected failed session.activity");
+        assert_eq!(failed_act["params"]["data"]["needsAttention"], true);
+        assert_eq!(failed_act["params"]["data"]["attentionKey"], "send-fail");
+        assert_eq!(failed_act["params"]["data"]["completionNotice"]["kind"], "group_failed");
+        assert_eq!(failed_act["params"]["data"]["completionNotice"]["dedupeKey"], "send:send-fail:failed");
+        assert_eq!(failed_act["params"]["data"]["completionNotice"]["delegationRequestId"], "req-caller");
+
+        // 3) Child session (parent_session_id IS NOT NULL) never emits session.activity.
+        db(&core)
+            .unwrap()
+            .execute(
+                "INSERT INTO sessions(id,kind,parent_session_id,created_at,updated_at) VALUES('child-sub','group',?1,1,1)",
+                [&sid],
+            )
+            .unwrap();
+        core.set_busy("child-sub", true);
+        assert!(frames.try_recv().is_err());
+        drop(core);
+    }
+
+    #[tokio::test]
+    async fn work_completion_and_all_three_public_message_paths_emit_session_activity() {
+        let scratch = Scratch::new();
+        let (core, mut frames) = crate::native::fixture::with_pipe(&scratch.0);
+        let sid = tracked_group(&core);
+        db(&core)
+            .unwrap()
+            .execute("UPDATE sessions SET title='任务实测群' WHERE id=?", [&sid])
+            .unwrap();
+        crate::native::rpc::incoming(&core, json!({"id": 7, "kind": "open"}));
+
+        let drain_activities = |rx: &mut tokio::sync::mpsc::Receiver<crate::native::output::Frame>| {
+            let mut out = Vec::new();
+            while let Ok(raw) = rx.try_recv() {
+                let f: Value = serde_json::from_slice(&raw).unwrap();
+                if f["kind"] == "text"
+                    && let Ok(m) = serde_json::from_str::<Value>(f["text"].as_str().unwrap_or(""))
+                    && m["method"] == "agent.event"
+                    && m["params"]["type"] == "session.activity"
+                {
+                    out.push(m["params"]["data"].clone());
+                }
+            }
+            out
+        };
+
+        // Public message path 1: ledger::accept
+        let user_seq = ledger::accept(
+            &core,
+            &sid,
+            Some("用户提问"),
+            &[],
+            false,
+            None,
+            ledger::Target::Group,
+        )
+        .unwrap()
+        .unwrap();
+        let acts1 = drain_activities(&mut frames);
+        assert!(acts1.iter().any(|d| d["latestPublicSeq"] == user_seq));
+
+        // Public message path 2: ledger::store_reply (via ledger::assistant)
+        let mut turn = work_turn(&core, &sid, "A");
+        let _ = drain_activities(&mut frames);
+        let reply = ledger::assistant(
+            &turn,
+            &Reply {
+                text: "公开答复".into(),
+                ..Default::default()
+            },
+            false,
+            &[],
+        )
+        .unwrap();
+        let reply_seq = reply["seq"].as_i64().unwrap();
+        let acts2 = drain_activities(&mut frames);
+        assert!(acts2.iter().any(|d| d["latestPublicSeq"] == reply_seq));
+
+        // Public message path 3: work::notify public message (claim_note)
+        work::notify(
+            &core,
+            &sid,
+            Some("A"),
+            None,
+            vec![json!({"visibility": "public", "seq": 777, "content": "认领附言"})],
+        );
+        let acts3 = drain_activities(&mut frames);
+        assert!(acts3.iter().any(|d| d["latestPublicSeq"] == 777));
+
+        // Formal work completion (non-@caller) -> emits work_completed with delegationRequestId=null
+        turn.lease["requestId"] = json!("plain-req");
+        let tasks = work_call(
+            &turn,
+            "pub-plain",
+            json!({"action":"publish","tasks":[{"title":"正式工单A"},{"title":"自动工单B"}]}),
+        )
+        .unwrap();
+        let w1 = tasks[0]["id"].as_str().unwrap().to_owned();
+        let w2 = tasks[1]["id"].as_str().unwrap().to_owned();
+        let _ = drain_activities(&mut frames);
+
+        work_call(&turn, "done-w1", json!({"action":"complete","id":w1})).unwrap();
+        let done_acts = drain_activities(&mut frames);
+        let notice = done_acts
+            .iter()
+            .find_map(|d| d.get("completionNotice"))
+            .expect("expected work_completed notice");
+        assert_eq!(notice["kind"], "work_completed");
+        assert_eq!(notice["groupId"], sid);
+        assert_eq!(notice["groupTitle"], "任务实测群");
+        assert_eq!(notice["workId"], w1);
+        assert_eq!(notice["workTitle"], "正式工单A");
+        assert_eq!(notice["dedupeKey"], format!("work:{w1}:done"));
+        assert!(notice["delegationRequestId"].is_null());
+
+        // Idempotent replay of the exact same complete call -> zero duplicate work_completed notice
+        work_call(&turn, "done-w1", json!({"action":"complete","id":w1})).unwrap();
+        let replay_acts = drain_activities(&mut frames);
+        assert!(replay_acts.iter().all(|d| d.get("completionNotice").is_none()));
+
+        // automatic_work row -> skipped (zero work_completed notice)
+        db(&core)
+            .unwrap()
+            .execute(
+                "INSERT INTO automatic_work(ticket,sid,request_id,member,work,execution) VALUES('auto:1',?1,'plain-req','A',?2,'exec-1')",
+                params![sid, w2],
+            )
+            .unwrap();
+        work_call(&turn, "done-w2", json!({"action":"complete","id":w2})).unwrap();
+        let auto_acts = drain_activities(&mut frames);
+        assert!(auto_acts.iter().all(|d| d.get("completionNotice").is_none()));
+
+        // @caller delegation work -> populates delegationRequestId so Desktop Shell dedups against L1
+        let participant = grant_caller(&core, &sid).await;
+        db(&core)
+            .unwrap()
+            .execute(
+                "INSERT INTO delegations(id,source,member,client_key,fingerprint,operation,target,participant,target_send,trigger_seq,status,created)
+                 VALUES('caller-work-req','@caller','solo','k-w','fp-w','send',?1,?2,'send-w',1,'accepted',1)",
+                params![sid, participant.as_str().unwrap()],
+            )
+            .unwrap();
+        turn.lease["requestId"] = json!("caller-work-req");
+        let caller_tasks = work_call(
+            &turn,
+            "pub-caller",
+            json!({"action":"publish","tasks":[{"title":"委托工单C"}]}),
+        )
+        .unwrap();
+        let w3 = caller_tasks[0]["id"].as_str().unwrap().to_owned();
+        let _ = drain_activities(&mut frames);
+        work_call(&turn, "done-w3", json!({"action":"complete","id":w3})).unwrap();
+        let caller_acts = drain_activities(&mut frames);
+        let caller_notice = caller_acts
+            .iter()
+            .find_map(|d| d.get("completionNotice"))
+            .expect("expected caller work_completed notice");
+        assert_eq!(caller_notice["workId"], w3);
+        assert_eq!(caller_notice["delegationRequestId"], "caller-work-req");
+
+        turn.finish();
+        forget(&sid);
+        drop(core);
+    }
+
+    #[tokio::test]
+    async fn ordinary_group_send_never_emits_delegation_notice() {
+        let scratch = Scratch::new();
+        let (core, frames) = crate::native::fixture::with_pipe(&scratch.0);
+        let sid = tracked_group(&core);
+        crate::native::rpc::incoming(&core, json!({"id": 7, "kind": "open"}));
+        let host = CallerHost::start(&core, frames, true);
+        let response = handle(
+            &core,
+            "group.send",
+            &json!({"groupId":sid,"text":"普通用户消息","clientSendId":"send-1"}),
+        )
+        .await
+        .unwrap();
+        assert_eq!(response["status"], "started");
+        let (notices, events) = host.stop().await;
+        assert!(notices.is_empty());
+        assert!(events.iter().any(|event| event == "agent.event:user.message"));
+        assert!(
+            events
+                .iter()
+                .all(|event| !event.starts_with("delegation.notice"))
+        );
+        drop(core);
     }
 }
 
@@ -1503,7 +2258,7 @@ pub(super) async fn wake_member(core:&Core,sid:&str,member:&str,seq:i64)->Result
     let request_id=new_id();
     *chain=Chain{epoch:new_id(),floor:chain.floor.clone(),revision:revision(&members,Some(&owner)),..Default::default()};
     chain.requests.insert(request_id.clone(),Request{continuation:None,direct_owner:false,board:Default::default(),experiment:String::new(),
-        claims:HashMap::new(),client:None,failures:HashMap::new(),settled:false,meter:Meter::default(),final_text:None});
+        claims:HashMap::new(),client:None,failures:HashMap::new(),settled:false,meter:Meter::default(),final_text:None,had_public_reply:false});
     chain.start(core,sid,false)?;
     let outside=!members.iter().any(|m|m.id==owner);
     let args=json!({"groupId":sid,"requestId":request_id,"visibilitySeq":latest,"rosterRevision":chain.revision,

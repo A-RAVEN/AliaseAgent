@@ -49,7 +49,10 @@ internal sealed class MainForm : Form
     public ShellAbortDecision? AbortDecision { get; private set; }
 
     /// <summary>初始化 WebView2 并导航到固定地址。失败返回 false（决策在 <see cref="AbortDecision"/>）。</summary>
-    public async Task<bool> InitializeWebView2Async(WebView2FailurePolicy policy, string userDataFolder)
+    public async Task<bool> InitializeWebView2Async(
+        WebView2FailurePolicy policy,
+        string userDataFolder,
+        bool navigateOnInit = true)
     {
         try
         {
@@ -104,8 +107,11 @@ internal sealed class MainForm : Form
             try { System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(uri.AbsoluteUri) { UseShellExecute = true }); }
             catch (Exception ex) { _log($"[shell] 无法打开默认浏览器：{ex.Message}"); }
         };
-        core.Navigate(_url);
-        _log($"[shell] 窗口已导航到 {_url}");
+        if (navigateOnInit)
+        {
+            core.Navigate(_url);
+            _log($"[shell] 窗口已导航到 {_url}");
+        }
         return true;
     }
 
@@ -212,6 +218,24 @@ internal sealed class MainForm : Form
         return builder.ToString();
     }
 
+    /// <summary>判断窗口当前是否可见且处于系统前台焦点。</summary>
+    public bool IsForegroundWindow()
+    {
+        if (IsDisposed || !Visible || WindowState == FormWindowState.Minimized || !IsHandleCreated)
+            return false;
+        try
+        {
+            return Win32GetForegroundWindow() == Handle;
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
     [DllImport("user32.dll", SetLastError = true)]
     private static extern bool Win32SetForegroundWindow(IntPtr hWnd);
+
+    [DllImport("user32.dll", EntryPoint = "GetForegroundWindow")]
+    private static extern IntPtr Win32GetForegroundWindow();
 }
