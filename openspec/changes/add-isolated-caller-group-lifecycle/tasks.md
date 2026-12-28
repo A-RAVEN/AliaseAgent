@@ -1,0 +1,40 @@
+## 1. Rust 核心：增量表、策略授权、不可伪造归属与软归档状态机
+
+- [ ] 1.1 `[AliasAgent 开发群]` 在 `rust/core-host/src/native/store/database.rs`（`initialize` 的 v37 无条件执行段，确保既有 v37 库重开同样生效）与 `rust/core-host/src/native/store/schema.sql` 同步以增量 `CREATE TABLE IF NOT EXISTS` 与 `CREATE TRIGGER IF NOT EXISTS` 新增 `caller_group_policies`、`session_ownership`（配 `BEFORE UPDATE` 触发器 `immutable_session_owner`）与 `session_archives` 三张表，保持 `VERSION = 37`、既有 `sessions` / `independent_callers` 列布局与重启核销不变量零变动。
+- [ ] 1.2 `[AliasAgent 开发群]` 在 `rust/core-host/src/native/chat/independent.rs` 与 `rust/core-host/src/native/rpc.rs` 实现本机管理方法 `caller.policy.set`（仅 `device.is_none()`，直接分发给 `chat::independent::admin`；拒绝不存在或已撤销 `callerId`；部分更新语义保留省略字段现值、显式 `[]` 清空白名单、允许下调 `maxActiveGroups` 至低于当前活跃数且不自动归档已有群；校验已存在目录的规范路径 `allowedWorkspaces`、存在模板 `allowedTemplates`、`maxActiveGroups` 范围 `1..=200`；保持 `caller.register` 零默认权）并扩展 `caller.list` 返回 `policy` 与 `activeOwnedGroups`。
+- [ ] 1.3 `[AliasAgent 开发群]` 在 `rust/core-host/src/native/store/sessions.rs`、`rust/core-host/src/native/store/cross.rs`、`rust/core-host/src/native/chat/group.rs`、`rust/core-host/src/native/rpc.rs` 与 `rust/core-host/src/native/store.rs` 实现：
+  - `group.archive` 与 `group.restore`（仅 `device.is_none()`，在 `rpc.rs`/`store.rs`/`sessions.rs` 按 `route_contract.rs` 规则显式路由；归档共检 7 项前置条件：`!is_busy`、`running` 空、`idle` 锁、`chain.pauses` 空——同步路径经 `try_lock` 判空防阻塞与锁序风险、`check_stopping`、无活跃 `delegations`、无未归档子群，绝不删消息/历史；恢复不复权已撤销调用者）；
+  - 扩展 `sessions::list(core, db, cfg, groups, p)` 校验布尔 `includeArchived`/`archivedOnly`（同传 `true` 报 `-32602`）并返回顶层 `archivedCount` 及行级 `archivedAt`/`archivedByKind`/`archivedById`/`createdByCallerId`/`createdByCallerName`；在 `rpc.rs` 移动端分支（`device.is_some()`）拒绝 `includeArchived: true`/`archivedOnly: true` 并在 `filter_group_links` 剥离 `createdByCallerId` 与 `archivedById`；
+  - 在 `group::send`（覆盖 `group.send`/`agent.send` 兼容/`participant delegate`/`group_external_send`）、`independent_send`（`post`）、`group.step.retry`/`group.step.end`、`group.child.create`（父群已归档拒）与 `group.parent.set`（目标父群已归档拒）全面拦截已归档群（只读历史/上下文查询保持放行）。
+- [ ] 1.4 `[AliasAgent 开发群]` 在 `rust/core-host/src/native/chat/independent.rs` 与 `rust/core-host/src/native/store/templates.rs` 实现受限通道 3 个新动作并扩展 `whoami`（新增 `capabilities` 与每群 `createdBySelf`，活跃 `groups` 排除已归档群；允许持有未撤销授权的调用者按显式 `groupId` 对已归档群调用只读 `read`/`receipt`）：
+  - `participant templates`：要求未撤销且 `canCreateGroup == true`，仅返回 `allowedTemplates` 内仍存在于当前配置的模板窄摘要（`name`/`tools`/`external`）、只读 `rolePresets`、`allowedWorkspaces` 与配额，零密钥/配置泄漏；
+  - `participant create`：顶层与成员采用严格 `only(...)` 字段白名单；服务端按已验签 `callerId` 强校验 `canCreateGroup`、工作区规范路径按组件位于 `allowedWorkspaces` 边界内（防 `..` 与前缀撞名逃逸）、成员模板均在 `allowedTemplates` 内、所有成员最终名称不与 `caller.name` 冲突、可选 `rolePreset` + `overrides` 只收紧工具集、按 `scope="caller/<callerId>"` 幂等（重放先检未撤销且不消耗新配额，已删群报 `group_deleted`，已撤本群权报 `DENIED`）并强检 `activeOwnedGroups < maxActiveGroups`，单事务内原子建群 + 写入 `session_ownership` + 仅向当前 `callerId` 授 `read`/`send`/`delegate`；
+  - `participant archive`：仅接受 `groupId`（`only(&p, "groupId")`），强校验未撤销、`canArchiveOwnGroup == true`、`session_ownership.created_by_caller_id == callerId`（否则返回统一 `DENIED` 不泄存在性）及全部 7 项空闲/子群前置检查，软归档并释放配额，重复归档幂等返回 `alreadyArchived: true`。
+
+## 2. 纯 CLI 入口、Web 极简归档回看/恢复 UI 与文档同步
+
+- [ ] 2.1 `[AliasAgent 开发群]` 扩展纯 CLI `rust/core-host/src/bin/aliasagent/participant.rs` 支持 `templates`（允许空输入或 `{}`）、`create` 与 `archive`；同步更新 `rust/core-host/src/bin/aliasagent/methods.json`、`rust/core-host/tests/fixtures/public_extensions_v1.json`（登记 `caller.policy.set`、`group.archive`、`group.restore`）与 `usage.txt`，确保 `offline_discovery_matches_the_frozen_public_contract` 与 `route_contract` 全通过且绝不引入 `mcp-server`。
+- [ ] 2.2 `[AliasAgent 开发群]` 更新 Web 前端：
+  - `web/src/protocol.ts` 与 `web/src/protocol.test.ts`（`GROUP_RPC_METHODS` 30 → 32，新增 `Session`/`Group` 可选归档/创建者字段，不改动错误格式）；
+  - `web/src/App.tsx`：维护 `archivedCount` / `archivedSessions`，统一从活跃 + 归档解析 `currentSession`，`loadGroup` 支持加载已归档群，`refreshAfterReconnect` 与 `session.list.changed` 保留归档态不误切走，`workspace.show { target: "group", id }` 未命中活跃列表时回退 `archivedOnly: true`，`session.activity` 忽略已归档 `sid` 避免假未读与无谓重载；
+  - `web/src/components/SessionList.tsx`：仅 `archivedCount > 0` 时在 `scrollRef` 外部下方渲染紧凑 `shrink-0 border-t border-line` 的「已归档（N）」折叠区（严守 36px 行高、`tokens.test.ts` 与两项「设置」菜单不变），且 `currentSessionId` 指向已归档群时自动展开并高亮；
+  - `web/src/group/{GroupView.tsx,Participants.tsx}`：已归档群展示只读归档横幅 +「恢复到列表」+ 禁用消息发送与成员/设置/工作区写操作，外部自建群展示「由 `<名称>`（应用外）创建」；
+  - 补全 Vitest 单测：`SessionList.test.tsx`、`GroupView.test.tsx`、`App.workspace.test.tsx`（含 `workspace.show` 打开已归档群并自动展开）与 `protocol.test.ts`。
+- [ ] 2.3 `[AliasAgent 开发群]` 补充 Rust 核心与 CLI 确定性单元测试（`independent/tests.rs`、`store/tests.rs`、`aliasagent/tests.rs`）：覆盖 v37 旧库 reopen 后 `immutable_session_owner` 触发器生效、`caller.register` 零默认权、`caller.policy.set` 部分更新/已撤销拒斥/下调配额、`participant templates` 零密钥泄漏、`participant create` 严格白名单/重名拒斥/路径防逃逸（含 `..` 与 `Repo` vs `Repo2`）/模板越界/`rolePreset+overrides` 收紧/配额上限/跨调用者幂等域隔离/删群与撤权后重放、双调用者跨群 `read`/`post`/`delegate`/`archive` 严拒、`participant archive` 7 项前置检查/仅 `groupId` 幂等/配额释放、归档后 5 类写绕过入口拦截与显式 `groupId` 只读可查、`group.restore` 不复权已撤调用者、配对移动端拒斥与字段剥离，以及纯 CLI 解析、`public_extensions_v1.json` 与 `route_contract`。
+- [ ] 2.4 `[AliasAgent 开发群]` 同步更新 `Docs/user-guide/external-dev-workflow.md`、`Docs/user-guide/agent-management-cli.md`、`Docs/user-guide/group-chat.md` 与 `Docs/user-guide/web-core-shim.md`（纯 CLI 口径说明显式策略授权、多外部 Agent 隔离建群、软归档与恢复及已知边界；显式补齐 `web-core-shim.md` 中 `caller.policy.set`、`group.archive`、`group.restore` 三行表格）。
+
+## 3. 全仓工程回归、保护边界核查与静态守卫
+
+- [ ] 3.1 `[主 Agent：全仓验证与门禁]` 运行全量 Rust 6-crate `cargo test --workspace`（确认 0 失败、0 编译警告）与 Web `tsc --noEmit && npm run build && npm test`（确认全绿含 `tokens.test.ts`、`protocol.test.ts`、`App.workspace.test.tsx`）；核对 `git diff --stat` 确认保护区域（`compaction_plan.rs`、`native/mcp/*`、`native/chat/external*`、`database.rs` 重启核销不变量、`sidecar/`、`shell/`、`android/`、`openspec/changes/archive/*`）无越界改动，且零引入 `mcp-server`；人工核对 `Docs/user-guide/web-core-shim.md` 包含全部 3 个新管理方法行。
+- [ ] 3.2 `[主 Agent：全仓验证与门禁]` 运行 `openspec validate add-isolated-caller-group-lifecycle --strict`、`python scripts/sync_regression_cases.py`、`python scripts/sync_regression_cases.py --check` 与 `python scripts/check_native_sources.py` 全部通过。
+
+## 4. 唯一开发版真实用户路径验收（双独立调用者隔离 + 纯 CLI `workspace.show` 软归档/恢复实窗闭环）
+
+- [ ] 4.1 `[主 Agent：唯一开发版原地构建与实窗验收]` 原地更新唯一开发版 `rust/core-host/target/debug/aliasagent-core.exe`、`rust/core-host/target/debug/aliasagent.exe` 与 `web/dist`（严禁碰日常正式版、严禁删除开发版聊天），在 `DesktopMonitor` 实时 stderr 监听（`ALERTS=0`）下可见启动 `E:/Projects/AliasAgent/shell/dist/AliasAgent.Desktop.exe --profile dev`（`%USERPROFILE%\.aliasagent-dev`）：
+  - **多调用者授权与隔离实测**：使用两名真实独立调用者（Caller A 与 Caller B，复用既有已获准网关模型，零登录弹窗），经 `caller.policy.set` 为 Caller A 授予 `canCreateGroup=true`、`canArchiveOwnGroup=true`、`maxActiveGroups=2`、白名单目录 `E:\Projects\AliasAgent` 与白名单模板 `["general"]`；
+  - **纯 CLI `templates` + `create` + 跨调用者拒斥 + 真实网关回复**：Caller A 运行 `aliasagent --profile dev participant templates` 核验仅见白名单模板，运行 `participant create` 建群 `阶段L3·多外部Agent隔离与归档实测群`（验证越界目录建群被拒），验证 Caller B 对该群 `read`/`post`/`delegate`/`archive` 全被拒且不泄存在性；Caller A 通过 `participant delegate` 触发真实网关回复并经 `group.view` / `message.query` 核对真实上下文原件；
+  - **纯 CLI 驱动软归档与恢复双实窗截图闭环（零鼠标/零 UI 脚本）**：Caller A 调用 `participant archive` 软归档该群，核对 `session.list` 隐藏该群、`archivedCount >= 1`、配额减 1、继续 `post`/`delegate`/`group.send` 被拒且显式 `groupId` 的 `participant read` 与 `group.view` 无损可读；经纯 CLI `call workspace.show`（`{"target":"group","id":"<gid>"}`）自动展开「已归档」区并在主区打开该群呈现归档横幅与完整原件，只读截存 `build/history-review/stage-l3-archived.png`；随后经 `call group.restore` 恢复该群并核对主列表重新可见且历史完整（满足开发版聊天不隐藏留存红线），截存 `build/history-review/stage-l3-restored.png`，最后经 `core.shutdown` 优雅退出并确认端口 `16706` 释放。
+
+## 5. 实施记录、独立后审与归档
+
+- [ ] 5.1 `[主 Agent：收口与独立复审]` 编写 `execution.md`（按 `unattended-long-task` 门禁完整填写「AliasAgent 委派核对表」、原群定位、双调用者测试证据、双实窗截图与限制），启动未参与实施的独立复审子 Agent 逐项核对原始需求、产物、真实验收证据与委派合规性；若存在缺陷先修复并复核，待独立后审返回 `VERDICT: PASS` 后执行 `openspec archive`，随后运行 `openspec validate --specs --strict`、`python scripts/sync_regression_cases.py --check`、`python scripts/check_native_sources.py` 并同步更新 `Docs/RoadMap.md` 与 `TODO.md`。
