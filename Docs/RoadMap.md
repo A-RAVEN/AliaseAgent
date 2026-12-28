@@ -146,7 +146,8 @@
 
 ### 阶段 L · L1 与 L2 已完成、独立复审 PASS 并归档 / L3 保持规划（2026-12-28）：后台托盘静默执行、状态辨识度与多外部 Agent 建群隔离
 
-> **状态**：**L1（`2026-12-28-add-background-tray-and-delegation-notifications`，独立后审 `6a6dad20` `VERDICT: PASS`）与 L2（`2026-12-28-add-sidebar-group-status-and-completion-notices`，独立后审 `bd62c293` `VERDICT: PASS`）均已严格按 L1 → L2 串行实施、完成唯一开发版真实路径与实窗截图验收并归档**（主规格 `106/106` 严格校验通过、回归手册 `2,949` 条用例同步通过、`check_native_sources.py` `4,749` 文件通过；Rust 6-crate `544/544` 0 警告、Desktop Shell xUnit `223/223`、Web Vitest `70 文件 / 776 用例` 全绿；`compaction_plan.rs` 与 `database.rs` 零修改）；**L3 保持未立项规划态**，待用户确认后可提交本地 git 并打包发布 Windows `1.8.5` 正式版。
+> **状态**：**L1（`2026-12-28-add-background-tray-and-delegation-notifications`，独立后审 `6a6dad20` `VERDICT: PASS`）与 L2（`2026-12-28-add-sidebar-group-status-and-completion-notices`，独立后审 `bd62c293` `VERDICT: PASS`）均已严格按 L1 → L2 串行实施、完成唯一开发版真实路径与实窗截图验收、通过整批终审（`0002a799` `VERDICT: PASS`）并归档；Windows `1.8.5` 正式版已完整构建、往返归档校验并安装就绪**（主规格 `106/106` 严格校验通过、回归手册 `2,949` 条用例同步通过、`check_native_sources.py` `4,749` 文件通过；Rust 6-crate `544/544` 0 警告、Desktop Shell xUnit `223/223`、Web Vitest `70 文件 / 776 用例` 全绿；`compaction_plan.rs` 与 `database.rs` 零修改）；**L3 保持未立项规划态**。
+> - **Windows `1.8.5` 正式版收尾（2026-12-28，已完成）**：基于提交 `bc439b2` 完整编译桌面壳、Rust Release 核心/CLI、Release `sidecar.dll` 与 `web/dist`；已备份日常数据根至 `%USERPROFILE%\.aliasagent\backups\pre-1.8.5-20261228`，安装至 `%LOCALAPPDATA%\Programs\AliasAgent\AliasAgent-1.8.5-win-x64`（保留 `1.8.4` 等历史版本可回滚，开始菜单快捷方式 `AliasAgent.Desktop.lnk` 已指向 `1.8.5`），通过 `test_windows_release.ps1` 逐文件清单校验（572 文件，`manifest SHA256=9D1E6C82...`、`desktop SHA256=E489FB95...`、`cli SHA256=E4A233E1...`、`core SHA256=63157CD2...`、`sidecar SHA256=E664D326...`）、无窗口 `AliasAgent.Desktop.exe --selftest`（`exit=0`）、`aliasagent.exe --help`（`AliasAgent CLI 1.8.5`）及 `package_windows_release_zip.ps1 -VerifyRoundTrip` 归档校验（`build/release-packages/AliasAgent-1.8.5-win-x64.zip`，`zipSha256=1787fddd...`）；遵循规则未自动启动日常正式版 GUI。
 > **为什么排在阶段 K 之后**：阶段 K 与 `1.8.4` 正式版已把 `dev-group` 长任务委托链路（`--text-file` / `status` / 双 ID）彻底跑通，下一步日常最大摩擦点集中在「外部委托频弹全屏窗」与「切回界面后在左侧群列表看不清哪个群在跑、哪个群刚出新结果或需要关注」；L1 先解决不打扰，L2 再补齐多群并行时的全局状态一眼可辨。
 
 1. **L1 · [后台托盘模式、外部委托右下角提示与 CLI 显式后台拉起](../openspec/changes/archive/2026-12-28-add-background-tray-and-delegation-notifications/execution.md)**（**已完成、独立后审 `6a6dad20` PASS 并归档**）：
@@ -165,9 +166,9 @@
      - **自建群清理策略（归档 vs 受限真删除，待立项时拍板）**：严格校验 `created_by_caller_id == 当前未撤销 callerId` 且群内无运行中任务、无未清理子群；立项前确定默认采用「归档/收起（从主列表隐藏但保留无损历史，用户随时可查可恢复）」还是「仅在群内无用户本人手动发言时允许真删除」，避免误删包含用户介入的珍贵对话记录；
      - **窄范围只读模板发现与防刷屏配额**：为受限通道补齐极窄的 `participant templates`（仅返回获准使用的模板名、角色预设与工具摘要，绝不暴露密钥、配置或其他群），并为单个外部调用者提供活跃自建群数量上限，防止异常循环建群刷爆侧栏。
 
-### 阶段 M · 当前最高优先级（未立项，2026-12-28 用户明确裁定）：彻底移除 `aliasagent mcp-server`，回归纯 CLI 外部协作与无人值守委派规范
+### 阶段 M · 当前最高优先级（已立项并完成独立前审 PASS，待开工，2026-12-28 用户明确裁定）：彻底移除 `aliasagent mcp-server`，回归纯 CLI 外部协作与无人值守委派规范
 
-> **状态**：**当前最高优先级（未立项，排在阶段 L3、阶段 G 与其余待办之前）**。
+> **状态**：**当前最高优先级，已立项并完成独立前审复核 `PASS`（[remove-cli-mcp-server-and-add-unattended-cli-skill](../openspec/changes/remove-cli-mcp-server-and-add-unattended-cli-skill/proposal.md) / [design](../openspec/changes/remove-cli-mcp-server-and-add-unattended-cli-skill/design.md) / [tasks](../openspec/changes/remove-cli-mcp-server-and-add-unattended-cli-skill/tasks.md)，独立前审 `f7d881e9` `VERDICT: PASS` 并通过 `openspec validate --strict` 与 `specs-apply` 合并干跑；排在阶段 L3、阶段 G 与其余待办之前，待用户确认开工）**。
 > **为什么排最高优先级**：`aliasagent mcp-server` 是阶段 F3 额外封装的一层本机 stdio MCP 入口，与 `aliasagent dev-group` / `aliasagent participant` CLI 能力 100% 重叠；在编程 Agent 驱动分钟级开发群任务的场景下没有实质速度优势，反而持续占用宿主上下文 token、在 Windows 重编替换二进制时存在进程锁文件与旧版滞留风险，并且过去 4 次 CLI 迭代每次都被迫同步双写 schema、实现与单测。尽早清掉这层冗余协议面，再叠加纯 CLI 版无人值守委派 skill，能立刻降低后续所有迭代的维护成本并固化「优先委派给 AliasAgent 开发群」的执行习惯。
 
 - **M1 · 彻底移除 `aliasagent mcp-server`（保留 AliasAgent 作为 MCP 客户端的能力不变）**：
