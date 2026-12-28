@@ -1,12 +1,12 @@
-# 外部编程 Agent 协作流与本机 MCP 接入
+# 外部编程 Agent 协作流（纯 CLI）
 
 本指南介绍外部编程 Agent（如 Antigravity、Claude Code、Codex 等）如何以**真实外部作者身份**接入本机 AliasAgent：一键建开发群、按角色分工派发编码与代码审查任务、阻塞等待结果并读回结构化交付摘要。
 
-> **权限边界**：`?chat=participant` 通道始终严格非管理化（禁止执行管理 RPC），`participant events` 保持纯事件无正文；`dev-group`（`open` / `list` / `delegate-wait` / `wait` / `status` / `summary`，共 6 个子命令）与 `mcp-server` 是本机管理 CLI 的客户端组合命令。
+> **权限边界**：`?chat=participant` 通道始终严格非管理化（禁止执行管理 RPC），`participant events` 保持纯事件无正文；`dev-group`（`open` / `list` / `delegate-wait` / `wait` / `status` / `summary`，共 6 个子命令）与 `participant` 是本机管理 CLI 的客户端组合命令。
 
 ## 1.5 按需后台静默拉起桌面壳（`--auto-start-background`）
 
-默认情况下，`aliasagent dev-group` 与 `mcp-server` **不会**擅自启停任何桌面实例，只连接已运行的本机核心。
+默认情况下，`aliasagent dev-group` **不会**擅自启停任何桌面实例，只连接已运行的本机核心。
 
 若希望在目标环境尚未启动时由外部 Agent 自动在后台托盘拉起（零全屏弹窗、不抢当前输入焦点，并在委托派发与完成时在右下角弹出可点击直达目标群的托盘提示气泡），可显式开启：
 
@@ -16,7 +16,6 @@
 & .\scripts\aliasagent.cmd --profile dev dev-group list --auto-start-background
 ```
 
-- **MCP 完整模式**：6 个 `aliasagent_dev_group_*` 工具支持可选布尔字段 `autoStartBackground`（默认 `false`）；`--participant-only` 受限模式仍严格只暴露 6 个 `aliasagent_participant_*` 工具，**不提供**后台拉起能力。
 - **同源与安全边界**：
   - 仅支持 `daily` 或 `dev`，拒绝 `--profile test`（退出码 `2`）；外部编程 Agent 无人值守规范下仍不得擅自对 `--profile daily` 启用。
   - 先做目标端口 TCP 探测：端口已有监听时**绝不拉起新进程**，直接走既有 `core.ping` 身份/数据根校验（不符时保持退出码 `3`）。
@@ -114,7 +113,7 @@ $OutputEncoding = [System.Text.UTF8Encoding]::new($false)
 ```
 
 - 默认等待超时为 `60000` 毫秒（与 `task wait` 的 60 秒默认口径一致），可通过 `--timeout-ms` 调整。
-- 使用 `ALIASAGENT_CALLER`（或 `--caller-id`）通过受限参与者通道提交 `participant delegate`，内部静默轮询无正文的 `participant events`（CLI 等待全程至多在 stderr 打印 1 次等待提示，MCP 模式零 stderr 噪声），最后调用显式 `participant receipt`（持 `can_read` 时附带只读公开 `delivery.{publicSeqs, works}` 摘要）和 `participant read` 组装单个结构化 JSON 返回；输出的 `clientRequestId` 与 `requestId` 均为回执中的规范值。
+- 使用 `ALIASAGENT_CALLER`（或 `--caller-id`）通过受限参与者通道提交 `participant delegate`，内部静默轮询无正文的 `participant events`（CLI 等待全程至多在 stderr 打印 1 次等待提示，不随轮询重复刷屏），最后调用显式 `participant receipt`（持 `can_read` 时附带只读公开 `delivery.{publicSeqs, works}` 摘要）和 `participant read` 组装单个结构化 JSON 返回；输出的 `clientRequestId` 与 `requestId` 均为回执中的规范值。
 - 退出码保持统一口径：`0` 完成、`2` 输入错误、`3` 连接或身份错误、`4` RPC 拒绝、`5` 等待超时、`6` 任务失败/取消。
 
 ### 超时后只读续等既有委托（`dev-group wait`）
@@ -129,7 +128,7 @@ $OutputEncoding = [System.Text.UTF8Encoding]::new($false)
 - `--request-id` 既接受客户端幂等键 `clientRequestId`，也接受服务端生成的 `requestId`（即 `delegate-wait` 超时返回 JSON 中的两个 ID 任一）。CLI 先按 `clientRequestId` 查 `participant receipt`，**仅当**核心返回 `-32602` 且消息含「找不到这条回执」时才回退按 `requestId` 重查一次并固定命中的查询键；权限拒绝等其他 `-32602` 不会误触发二次查询；两次都未命中保持退出码 `4`。
 - 回执命中后**回填规范的 `clientRequestId` 与 `requestId`**（来自 `latest` 回执，不照抄入参），纯只读续等终态并读回完整 `delivery` 与 `messages`，**绝不重复委托**。
 - 若传入的是普通 `post` 发言（`status="published"`、`requestId=null`），直接返回退出码 `2` 的输入错误，不空转至超时。
-- 对应的 MCP `aliasagent_dev_group_wait` 参数为 `groupId` + `clientRequestId?` / `requestId?`（至少提供其一）；两者同时提供时一并透传给 `participant receipt` 由核心校验必须指向同一条回执。
+- `--request-id` 一次只传一个 ID；若在其他入口（如显式 `participant` `receipt`）同时提供 `clientRequestId` 与 `requestId`，核心要求两者必须指向同一条回执。
 
 ### 只读查看进度与重启阻塞诊断（`dev-group status`）
 
@@ -213,36 +212,12 @@ $OutputEncoding = [System.Text.UTF8Encoding]::new($false)
 - 严格遵守 `historyAfterSeq` 边界，不包含成员私有工具参数、私有思考或授权前的历史消息。
 - 未授予 `can_read` 时不返回 `delivery` 字段；`post` / `delegate` 幂等重放仍返回原始基础回执，不引入可变漂移。
 
-## 4. 本机 Stdio MCP 服务端（`aliasagent mcp-server`）
+## 4. 无人值守长任务协作约定
 
-外部支持 MCP 的编程 Agent 可直接把 `aliasagent` 配为本机 stdio MCP server（零额外运行依赖、不监听任何新端口，只经环回 WebSocket 连接已验证的本机核心）：
+批量推进 OpenSpec change 或无人值守长跑时，按 `.agent/skills/unattended-long-task/SKILL.md` 的纯 CLI 委派模板与三道可核门禁执行：
 
-```json
-{
-  "mcpServers": {
-    "aliasagent": {
-      "command": "E:/Projects/AliasAgent/rust/core-host/target/debug/aliasagent.exe",
-      "args": ["--profile", "dev", "mcp-server"],
-      "env": {
-        "ALIASAGENT_CALLER": "<你的 callerId>"
-      }
-    }
-  }
-}
-```
+- **实施前预标注**：`tasks.md` 每个实现 / 单测 / 文档条目标注 `[AliasAgent 开发群]` 或 `[主 Agent：具体理由]`。
+- **实施中留账**：`execution.md` 必填「AliasAgent 委派核对表」（任务项、标注归属、群 ID、委托 `requestId`、实际执行者、跳过委派的具体原因）。
+- **实施后复审**：独立后审子 Agent 须核查是否存在无合理依据跳过委派的情形；缺表或无故跳过要在复审结论中明确指出。
 
-- **默认模式（12 个标准工具，等待过程不向 stderr 输出提示；6 个 `aliasagent_dev_group_*` 均支持可选布尔 `autoStartBackground`，默认 `false`）**：
-  - `aliasagent_dev_group_open`（`owner` 与 `members[]` 支持可选字符串 `rolePreset`，取值 `dev-owner` / `dev-coder` / `dev-reviewer`；返回 JSON 同样带 `appliedPresets`）
-  - `aliasagent_dev_group_list`（按可选 `workspace` 与 `limit` 1..=200 列出现有开发群）
-  - `aliasagent_dev_group_delegate_wait`
-  - `aliasagent_dev_group_wait`（凭 `groupId` + `clientRequestId?` / `requestId?`（至少其一；双传透传校验一致）纯只读续等既有委托，回填规范 `clientRequestId` 与 `requestId`）
-  - `aliasagent_dev_group_status`（只读状态与重启阻塞诊断：参数 `groupId`、`requestId?`、`clientSendId?`，与 CLI `dev-group status` 返回相同结构，含 `restartBlocked`、`hasUnknownOperation` 与标准 `group.work.resolve` 模板）
-  - `aliasagent_dev_group_summary`
-  - `aliasagent_participant_whoami`
-  - `aliasagent_participant_read`
-  - `aliasagent_participant_post`
-  - `aliasagent_participant_delegate`
-  - `aliasagent_participant_receipt`（`clientRequestId?` / `requestId?` 至少其一）
-  - `aliasagent_participant_events`
-- **受限模式（`aliasagent [--profile ...] mcp-server --participant-only`）**：
-  - 仅暴露上述后 **6 个 `aliasagent_participant_*` 工具**，隐藏全部 6 个 `aliasagent_dev_group_*` 工具（含 `aliasagent_dev_group_status`）且以 `-32601` 拒绝调用，永不连接管理 RPC。
+**严禁对 `--profile daily` 传 `--auto-start-background`**：日常正式版只允许只读探测复用已运行实例，未运行绝不拉起；后台编码委派改用唯一开发版 `--profile dev`。

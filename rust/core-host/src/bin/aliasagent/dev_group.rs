@@ -130,7 +130,7 @@ pub(super) struct ListArgs {
 
 /// How a receipt lookup is addressed. CLI `--request-id <K>` is ambiguous (it may
 /// be either id), so it probes `clientRequestId` first and only falls back to the
-/// server `requestId` on a precise not-found; MCP fields are passed through as-is.
+/// server `requestId` on a precise not-found.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) enum ReceiptKey {
     Probe(String),
@@ -1324,10 +1324,9 @@ where
     Ok((code, out))
 }
 
-async fn run_delegate_wait_mode(
+async fn run_delegate_wait(
     endpoint: &Endpoint,
     args: DelegateWaitArgs,
-    emit_cli_notice: bool,
 ) -> Result<(u8, Value)> {
     // Resolve text (file/stdin/BOM/blank checks) before connecting to the core.
     let text = resolve_delegate_text(&args.text)?;
@@ -1357,11 +1356,7 @@ async fn run_delegate_wait_mode(
         &key,
         request_id,
         args.timeout_ms,
-        || {
-            if emit_cli_notice {
-                eprintln!("正在等待委托完成，按 Ctrl+C 可停止等待");
-            }
-        },
+        || eprintln!("正在等待委托完成，按 Ctrl+C 可停止等待"),
         move |action, input| {
             let caller = caller_owned.clone();
             async move { participant::invoke_action_quiet(endpoint, &caller, action, input).await }
@@ -1370,25 +1365,7 @@ async fn run_delegate_wait_mode(
     .await
 }
 
-pub(super) async fn run_delegate_wait(
-    endpoint: &Endpoint,
-    args: DelegateWaitArgs,
-) -> Result<(u8, Value)> {
-    run_delegate_wait_mode(endpoint, args, true).await
-}
-
-pub(super) async fn run_delegate_wait_quiet(
-    endpoint: &Endpoint,
-    args: DelegateWaitArgs,
-) -> Result<(u8, Value)> {
-    run_delegate_wait_mode(endpoint, args, false).await
-}
-
-async fn run_wait_mode(
-    endpoint: &Endpoint,
-    args: WaitArgs,
-    emit_cli_notice: bool,
-) -> Result<(u8, Value)> {
+pub(super) async fn run_wait(endpoint: &Endpoint, args: WaitArgs) -> Result<(u8, Value)> {
     let caller_id = args.caller_id.ok_or_else(|| {
         Error::Input("dev-group wait 需要 --caller-id 或设置 ALIASAGENT_CALLER".into())
     })?;
@@ -1400,25 +1377,13 @@ async fn run_wait_mode(
         &args.key,
         None,
         args.timeout_ms,
-        || {
-            if emit_cli_notice {
-                eprintln!("正在等待委托完成，按 Ctrl+C 可停止等待");
-            }
-        },
+        || eprintln!("正在等待委托完成，按 Ctrl+C 可停止等待"),
         move |action, input| {
             let caller = caller_owned.clone();
             async move { participant::invoke_action_quiet(endpoint, &caller, action, input).await }
         },
     )
     .await
-}
-
-pub(super) async fn run_wait(endpoint: &Endpoint, args: WaitArgs) -> Result<(u8, Value)> {
-    run_wait_mode(endpoint, args, true).await
-}
-
-pub(super) async fn run_wait_quiet(endpoint: &Endpoint, args: WaitArgs) -> Result<(u8, Value)> {
-    run_wait_mode(endpoint, args, false).await
 }
 
 pub(super) const STATUS_TASK_PAGE_SIZE: u64 = 100;

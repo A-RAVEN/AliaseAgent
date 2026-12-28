@@ -15,7 +15,6 @@ mod wire_limits;
 #[path="../caller_key.rs"] mod caller_key;
 #[path="aliasagent/participant.rs"] mod participant;
 #[path="aliasagent/dev_group.rs"] mod dev_group;
-#[path="aliasagent/mcp_server.rs"] mod mcp_server;
 use wire_limits::MAX_TEXT;
 
 #[path = "aliasagent/profile.rs"]
@@ -375,7 +374,7 @@ async fn run(args: &[String], target: &mut Option<String>) -> Result<u8> {
         .position(|s| {
             matches!(
                 s.as_str(),
-                "methods" | "call" | "task" | "mobile" | "participant" | "dev-group" | "mcp-server"
+                "methods" | "call" | "task" | "mobile" | "participant" | "dev-group"
             )
         })
         .unwrap_or(args.len());
@@ -396,11 +395,6 @@ async fn run(args: &[String], target: &mut Option<String>) -> Result<u8> {
         let ep = options.endpoint()?;
         *target = Some(format!("{} {}", ep.profile, ep.url()));
         return dev_group::execute(&ep, trailing).await;
-    }
-    if command == "mcp-server" {
-        let ep = options.endpoint()?;
-        *target = Some(format!("{} {}", ep.profile, ep.url()));
-        return mcp_server::execute(&ep, trailing).await;
     }
     let is_mobile = command == "mobile";
     let task = if command == "task" {

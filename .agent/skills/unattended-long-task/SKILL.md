@@ -1,0 +1,79 @@
+---
+name: unattended-long-task
+description: 无人值守长任务与批量推进 OpenSpec change 的纯 CLI 协作流程。当需要连续多步实施、无人值守跑完一批任务，或把边界清晰的实现、重构、Bug 修复、单测、只读代码审查、调研与文档同步交给 AliasAgent 开发群时使用；含纯 CLI 委派命令模板、三道可核门禁与主 Agent 把关边界。
+license: MIT
+metadata:
+  author: aliasagent
+  version: "1.0"
+---
+
+# 无人值守长任务：用纯 CLI 委派 AliasAgent 开发群
+
+用于多步骤长任务 / 批量推进 OpenSpec change 的无人值守执行。目标只有一个：**边界清晰的工作先交给 AliasAgent 开发群，且每一次委派或跳过都可核**。
+
+**Input**：待实施的任务清单（通常是某个 OpenSpec change 的 `tasks.md`）。**Output**：产物 + 可核委派记录。
+
+## 硬禁令（违反即返工）
+
+1. **唯一入口是纯 CLI**：严禁使用、推荐或重新引入本机 stdio MCP 服务端（`mcp-server` 子命令）。`aliasagent` 只走 `dev-group` 与 `participant` 两条命令行入口。
+2. **严禁对 `--profile daily` 传入 `--auto-start-background`**：日常正式版（`--profile daily`，数据根 `%USERPROFILE%\.aliasagent`）只允许只读探测 `core.ping` —— 已运行才复用，未运行绝不拉起。
+3. **严禁删除、清空、隐藏、归档或迁移开发版聊天**：测试群、真实提问、失败与重试记录都必须留在唯一开发版（`--profile dev`，数据根 `%USERPROFILE%\.aliasagent-dev`）。
+4. **无人值守期间严禁触发用户登录或任何弹窗**：需要凭据、授权或前台交互时停下来如实报告，绝不代替用户确认。
+
+## 纯 CLI 标准委派模板
+
+### 1. 选环境
+
+- 日常正式版**已在运行** → 直接复用：`--profile daily dev-group …`（先只读探测 `core.ping` 成功才继续）。
+- 否则用唯一开发版 `--profile dev`。后台编码委派可加 `--auto-start-background`（仅 `daily`/`dev`，拒绝 `--profile test`；目标端口已有监听时绝不新起进程）；异常排查看 `%USERPROFILE%\.aliasagent-dev\logs\desktop-shell.log`。
+- **GUI 实窗验收不属于无人值守**：必须在 `DesktopMonitor` 实时 stderr 监听下启动可见窗口（见 `AGENTS.md`），不得用后台托盘实例冒充。
+
+### 2. 建群
+
+```powershell
+& .\scripts\aliasagent.cmd --profile dev dev-group open `
+  --title "<任务主题>" --workspace "E:\Projects\AliasAgent" `
+  --owner "开发群主:general:dev-owner" `
+  --member "开发编码员:general:dev-coder" `
+  --member "代码审查员:general:dev-reviewer" `
+  --caller-id $env:ALIASAGENT_CALLER
+```
+
+角色预设 `dev-owner` / `dev-coder` / `dev-reviewer` 取自 `template.list` 的 `rolePresets`；配套使用**已获准网关模型**，不用本地小模型。
+
+### 3. 派工并等待
+
+需求正文写入 **UTF-8 无 BOM** 文件（`$OutputEncoding = [System.Text.UTF8Encoding]::new($false)`），再用 `--text-file` 提交，避免 Windows 终端的引号转义问题：
+
+```powershell
+& .\scripts\aliasagent.cmd --profile dev dev-group delegate-wait `
+  --group $groupId --text-file .\requirement.txt --timeout-ms 600000
+```
+
+退出码 `5` 只是等待超时，委托**没有被撤销**：继续等，绝不重发委托。
+
+```powershell
+& .\scripts\aliasagent.cmd --profile dev dev-group wait --group $groupId --request-id $requestId --timeout-ms 600000
+& .\scripts\aliasagent.cmd --profile dev dev-group status --group $groupId --request-id $requestId
+```
+
+`--request-id` 传回执里的 `clientRequestId` 或服务端 `requestId` 任一即可（CLI 先按 `clientRequestId` 查，仅在精确 not-found 时回退 `requestId`）；`status` 给出 `restartBlocked` / `hasUnknownOperation` 与标准 `group.work.resolve` 模板。
+
+### 4. 核查交付
+
+`dev-group summary --group <G> --request-id <ID>` 读正式工作与公开交付，叠加本地 `git diff` 与测试输出核对 —— 群内文字宣称不能代替实物。
+
+## 三道可核门禁
+
+1. **实施前预标注（`tasks.md`）**：每个实现 / 单测 / 文档条目都显式标 `[AliasAgent 开发群]` 或 `[主 Agent：具体理由]`。边界清晰的代码实现、重构、Bug 修复、单测编写、只读代码审查、调研与文档同步**默认**标 `[AliasAgent 开发群]`。
+2. **实施中留账（`execution.md`）**：必填「AliasAgent 委派核对表」，逐项列出：任务项 / 标注归属 / 群 ID / 委托 `requestId` / 实际执行者 / 若跳过委派的具体原因。
+3. **实施后复审**：独立后审子 Agent 必须核查是否存在**无合理依据跳过 AliasAgent 委派**的情形；核对表缺失或无故跳过，须在复审结论中明确指出。
+
+## 主 Agent 边界（不委派）
+
+OpenSpec 提案 / 设计 / 前审修订；跨模块集成与冲突仲裁；全仓门禁验证（全量测试、规格校验、同步脚本）；唯一开发版原地构建与实窗 GUI 验收；独立后审与整批终审；经用户授权后的本地 `git commit` 与正式版发布。
+
+## 相关
+
+- `AGENTS.md`（协作与验收红线）、`CLAUDE.md`（OpenSpec 分工）
+- `Docs/user-guide/external-dev-workflow.md`（命令详解、退出码与 JSON 输出）

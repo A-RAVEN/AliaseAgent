@@ -13,6 +13,8 @@ Implement tasks from an OpenSpec change.
 
 **Input**: Optionally specify a change name. If omitted, check if it can be inferred from conversation context. If vague or ambiguous you MUST prompt for available changes.
 
+**Long-running / unattended runs**: 实施多步骤长任务或无人值守 OpenSpec change 前，先加载 `unattended-long-task` skill，并遵守其中的纯 CLI 委派门禁（`aliasagent dev-group` 委派、`tasks.md` 归属标注、`execution.md` 委派核对表）。
+
 **Steps**
 
 1. **Select the change**

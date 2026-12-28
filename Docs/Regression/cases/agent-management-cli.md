@@ -332,41 +332,6 @@
 - **WHEN** 无权限调用者使用其他成员、群、旧授权或跨会话游标
 - **THEN** 不得透出正文、凭据、记录存在性和可用引用
 
-### S-680feeb6552a62dd.b261da46f3390e13 External coding agent opens a dev group and delegates with real external author identity
-
-**CLI provides client-composed `dev-group` workflows and optional local stdio `mcp-server` mode** · 主规格
-
-- **WHEN** an external agent invokes `aliasagent dev-group open` with `--caller-id` followed by `aliasagent dev-group delegate-wait`
-- **THEN** the CLI checks `atomicGroupCreate`, creates the group with `clientRequestId`, grants the caller `read`/`send`/`delegate` access, posts the delegated requirement under the caller's real external author identity, and waits until completion (or exits `5` on timeout) returning structured JSON without repeating per-poll waiting notices to stderr
-
-### S-a5a2d57c522a1052.f1e17fc112947df4 Local stdio `mcp-server --participant-only` hides administrative tools
-
-**CLI provides client-composed `dev-group` workflows and optional local stdio `mcp-server` mode** · 主规格
-
-- **WHEN** an MCP client initializes `aliasagent mcp-server --participant-only` and calls `tools/list`
-- **THEN** strictly the 6 restricted participant tools (`aliasagent_participant_{whoami,read,post,delegate,receipt,events}`) are listed and all 6 `aliasagent_dev_group_*` tools (including `aliasagent_dev_group_status`) are absent and rejected with `-32601`
-
-### S-d37c7cd7ace2cc71.fef786acdd36df02 `dev-group open` applies role presets atomically and narrows tools to template bounds
-
-**CLI provides client-composed `dev-group` workflows and optional local stdio `mcp-server` mode** · 主规格
-
-- **WHEN** an external agent runs `aliasagent dev-group open` (or calls MCP `aliasagent_dev_group_open`) specifying `dev-owner`, `dev-coder`, and `dev-reviewer` presets for members based on existing templates
-- **THEN** the CLI resolves each preset from `template.list`, intersects `preset.tools` with each template's `tools`, submits `overrides.toolsSubset` and `overrides.systemPromptAppend` atomically inside `group.create`, persists the reviewer without `write_file` or `edit_file`, and returns `appliedPresets` listing `toolsSubset` and any `omittedTools`
-
-### S-3507b809ad3211b2.60161de066a9f562 Unknown role preset is rejected before creating a group
-
-**CLI provides client-composed `dev-group` workflows and optional local stdio `mcp-server` mode** · 主规格
-
-- **WHEN** a caller passes an unrecognized role preset name to `aliasagent dev-group open` or `aliasagent_dev_group_open`
-- **THEN** the CLI fails with an input error listing available presets before calling `group.create`, creating no group and leaving existing sessions untouched
-
-### S-bd195981384cfdef.5042b34fe8514ecc External agent lists workspace dev groups and resumes waiting read-only
-
-**CLI provides client-composed `dev-group` workflows and optional local stdio `mcp-server` mode** · 主规格
-
-- **WHEN** an external agent runs `aliasagent dev-group list --workspace <dir>` and later runs `aliasagent dev-group wait --group <id> --request-id <clientRequestId-or-requestId>` after a timeout
-- **THEN** `dev-group list` returns `{groups, totalMatched}` containing only matching groups with active `memberCount` sorted by `updatedAt` descending within `limit`, and `dev-group wait` resolves the receipt by either `clientRequestId` or server `requestId`, backfills both canonical IDs from `participant receipt`, ignores unrelated historical `result` events, returns complete `delivery` and `messages` without triggering a duplicate delegation, and emits at most one waiting notice on CLI stderr (zero in MCP stdio mode)
-
 ### S-dc2ea994c0eaa020.e0c06fc22bbdaf32 跨轮处理仍在群里的任务
 
 **CLI 与群内工作操作一致** · 主规格
@@ -395,37 +360,72 @@
 - **WHEN** 同时传入 `--text` 与 `--text-file`，或文件不存在、非 UTF-8 或剥离 BOM 后仅为空白
 - **THEN** CLI SHALL 在连接核心前以输入错误（退出码 `2`）中止并给出明确中文提示
 
-### S-f2911fe96654ad5f.3ca9e8da76d3e9b7 使用超时返回的服务端 `requestId` 续等委托成功
+### S-2789e0c2132a5dc0.b261da46f3390e13 External coding agent opens a dev group and delegates with real external author identity
 
-**`dev-group wait` 与 MCP 工具同时兼容 `clientRequestId` 与服务端 `requestId`** · 主规格
+**CLI provides client-composed `dev-group` workflows** · 主规格
 
-- **WHEN** `dev-group delegate-wait` 因短超时返回退出码 `5` 与 JSON（含 `clientRequestId` 与 `requestId`），调用方随后以其中的服务端 `requestId` 调用 `dev-group wait --group <G> --request-id <requestId>`（或 MCP `aliasagent_dev_group_wait`）
-- **THEN** CLI/MCP SHALL 命中该委托回执并等待至完成（退出码 `0`），输出中同时包含规范的 `clientRequestId` 与 `requestId`
+- **WHEN** an external agent invokes `aliasagent dev-group open` with `--caller-id` followed by `aliasagent dev-group delegate-wait`
+- **THEN** the CLI checks `atomicGroupCreate`, creates the group with `clientRequestId`, grants the caller `read`/`send`/`delegate` access, posts the delegated requirement under the caller's real external author identity, and waits until completion (or exits `5` on timeout) returning structured JSON without repeating per-poll waiting notices to stderr
 
-### S-de0a0e49acc486a0.947314941c1d2b1f 查询含重启残留工单的群返回精准阻塞诊断
+### S-77a89587bbcb02cf.fe163103d57dfe0c Removed `mcp-server` subcommand is absent from CLI help and rejected as invalid input
 
-**提供只读 `dev-group status` 与 MCP `aliasagent_dev_group_status`** · 主规格
+**CLI provides client-composed `dev-group` workflows** · 主规格
+
+- **WHEN** a caller inspects `aliasagent --help` or invokes `aliasagent mcp-server`
+- **THEN** `aliasagent --help` does not list `mcp-server`, and invoking `aliasagent mcp-server` exits with input error code `2` without starting any server or touching core state
+
+### S-12827e8cda0f7cd9.e6b3d14fb0f91e38 `dev-group open` applies role presets atomically and narrows tools to template bounds
+
+**CLI provides client-composed `dev-group` workflows** · 主规格
+
+- **WHEN** an external agent runs `aliasagent dev-group open` specifying `dev-owner`, `dev-coder`, and `dev-reviewer` presets for members based on existing templates
+- **THEN** the CLI resolves each preset from `template.list`, intersects `preset.tools` with each template's `tools`, submits `overrides.toolsSubset` and `overrides.systemPromptAppend` atomically inside `group.create`, persists the reviewer without `write_file` or `edit_file`, and returns `appliedPresets` listing `toolsSubset` and any `omittedTools`
+
+### S-c664126268bfd31f.27d3b56b3244bd0c Unknown role preset is rejected before creating a group
+
+**CLI provides client-composed `dev-group` workflows** · 主规格
+
+- **WHEN** a caller passes an unrecognized role preset name to `aliasagent dev-group open`
+- **THEN** the CLI fails with an input error listing available presets before calling `group.create`, creating no group and leaving existing sessions untouched
+
+### S-5c98bbdc37900af2.a8c1bb2efc7cd456 External agent lists workspace dev groups and resumes waiting read-only
+
+**CLI provides client-composed `dev-group` workflows** · 主规格
+
+- **WHEN** an external agent runs `aliasagent dev-group list --workspace <dir>` and later runs `aliasagent dev-group wait --group <id> --request-id <clientRequestId-or-requestId>` after a timeout
+- **THEN** `dev-group list` returns `{groups, totalMatched}` containing only matching groups with active `memberCount` sorted by `updatedAt` descending within `limit`, and `dev-group wait` resolves the receipt by either `clientRequestId` or server `requestId`, backfills both canonical IDs from `participant receipt`, ignores unrelated historical `result` events, returns complete `delivery` and `messages` without triggering a duplicate delegation, and emits at most one waiting notice on CLI stderr
+
+### S-95fef42ecbafac56.7be7cfffb3643f60 使用超时返回的服务端 `requestId` 续等委托成功
+
+**`dev-group wait` 与 `participant receipt` 同时兼容 `clientRequestId` 与服务端 `requestId`** · 主规格
+
+- **WHEN** `dev-group delegate-wait` 因短超时返回退出码 `5` 与 JSON（含 `clientRequestId` 与 `requestId`），调用方随后以其中的服务端 `requestId` 调用 `dev-group wait --group <G> --request-id <requestId>`
+- **THEN** CLI SHALL 命中该委托回执并等待至完成（退出码 `0`），输出中同时包含规范的 `clientRequestId` 与 `requestId`
+
+### S-19d590b4274db515.947314941c1d2b1f 查询含重启残留工单的群返回精准阻塞诊断
+
+**提供只读 `dev-group status`** · 主规格
 
 - **WHEN** 某开发群存在因核心重启留存 `decision=="started" && live==false && endReason=="core_restarted"` 的工单，外部调用方运行 `aliasagent dev-group status --group <G>`
 - **THEN** CLI SHALL 返回退出码 `0` 与结构化 JSON，清晰列出当前链状态、工单列表、标注 `restartBlocked=true` 并给出使用 `groupId`/`id`/`requestId` 的 `group.work.resolve` 核销模板，且不改动数据库中的工单记录；若历史重启已核销而当前存在新的 `live==true` 执行，SHALL NOT 误报 `restartBlocked=true`
 
-### S-859391d4dcaa35d8.87e5bf42e353df46 未运行开发版时通过 `--auto-start-background` 静默后台拉起并完成建群
+### S-a43678b6112fc616.87e5bf42e353df46 未运行开发版时通过 `--auto-start-background` 静默后台拉起并完成建群
 
-**`dev-group` 与完整模式 MCP 支持显式 `--auto-start-background` 后台拉起** · 主规格
+**`dev-group` 支持显式 `--auto-start-background` 后台拉起** · 主规格
 
 - **WHEN** 开发版端口 `16706` 未监听，外部编程 Agent 运行 `aliasagent --profile dev dev-group open --auto-start-background ...`
 - **THEN** CLI 定位同仓 `shell/dist/AliasAgent.Desktop.exe` 并以 `--profile dev --background` 分离拉起，等待 `core.ping` 核验通过后完成建群与授权返回合法 JSON，且屏幕不弹出可见主窗口、CLI 退出后开发版继续在托盘常驻
 
-### S-b20a22348e9b9121.5dd67c06f6d63ce5 未传 `--auto-start-background` 或端口身份冲突时不拉起进程
+### S-fb9123076d4723ae.5dd67c06f6d63ce5 未传 `--auto-start-background` 或端口身份冲突时不拉起进程
 
-**`dev-group` 与完整模式 MCP 支持显式 `--auto-start-background` 后台拉起** · 主规格
+**`dev-group` 支持显式 `--auto-start-background` 后台拉起** · 主规格
 
 - **WHEN** 目标端口未监听且未传 `--auto-start-background`，或目标端口已被不匹配的实例占用且传了 `--auto-start-background`
 - **THEN** CLI 均直接返回连接/身份错误（退出码 `3`），不启动任何新进程也不干扰既有进程
 
-### S-f12ba102b8e6951e.0450827585f4e11f `--profile test` 与 `--participant-only` 受限边界
+### S-b61fc111d798777a.5c78fa49a869307f `--profile test` 拒绝后台拉起
 
-**`dev-group` 与完整模式 MCP 支持显式 `--auto-start-background` 后台拉起** · 主规格
+**`dev-group` 支持显式 `--auto-start-background` 后台拉起** · 主规格
 
-- **WHEN** 调用方对 `--profile test` 传入 `--auto-start-background`，或在 `mcp-server --participant-only` 下查询工具清单
-- **THEN** `--profile test` 以输入错误（退出码 `2`）拒绝；`--participant-only` 仍仅暴露 6 个受限 participant 工具且不含后台拉起参数
+- **WHEN** 调用方对 `--profile test` 传入 `--auto-start-background`
+- **THEN** CLI 以输入错误（退出码 `2`）拒绝，不启动任何新进程

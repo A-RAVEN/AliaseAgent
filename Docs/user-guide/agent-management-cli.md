@@ -11,7 +11,7 @@ Windows 版本目录在桌面程序旁提供 Rust 管理 CLI `aliasagent.exe`。
 .\aliasagent.exe --profile daily call group.list --empty
 ```
 
-开发版在仓库根运行 `.\run.bat` 构建并启动。只构建时用 `pwsh -File scripts/start_development.ps1 -BuildOnly`。`scripts/aliasagent.cmd` 调用 `rust/core-host/target/debug/aliasagent.exe`。使用开发数据时显式指定 `--profile dev`，测试环境用 `--profile test --port <实测端口>`。普通 `call` / `task` / `mobile` 管理命令只连接已有核心，不会另开应用；`dev-group` 仅在显式传入 `--auto-start-background`（或完整模式 MCP 传 `autoStartBackground: true`）且目标端口未监听时，按严格同源方式后台托盘静默拉起 `AliasAgent.Desktop.exe --background`（详见[外部编程 Agent 协作流](external-dev-workflow.md)）。
+开发版在仓库根运行 `.\run.bat` 构建并启动。只构建时用 `pwsh -File scripts/start_development.ps1 -BuildOnly`。`scripts/aliasagent.cmd` 调用 `rust/core-host/target/debug/aliasagent.exe`。使用开发数据时显式指定 `--profile dev`，测试环境用 `--profile test --port <实测端口>`。普通 `call` / `task` / `mobile` 管理命令只连接已有核心，不会另开应用；`dev-group` 仅在显式传入 `--auto-start-background` 且目标端口未监听时，按严格同源方式后台托盘静默拉起 `AliasAgent.Desktop.exe --background`（详见[外部编程 Agent 协作流](external-dev-workflow.md)）。
 
 ```powershell
 & .\scripts\aliasagent.cmd --profile dev methods
@@ -512,7 +512,7 @@ $env:ALIASAGENT_CALLER = $registration.callerId
 
 同名群按 whoami 的结果用 groupId 替代 group。read 只读公开文字，可传 afterSeq 翻页、requestId 限定本人的请求。post 用 canNotify 中的 participantId 作为 notifyParticipantId 点名，不请求本群回复。delegate 需要发言和委托权限。新委托回执中的 `deadline` 为 `null`，没有固定执行时限。历史回执保留原值。退出事件等待不会取消工作。断线重试用原键和相同参数，只取原回执。追问使用新键及 previousRequestId。显式 `participant receipt` 支持传 `clientRequestId` 或服务端 `requestId`（至少提供其一；同时提供两者时须指向同一条回执），并始终限定在当前未撤销的参与 ID 范围内；在调用者拥有 `can_read` 权限时附带只读公开 `delivery.{publicSeqs, works}` 摘要（严守 `historyAfterSeq` 且不含私有工具正文）。返回的 `clientRequestId` 为表内真实键值，不随入参回显。events 返回引用，不含正文，读取后保存 cursor，下次原样传回，按 Ctrl+C 停止等待。旧游标重放仍返回原事件 ID。
 
-### 外部编程 Agent 组合命令与本机 MCP（`dev-group` / `mcp-server`）
+### 外部编程 Agent 组合命令（`dev-group`）
 
 `dev-group` 共 **6 个子命令**：`open`、`list`、`delegate-wait`、`wait`、`status`、`summary`（均为本机管理 CLI 的客户端组合命令，不新增核心 RPC）：
 
@@ -534,11 +534,7 @@ $OutputEncoding = [System.Text.UTF8Encoding]::new($false)
 & .\scripts\aliasagent.cmd --profile dev dev-group status --group $groupId
 ```
 
-- `aliasagent [--profile ...] mcp-server [--participant-only]`：本机 stdio MCP JSON-RPC 2.0 服务端，默认暴露 **12 个标准工具**（`aliasagent_dev_group_{open,list,delegate_wait,wait,status,summary}` 与 `aliasagent_participant_{whoami,read,post,delegate,receipt,events}`），传入 `--participant-only` 时仅暴露 6 个受限 participant 工具且 6 个 `aliasagent_dev_group_*` 全部以 `-32601` 拒绝。
-  - `aliasagent_dev_group_wait`：`groupId` + `clientRequestId?` / `requestId?`（至少其一；双传一并透传由核心校验一致）。
-  - `aliasagent_dev_group_status`：参数 `groupId` / `requestId?` / `clientSendId?`，返回与 CLI `dev-group status` 相同的只读结构。
-  - `aliasagent_participant_receipt`：`clientRequestId?` / `requestId?` 至少其一。
-- 完整用法、`dev-group status` 输出示例与配置见 [外部编程 Agent 协作流](external-dev-workflow.md)。
+- 完整用法、`dev-group status` 输出示例与无人值守协作约定见 [外部编程 Agent 协作流](external-dev-workflow.md)。
 
 单个群撤权用 `group.participant.revoke` 的 groupId 和 participantId。撤销整个绑定用 `caller.revoke` 的 callerId，会停止所有群授权。原消息与署名保留，重加按新的参与 ID 和可见起点执行，原游标失效。遇到拒绝先核对绑定和群权限，不要切换为用户代发。
 

@@ -240,9 +240,9 @@
 - **WHEN** documentation verification inspects `agent-templates.md` and `group-chat.md`
 - **THEN** the documented `rolePresets` (`dev-owner`, `dev-coder`, `dev-reviewer`) and `unlockedTools` field match `templates.rs` and `work.rs`
 
-### S-d1aace0a0fec0d94.615207381e47e3ee External dev workflow guide matches CLI subcommands and MCP tool names
+### S-86cb67f576c13056.7bf3e078a1532177 External dev workflow guide matches pure CLI subcommands and omits removed `mcp-server`
 
 **User documentation covers the external coding-agent dev workflow** · 主规格
 
-- **WHEN** documentation checks inspect `Docs/user-guide/external-dev-workflow.md` and `README.md`
-- **THEN** every documented `dev-group` subcommand and `mcp-server` tool name matches `aliasagent --help` and `rust/core-host/src/bin/aliasagent/`
+- **WHEN** documentation checks inspect `Docs/user-guide/external-dev-workflow.md`, `Docs/user-guide/agent-management-cli.md`, and `README.md`
+- **THEN** every documented `dev-group` and `participant` subcommand matches `aliasagent --help` and `rust/core-host/src/bin/aliasagent/`, no `aliasagent mcp-server` configuration or tool list remains, and `Docs/user-guide/mcp.md` remains indexed and intact

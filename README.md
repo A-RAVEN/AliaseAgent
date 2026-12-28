@@ -34,7 +34,7 @@ Windows x64，PowerShell 7.3+，Rust MSVC 工具链，.NET 10 SDK，Visual Studi
 | [配置](Docs/user-guide/configuration.md) | 配置文件在哪、每个键什么意思、缺 key 或写错 JSON 会看到什么；`input_modalities` 决定模型能不能收图 |
 | [Agent 模板](Docs/user-guide/agent-templates.md) | 侧栏 `Agents` 菜单：列出、添加、修改模板；`template.list` 提供只读开发角色预设 `rolePresets`（`dev-owner`、`dev-coder`、`dev-reviewer`）；模板名创建后不可改，修改只对之后创建或恢复的实例生效 |
 | [管理 CLI](Docs/user-guide/agent-management-cli.md) | Windows 正式版自带 aliasagent.exe；可离线查方法、创建模板、指定群主，并按发送 ID 等待和核对成员交付 |
-| [外部编程 Agent 协作流](Docs/user-guide/external-dev-workflow.md) | 外部 Agent 通过 `aliasagent dev-group`（`open`/`delegate-wait`/`summary`）与本机 stdio `mcp-server [--participant-only]` 以真实外部身份建群派工并获取交付摘要 |
+| [外部编程 Agent 协作流](Docs/user-guide/external-dev-workflow.md) | 外部 Agent 通过纯 CLI `aliasagent dev-group`（`open`/`list`/`delegate-wait`/`wait`/`status`/`summary`）与 `participant` 以真实外部身份建群派工、续等与查状态并获取交付摘要 |
 | [角色卡与提示词库](Docs/user-guide/scenario-prompts.md) | 按场景选卡、预览每位成员的指令、通过 CLI 组装模板 |
 | [Provider 与模型目录](Docs/user-guide/provider-models.md) | 侧栏 `Providers`：增删改 Provider、点"探测"拉取网关模型目录（窗口/模态/档位回填模板）、四类计数与失败原因、已知限制 |
 | [外部执行器 Codex 和 Antigravity](Docs/user-guide/external-harness-agent.md) | 可选 CLI、模型和工具配置、权限边界与排障 |

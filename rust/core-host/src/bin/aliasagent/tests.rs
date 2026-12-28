@@ -290,7 +290,6 @@ fn dev_group_parsing_composition_and_defaults() {
         Err(Error::Input(_))
     ));
     assert!(usage().contains("dev-group open"));
-    assert!(usage().contains("mcp-server [--participant-only]"));
 }
 
 fn input_error(err: Error) -> String {
@@ -523,118 +522,6 @@ fn dev_group_open_params_embed_overrides_and_order_applied_presets() {
     assert!(usage().contains("appliedPresets"));
 }
 
-#[tokio::test]
-async fn mcp_server_handshake_and_participant_only_filtering() {
-    let init = mcp_server::handle_rpc(
-        None,
-        false,
-        &json!({"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2024-11-05"}}),
-    )
-    .await
-    .unwrap();
-    assert_eq!(init["id"], 1);
-    assert_eq!(init["result"]["protocolVersion"], "2024-11-05");
-    assert_eq!(init["result"]["serverInfo"]["name"], "aliasagent-cli");
-
-    // Notification produces no reply
-    assert!(
-        mcp_server::handle_rpc(
-            None,
-            false,
-            &json!({"jsonrpc":"2.0","method":"notifications/initialized"})
-        )
-        .await
-        .is_none()
-    );
-
-    // Default mode exposes exact 12 canonical tools
-    let full = mcp_server::handle_rpc(
-        None,
-        false,
-        &json!({"jsonrpc":"2.0","id":2,"method":"tools/list","params":{}}),
-    )
-    .await
-    .unwrap();
-    let full_names: Vec<_> = full["result"]["tools"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .map(|t| t["name"].as_str().unwrap())
-        .collect();
-    assert_eq!(
-        full_names,
-        vec![
-            "aliasagent_dev_group_open",
-            "aliasagent_dev_group_list",
-            "aliasagent_dev_group_delegate_wait",
-            "aliasagent_dev_group_wait",
-            "aliasagent_dev_group_status",
-            "aliasagent_dev_group_summary",
-            "aliasagent_participant_whoami",
-            "aliasagent_participant_read",
-            "aliasagent_participant_post",
-            "aliasagent_participant_delegate",
-            "aliasagent_participant_receipt",
-            "aliasagent_participant_events",
-        ]
-    );
-
-    // --participant-only exposes strictly the 6 restricted participant tools
-    let restricted = mcp_server::handle_rpc(
-        None,
-        true,
-        &json!({"jsonrpc":"2.0","id":3,"method":"tools/list","params":{}}),
-    )
-    .await
-    .unwrap();
-    let restricted_names: Vec<_> = restricted["result"]["tools"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .map(|t| t["name"].as_str().unwrap())
-        .collect();
-    assert_eq!(
-        restricted_names,
-        vec![
-            "aliasagent_participant_whoami",
-            "aliasagent_participant_read",
-            "aliasagent_participant_post",
-            "aliasagent_participant_delegate",
-            "aliasagent_participant_receipt",
-            "aliasagent_participant_events",
-        ]
-    );
-
-    // Calling any dev_group tool under --participant-only is rejected with -32601
-    for (idx, (tool, arguments)) in [
-        (
-            "aliasagent_dev_group_open",
-            json!({"title":"x","owner":{"name":"a","templateName":"general"}}),
-        ),
-        ("aliasagent_dev_group_list", json!({})),
-        (
-            "aliasagent_dev_group_wait",
-            json!({"groupId":"g1","clientRequestId":"r1"}),
-        ),
-        (
-            "aliasagent_dev_group_status",
-            json!({"groupId":"g1"}),
-        ),
-    ]
-    .into_iter()
-    .enumerate()
-    {
-        let denied = mcp_server::handle_rpc(
-            None,
-            true,
-            &json!({"jsonrpc":"2.0","id":4 + idx,"method":"tools/call","params":{"name":tool,"arguments":arguments}}),
-        )
-        .await
-        .unwrap();
-        assert_eq!(denied["error"]["code"], -32601, "expected -32601 for {tool}");
-    }
-}
-
 #[test]
 fn dev_group_list_and_wait_parsing_and_workspace_filtering() {
     let list_default = dev_group::parse_list_args(&[]).unwrap();
@@ -860,136 +747,6 @@ async fn dev_group_wait_backfills_request_id_ignores_unrelated_results_and_avoid
     assert_eq!(fail_code, 6);
 }
 
-#[tokio::test]
-async fn mcp_server_validates_list_and_wait_numeric_arguments() {
-    let ep = Endpoint {
-        profile: "dev".into(),
-        port: 1,
-        root: None,
-        explicit_port: None,
-        explicit_config: None,
-    };
-    let bad_limit = mcp_server::handle_rpc(
-        Some(&ep),
-        false,
-        &json!({"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"aliasagent_dev_group_list","arguments":{"limit":0}}}),
-    )
-    .await
-    .unwrap();
-    assert_eq!(bad_limit["result"]["isError"], true);
-    assert!(
-        bad_limit["result"]["content"][0]["text"]
-            .as_str()
-            .unwrap()
-            .contains("limit")
-    );
-
-    let bad_timeout = mcp_server::handle_rpc(
-        Some(&ep),
-        false,
-        &json!({"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"aliasagent_dev_group_wait","arguments":{"groupId":"g1","clientRequestId":"r1","timeoutMs":0}}}),
-    )
-    .await
-    .unwrap();
-    assert_eq!(bad_timeout["result"]["isError"], true);
-    assert!(
-        bad_timeout["result"]["content"][0]["text"]
-            .as_str()
-            .unwrap()
-            .contains("timeoutMs")
-    );
-}
-
-#[tokio::test]
-async fn mcp_server_open_schema_exposes_role_preset_and_validates_it() {
-    let full = mcp_server::handle_rpc(
-        None,
-        false,
-        &json!({"jsonrpc":"2.0","id":1,"method":"tools/list","params":{}}),
-    )
-    .await
-    .unwrap();
-    let tools = full["result"]["tools"].as_array().unwrap();
-    let open = tools
-        .iter()
-        .find(|t| t["name"] == "aliasagent_dev_group_open")
-        .unwrap();
-    assert_eq!(
-        open["inputSchema"]["properties"]["owner"]["properties"]["rolePreset"]["type"],
-        "string"
-    );
-    assert_eq!(
-        open["inputSchema"]["properties"]["members"]["items"]["properties"]["rolePreset"]["type"],
-        "string"
-    );
-    // rolePreset 是可选的：必填集不变。
-    assert_eq!(
-        open["inputSchema"]["properties"]["owner"]["required"],
-        json!(["name", "templateName"])
-    );
-    assert_eq!(
-        open["inputSchema"]["properties"]["members"]["items"]["required"],
-        json!(["name", "templateName"])
-    );
-    let description = open["description"].as_str().unwrap();
-    for preset in ["dev-owner", "dev-coder", "dev-reviewer"] {
-        assert!(description.contains(preset), "工具描述应点名 {preset}");
-    }
-
-    // 合法 rolePreset（含两端空白）被 trim 后接受。
-    let accepted = mcp_server::parse_member_obj(
-        &json!({"name":"代码审查员","templateName":"general","rolePreset":" dev-reviewer "}),
-        "members[1]",
-    )
-    .unwrap();
-    assert_eq!(accepted.role_preset.as_deref(), Some("dev-reviewer"));
-
-    // 缺省或 null 均为 None（向后兼容）。
-    for value in [
-        json!({"name":"代码审查员","templateName":"general"}),
-        json!({"name":"代码审查员","templateName":"general","rolePreset":null}),
-    ] {
-        let parsed = mcp_server::parse_member_obj(&value, "owner").unwrap();
-        assert_eq!(parsed.role_preset, None);
-        assert_eq!(parsed.name, "代码审查员");
-        assert_eq!(parsed.template_name, "general");
-    }
-
-    // 空白字符串或非字符串均拒绝为输入错误。
-    for bad in [
-        json!({"name":"a","templateName":"general","rolePreset":""}),
-        json!({"name":"a","templateName":"general","rolePreset":"   "}),
-        json!({"name":"a","templateName":"general","rolePreset":7}),
-        json!({"name":"a","templateName":"general","rolePreset":["dev-owner"]}),
-        json!({"name":"a","templateName":"general","rolePreset":{"name":"dev-owner"}}),
-        json!({"name":"a","templateName":"general","rolePreset":true}),
-    ] {
-        let message = input_error(mcp_server::parse_member_obj(&bad, "members[0]").unwrap_err());
-        assert!(message.contains("members[0].rolePreset"), "{message}");
-    }
-
-    // --participant-only 严格只列 6 个受限工具，rolePreset 未泄漏管理工具。
-    let restricted = mcp_server::tools_catalog(true);
-    let names = restricted
-        .as_array()
-        .unwrap()
-        .iter()
-        .map(|t| t["name"].as_str().unwrap())
-        .collect::<Vec<_>>();
-    assert_eq!(names.len(), 6);
-    assert!(names.iter().all(|n| n.starts_with("aliasagent_participant_")));
-    assert!(!names.contains(&"aliasagent_dev_group_open"));
-    assert!(!names.iter().any(|n| n.starts_with("aliasagent_dev_group_")));
-    let listing = mcp_server::handle_rpc(
-        None,
-        true,
-        &json!({"jsonrpc":"2.0","id":2,"method":"tools/list","params":{}}),
-    )
-    .await
-    .unwrap();
-    assert_eq!(listing["result"]["tools"].as_array().unwrap().len(), 6);
-}
-
 #[test]
 fn dev_group_delegate_wait_text_sources_and_resolution() {
     // --text - is stdin, --text-file is File, inline stays Inline.
@@ -1173,7 +930,7 @@ async fn dev_group_wait_request_id_fallback_only_on_precise_not_found() {
     assert!(matches!(err, Error::Method(_)));
     assert_eq!(calls.lock().unwrap().len(), 2);
 
-    // D) MCP dual ids: both fields go out together and a mismatch is never retried.
+    // D) Explicit dual ids: both fields go out together and a mismatch is never retried.
     calls.lock().unwrap().clear();
     let c = calls.clone();
     let err = dev_group::wait_for_delegation_with(
@@ -1205,7 +962,7 @@ async fn dev_group_wait_request_id_fallback_only_on_precise_not_found() {
     assert_eq!(recorded[0].1["clientRequestId"], "ck");
     assert_eq!(recorded[0].1["requestId"], "rq");
 
-    // E) MCP requestId only: query by requestId directly.
+    // E) Explicit requestId only: query by requestId directly.
     calls.lock().unwrap().clear();
     let c = calls.clone();
     let (code, out) = dev_group::wait_for_delegation_with(
@@ -1498,142 +1255,6 @@ async fn dev_group_status_task_pagination_caps_and_marks_truncated() {
     assert_eq!(summary["status"], "completed");
 }
 
-#[tokio::test]
-async fn mcp_server_status_catalog_and_dual_id_validation() {
-    let ep = Endpoint {
-        profile: "dev".into(),
-        port: 1,
-        root: None,
-        explicit_port: None,
-        explicit_config: None,
-    };
-    let catalog = mcp_server::tools_catalog(false);
-    let tools = catalog.as_array().unwrap();
-    assert_eq!(tools.len(), 12);
-    let status = tools
-        .iter()
-        .find(|t| t["name"] == "aliasagent_dev_group_status")
-        .unwrap();
-    assert_eq!(status["inputSchema"]["required"], json!(["groupId"]));
-    for field in ["groupId", "requestId", "clientSendId"] {
-        assert_eq!(status["inputSchema"]["properties"][field]["type"], "string");
-    }
-    let wait = tools
-        .iter()
-        .find(|t| t["name"] == "aliasagent_dev_group_wait")
-        .unwrap();
-    assert_eq!(wait["inputSchema"]["required"], json!(["groupId"]));
-    assert_eq!(wait["inputSchema"]["properties"]["clientRequestId"]["type"], "string");
-    assert_eq!(wait["inputSchema"]["properties"]["requestId"]["type"], "string");
-    let receipt = tools
-        .iter()
-        .find(|t| t["name"] == "aliasagent_participant_receipt")
-        .unwrap();
-    assert!(receipt["inputSchema"].get("required").is_none());
-    assert_eq!(receipt["inputSchema"]["properties"]["requestId"]["type"], "string");
-    // --participant-only stays strictly 6 tools and hides all 6 dev_group tools.
-    let restricted = mcp_server::tools_catalog(true);
-    let names: Vec<_> = restricted
-        .as_array()
-        .unwrap()
-        .iter()
-        .map(|t| t["name"].as_str().unwrap())
-        .collect();
-    assert_eq!(names.len(), 6);
-    assert!(names.iter().all(|n| n.starts_with("aliasagent_participant_")));
-    assert!(
-        names
-            .iter()
-            .all(|n| !n.starts_with("aliasagent_dev_group_"))
-    );
-
-    // dev_group_wait with neither id is an input error before any connection.
-    let neither = mcp_server::handle_rpc(
-        Some(&ep),
-        false,
-        &json!({"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"aliasagent_dev_group_wait","arguments":{"groupId":"g1"}}}),
-    )
-    .await
-    .unwrap();
-    let text = neither["result"]["content"][0]["text"].as_str().unwrap();
-    assert_eq!(neither["result"]["isError"], true);
-    assert!(text.contains("clientRequestId"), "{text}");
-    // requestId alone passes id validation and reaches the timeout validation.
-    let request_only = mcp_server::handle_rpc(
-        Some(&ep),
-        false,
-        &json!({"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"aliasagent_dev_group_wait","arguments":{"groupId":"g1","requestId":"rq-1","timeoutMs":0}}}),
-    )
-    .await
-    .unwrap();
-    assert!(
-        request_only["result"]["content"][0]["text"]
-            .as_str()
-            .unwrap()
-            .contains("timeoutMs")
-    );
-    // Non-string or blank ids are input errors too.
-    for bad in [
-        json!({"callerId":"caller-1","groupId":"g1","requestId":7}),
-        json!({"callerId":"caller-1","groupId":"g1","requestId":"  "}),
-        json!({"callerId":"caller-1","groupId":"g1","clientRequestId":""}),
-    ] {
-        let reply = mcp_server::handle_rpc(
-            Some(&ep),
-            false,
-            &json!({"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"aliasagent_participant_receipt","arguments":bad}}),
-        )
-        .await
-        .unwrap();
-        assert_eq!(reply["result"]["isError"], true, "{bad}");
-    }
-    // participant_receipt with neither id fails before any connection.
-    let receipt_none = mcp_server::handle_rpc(
-        Some(&ep),
-        false,
-        &json!({"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"aliasagent_participant_receipt","arguments":{"callerId":"caller-1","groupId":"g1"}}}),
-    )
-    .await
-    .unwrap();
-    assert_eq!(receipt_none["result"]["isError"], true);
-    assert!(
-        receipt_none["result"]["content"][0]["text"]
-            .as_str()
-            .unwrap()
-            .contains("clientRequestId")
-    );
-    // status requires groupId.
-    let status_missing = mcp_server::handle_rpc(
-        Some(&ep),
-        false,
-        &json!({"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":"aliasagent_dev_group_status","arguments":{}}}),
-    )
-    .await
-    .unwrap();
-    assert_eq!(status_missing["result"]["isError"], true);
-    assert!(
-        status_missing["result"]["content"][0]["text"]
-            .as_str()
-            .unwrap()
-            .contains("groupId")
-    );
-    // status argument validation accepts requestId/clientSendId without connecting.
-    let status_bad = mcp_server::handle_rpc(
-        Some(&ep),
-        false,
-        &json!({"jsonrpc":"2.0","id":6,"method":"tools/call","params":{"name":"aliasagent_dev_group_status","arguments":{"groupId":"g1","clientSendId":"  "}}}),
-    )
-    .await
-    .unwrap();
-    assert_eq!(status_bad["result"]["isError"], true);
-    assert!(
-        status_bad["result"]["content"][0]["text"]
-            .as_str()
-            .unwrap()
-            .contains("clientSendId")
-    );
-}
-
 #[test]
 fn dev_group_auto_start_background_flag_parses_all_six_subcommands_and_rejects_duplicates() {
     let open = dev_group::parse_open_args(&args(
@@ -1819,48 +1440,80 @@ async fn ensure_background_ready_rejects_test_and_never_spawns_on_occupied_port(
     drop(listener);
 }
 
-#[tokio::test]
-async fn mcp_server_exposes_auto_start_background_only_on_dev_group_tools() {
-    let full = mcp_server::tools_catalog(false);
-    let tools = full.as_array().unwrap();
-    assert_eq!(tools.len(), 12);
-    for tool in tools {
-        let name = tool["name"].as_str().unwrap();
-        let prop = tool["inputSchema"]["properties"].get("autoStartBackground");
-        if name.starts_with("aliasagent_dev_group_") {
-            assert_eq!(prop.unwrap()["type"], "boolean", "{name}");
-        } else {
-            assert!(prop.is_none(), "{name} must not expose autoStartBackground");
-        }
+#[test]
+fn usage_documents_only_the_pure_cli_surface() {
+    let text = usage();
+    for retired in ["mcp-server", "--participant-only", "autoStartBackground"] {
+        assert!(!text.contains(retired), "usage() 不应再出现 {retired}");
     }
+    // 纯 CLI 说明逐字保留，防止误删。
+    for kept in [
+        "dev-group open",
+        "dev-group list",
+        "dev-group delegate-wait",
+        "dev-group wait",
+        "dev-group status",
+        "dev-group summary",
+        "--auto-start-background",
+        "participant whoami",
+        "participant read | post | delegate | receipt | events",
+    ] {
+        assert!(text.contains(kept), "usage() 缺少「{kept}」");
+    }
+}
 
-    let restricted = mcp_server::tools_catalog(true);
-    let rtools = restricted.as_array().unwrap();
-    assert_eq!(rtools.len(), 6);
-    assert!(rtools
-        .iter()
-        .all(|t| t["inputSchema"]["properties"].get("autoStartBackground").is_none()));
-
-    // Non-boolean autoStartBackground is rejected as input error before connecting.
-    let ep = Endpoint {
-        profile: "dev".into(),
-        port: 1,
-        root: None,
-        explicit_port: None,
-        explicit_config: None,
-    };
-    let bad_bool = mcp_server::handle_rpc(
-        Some(&ep),
-        false,
-        &json!({"jsonrpc":"2.0","id":9,"method":"tools/call","params":{"name":"aliasagent_dev_group_list","arguments":{"autoStartBackground":"yes"}}}),
+#[tokio::test]
+async fn mcp_server_subcommand_is_rejected_as_input_error() {
+    let mut target: Option<String> = None;
+    let plain = run(&["mcp-server".to_owned()], &mut target).await.unwrap_err();
+    assert!(matches!(plain, Error::Input(_)), "{plain:?}");
+    let participant_only = run(
+        &[
+            "--profile".to_owned(),
+            "dev".to_owned(),
+            "mcp-server".to_owned(),
+            "--participant-only".to_owned(),
+        ],
+        &mut target,
     )
     .await
-    .unwrap();
-    assert_eq!(bad_bool["result"]["isError"], true);
+    .unwrap_err();
     assert!(
-        bad_bool["result"]["content"][0]["text"]
-            .as_str()
-            .unwrap()
-            .contains("autoStartBackground")
+        matches!(participant_only, Error::Input(_)),
+        "{participant_only:?}"
     );
+    // 未知子命令不得解析出连接目标（退出码 2 之前不碰网络）。
+    assert!(target.is_none());
+}
+
+#[test]
+fn dev_group_status_argument_negatives_are_input_errors() {
+    for bad in [
+        "",
+        "--request-id k1",
+        "--group g1 --group g2",
+        "--group g1 --request-id k1 --request-id k2",
+        "--group g1 --send-id s1 --send-id s2",
+        "--group g1 --bogus x",
+        "--group",
+        "--group g1 --request-id",
+    ] {
+        assert!(
+            matches!(
+                dev_group::parse_status_args(&args(bad)),
+                Err(Error::Input(_))
+            ),
+            "{bad}"
+        );
+    }
+    assert!(matches!(
+        dev_group::parse_status_args(&["--group".to_owned(), "  ".to_owned()]),
+        Err(Error::Input(_))
+    ));
+    let ok =
+        dev_group::parse_status_args(&args("--group g1 --request-id k1 --send-id s1")).unwrap();
+    assert_eq!(ok.group, "g1");
+    assert_eq!(ok.request_id.as_deref(), Some("k1"));
+    assert_eq!(ok.send_id.as_deref(), Some("s1"));
+    assert!(!ok.auto_start_background);
 }

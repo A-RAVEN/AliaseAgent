@@ -86,7 +86,7 @@
 - **验收期间不自动开关日常正式版。** 经用户授权退出后保持关闭，除非用户明确要求重新启动。
 - **验收须看到 CLI 操作在真实 GUI 的结果。** 记录 CLI 请求、共享数据根和同一会话或资源标识。桌面端和 Android 分别交付非交互、只读采集的本轮截图，注明实际来源、构建和覆盖。组件图、历史鼠标截图和日志只作独立证据。未取得同根真实界面截图时，GUI 项保持待验。
 
-- **适合的任务优先放开交给 AliasAgent 开发群执行（2026-12-27 用户明确约定）。** 当任务属于边界清晰的代码实现、重构、Bug 修复、单测编写、只读代码审查、代码库调研或文档同步时，优先通过 `aliasagent dev-group open / list / delegate-wait / wait / summary` 或本机 stdio `aliasagent mcp-server` 交由 AliasAgent 开发群执行（按需套用 `dev-owner` / `dev-coder` / `dev-reviewer` 角色预设，使用已获准网关模型；详见 [外部编程 Agent 协作流](Docs/user-guide/external-dev-workflow.md)）。
+- **适合的任务优先放开交给 AliasAgent 开发群执行（2026-12-27 用户明确约定）。** 当任务属于边界清晰的代码实现、重构、Bug 修复、单测编写、只读代码审查、代码库调研或文档同步时，优先通过纯 CLI `aliasagent dev-group open / list / delegate-wait / wait / status / summary` 交由 AliasAgent 开发群执行（按需套用 `dev-owner` / `dev-coder` / `dev-reviewer` 角色预设，使用已获准网关模型；无人值守长任务的纯 CLI 委派模板与三道可核门禁见 `.agent/skills/unattended-long-task/SKILL.md`，命令详解见 [外部编程 Agent 协作流](Docs/user-guide/external-dev-workflow.md)）。
   - 优先复用已运行的获准日常正式版（`--profile daily`，数据根 `%USERPROFILE%/.aliasagent`）承接开发群，与唯一开发版（`--profile dev`）完全隔离；但仍须遵守“不自动开关日常正式版”的约束——正式版未启动时不擅自拉起，若需使用可提示用户或直接使用唯一开发版（同时遵守单验收实例与绝不删聊天的红线）。
   - 外部主 Agent 仍负责最终质量与边界把关：OpenSpec 提案/设计/跨变更冲突审查、唯一开发版原地构建与实窗 GUI 验收、独立复审、以及经用户授权后的本地 `git commit` 与正式版发布；不得因交由 AliasAgent 执行而跳过真实路径验收或独立复审。
 
