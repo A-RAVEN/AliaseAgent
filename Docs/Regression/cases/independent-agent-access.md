@@ -95,3 +95,17 @@
 
 - **WHEN** 其他调用者或被撤销后重新授权的新 `participantId` 传入旧委托的 `requestId` 调用 `participant receipt`
 - **THEN** 核心 SHALL 拒绝请求并返回回执不可用错误，不泄露旧回执或投递信息
+
+### S-3c835418829dd7ff.679bc5ffa79b35a0 应用外调用者发起新委托与结算时各广播一次无正文 `delegation.notice`
+
+**应用外独立调用者委托广播无正文瞬态通知事件** · add-background-tray-and-delegation-notifications (ADDED)
+
+- **WHEN** 已授权的应用外调用者向目标群调用 `participant delegate`（新 `clientRequestId`），并在群内执行完成后结算为 `completed`
+- **THEN** 核心先广播一次 `kind="started"`、结算时再广播一次 `kind="completed"` 的 `delegation.notice`（含 `groupId`/`groupTitle`/`callerName`/`requestId` 且不含正文与路径，仅本机非配对连接可见），`messages` 表不新增任何通知行；重复提交同一 `clientRequestId` 重放不再广播 `started`
+
+### S-cf8a410c0fa3aba7.3e08f1d92fddae07 普通用户群聊发送不触发 `delegation.notice`
+
+**应用外独立调用者委托广播无正文瞬态通知事件** · add-background-tray-and-delegation-notifications (ADDED)
+
+- **WHEN** 用户通过普通 `group.send` 在群内发言并完成回复
+- **THEN** 核心不广播 `delegation.notice` 事件

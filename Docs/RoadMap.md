@@ -4,7 +4,7 @@
 > **可以勾选的待办条目只有一份，在根目录 `TODO.md`** —— 这里不复制清单，避免两处真相打架。
 > 每个阶段做完，回来改本节的状态行，并在 `TODO.md` 里勾掉对应条目。
 
-## 2026-12-26 全仓审计后的统一执行顺序（阶段 A → K，含阶段 G 探索）
+## 2026-12-26 全仓审计后的统一执行顺序（阶段 A → L，含阶段 G 探索）
 
 > 基线 `d6a2430` 及当前未提交的 `preserve-lossless-agent-history` WIP。本次为全仓只读静态审计，均核实生产可达路径，未运行产品或改动既有聊天与归档证据；可勾选待办另按需落入 `TODO.md`，确认缺陷详目落入 `Docs/known-bugs.md`。2026-12-26 用户明确同意按下列 A → B → C → D → E 顺序推进，并将「无损历史核心能力收口」与「整仓 3,552 项全产品大回归」解耦（不降低全产品回归判据，改为在修完跨端 P0 崩溃/死锁后的阶段 D 独立执行）。下方「对话无损保存…」「2026-12-26 群聊工作简化」「2026-12-25 活跃变更」三节分别对应本节的**阶段 A / 阶段 D**、**阶段 B**、**阶段 B / 阶段 D 收尾**。
 
@@ -143,6 +143,32 @@
 2. **K2 · [侧车搜索确定性、命令工具卡后端标注与脚本/竞态清债](../openspec/changes/archive/2026-12-28-fix-sidecar-determinism-and-tooling-gaps/execution.md)**（**已完成、独立后审 `4c0d1085` PASS 并归档**）：`sidecar/src/tools.cpp` `grep_file` 追加 `--sort path` 与多文件确定性单测（Catch2 `~[live]` 445 用例 / 6,619 断言全绿，Release `sidecar.dll` `164e032d...` 原地同步）；修复 `AddMemberDialog` 连续添加成员刷新竞态（`submitted` 防闪烁、`initial.current.name` 防 `dirty` 误判、`GroupView` 捕获重拉异常走组级横幅不诱导重提）；Web 命令工具卡（`toolResult.ts` / `ToolCard.tsx`）区分内置 `run_command`（`workdir`）、应用桥 `mcp:aliasagent/run_command`（`arguments.workdir`）与 Codex 原生 `command`（`cwd`）后端归属与执行目录；修复 `scripts/capture_windows_release_window.ps1` PS 5.1 兼容（`FindMain` + C# 5 显式 `out` 声明）并为 `.github/workflows/windows-release.yml` 补传 `-CargoTargetDirectory`（`test_windows_release_packaging.ps1` 含新契约全绿、`1.8.3` 源目录零变化）；同步修复验收中捕获的 `ShellApplication.cs` 启动期 `core.shutdown` 触发 `MainForm` `ObjectDisposedException` 竞态并补 `CoreCrashHandlingTests.cs`（xUnit 210/210，原触发条件 2 轮复验 `ALERTS=0`）；唯一开发版双成员群 `32ca3ff6` 实测多文件 `grep_file` 确定性序与显式 `workdir="web"` 的 `run_command`，Windows PowerShell 5.1 直接运行修好的截图脚本截存 `stage-k2-dev-accept.png`（`ALERTS=0`）。
 3. **K3 · [聊天错误清晰化与外部执行器失效重建恢复体验](../openspec/changes/archive/2026-12-28-improve-chat-error-clarity-and-external-resume/execution.md)**（**已完成、独立后审 `b8ee2d78` PASS 并归档**）：新增 `web/src/chat/userError.ts` 归口用户可见 RPC/16 类内部错误码与 Codex/Antigravity 协议报错并将 `'group_route 工具同步'` 改为 `'群主路由同步'`（`protocol.ts` 零修改，严守 3 处原始错误串判断与折叠 `<details>` 原文诊断）；Codex/ACP `thread/resume`/`session/resume` 缺失重建时经 `ThreadOpen::merge` 在 catalog 重试保留 `recovered` 标记并在 `turns()` 首轮发出不被 `"sending"` 覆写的瞬态 `external.phase="recovered"` 恢复提示，在 `deliver()` 按需以 16 KiB UTF-8 `floor_char_boundary` 预算分单聊/群聊分支补喂权限内近期公开对话片段（严守 `visibility='public'`/`history_after_seq`/`visibilitySeq`/外部参与者防伪造标注/`format_public` 零本地路径，保留「更早的 native 历史不在本 thread 里且不可恢复」声明，零触碰 `compaction_plan.rs`）；Rust 6-crate **530 通过 / 0 失败 / 0 警告**、Web Vitest **69 文件 / 770 用例全绿**，唯一开发版群 `9a892b20` 实测无副作用错误探测与真实网关对话并用 PS 5.1 截存 `stage-k3-dev-accept.png`（`ALERTS=0`，如实记录本机 `codex.auth.status=signedOut` 未发起登录）。
 4. **阶段 K 收尾与 Windows `1.8.4` 正式版（已完成）**：基于提交 `22121ac` 完整编译桌面壳、Rust Release 核心/CLI、Release `sidecar.dll` 与 `web/dist`；备份日常数据根至 `%USERPROFILE%\.aliasagent\backups\pre-1.8.4-20261228`，安装至 `%LOCALAPPDATA%\Programs\AliasAgent\AliasAgent-1.8.4-win-x64`（保留 `1.8.3` 等历史版本可回滚，开始菜单快捷方式 `AliasAgent.Desktop.lnk` 已指向 `1.8.4`），通过 `test_windows_release.ps1` 逐文件清单校验（572 文件，`manifest SHA256=E6081819...`、`core SHA256=6E7ED966...`、`cli SHA256=9EB27492...`、`desktop SHA256=57C0E7EE...`、`sidecar SHA256=04F72C44...`）、无窗口 `AliasAgent.Desktop.exe --selftest`（`exit=0`）、`aliasagent.exe --help`（`AliasAgent CLI 1.8.4`）及 `package_windows_release_zip.ps1 -VerifyRoundTrip` 归档校验（`build/release-packages/AliasAgent-1.8.4-win-x64.zip`，`zipSha256=ba5af231...`）；遵循规则未自动启动日常正式版 GUI。
+
+### 阶段 L · L1 已立项并通过前审待执行 / L2、L3 已记入规划（2026-12-28）：后台托盘静默执行、状态辨识度与多外部 Agent 建群隔离
+
+> **状态**：**L1 完整 OpenSpec 工件已出齐、通过严格校验并获独立只读前审复核 `VERDICT: PASS`（`9c9540a0`），待用户授权开工**；**L2 与 L3 均为用户 2026-12-28 提出的新需求，已记入规划待后续讨论细节并立项**。
+> **为什么排在阶段 K 之后**：阶段 K 与 `1.8.4` 正式版已把 `dev-group` 长任务委托链路（`--text-file` / `status` / 双 ID）彻底跑通，下一步日常最大摩擦点集中在「外部委托频弹全屏窗」与「切回界面后在左侧群列表看不清哪个群在跑、哪个群刚出新结果或需要关注」；L1 先解决不打扰，L2 再补齐多群并行时的全局状态一眼可辨。
+
+1. **L1 · [后台托盘模式、外部委托右下角提示与 CLI 显式后台拉起](../openspec/changes/add-background-tray-and-delegation-notifications/proposal.md)**（前审 `9c9540a0` `PASS`）：
+   - **桌面壳 `--background` 后台托盘模式**：支持 `AliasAgent.Desktop.exe --background`（禁与 `--selftest` 同用、失败不弹阻塞模态 `MessageBox`、带 `--background` 第二实例不唤起已有窗口、启动期提前检测 `PendingOpen`、首次启动与无窗重启均直入 `HiddenToTray` 延迟初始化 WebView2、仅发一次 `Info` 就绪气泡、经单点 `CreateMainForm` 按需开窗并防重入）；
+   - **外部委托右下角气泡与点击直达目标群**：Rust 核心对 `@caller` 独立委托在 `admit` 后 `advance` 前及 `settle` 后向本机非配对连接广播不受背压丢弃的无正文瞬态 `delegation.notice`；桌面壳 `CoreDelegationWatcher` + `DelegationBalloonPolicy` 实现有界去重、前台获焦抑制、零误触 `desktop.alert`、非委托气泡清空防误跳，点击气泡直达对应群（热窗优先 `workspace.show { target: "group", id }` 回退 `groupComposer`，冷窗走 `?openGroup=<groupId>` 挂载 ref + `loadSessions` 消费清理）；
+   - **CLI / MCP 显式 `--auto-start-background`**：`aliasagent dev-group` 全 6 个子命令与完整模式 MCP `aliasagent_dev_group_*` 新增显式 opt-in 后台拉起开关（默认关闭、`--participant-only` 不暴露、拒绝 `test`、`Endpoint` 透传显式 `--port`/`--config`、仅在 TCP 不可达时按严格同源定位分离拉起，端口已占用或身份不符立即退出 `3`）。
+2. **L2 · 左侧会话/群聊列表状态辨识度与群对话/任务完成右下角提示（未立项，待后续设计）**：
+   - **用户痛点（2026-12-28）**：① 当前左侧 `SessionList`（`web/src/components/SessionList.tsx`）仅展示会话/群名称与树形缩进，看不出哪些群里当前有 Agent 正在工作，工作完成或产出新公开回复后也没有未读/新消息提示，多群并行时缺乏整体状态辨识度；② 用户自己在群里发起对话或长任务后切去干别的事，群里对话完成或任务完成时也希望能在右下角弹出轻量提示窗口（点气泡直达对应群）。
+   - **待设计的候选方向**：
+     - **运行中状态（Working / Busy）**：将核心侧已有的 `busy` / 群内 `runningMemberIds`（及单聊流式态）实时汇聚到侧栏，在对应群行展示克制的动态指示（如运行脉动点/小图标，悬停 `title` 可见正在工作的成员数或阶段），避免必须点进去才发现还在跑；
+     - **未读新消息 / 完成提示（Unread / Completed）**：记录按群（及单聊）的已读公开消息水位（`lastReadPublicSeq` vs `latestPublicSeq`，跨刷新持久或与核心同步），后台群产出新公开回复或委托完成时显示未读小红点/计数或“刚完成”轻提示，点进该群并看到最新内容后自动消退；
+     - **异常 / 需用户介入区分（Needs Attention）**：与普通未读区分开，当群内出现执行失败、自动纠正暂停（待重试/结束）或需要用户确认的事项时用醒目告警态标识（如橙/红状态点），让用户一眼先处理卡住的群；
+     - **子群折叠态状态聚合**：当父群折叠隐藏了子群时，将子群的「工作中 / 需关注 / 未读」状态上卷汇总到父群行，防止子群进展被折叠藏住；
+     - **通用群对话完成 / 任务完成右下角气泡提示（复用 L1 气泡与点击直达链路）**：将 L1 的托盘气泡能力从 `@caller` 外部委托扩展到普通群聊对话轮次结束与群任务（`group_work`）完成/失败场景——仅在应用隐藏到托盘、窗口非前台，或当前在前台但正在看**别的群**时弹出轻量提示，点击直达对应群；与 L1 外部委托完成通知按同一次发送/请求去重（绝不连弹两条）、同样绝不暴露私密正文、不误触发 `desktop.alert`，并评估是否提供全局/按需静音开关与合理防刷屏节流；
+     - **排序与密度权衡**：评估保持固定按活跃更新时间排序、或提供轻量的状态视觉层次而不破坏 36px 虚拟滚动行高与既有侧栏可读性（遵守第一原则：只呈现用户关心的进展与结果，不把内部事件流水塞进侧栏）。
+3. **L3 · 多外部 Agent 独立建群与自建群生命周期隔离（未立项，待后续设计）**：
+   - **用户痛点与场景（2026-12-28）**：目前受限的外部 Agent 通道（`?chat=participant` / `aliasagent participant` / `mcp-server --participant-only`）仅开放 6 个群内读写委托动作，不能独自建群也不能清理自己建的群；外部 Agent 若要建群只能走全权本机管理通道，当未来有多个外部 Agent（如 Antigravity、Codex、Claude Code 等）共同使用同一个 AliasAgent 在不同群里派发任务时，会存在越权看到或误操作用户日常群及其他外部 Agent 群的风险。
+   - **待设计的候选方向与核心安全边界**：
+     - **显式最小授权（登记 ≠ 能建群）**：在 `independent_callers` 增加由用户在 GUI / 管理 CLI 显式授予的权限位（如 `can_create_group`、`can_delete_own_group` / 归档权），并支持按调用者限定允许绑定的**工作区白名单**与**模板白名单**；
+     - **不可伪造的群归属（Ownership）**：在 `sessions`（或独立归属表）持久化由服务端按已验签 `callerId` 写入且不可篡改的 `created_by_caller_id`，建群时自动为该调用者授予本群 `read`/`send`/`delegate` 权限，不同外部 Agent 天然隔离；
+     - **自建群清理策略（归档 vs 受限真删除，待立项时拍板）**：严格校验 `created_by_caller_id == 当前未撤销 callerId` 且群内无运行中任务、无未清理子群；立项前确定默认采用「归档/收起（从主列表隐藏但保留无损历史，用户随时可查可恢复）」还是「仅在群内无用户本人手动发言时允许真删除」，避免误删包含用户介入的珍贵对话记录；
+     - **窄范围只读模板发现与防刷屏配额**：为受限通道补齐极窄的 `participant templates`（仅返回获准使用的模板名、角色预设与工具摘要，绝不暴露密钥、配置或其他群），并为单个外部调用者提供活跃自建群数量上限，防止异常循环建群刷爆侧栏。
 
 ### 阶段 G · 低优先级探索（未立项）：群级工作区隔离（不与 Git 强绑定）× 子群 × 规格驱动协同工作流
 

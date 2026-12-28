@@ -9,7 +9,7 @@
 | [agent-group-chat](cases/agent-group-chat.md) | 395 | 0 | 395 |
 | [agent-image-generation](cases/agent-image-generation.md) | 12 | 0 | 12 |
 | [agent-instance-overrides](cases/agent-instance-overrides.md) | 22 | 0 | 22 |
-| [agent-management-cli](cases/agent-management-cli.md) | 58 | 0 | 58 |
+| [agent-management-cli](cases/agent-management-cli.md) | 58 | 3 | 61 |
 | [agent-runtime](cases/agent-runtime.md) | 68 | 0 | 68 |
 | [agent-template-management](cases/agent-template-management.md) | 82 | 0 | 82 |
 | [agent-video-generation](cases/agent-video-generation.md) | 18 | 0 | 18 |
@@ -42,7 +42,7 @@
 | [deepseek-search-provider](cases/deepseek-search-provider.md) | 20 | 0 | 20 |
 | [deepseek-search-provider-tests](cases/deepseek-search-provider-tests.md) | 9 | 0 | 9 |
 | [desktop-build](cases/desktop-build.md) | 14 | 0 | 14 |
-| [desktop-shell](cases/desktop-shell.md) | 47 | 0 | 47 |
+| [desktop-shell](cases/desktop-shell.md) | 47 | 6 | 53 |
 | [extended-thinking](cases/extended-thinking.md) | 22 | 0 | 22 |
 | [external-harness-agent](cases/external-harness-agent.md) | 90 | 0 | 90 |
 | [fake-sidecar](cases/fake-sidecar.md) | 8 | 0 | 8 |
@@ -61,7 +61,7 @@
 | [image-budget](cases/image-budget.md) | 11 | 0 | 11 |
 | [image-input](cases/image-input.md) | 13 | 0 | 13 |
 | [image-read-tool](cases/image-read-tool.md) | 8 | 0 | 8 |
-| [independent-agent-access](cases/independent-agent-access.md) | 13 | 0 | 13 |
+| [independent-agent-access](cases/independent-agent-access.md) | 13 | 2 | 15 |
 | [integration-tests](cases/integration-tests.md) | 8 | 0 | 8 |
 | [keyboard-input-tests](cases/keyboard-input-tests.md) | 4 | 0 | 4 |
 | [live-test-visual-acceptance](cases/live-test-visual-acceptance.md) | 14 | 0 | 14 |
@@ -111,4 +111,4 @@
 | [widget-interaction-tests](cases/widget-interaction-tests.md) | 7 | 0 | 7 |
 | [widget-ui-tests](cases/widget-ui-tests.md) | 8 | 0 | 8 |
 | [windows-release-directory](cases/windows-release-directory.md) | 20 | 0 | 20 |
-| **合计** | 2922 | 10 | 2932 |
+| **合计** | 2922 | 21 | 2943 |

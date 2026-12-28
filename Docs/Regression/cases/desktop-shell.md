@@ -330,3 +330,45 @@
 
 - **WHEN** `CoreOutputDrain` triggers a periodic drop report whose `selfLog` callback blocks on slow disk I/O
 - **THEN** concurrent `Enqueue()` calls return immediately without waiting for `selfLog` to finish.
+
+### S-de0dcfb876006183.76b51554f1968b65 以 `--background` 启动后静默常驻托盘且无可见窗口
+
+**后台托盘启动模式（`--background`）与延迟开窗** · add-background-tray-and-delegation-notifications (ADDED)
+
+- **WHEN** 用户或外部工具运行 `AliasAgent.Desktop.exe --profile dev --background`
+- **THEN** 壳完成核心启动与就绪核验并进入 `HiddenToTray`，托盘菜单包含「打开窗口」与「退出」，右下角弹出一条 `Info` 级就绪气泡，系统无该进程的可见主窗口且前台焦点不被抢占
+
+### S-caf657818a078e39.bae3adc9c13ac01d `--background` 启动或预检失败时不弹阻塞模态框
+
+**后台托盘启动模式（`--background`）与延迟开窗** · add-background-tray-and-delegation-notifications (ADDED)
+
+- **WHEN** 以 `--background` 启动但目标端口冲突或缺少 Web 产物导致预检/启动失败
+- **THEN** 壳写入日志与结构化告警、回收已启动资源并立即以非零码退出，不弹出阻塞式模态 `MessageBox` 对话框
+
+### S-d32454e247769fe0.8869f5af83b34873 同环境已运行时再次以 `--background` 启动不弹窗
+
+**后台托盘启动模式（`--background`）与延迟开窗** · add-background-tray-and-delegation-notifications (ADDED)
+
+- **WHEN** 同一数据根的壳已在托盘运行（窗口隐藏），再次运行 `AliasAgent.Desktop.exe --background`
+- **THEN** 第二个进程直接以 `0` 退出，已有实例保持 `HiddenToTray` 且不弹出窗口
+
+### S-c5f84c27854eadb4.2be5ff5ff62de032 后台就绪后首次打开窗口按需初始化 WebView2
+
+**后台托盘启动模式（`--background`）与延迟开窗** · add-background-tray-and-delegation-notifications (ADDED)
+
+- **WHEN** 壳以 `--background` 处于 `HiddenToTray` 且尚未创建窗口，用户点击托盘「打开窗口」（或双击托盘图标）
+- **THEN** 壳经单点创建主窗口并初始化 WebView2 导航到固定壳地址，显示并激活窗口且状态迁至 `WindowShown`
+
+### S-5b181ec559b53294.68eecc0f78a95db0 后台收到外部委托开始与完成事件时弹出气泡且点击直达对应群
+
+**外部委托右下角轻量气泡提示与点击直达目标群** · add-background-tray-and-delegation-notifications (ADDED)
+
+- **WHEN** 壳处于 `HiddenToTray` 后台态，外部调用者向某开发群发起委托并最终完成
+- **THEN** 壳在右下角依次弹出「收到外部委托」与「外部委托已完成」气泡（零 `desktop.alert`、不自动弹窗抢焦点）；用户点击完成气泡后，主窗口打开并直接切换到该群
+
+### S-171d3a538367b8e8.483686d6aee73412 主窗口已在前台获焦或非委托气泡时不误弹不误跳
+
+**外部委托右下角轻量气泡提示与点击直达目标群** · add-background-tray-and-delegation-notifications (ADDED)
+
+- **WHEN** 用户已把主窗口放在前台查看，或系统随后弹出非委托类托盘提示（如隐藏提示或核心崩溃提示）
+- **THEN** 前台获焦期间抑制重复委托气泡；非委托气泡清空最近委托目标群记录，点击非委托气泡不会跳转到旧委托群
