@@ -71,9 +71,10 @@ fn build(browser: bool, providers: &Value) -> Value {
             provider["description"].as_str().unwrap_or("")
         ));
     }
+    // web_fetch only depends on the target URL and SSRF checks, never on a search
+    // backend, so it stays in BASE and in every discover path.
     if names.is_empty() {
         catalog.as_object_mut().unwrap().remove("web_search");
-        catalog.as_object_mut().unwrap().remove("web_fetch");
     } else {
         let tool = &mut catalog["web_search"];
         tool["description"] = json!(description);

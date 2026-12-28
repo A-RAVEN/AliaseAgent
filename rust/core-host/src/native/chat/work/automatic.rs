@@ -23,6 +23,8 @@ pub(in crate::native::chat) fn supports(name: &str) -> bool {
             | "generate_video"
             | "generate_image"
             | "get_current_time"
+            | "web_fetch"
+            | "web_search"
     )
 }
 

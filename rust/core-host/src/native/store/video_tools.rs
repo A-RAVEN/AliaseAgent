@@ -152,6 +152,26 @@ pub(super) fn save(
     Ok(())
 }
 
+/// Read-only `toolStates.web_search` shared by `template.list` and `member_info`.
+/// Availability comes from the dynamic catalog, so a template choice never
+/// exposes `web_search` while no search backend is configured.
+pub(super) fn web_search_state(template_tools: &Value, search_available: bool) -> Value {
+    let selected = template_tools
+        .as_array()
+        .is_some_and(|items| items.iter().any(|item| item == "web_search"));
+    if !search_available {
+        return json!({"available":false,"defaultEnabled":false,"enabled":false,
+            "source":"default","reason":"未配置可用搜索后端（支持 deepseek、zhipuai、kimi）"});
+    }
+    if selected {
+        json!({"available":true,"defaultEnabled":false,"enabled":true,
+            "source":"explicit","reason":"已启用"})
+    } else {
+        json!({"available":true,"defaultEnabled":false,"enabled":false,
+            "source":"default","reason":"模板未启用"})
+    }
+}
+
 pub(in crate::native) fn resolve(cfg: &Value, t: &Value) -> Value {
     let mut result = t["tools"].as_array().cloned().unwrap_or_default();
     result.retain(|v| {
@@ -244,6 +264,10 @@ pub(in crate::native) fn resolve(cfg: &Value, t: &Value) -> Value {
             "enabled":enabled,"available":true,"defaultEnabled":default,
             "reason":if enabled {""} else if choice.is_some() {"已关闭"} else {"沿用原工具限制"}});
     }
+    // Read-only diagnostic: never part of NAMES/AUDIO/CROSS, toolOverrides or
+    // the resolved tool list, so saved template choices stay untouched.
+    states["web_search"] =
+        web_search_state(&t["tools"], crate::native::tools::available("web_search"));
     json!({"tools":result,"toolOverrides":settings,"toolStates":states})
 }
 

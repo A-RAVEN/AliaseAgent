@@ -156,7 +156,8 @@ fn seed(db: &Connection) {
 
 #[test]
 fn rc5_conditional_tool_catalog_agrees_across_cli_validation_and_model_definitions() {
-    // Fixtures do not load a native DLL. Only unconditional tools may appear.
+    // Fixtures do not load a native DLL. Only unconditional tools may appear,
+    // and web_fetch is unconditional even without any search backend.
     let dir = Temp::new();
     let core = super::super::fixture::core(&dir.0);
     let settings = json!({"providers":{"p":{"api_key":"placeholder","provider_id":"p-id"}},
@@ -167,17 +168,36 @@ fn rc5_conditional_tool_catalog_agrees_across_cli_validation_and_model_definitio
     let config_view = config::handle(&core, "config.get", &json!({})).unwrap();
     let tools = strings(&listing["tools"], "tools").unwrap();
     assert_eq!(listing["tools"], config_view["tools"]);
+    // web_fetch stays, web_search stays hidden, browser detection failed.
+    assert!(tools.contains(&"web_fetch".to_owned()));
+    assert!(!tools.contains(&"web_search".to_owned()));
+    assert!(tools.iter().all(|name| !name.starts_with("browser_")));
     // An existing template must not lose its saved choices when unavailable.
     assert_eq!(listing["templates"][0]["tools"], json!(["web_search"]));
+    let unavailable_state = json!({"available":false,"defaultEnabled":false,"enabled":false,
+        "source":"default","reason":"未配置可用搜索后端（支持 deepseek、zhipuai、kimi）"});
+    assert_eq!(
+        listing["templates"][0]["toolStates"]["web_search"],
+        unavailable_state
+    );
+    let mut web = vec![];
     let mut grouped = vec![];
     for group in listing["toolGroups"].as_array().unwrap() {
-        assert!(!matches!(group["id"].as_str(), Some("browser" | "web")));
+        let id = group["id"].as_str().unwrap_or_default();
+        assert_ne!(id, "browser");
         let entries = group["tools"].as_array().unwrap();
         assert!(!entries.is_empty());
         for item in entries {
-            grouped.push(item["name"].as_str().unwrap().to_owned());
+            let name = item["name"].as_str().unwrap();
+            if id == "web" {
+                web.push(name.to_owned());
+            }
+            grouped.push(name.to_owned());
         }
     }
+    // The web group keeps only web_fetch while no search backend is configured.
+    web.sort();
+    assert_eq!(web, vec!["web_fetch"]);
     grouped.sort();
     assert_eq!(grouped, tools);
     let suggested = strings(
@@ -189,13 +209,19 @@ fn rc5_conditional_tool_catalog_agrees_across_cli_validation_and_model_definitio
     let defs = super::super::tools::definitions(&[
         "web_search".into(),
         "read_file".into(),
+        "web_fetch".into(),
         "browser_click".into(),
     ]);
-    assert_eq!(defs.as_array().unwrap().len(), 1);
-    assert_eq!(defs[0]["name"], "read_file");
+    let defined: Vec<_> = defs
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|tool| tool["name"].as_str().unwrap())
+        .collect();
+    assert_eq!(defined, vec!["read_file", "web_fetch"]);
+    // template.save accepts web_fetch but still refuses web_search at the CLI boundary.
     for unavailable in [
         "web_search",
-        "web_fetch",
         "browser_snapshot",
         "mcp__s__tool",
         "group_route",
@@ -206,6 +232,70 @@ fn rc5_conditional_tool_catalog_agrees_across_cli_validation_and_model_definitio
         assert!(error.message.contains(unavailable));
     }
     assert_eq!(fs::read(&core.config).unwrap(), before);
+}
+
+#[test]
+fn web_search_state_covers_availability_and_template_selection() {
+    let without = json!(["read_file", "web_fetch"]);
+    let selected = json!(["read_file", "web_search"]);
+    let unavailable = json!({"available":false,"defaultEnabled":false,"enabled":false,
+        "source":"default","reason":"未配置可用搜索后端（支持 deepseek、zhipuai、kimi）"});
+    // Without a usable backend the template choice never enables the tool.
+    assert_eq!(video_tools::web_search_state(&without, false), unavailable);
+    assert_eq!(video_tools::web_search_state(&selected, false), unavailable);
+    assert_eq!(video_tools::web_search_state(&Value::Null, false), unavailable);
+    // With a usable backend only an explicit template selection enables it.
+    assert_eq!(
+        video_tools::web_search_state(&selected, true),
+        json!({"available":true,"defaultEnabled":false,"enabled":true,"source":"explicit","reason":"已启用"})
+    );
+    assert_eq!(
+        video_tools::web_search_state(&without, true),
+        json!({"available":true,"defaultEnabled":false,"enabled":false,"source":"default","reason":"模板未启用"})
+    );
+    assert_eq!(video_tools::web_search_state(&Value::Null, true)["enabled"], false);
+}
+
+#[tokio::test]
+async fn web_fetch_template_saves_without_search_and_tool_states_match_member_info() {
+    let dir = Temp::new();
+    let core = super::super::fixture::core(&dir.0);
+    let settings = json!({
+        "providers":{"p":{"api_key":"placeholder","provider_id":"p-id",
+            "models":[{"id":"m","context_window":8000}]}},
+        "agent_types":{"general":{"provider":"p","model":"m","max_context_tokens":8000,"tools":["read_file"]}}
+    });
+    config::write(&core.config, &settings).unwrap();
+    let saved = config::handle(&core, "template.save", &json!({
+        "name":"fetcher","provider":"p","model":"m","tools":["read_file","web_fetch"]
+    })).unwrap();
+    let expected = json!({"available":false,"defaultEnabled":false,"enabled":false,
+        "source":"default","reason":"未配置可用搜索后端（支持 deepseek、zhipuai、kimi）"});
+    let states = saved["template"]["toolStates"].clone();
+    assert_eq!(states["web_search"], expected);
+    let saved_tools = strings(&saved["template"]["tools"], "tools").unwrap();
+    assert!(saved_tools.contains(&"web_fetch".to_owned()));
+    assert!(!saved_tools.contains(&"web_search".to_owned()));
+    // web_search is a read-only diagnostic, never a selectable override.
+    assert!(saved["template"]["toolOverrides"].get("web_search").is_none());
+    let group = super::handle(&core, "group.create", &json!({"owner":{"templateName":"fetcher"}}))
+        .await
+        .unwrap()
+        .unwrap();
+    let sid = group["group"]["id"].as_str().unwrap().to_owned();
+    let mid = group["group"]["ownerMemberId"].as_str().unwrap().to_owned();
+    let listing = config::handle(&core, "template.list", &json!({})).unwrap();
+    let row = listing["templates"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|template| template["name"] == "fetcher")
+        .unwrap();
+    assert_eq!(row["toolStates"], states);
+    assert_eq!(row["toolStates"]["web_search"], expected);
+    let info = super::super::chat::member_info(&core, &sid, &mid).unwrap();
+    assert_eq!(info["toolStates"], row["toolStates"]);
+    assert_eq!(info["toolStates"]["web_search"], expected);
 }
 
 #[test]

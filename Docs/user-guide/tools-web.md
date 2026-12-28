@@ -8,7 +8,9 @@
 
 ## 一个前提：搜索要花钱的服务
 
-`web_search` 和 `web_fetch` **只有在你配置了至少一家搜索服务时才会出现**。配置里没写 `search` 这一块，模型就没有这两个工具可用（它当然也不会知道外面发生了什么）。
+`web_search` **只有在你配置了至少一家搜索服务时才会出现**。配置里没写 `search` 这一块（或搜索基础设施初始化失败），模型就没有 `web_search` 可用；模板里的只读状态 `toolStates.web_search` 也会标成 `available: false`，原因写的是「未配置可用搜索后端（支持 deepseek、zhipuai、kimi）」。
+
+`web_fetch` **不依赖搜索配置**：一家搜索服务都没配，它照样出现在工具目录里，可以直接在模板里勾选使用（抓取仍受既有 SSRF 规则约束，内网与本机地址一律拒绝）。
 
 可配的服务（见 [配置](configuration.md)）：
 
@@ -111,7 +113,8 @@
 
 | 卡片上的结果 | 含义 | 怎么办 |
 |---|---|---|
-| `No search providers configured` | 一家搜索服务都没配 | 在配置里加 `deepseek`（哪怕是空的）、`zhipuai` 或 `kimi`，重启应用 |
+| `No search providers configured: configure search.deepseek, search.zhipuai, or search.kimi in config.json` | 一家搜索服务都没配 | 在配置里加 `search.deepseek`（哪怕是空的）、`search.zhipuai` 或 `search.kimi`（后两家要 `api_key`），重启应用 |
+| `None of the requested providers are configured` + `; available: <后端名>` | 这次点名要的后端都不在已配置清单里（`available:` 后面只列后端名，不会带密钥或地址） | 改用 `available:` 里列出的后端，或把点名的后端补上配置。`web_fetch` 不受影响，不需要任何搜索配置 |
 | `Search query is empty` | 搜索词是空的（模型调用出错，很少见） | 重说一次你的问题 |
 | `All providers failed: <服务名>: <原因>` | 搜索服务都不通：key 无效、欠费、超时、网络不通 | 按冒号后面的原因查；key 或余额问题要自己去服务商那边处理 |
 | `All providers failed: deepseek: 这次调用没有触发服务端搜索（返回里没有 web_search_tool_result 块）（本次使用的地址：<地址>）` | DeepSeek 那边这次**压根没做搜索**（常见原因：`base_url` 指向的端点不支持服务端搜索） | 看括号里的**地址**是不是 DeepSeek 的；不是就在 `search.deepseek.base_url` 里单独指定 |
@@ -163,9 +166,9 @@ python scripts/deepseek_search_probe.py
 
 ## 限制
 
-- **联网要花钱**：搜索和抓取都要消耗搜索服务那边的额度；走 DeepSeek 那一份则算进你的模型账单（一次搜索 = 一次完整模型调用，实测 4 到 5.5 秒、约 7000 输入 + 1100 输出 token）。
+- **联网要花钱**：`web_search` 搜索要消耗搜索服务那边的额度；走 DeepSeek 那一份则算进你的模型账单（一次搜索 = 一次完整模型调用，实测 4 到 5.5 秒、约 7000 输入 + 1100 输出 token）；`web_fetch` 抓取本身不消耗搜索服务额度。
 - **抓不了内网和本机地址**：本机服务、路由器管理页面这类网址一律被拒。
-- **搜索只走你配的服务**：一家都没配就没有搜索工具（支持 `deepseek`、`zhipuai`、`kimi`）。
+- **搜索只走你配的服务**：一家都没配就没有 `web_search` 工具（支持 `search.deepseek`、`search.zhipuai`、`search.kimi`）；`web_fetch` 不靠搜索配置，一直可用。
 - **第 `deepseek` 这一路复用的前提是地址指向 DeepSeek**：只要用到了你 `providers` 里那把密钥或那个地址（也就是你没把 `search.deepseek` 的 `api_key` 与 `base_url` 两样都写全），地址不是 DeepSeek 时它就不出现、也不发请求（见上面那条安全规矩）。自己两样都写全时按你写的走 —— 地址写错会在错误说明里看到它。
 - **`web_fetch` 抓的是正文文本**，不是网页原样；需要看页面结构时它帮不上忙（那种场合用 [浏览器工具](tools-browser.md)）。
 - **结果不一定准**：搜索和抓取的内容来自公网，模型会照抄其中的说法。

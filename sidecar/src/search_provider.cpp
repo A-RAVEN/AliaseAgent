@@ -417,7 +417,11 @@ std::string dispatch_web_search(const std::string& request_json) {
     // provider network I/O and std::future waits/destruction OUTSIDE the lock.
     auto all_providers = get_configured_providers();
     if (all_providers.empty()) {
-      return error_json("No search providers configured");
+      // Keep the original prefix and name only the configurable backend keys so
+      // the message stays actionable without ever echoing credentials.
+      return error_json(
+          "No search providers configured: configure search.deepseek, search.zhipuai, "
+          "or search.kimi in config.json");
     }
 
     // Filter to requested providers (or use all if none specified)
@@ -437,7 +441,14 @@ std::string dispatch_web_search(const std::string& request_json) {
     }
 
     if (selected.empty()) {
-      return error_json("None of the requested providers are configured");
+      // Only backend names may appear here: never echo keys, models or base URLs.
+      std::string available;
+      for (auto& provider : all_providers) {
+        if (!available.empty()) available += ", ";
+        available += provider->name();
+      }
+      return error_json("None of the requested providers are configured; available: " +
+                        available);
     }
 
     // Per-provider timeout is set inside each provider's search() implementation.

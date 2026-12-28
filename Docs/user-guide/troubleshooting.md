@@ -31,7 +31,9 @@ Windows 上就是 `C:\Users\你的名字\.aliasagent\logs\sidecar.log`。应用�
 | 在文件夹选择框里点「选择此目录」后框内提示「不存在」/「不可用」 | 该目录不可用（被删了、没有访问权限，或不是目录） | 在框里换一个目录再确认（框不会自动关，已保存的路径也没变）；路径是默认根 + 软围栏，不是沙箱，`run_command` 仍以你的权限执行、不可撤销，详见 [web 核心](web-core-shim.md) |
 | 在文件夹选择框的地址栏输入路径后回车，框内提示「读取目录失败：…不存在 / 不是目录 / 绝对路径」 | 地址栏输入的路径不可用（打错、相对路径、指向文件）。核心拒绝后**不会跳转** | 改对再回车，或直接点选目录；框内列表与地址栏仍停在原文件夹，已保存的工作路径不受影响 |
 | 工具卡片结果里有 `Cannot edit binary or non-text file` | 文件开头含 NUL 字节，可能是二进制文件或 UTF-16 文本 | 核对文件类型和编码。文本可以另存为 UTF-8 后再读写，二进制文件请用支持该格式的工具处理 |
-| 工具卡片结果是 `No search providers configured` | 一家搜索服务都没配，模型却在搜 | 在配置里加 `zhipuai` 或 `kimi` 的 `api_key`。详见 [联网工具](tools-web.md) |
+| 工具卡片结果是 `No search providers configured: configure search.deepseek, search.zhipuai, or search.kimi in config.json` | 一家搜索服务都没配，模型却在搜 | 在配置里加 `search.deepseek`（模型本身走 DeepSeek 时可写空对象）、`search.zhipuai` 或 `search.kimi` 的 `api_key`。详见 [联网工具](tools-web.md) |
+| 工具卡片结果是 `None of the requested providers are configured; available: <后端名>` | 点名要的后端都没配；`available:` 后面只列当前已配置的后端名 | 按 `available:` 里列出的后端重试，或补齐点名的后端配置。`web_fetch` 不需要搜索配置，照样可用 |
+| 模板列表里 `toolStates.web_search` 为 `available: false`，原因是「未配置可用搜索后端（支持 deepseek、zhipuai、kimi）」 | 未配置任何可用搜索后端，`web_search` 按设计不对模型暴露 | 要搜索就按 `search.deepseek` / `search.zhipuai` / `search.kimi` 配一家；只想抓网页不需要它，`web_fetch` 独立可用 |
 | 工具卡片结果是 `Fetch failed: internal address not allowed` | 想抓本机或内网地址，被拒了 | 这是**故意拦的**；换成公网地址 |
 | 模型完全不知道有浏览器工具 | 启动探测没通过（缺 Playwright / 没有可用的 Edge 或 Chromium） | 装好后重启应用。详见 [浏览器工具](tools-browser.md) |
 | 弹出一个浏览器窗口自己在动 | 模型在用浏览器工具，**设计如此** | 不用管，也别手动关那个窗口（关了下一步会重开） |

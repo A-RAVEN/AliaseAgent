@@ -1,0 +1,256 @@
+name: Windows Release
+
+# Manual, draft-by-default Windows x64 release. Nothing runs on push or tags.
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Release version in semver form, for example 1.8.2 or 1.9.0-rc.1'
+        required: true
+        type: string
+      draft:
+        description: 'Create the GitHub Release as a draft (fail-closed default)'
+        required: true
+        type: boolean
+        default: true
+      prerelease:
+        description: 'Mark the GitHub Release as a prerelease'
+        required: false
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
+
+defaults:
+  run:
+    shell: pwsh
+
+concurrency:
+  group: windows-release
+  cancel-in-progress: false
+
+jobs:
+  windows-release:
+    runs-on: windows-latest
+    env:
+      RELEASE_VERSION: ${{ inputs.version }}
+      RELEASE_DRAFT: ${{ inputs.draft }}
+      RELEASE_PRERELEASE: ${{ inputs.prerelease }}
+      RELEASE_TARGET: ${{ github.sha }}
+    steps:
+      - name: Validate dispatch inputs
+        run: |
+          $version = $env:RELEASE_VERSION
+          if ($version -cnotmatch '\A[0-9]+\.[0-9]+\.[0-9]+(?:-[0-9A-Za-z]+(?:[.-][0-9A-Za-z]+)*)?\z') {
+            throw "Invalid version input '$version'. Use semver such as 1.8.2 or 1.9.0-rc.1."
+          }
+          foreach ($name in 'RELEASE_DRAFT', 'RELEASE_PRERELEASE') {
+            $value = [Environment]::GetEnvironmentVariable($name)
+            if ($value -cnotmatch '\A(true|false)\z') {
+              throw "Invalid $name value '$value'. Expected true or false."
+            }
+          }
+          Write-Output "Validated release inputs: version=$version draft=$env:RELEASE_DRAFT prerelease=$env:RELEASE_PRERELEASE"
+
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up .NET
+        uses: actions/setup-dotnet@v4
+        with:
+          global-json-file: global.json
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: stable
+          targets: x86_64-pc-windows-msvc
+
+      - name: Verify Rust version
+        run: |
+          $rustcVersion = (& rustc --version) -join ' '
+          if ($LASTEXITCODE -ne 0) { throw 'rustc --version failed.' }
+          if ($rustcVersion -notmatch 'rustc (\d+)\.(\d+)') { throw "Unexpected rustc version output: $rustcVersion" }
+          $major = [int]$Matches[1]
+          $minor = [int]$Matches[2]
+          if ($major -lt 1 -or ($major -eq 1 -and $minor -lt 85)) {
+            throw "Rust 1.85 or newer is required for edition 2024; found: $rustcVersion"
+          }
+          $installedTargets = (& rustup target list --installed) -join ' '
+          if ($installedTargets -notmatch 'x86_64-pc-windows-msvc') {
+            throw "Rust target x86_64-pc-windows-msvc is required: $installedTargets"
+          }
+          Write-Output $rustcVersion
+
+      - name: Cache Cargo downloads and target
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            rust/target
+          key: ${{ runner.os }}-cargo-${{ hashFiles('rust/Cargo.lock') }}
+          restore-keys: |
+            ${{ runner.os }}-cargo-
+
+      - name: Configure vcpkg root
+        run: |
+          if ([string]::IsNullOrWhiteSpace($env:VCPKG_INSTALLATION_ROOT)) {
+            throw 'VCPKG_INSTALLATION_ROOT is not set on this runner.'
+          }
+          $vcpkgRoot = [IO.Path]::GetFullPath($env:VCPKG_INSTALLATION_ROOT).TrimEnd('\')
+          if (!(Test-Path -LiteralPath (Join-Path $vcpkgRoot 'vcpkg.exe') -PathType Leaf)) {
+            throw "vcpkg.exe was not found under $vcpkgRoot"
+          }
+          "VCPKG_ROOT=$vcpkgRoot" | Add-Content -LiteralPath $env:GITHUB_ENV -Encoding utf8
+          Write-Output "VCPKG_ROOT=$vcpkgRoot"
+
+      - name: Cache vcpkg installed packages
+        uses: actions/cache@v4
+        with:
+          # GitHub-hosted windows runners keep vcpkg at VCPKG_INSTALLATION_ROOT.
+          path: ${{ env.VCPKG_ROOT }}\installed
+          key: ${{ runner.os }}-vcpkg-x64-windows-curl-schannel-zlib-v1
+          restore-keys: |
+            ${{ runner.os }}-vcpkg-x64-windows-
+
+      - name: Install native dependencies with vcpkg
+        run: |
+          $vcpkg = Join-Path $env:VCPKG_ROOT 'vcpkg.exe'
+          & $vcpkg install 'curl[schannel]:x64-windows' 'zlib:x64-windows'
+          if ($LASTEXITCODE -ne 0) { throw "vcpkg install failed with exit code $LASTEXITCODE." }
+          Write-Output 'vcpkg installed curl[schannel]:x64-windows and zlib:x64-windows.'
+
+      - name: Install pinned ripgrep into tools
+        env:
+          RIPGREP_ARCHIVE_URL: 'https://github.com/BurntSushi/ripgrep/releases/download/14.1.1/ripgrep-14.1.1-x86_64-pc-windows-msvc.zip'
+          RIPGREP_ARCHIVE_SHA256: 'd0f534024c42afd6cb4d38907c25cd2b249b79bbe6cc1dbee8e3e37c2b6e25a1'
+        run: |
+          $archive = Join-Path $env:RUNNER_TEMP 'ripgrep-14.1.1-x86_64-pc-windows-msvc.zip'
+          Invoke-WebRequest -Uri $env:RIPGREP_ARCHIVE_URL -OutFile $archive -UseBasicParsing
+          $actualSha256 = (Get-FileHash -LiteralPath $archive -Algorithm SHA256).Hash.ToLowerInvariant()
+          if ($actualSha256 -cne $env:RIPGREP_ARCHIVE_SHA256) {
+            throw "ripgrep archive SHA-256 mismatch: expected $($env:RIPGREP_ARCHIVE_SHA256) but got $actualSha256"
+          }
+          $extractRoot = Join-Path $env:RUNNER_TEMP 'ripgrep-14.1.1'
+          if (Test-Path -LiteralPath $extractRoot) { Remove-Item -LiteralPath $extractRoot -Recurse -Force }
+          Add-Type -AssemblyName System.IO.Compression.FileSystem
+          [System.IO.Compression.ZipFile]::ExtractToDirectory($archive, $extractRoot)
+          $rgFiles = @(Get-ChildItem -LiteralPath $extractRoot -Recurse -File -Filter 'rg.exe')
+          if ($rgFiles.Count -ne 1) { throw "Expected exactly one rg.exe in the ripgrep archive, found $($rgFiles.Count)." }
+          $toolsDirectory = Join-Path $env:GITHUB_WORKSPACE 'tools'
+          New-Item -ItemType Directory -Force -Path $toolsDirectory | Out-Null
+          Copy-Item -LiteralPath $rgFiles[0].FullName -Destination (Join-Path $env:GITHUB_WORKSPACE 'tools/rg.exe') -Force
+          Write-Output "Installed tools/rg.exe from the pinned ripgrep archive ($($rgFiles[0].Length) bytes)."
+
+      - name: Cache ffmpeg decoder archive
+        uses: actions/cache@v4
+        with:
+          path: build/ffmpeg-win64.zip
+          key: ${{ runner.os }}-ffmpeg-win64-${{ hashFiles('scripts/windows_decoder.json') }}
+          restore-keys: |
+            ${{ runner.os }}-ffmpeg-win64-
+
+      - name: Build release directory
+        run: |
+          $outputRoot = Join-Path $env:GITHUB_WORKSPACE 'build/windows-release'
+          & (Join-Path $env:GITHUB_WORKSPACE 'scripts/build_windows_release.ps1') -Version $env:RELEASE_VERSION -OutputRoot $outputRoot
+          $programRoot = Join-Path $outputRoot "AliasAgent-$($env:RELEASE_VERSION)-win-x64"
+          if (!(Test-Path -LiteralPath (Join-Path $programRoot 'release-manifest.json') -PathType Leaf)) {
+            throw "build_windows_release.ps1 did not produce $programRoot"
+          }
+          "RELEASE_PROGRAM_ROOT=$programRoot" | Add-Content -LiteralPath $env:GITHUB_ENV -Encoding utf8
+          Write-Output "Built $programRoot"
+
+      - name: Run desktop shell selftest
+        run: |
+          $desktop = Join-Path $env:RELEASE_PROGRAM_ROOT 'AliasAgent.Desktop.exe'
+          if (!(Test-Path -LiteralPath $desktop -PathType Leaf)) { throw "Missing desktop shell: $desktop" }
+          $stdoutFile = Join-Path $env:RUNNER_TEMP 'aliasagent-selftest.stdout.txt'
+          $stderrFile = Join-Path $env:RUNNER_TEMP 'aliasagent-selftest.stderr.txt'
+          $process = Start-Process -FilePath $desktop -ArgumentList '--selftest' -Wait -PassThru -NoNewWindow `
+            -RedirectStandardOutput $stdoutFile -RedirectStandardError $stderrFile
+          $standardOutput = if (Test-Path -LiteralPath $stdoutFile) { Get-Content -LiteralPath $stdoutFile -Raw } else { '' }
+          $standardError = if (Test-Path -LiteralPath $stderrFile) { Get-Content -LiteralPath $stderrFile -Raw } else { '' }
+          if ($standardOutput) { Write-Output $standardOutput }
+          if ($process.ExitCode -ne 0) {
+            if ($standardError) { [Console]::Error.WriteLine($standardError) }
+            throw "AliasAgent.Desktop.exe --selftest failed with exit code $($process.ExitCode)."
+          }
+          Write-Output 'Desktop shell selftest passed.'
+
+      - name: Verify bundled CLI help
+        run: |
+          $cli = Join-Path $env:RELEASE_PROGRAM_ROOT 'aliasagent.exe'
+          $helpLines = & $cli --help
+          if ($LASTEXITCODE -ne 0) { throw "aliasagent.exe --help failed with exit code $LASTEXITCODE." }
+          $helpLines | Select-Object -First 5 | ForEach-Object { Write-Output $_ }
+
+      - name: Package release archives with round-trip verification
+        run: |
+          $packageDirectory = Join-Path $env:GITHUB_WORKSPACE 'build/release-packages'
+          & (Join-Path $env:GITHUB_WORKSPACE 'scripts/package_windows_release_zip.ps1') -ProgramRoot $env:RELEASE_PROGRAM_ROOT -OutputDirectory $packageDirectory -VerifyRoundTrip
+
+      - name: Read package hashes
+        run: |
+          $packageDirectory = Join-Path $env:GITHUB_WORKSPACE 'build/release-packages'
+          $directoryName = "AliasAgent-$($env:RELEASE_VERSION)-win-x64"
+          $zipFile = "$directoryName.zip"
+          $sha256File = "$zipFile.sha256"
+          $hashesFile = "$directoryName-hashes.json"
+          $hashesPath = Join-Path $packageDirectory $hashesFile
+          if (!(Test-Path -LiteralPath $hashesPath -PathType Leaf)) { throw "Missing package hashes file: $hashesPath" }
+          $hashes = Get-Content -LiteralPath $hashesPath -Raw | ConvertFrom-Json
+          if ($hashes.version -cne $env:RELEASE_VERSION -or $hashes.zipFile -cne $zipFile) {
+            throw "Package hashes do not match release version $($env:RELEASE_VERSION)."
+          }
+          $lines = @(
+            "RELEASE_PACKAGE_DIR=$packageDirectory"
+            "RELEASE_ZIP_FILE=$zipFile"
+            "RELEASE_SHA256_FILE=$sha256File"
+            "RELEASE_HASHES_FILE=$hashesFile"
+            "RELEASE_ZIP_SHA256=$($hashes.zipSha256)"
+            "RELEASE_MANIFEST_SHA256=$($hashes.manifestSha256)"
+            "RELEASE_CLI_SHA256=$($hashes.cliSha256)"
+          )
+          $lines | Add-Content -LiteralPath $env:GITHUB_ENV -Encoding utf8
+          $lines | ForEach-Object { Write-Output $_ }
+
+      - name: Create GitHub Release draft
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          $packageDirectory = $env:RELEASE_PACKAGE_DIR
+          $zipPath = Join-Path $packageDirectory $env:RELEASE_ZIP_FILE
+          $shaPath = Join-Path $packageDirectory $env:RELEASE_SHA256_FILE
+          $hashesPath = Join-Path $packageDirectory $env:RELEASE_HASHES_FILE
+          foreach ($artifact in @($zipPath, $shaPath, $hashesPath)) {
+            if (!(Test-Path -LiteralPath $artifact -PathType Leaf)) { throw "Missing release artifact: $artifact" }
+          }
+          $notesFile = Join-Path $env:RUNNER_TEMP 'aliasagent-release-notes.md'
+          $notes = @(
+            "AliasAgent v$($env:RELEASE_VERSION)"
+            ''
+            '由手动 workflow_dispatch 构建生成的草稿：CI 草稿须经独立验收后方可对外发布。'
+            ''
+            "- Commit: $($env:RELEASE_TARGET)"
+            "- ZIP: $($env:RELEASE_ZIP_FILE)"
+            "- ZIP SHA-256: $($env:RELEASE_ZIP_SHA256)"
+            "- release-manifest.json SHA-256: $($env:RELEASE_MANIFEST_SHA256)"
+            "- aliasagent.exe SHA-256: $($env:RELEASE_CLI_SHA256)"
+          )
+          [IO.File]::WriteAllText($notesFile, ($notes -join "`n") + "`n", [Text.UTF8Encoding]::new($false))
+          $ghArguments = @('release', 'create', "v$($env:RELEASE_VERSION)", '--target', $env:RELEASE_TARGET, '--title', "AliasAgent v$($env:RELEASE_VERSION)", '--notes-file', $notesFile)
+          if ($env:RELEASE_DRAFT -cne 'false') { $ghArguments += '--draft' }
+          if ($env:RELEASE_PRERELEASE -ceq 'true') { $ghArguments += '--prerelease' }
+          & gh @ghArguments $zipPath $shaPath $hashesPath
+          if ($LASTEXITCODE -ne 0) { throw "gh release create failed with exit code $LASTEXITCODE." }
+          Write-Output "gh release create requested for v$($env:RELEASE_VERSION) (draft=$($env:RELEASE_DRAFT), prerelease=$($env:RELEASE_PRERELEASE))."

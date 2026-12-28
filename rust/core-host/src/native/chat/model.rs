@@ -8,7 +8,52 @@ mod group_prompts;
 pub(super) mod recovery;
 pub(super) mod media;
 pub(super) mod projection;
-pub(super) use projection::{history, render_row, validate_attachment};
+pub(super) use projection::{render_row, validate_attachment};
+
+// Scope the rows before parsing any tool result or historical attachment.
+// A lease may include its own later tool rounds, never another request's
+// subsequently accepted user text or a different author's private activity.
+// `min_seq`/`max_seq` only narrow the read range; the lease, the member's
+// `history_after_seq` and every row visibility check stay exactly the same.
+pub(in crate::native::chat) fn history(
+    turn: &Turn,
+    conn: &Connection,
+) -> Result<Vec<Value>, RpcError> {
+    history_range(turn, conn, None, None)
+}
+pub(in crate::native::chat) fn history_range(
+    turn: &Turn,
+    conn: &Connection,
+    min_seq: Option<i64>,
+    max_seq: Option<i64>,
+) -> Result<Vec<Value>, RpcError> {
+    let visibility = turn.lease["visibilitySeq"].as_i64();
+    let mut rows = projection::history_range(
+        conn,
+        &turn.sid,
+        turn.member(),
+        visibility,
+        min_seq,
+        max_seq,
+    )?;
+    if let Some(mid) = turn.member()
+        && rows.iter().any(|row| {
+            row["toolCalls"].as_array().is_some_and(|calls| {
+                calls.iter().any(|call| {
+                    call["name"] == "read_context_source"
+                        || call["toolName"] == "read_context_source"
+                })
+            })
+        })
+        && !Config::load_from(&turn.core, &turn.sid, Some(mid), Some(conn))?
+            .names
+            .iter()
+            .any(|s| s == "read_context_source")
+    {
+        recall::revalidate(conn, &turn.sid, mid, &mut rows, false, visibility)?;
+    }
+    Ok(rows)
+}
 
 #[derive(Clone)]
 pub(super) struct Config {
@@ -3101,6 +3146,101 @@ mod dispatch_tests {
         work::surface(&mut pturn, &pcfg, &mut psys, &mut pdefs).unwrap();
         let pdesc = pdefs.as_array().unwrap().iter().find(|d| d["name"] == "group_work").unwrap()["description"].as_str().unwrap();
         assert!(!pdesc.contains("MCP"), "{pdesc}");
+    }
+
+    #[tokio::test]
+    async fn web_fetch_is_directly_usable_in_solo_auto_work_and_disclosed_before_claim_in_group() {
+        let scratch = Scratch::new();
+        let core = crate::native::fixture::core(&scratch.0);
+        let mut settings = store::load_config(&core).unwrap();
+        let prov = settings["agent_types"]["general"]["provider"].clone();
+        let mdl = settings["agent_types"]["general"]["model"].clone();
+        settings["agent_types"]["fetcher"] = json!({
+            "provider": prov,
+            "model": mdl,
+            "tools": ["web_fetch"]
+        });
+        std::fs::write(&core.config, settings.to_string()).unwrap();
+
+        // 1. Solo direct request: web_fetch enters automatic solo work surface directly; web_search stays absent.
+        let solo = store::handle(
+            &core,
+            "group.create",
+            &json!({
+                "title": "solo-fetch",
+                "owner": {"name": "小李", "templateName": "fetcher"},
+                "members": []
+            }),
+        )
+        .await
+        .unwrap()
+        .unwrap();
+        let sid = solo["group"]["id"].as_str().unwrap().to_owned();
+        let owner_id = solo["group"]["ownerMemberId"].as_str().unwrap().to_owned();
+        let receipt = Receipt {
+            client: "task".into(),
+            fingerprint: "sample".into(),
+            kind: "group",
+        };
+        ledger::accept(&core, &sid, Some("request"), &[], false, Some(&receipt), ledger::Target::Group).unwrap();
+        let mut turn = work_turn(&core, &sid, &owner_id);
+        turn.direct_owner = true;
+        let floor = std::sync::Arc::new(tokio::sync::Mutex::new(()));
+        turn.speech = Some(std::sync::Arc::new(speech::Speech::new(
+            floor.clone(),
+            speech::reserve(floor).await,
+            0,
+        )));
+        let cfg = Config::load(&core, &sid, Some(&owner_id)).unwrap();
+        let (mut sys, mut defs) = cfg.surface(&turn);
+        work::configure(&turn, &mut sys, &mut defs).unwrap();
+        work::describe_access(&turn, &cfg, &mut defs).unwrap();
+        work::surface(&mut turn, &cfg, &mut sys, &mut defs).unwrap();
+        let arr = defs.as_array().unwrap();
+        assert!(arr.iter().any(|d| d["name"] == "web_fetch"), "{arr:?}");
+        assert!(arr.iter().all(|d| d["name"] != "web_search"), "{arr:?}");
+
+        // 2. Multi-member group before claim: web_fetch stays gated, group_work discloses "读取网页".
+        let multi = store::handle(
+            &core,
+            "group.create",
+            &json!({
+                "title": "multi-fetch",
+                "clientRequestId": "multi-fetch-req",
+                "owner": {"name": "群主", "templateName": "general"},
+                "members": [{"name": "小李", "templateName": "fetcher"}]
+            }),
+        )
+        .await
+        .unwrap()
+        .unwrap();
+        let msid = multi["group"]["id"].as_str().unwrap().to_owned();
+        let mid = multi["group"]["members"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|m| m["name"] == "小李")
+            .unwrap()["id"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        let mut mturn = work_turn(&core, &msid, &mid);
+        mturn.lease["mode"] = json!("member");
+        let mcfg = Config::load(&core, &msid, Some(&mid)).unwrap();
+        let (mut msys, mut mdefs) = mcfg.surface(&mturn);
+        work::configure(&mturn, &mut msys, &mut mdefs).unwrap();
+        work::describe_access(&mturn, &mcfg, &mut mdefs).unwrap();
+        work::surface(&mut mturn, &mcfg, &mut msys, &mut mdefs).unwrap();
+        let marr = mdefs.as_array().unwrap();
+        assert!(marr.iter().all(|d| d["name"] != "web_fetch"), "{marr:?}");
+        let desc = marr
+            .iter()
+            .find(|d| d["name"] == "group_work")
+            .unwrap()["description"]
+            .as_str()
+            .unwrap();
+        assert!(desc.contains("读取网页"), "{desc}");
+        assert!(!desc.contains("网页搜索"), "{desc}");
     }
 
     #[tokio::test]

@@ -6,41 +6,18 @@ pub(in crate::native::chat) mod links;
 pub(super) use links::link_images;
 
 /// Scope the rows before parsing any tool result or historical attachment.
-/// A lease may include its own later tool rounds, never another request's
-/// subsequently accepted user text or a different author's private activity.
-pub(in crate::native::chat) fn history(
-    turn: &Turn,
-    conn: &Connection,
-) -> Result<Vec<Value>, RpcError> {
-    let mut rows = history_at(
-        conn,
-        &turn.sid,
-        turn.member(),
-        turn.lease["visibilitySeq"].as_i64(),
-    )?;
-    if let Some(mid) = turn.member()
-        && rows.iter().any(|row| {
-            row["toolCalls"].as_array().is_some_and(|calls| {
-                calls.iter().any(|call| {
-                    call["name"] == "read_context_source"
-                        || call["toolName"] == "read_context_source"
-                })
-            })
-        })
-        && !Config::load_from(&turn.core, &turn.sid, Some(mid), Some(conn))?
-            .names
-            .iter()
-            .any(|s| s == "read_context_source")
-    {
-        recall::revalidate(conn, &turn.sid, mid, &mut rows, false)?;
-    }
-    Ok(rows)
-}
-pub(in crate::native::chat) fn history_at(
+/// `visibility_limit` hides another author's later rows but always keeps the
+/// caller's own later tool rounds; the hard `min_seq`/`max_seq` bounds only
+/// narrow which rows are read, never which rows are visible. Every filter is
+/// row-local, so a bounded read returns exactly the full view's rows inside
+/// that sequence interval.
+pub(in crate::native::chat) fn history_range(
     conn: &Connection,
     sid: &str,
     member: Option<&str>,
-    limit: Option<i64>,
+    visibility_limit: Option<i64>,
+    min_seq: Option<i64>,
+    max_seq: Option<i64>,
 ) -> Result<Vec<Value>, RpcError> {
     let mut query=conn.prepare("SELECT m.id,m.seq,m.role,m.content,m.tool_calls,m.thinking_json,m.author,m.visibility,
         m.attachments,m.created_at,coalesce((SELECT label FROM history_labels WHERE message=m.id),g.name,CASE WHEN e.source='@caller' THEN '应用外参与者（非用户授权） '||e.name||' ['||e.id||']' ELSE '外部参与者 '||e.name END),m.display_parts,g.legacy_until_seq FROM messages m
@@ -48,8 +25,9 @@ pub(in crate::native::chat) fn history_at(
         LEFT JOIN external_participants e ON e.target=m.session_id AND e.id=m.author
         WHERE m.session_id=?1 AND (m.visibility='public' OR (m.author=?2 AND m.visibility='private-to-author'))
         AND (?2 IS NULL OR m.seq>coalesce((SELECT history_after_seq FROM group_members WHERE group_session_id=?1 AND id=?2),-1))
-        AND (?3 IS NULL OR m.seq<=?3 OR m.author=?2) ORDER BY m.seq,m.rowid")?;
-    let mut rows = query.query(params![sid, member, limit])?;
+        AND (?3 IS NULL OR m.seq<=?3 OR m.author=?2)
+        AND (?4 IS NULL OR m.seq>=?4) AND (?5 IS NULL OR m.seq<=?5) ORDER BY m.seq,m.rowid")?;
+    let mut rows = query.query(params![sid, member, visibility_limit, min_seq, max_seq])?;
     let mut out = Vec::new();
     while let Some(r) = rows.next()? {
         let id: String = r.get(0)?;
@@ -114,9 +92,20 @@ pub(in crate::native::chat) fn history_at(
                 }
             }
         }
-        recall::revalidate(conn, sid, mid, &mut out, true)?;
+        recall::revalidate(conn, sid, mid, &mut out, true, visibility_limit)?;
     }
     Ok(out)
+}
+// Compatibility wrapper kept for the existing test surface; production
+// callers now bound their read with `history_range`.
+#[allow(dead_code)]
+pub(in crate::native::chat) fn history_at(
+    conn: &Connection,
+    sid: &str,
+    member: Option<&str>,
+    limit: Option<i64>,
+) -> Result<Vec<Value>, RpcError> {
+    history_range(conn, sid, member, limit, None, None)
 }
 
 #[cfg(test)]

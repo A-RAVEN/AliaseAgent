@@ -374,6 +374,7 @@ pub(super) fn handle(core: &Core, method: &str, p: &Value) -> RpcResult {
                 busy()?;
             }
             let result = members::modify(&mut db, &cfg, &session, method, p)?;
+            chat::forget_prefixes(id);
             settings_event(core, id);
             Ok(result)
         }

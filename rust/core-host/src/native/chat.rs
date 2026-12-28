@@ -109,6 +109,7 @@ struct Slot {
     latest: Mutex<HashMap<String, Value>>,
     previous: Mutex<HashMap<String, usage::forecast::Previous>>,
     single: Mutex<Option<Pending>>,
+    prefixes: Mutex<HashMap<String, fold::Prefix>>,
     chain: AsyncMutex<group::Chain>,
 }
 impl Slot {
@@ -223,6 +224,13 @@ pub fn idle(sid: &str) -> Result<OwnedRwLockWriteGuard<()>, RpcError> {
 }
 pub fn forget(id: &str) {
     slots().lock().unwrap().remove(id);
+}
+
+/// A roster or identity change drops every cached prefix plan of the session.
+pub fn forget_prefixes(id: &str) {
+    if let Some(state) = slots().lock().unwrap().get(id) {
+        state.prefixes.lock().unwrap().clear();
+    }
 }
 
 /// Called only after the delete commits, while the writer lock still excludes new sends.

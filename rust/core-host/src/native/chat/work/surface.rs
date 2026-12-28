@@ -161,6 +161,8 @@ pub(in crate::native::chat) fn surface(
     let local = model::media::local_turn(turn, &c)?;
     let mut needs_work = false;
     let mut locked_command = false;
+    let mut locked_web_fetch = false;
+    let mut locked_web_search = false;
     let mut locked_mcp_register = false;
     let mut locked_mcp_list = false;
     let mut locked_mcp_tools = false;
@@ -297,6 +299,8 @@ pub(in crate::native::chat) fn surface(
             locked_command |= name == "run_command";
             if !has_work {
                 match name {
+                    "web_fetch" => locked_web_fetch = true,
+                    "web_search" => locked_web_search = true,
                     "mcp_register" | "mcp_register_stdio" | "mcp_register_http" => {
                         locked_mcp_register = true;
                     }
@@ -330,13 +334,20 @@ pub(in crate::native::chat) fn surface(
             let detail = work["description"].as_str().unwrap_or_default();
             let has_target_scope = !cross_group.is_empty();
             let has_mcp = locked_mcp_register || locked_mcp_list || locked_mcp_tools;
+            let has_web = locked_web_fetch || locked_web_search;
             let claim_available = actions.contains(&"claim");
             let solo_publish_first =
                 owner && !has_work && can_publish && !claim_available && !published_here && live.members.len() == 1;
-            let access = if create_child || has_target_scope || has_mcp || (locked_command && solo_publish_first) {
+            let access = if create_child || has_target_scope || has_mcp || has_web || (locked_command && solo_publish_first) {
                 let mut caps = Vec::new();
                 if locked_command {
                     caps.push("执行命令");
+                }
+                if locked_web_fetch {
+                    caps.push("读取网页");
+                }
+                if locked_web_search {
+                    caps.push("网页搜索");
                 }
                 if locked_mcp_register {
                     caps.push("接入或管理本机/远程 MCP 服务");

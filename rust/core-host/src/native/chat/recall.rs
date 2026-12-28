@@ -3,7 +3,10 @@
 use super::*;
 use std::collections::HashSet;
 mod sources;
-pub(super) use sources::{activate, check_upload, handle, revalidate, tool, validate_nodes};
+pub(super) use sources::{
+    activate, check_upload, contribution_summary, handle, handle_cached, revalidate, tool,
+    validate_nodes,
+};
 #[cfg(test)]
 pub(super) mod tests;
 

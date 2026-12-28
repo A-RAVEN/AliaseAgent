@@ -108,6 +108,73 @@ TEST_CASE("Dispatcher: all providers fail (no providers configured)", "[search_d
 }
 
 // ============================================================================
+// decouple-web-fetch-and-clarify-search-availability — 无可用后端时的可执行提示
+// ============================================================================
+
+TEST_CASE("Dispatcher: no providers error names configurable backends", "[search_dispatch]") {
+  struct ResetGuard {
+    ResetGuard() { set_test_providers({}); }
+    ~ResetGuard() { clear_test_providers(); }
+  } guard;
+
+  std::string result = dispatch_web_search(R"({"query":"test","depth":"basic","max_results":5})");
+  auto j = parse(result);
+  REQUIRE(j["ok"] == false);
+  const std::string error = j["error"].get<std::string>();
+  INFO("error = " << error);
+  // Original prefix stays stable for existing consumers.
+  REQUIRE(error.rfind("No search providers configured", 0) == 0);
+  REQUIRE(error.find("search.deepseek") != std::string::npos);
+  REQUIRE(error.find("search.zhipuai") != std::string::npos);
+  REQUIRE(error.find("search.kimi") != std::string::npos);
+  REQUIRE(error.find("config.json") != std::string::npos);
+}
+
+namespace {
+/// Provider whose description carries credentials-like text: only name() may
+/// ever appear in a dispatch error message.
+class NamedOnlyProvider : public ISearchProvider {
+  std::string name_;
+public:
+  explicit NamedOnlyProvider(std::string n) : name_(std::move(n)) {}
+  std::string name() const override { return name_; }
+  std::string description() const override {
+    return "api_key=sk-live-secret-do-not-echo base_url=https://secret.invalid/v1";
+  }
+  bool is_configured() const override { return true; }
+  ProviderResult search(const std::string&, const std::string&, int) override {
+    return {{}, {"unused", false}};
+  }
+};
+}  // namespace
+
+TEST_CASE("Dispatcher: unmatched providers error lists available names only",
+          "[search_dispatch]") {
+  struct ResetGuard {
+    ResetGuard() { set_test_providers({}); }
+    ~ResetGuard() { clear_test_providers(); }
+  } guard;
+
+  set_test_providers({std::make_shared<NamedOnlyProvider>("deepseek"),
+                      std::make_shared<NamedOnlyProvider>("kimi")});
+
+  std::string result = dispatch_web_search(R"({"query":"test","providers":["zhipuai"]})");
+  auto j = parse(result);
+  REQUIRE(j["ok"] == false);
+  const std::string error = j["error"].get<std::string>();
+  INFO("error = " << error);
+  // Original prefix stays stable; the suffix lists the configured backend names.
+  REQUIRE(error.rfind("None of the requested providers are configured", 0) == 0);
+  REQUIRE(error.find("; available: deepseek, kimi") != std::string::npos);
+  // Zero credential echo: neither api_key values nor base URLs.
+  REQUIRE(error.find("sk-live-secret-do-not-echo") == std::string::npos);
+  REQUIRE(error.find("secret.invalid") == std::string::npos);
+  REQUIRE(error.find("api_key") == std::string::npos);
+  REQUIRE(error.find("base_url") == std::string::npos);
+  REQUIRE(error.find("zhipuai") == std::string::npos);
+}
+
+// ============================================================================
 // 9.2a — Parallel dispatch: one success, one fail
 // ============================================================================
 

@@ -33,7 +33,7 @@
 | [context-compaction](cases/context-compaction.md) | 146 | 2 | 148 |
 | [context-handle](cases/context-handle.md) | 28 | 0 | 28 |
 | [context-occupancy-ring](cases/context-occupancy-ring.md) | 28 | 0 | 28 |
-| [context-source-recall](cases/context-source-recall.md) | 5 | 1 | 6 |
+| [context-source-recall](cases/context-source-recall.md) | 6 | 0 | 6 |
 | [core-health-monitoring](cases/core-health-monitoring.md) | 22 | 0 | 22 |
 | [core-migration-compatibility](cases/core-migration-compatibility.md) | 12 | 0 | 12 |
 | [crash-diagnostics](cases/crash-diagnostics.md) | 10 | 0 | 10 |
@@ -82,7 +82,7 @@
 | [runtime-environments](cases/runtime-environments.md) | 7 | 0 | 7 |
 | [rust-core-transport](cases/rust-core-transport.md) | 30 | 0 | 30 |
 | [scenario-prompt-library](cases/scenario-prompt-library.md) | 6 | 0 | 6 |
-| [session-persistence](cases/session-persistence.md) | 101 | 2 | 103 |
+| [session-persistence](cases/session-persistence.md) | 103 | 0 | 103 |
 | [setup-dialog-tests](cases/setup-dialog-tests.md) | 8 | 0 | 8 |
 | [sidecar-interface](cases/sidecar-interface.md) | 4 | 0 | 4 |
 | [skills](cases/skills.md) | 17 | 0 | 17 |
@@ -105,10 +105,10 @@
 | [visual-regression](cases/visual-regression.md) | 8 | 0 | 8 |
 | [web-chat-screen](cases/web-chat-screen.md) | 117 | 0 | 117 |
 | [web-core-shim](cases/web-core-shim.md) | 96 | 0 | 96 |
-| [web-fetch](cases/web-fetch.md) | 44 | 1 | 45 |
+| [web-fetch](cases/web-fetch.md) | 45 | 0 | 45 |
 | [web-management-ui](cases/web-management-ui.md) | 86 | 0 | 86 |
-| [web-search](cases/web-search.md) | 9 | 2 | 11 |
+| [web-search](cases/web-search.md) | 11 | 0 | 11 |
 | [widget-interaction-tests](cases/widget-interaction-tests.md) | 7 | 0 | 7 |
 | [widget-ui-tests](cases/widget-ui-tests.md) | 8 | 0 | 8 |
-| [windows-release-directory](cases/windows-release-directory.md) | 17 | 3 | 20 |
-| **合计** | 2903 | 19 | 2922 |
+| [windows-release-directory](cases/windows-release-directory.md) | 20 | 0 | 20 |
+| **合计** | 2912 | 10 | 2922 |

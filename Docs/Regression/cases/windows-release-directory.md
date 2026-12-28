@@ -121,23 +121,23 @@
 - **WHEN** 移除解码器后重建清单、替换内容、放到其他位置或混入未知本机组件
 - **THEN** 各检查入口均拒绝相应异常，指出具体文件和原因，保留对旧版本的原有支持边界
 
-### S-2971657e333f451f.b2698dd3adb07ae1 已校验发布目录无损归档与往返复核
+### S-2971657e333f451f.c9b9cf5842a44e36 已校验发布目录无损归档与往返复核
 
-**发布目录标准化 ZIP 归档与双哈希校验清单** · add-github-releases-workflow (ADDED)
+**发布目录标准化 ZIP 归档与双哈希校验清单** · 主规格
 
 - **WHEN** 对一个通过 `test_windows_release.ps1` 的只读 Windows 发布目录运行归档脚本并启用往返校验
-- **THEN** 输出目录 SHALL 生成 `AliasAgent-<version>-win-x64.zip`、对应 `.sha256` 与 `-hashes.json`，源发布目录保持零改动；解压归档后顶层目录名与版本一致、逐文件清单校验通过，且清单与 CLI 的 SHA-256 与源目录完全一致
+- **THEN** 输出目录 SHALL 生成 `AliasAgent-<version>-win-x64.zip`、UTF-8 无 BOM 的 `.sha256` 与 `-hashes.json`，源发布目录保持零改动；ZIP 条目路径均为正斜杠，解压后顶层目录名与版本一致、经 `test_windows_release.ps1` 核对逐文件清单及清单/CLI 双哈希全部吻合
 
-### S-99b4a33010607f16.532c08cb463d89fb 损坏或篡改目录被拒绝归档
+### S-9da597b9860efcd6.287b0f1731c726ee 损坏目录、目录包含冲突或未授权覆盖均被拒绝
 
-**发布目录标准化 ZIP 归档与双哈希校验清单** · add-github-releases-workflow (ADDED)
+**发布目录标准化 ZIP 归档与双哈希校验清单** · 主规格
 
-- **WHEN** 对缺失必需文件或哈希不匹配的发布目录副本运行归档脚本
-- **THEN** 脚本 SHALL 以非零退出码拒绝打包并指出校验失败，且 SHALL NOT 在输出目录留下对应的 ZIP 或哈希文件
+- **WHEN** 对缺失/篡改文件的发布目录副本、将输出目录指向源发布目录内部、或在未传 `-Force` 时重复写入已存在归档路径运行归档脚本
+- **THEN** 脚本 SHALL 以非零退出码拒绝打包并指出具体原因，且 SHALL NOT 留下残缺 ZIP 或破坏既有文件
 
-### S-7a0817a4a70eac86.4730762804c9c2ef 工作流契约满足手动触发、草稿默认与防注入边界
+### S-5fb99541baf31209.7cc56c3f5f8028ba 工作流契约满足手动触发、草稿默认、完整前置与防注入边界
 
-**仅手动触发的 GitHub Releases 草稿发布工作流** · add-github-releases-workflow (ADDED)
+**仅手动触发的 GitHub Releases 草稿发布工作流** · 主规格
 
 - **WHEN** 静态核查 `.github/workflows/windows-release.yml`
-- **THEN** 工作流 SHALL 仅声明 `workflow_dispatch` 触发、默认 `draft: true`、通过 `env:` 而非直接 `${{ github.event.inputs.* }}` 命令行插值消费用户输入，并串联标准构建、清单校验、自检与 ZIP 归档脚本
+- **THEN** 工作流 SHALL 仅声明 `workflow_dispatch` 触发、默认 `draft: true`、配置 `pwsh` 与 `tools/rg.exe` / `VCPKG_ROOT` 准备步骤、禁止 `run:` 内直接插值 `${{ github.event.inputs.* }}` 或 `${{ inputs.* }}`，并串联标准构建、同步等待的 `--selftest`、往返 ZIP 归档与 `gh release create`

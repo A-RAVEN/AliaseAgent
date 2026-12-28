@@ -52,6 +52,23 @@ $release = "./build/windows-release/AliasAgent-$version-win-x64"
 ./scripts/test_windows_release.ps1 -ProgramRoot $release -ExpectedManifestSha256 $manifestHash -ExpectedCliSha256 $cliHash
 ```
 
+需要把已通过校验的发布目录打成分发压缩包时，运行独立归档脚本（输出目录必须位于版本目录之外；目标文件已存在时默认拒绝覆盖，需显式传 `-Force`）：
+
+```powershell
+./scripts/package_windows_release_zip.ps1 -ProgramRoot $release -OutputDirectory ./build/release-packages -VerifyRoundTrip
+```
+
+脚本先运行 `scripts/test_windows_release.ps1` 门禁，再原子产出保留顶层 `AliasAgent-<version>-win-x64/` 正斜杠路径的 `AliasAgent-<version>-win-x64.zip`、UTF-8 无 BOM 的 `.zip.sha256` 与 `-hashes.json`（含 `zipSha256`、`manifestSha256`、`cliSha256`、`fileCount`）；启用 `-VerifyRoundTrip` 时会在临时目录解压并复用 `test_windows_release.ps1 -ExpectedManifestSha256 ... -ExpectedCliSha256 ...` 复核，全程不修改源发布目录。
+
+#### GitHub Actions 手动草稿发布
+
+仓库提供仅支持手动触发的 `.github/workflows/windows-release.yml`（`Windows Release`，不开启 `push` / `tag` 自动发布）：
+
+1. 将已审代码推送到 GitHub 后，在仓库 **Actions → Windows Release → Run workflow** 填入 semver `version`（例如 `1.8.3`），保持默认的 `draft: true`（草稿）与 `prerelease: false`；
+2. 工作流在 `windows-latest`（`pwsh`）依次准备 `global.json` .NET、Node 22、Rust、vcpkg（`curl[schannel]:x64-windows` 与 `zlib:x64-windows`）及固定 SHA-256 校验的 `tools/rg.exe`，随后串联 `scripts/build_windows_release.ps1`、同步等待的 `AliasAgent.Desktop.exe --selftest`、`aliasagent.exe --help`、`scripts/package_windows_release_zip.ps1 -VerifyRoundTrip` 与 `gh release create`，把三件归档产物上传为 Release 草稿；
+3. **草稿发布核对项**：下载草稿中的三件产物，核对 `.zip.sha256` 与 `-hashes.json` 中的 `zipSha256`、`manifestSha256`、`cliSha256`，解压后运行 `scripts/test_windows_release.ps1 -ProgramRoot <解压目录> -ExpectedManifestSha256 <manifestSha256> -ExpectedCliSha256 <cliSha256>` 并完成独立验收，确认无误后再手动对外发布草稿。
+4. **本机与云端验证边界**：在本机可运行 `scripts/test_windows_release_packaging.ps1` 验证工作流 YAML 安全/前置契约以及对已校验只读发布目录的端到端 ZIP 归档与往返复核；GitHub 云端 runner 实际构建执行依赖推送远端后手动触发 `workflow_dispatch`，本机测试不替代云端首跑验证。
+
 版本已存在时选择新的版本号。升级时退出旧壳并从新目录启动。数据库需要迁移时，核心先在数据根的 `backups/v<旧版本>-*/aliasagent.db` 创建并校验快照。需要恢复时退出使用该环境的全部进程，把数据根里的 `aliasagent.db` 及同名 `-wal`、`-shm` 文件一起移到留存目录，再把快照复制为数据根的 `aliasagent.db`，使用支持该版本的程序打开。保留原有附件文件夹和配置；SQLite 快照只包含数据库。程序提示数据版本过高时，改用写入该库的新版打开。
 
 如果 Web 和 sidecar 没有变化，可向构建命令追加 `-ReuseAssetsFrom <已验版本目录>`。脚本先校验旧清单及全部文件，再复制 `web/dist/` 和 `native/` 并核对哈希。新清单的 `reusedManifestSha256` 记录来源。若只更新 sidecar 本体，可同时传入 `-SidecarDll ./sidecar/build/windows/Release/sidecar.dll`，清单会另记本地构建的 `sidecarOverrideSha256`。壳、宿主、业务进程与管理 CLI 都按当前源码构建。

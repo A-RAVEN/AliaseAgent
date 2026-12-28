@@ -56,7 +56,6 @@ fn rc5_tool_discovery_fails_closed_per_feature_and_never_probes_a_chat_context()
             _ => panic!("unexpected {method}"),
         });
         for name in [
-            "web_fetch",
             "web_search",
             "group_route",
             "group_react",
@@ -64,6 +63,8 @@ fn rc5_tool_discovery_fails_closed_per_feature_and_never_probes_a_chat_context()
         ] {
             assert!(catalog.get(name).is_none());
         }
+        // web_fetch never depends on search backends.
+        assert!(catalog.get("web_fetch").is_some());
         for name in [
             "browser_navigate",
             "browser_click",
@@ -92,6 +93,10 @@ fn rc5_tool_discovery_fails_closed_per_feature_and_never_probes_a_chat_context()
         _ => panic!("unexpected {method}"),
     });
     assert_eq!(bad, *BASE);
+    // The cold-start catalog keeps web_fetch and hides web_search.
+    assert!(BASE.get("web_fetch").is_some());
+    assert!(BASE.get("web_search").is_none());
+    assert!(BASE.get("browser_navigate").is_none());
 }
 
 #[test]

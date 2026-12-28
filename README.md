@@ -19,7 +19,7 @@ Windows x64，PowerShell 7.3+，Rust MSVC 工具链，.NET 10 SDK，Visual Studi
 
 `run.bat` 优先使用 PATH 中的 Cargo。本机已备有 `build/rust-toolchain/{cargo,rustup}` 时，缺少系统 Cargo 可使用该工具链，仅影响本次启动。单独运行 Cargo 和发布脚本时仍需设置工具链环境。
 
-开发 DLL 由 `scripts/rebuild_sidecar.ps1` 单独构建，`build/dev-native/current.txt` 指向本次内容对应的版本目录。开发壳位于 `shell/dist`。发布版从自身的 `native` 目录加载 DLL，使用同目录下的 `aliasagent.exe`。`scripts/build_windows_release.ps1 -Version <版本号>` 仅构建独立目录，不安装。旧版回退使用预留的完整版本目录及一致的数据备份。
+开发 DLL 由 `scripts/rebuild_sidecar.ps1` 单独构建，`build/dev-native/current.txt` 指向本次内容对应的版本目录。开发壳位于 `shell/dist`。发布版从自身的 `native` 目录加载 DLL，使用同目录下的 `aliasagent.exe`。`scripts/build_windows_release.ps1 -Version <版本号>` 仅构建独立目录，不安装；可使用 `scripts/package_windows_release_zip.ps1 -ProgramRoot <版本目录> -OutputDirectory <输出目录> -VerifyRoundTrip` 打包标准化 ZIP 与双哈希清单（或经 `.github/workflows/windows-release.yml` 手动触发生成 GitHub Release 草稿，本机可用 `scripts/test_windows_release_packaging.ps1` 验证），详见[桌面壳指南](Docs/user-guide/desktop-shell.md#构建完整版本目录)。旧版回退使用预留的完整版本目录及一致的数据备份。
 
 ## 配置
 

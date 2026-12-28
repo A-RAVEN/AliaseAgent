@@ -713,14 +713,14 @@
 
 ### S-0fb77cee46b1921b.6fff71547a321588 稳态长会话轮次仅水合未覆盖尾部与保留消息
 
-**长会话上下文投影支持按已验证摘要边界有界载入** · bound-long-session-projection-history-load (ADDED)
+**长会话上下文投影支持按已验证摘要边界有界载入** · 主规格
 
 - **WHEN** 一个包含大量历史消息的会话已有覆盖前段的经验证 L1/L2 摘要，且该区间内无新编辑，核心连续执行新一轮投影
 - **THEN** 稳态投影 SHALL 仅完整加载并解析覆盖边界之后的尾部消息及 `context_retention` 指向的保留消息，其生成的模型消息序列、`retained_ids` 与 `coveredThrough` SHALL 与全量加载路径逐项一致
 
 ### S-7127a3137902c1e4.0b4553994b8bdaed 已覆盖历史发生编辑或摘要变化时自动回退全量核验
 
-**长会话上下文投影支持按已验证摘要边界有界载入** · bound-long-session-projection-history-load (ADDED)
+**长会话上下文投影支持按已验证摘要边界有界载入** · 主规格
 
 - **WHEN** 已覆盖区间内的历史消息被修改、标签变更、摘要状态变动或本次规划触发旧区间重算
 - **THEN** 核心 SHALL 自动跳过前缀缓存并回退全量加载与 `source_proof` 核验，准确检出失效摘要，SHALL NOT 返回陈旧投影
