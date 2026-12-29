@@ -137,6 +137,8 @@ export interface GroupViewProps {
   onNavigate?: (id: string) => Promise<void>;
   sendTracker?: SendTracker;
   sendBlocked?: boolean;
+  /** 把已归档群恢复到主列表（change `add-isolated-caller-group-lifecycle` D4 / D6）。 */
+  onRestore?: () => void;
   sendProgress?: React.ReactNode;
   sendProgressForMessage?: (seq: number) => React.ReactNode;
   draftStore?: DraftStore<GroupComposerDraft>;
@@ -224,6 +226,7 @@ export function GroupView({
   onReload, onTemplatesChanged,
   sendTracker,
   sendBlocked = false,
+  onRestore,
   sendProgress,
   sendProgressForMessage,
   draftStore,
@@ -237,6 +240,16 @@ export function GroupView({
   const navigationRef = useRef(navigation);
   navigationRef.current = navigation;
   const phone = navigation?.phone === true;
+  /**
+   * 已归档群（change `add-isolated-caller-group-lifecycle` D4）：顶部归档横幅 +
+   * 禁发/禁写，只保留只读历史与过程查看。核心层对归档态的写入同样拒绝。
+   */
+  const archived = Boolean(group.archivedAt);
+  const writesBlocked = sendBlocked || archived;
+  const archiveSource =
+    group.archivedByKind === 'caller'
+      ? group.createdByCallerName ?? '应用外调用者'
+      : '用户';
   const reading = useReadingState(`group:${group.id}`, () => ({
     anchor: null as TimelineAnchor | null,
     follow: true,
@@ -479,6 +492,8 @@ export function GroupView({
     client.request<WorkspaceDirsResult>('workspace.listDirs', workspaceDirsParams(path));
 
   const applyWorkspace = async (path: string): Promise<string | null> => {
+    // 已归档群禁写：Web 界面守卫拦截工作区切换，核心层拦截发送/派工/续跑/子群写入口。
+    if (writesBlocked) return '该群已归档，恢复后方可继续操作';
     try {
       await client.request('group.setWorkspace', {
         groupId: group.id,
@@ -555,7 +570,7 @@ export function GroupView({
       : null);
   }, [chain, jobs]);
 
-  const toggleReactions = async (next: boolean) => {
+  const toggleReactions = async (next: boolean) => { if (writesBlocked) return;
     setTogglingReactions(true);
     try {
       await client.request('group.update', {
@@ -573,6 +588,7 @@ export function GroupView({
   // 并行反应开关（change `group-parallel-reactions` D7 / 任务 4.1）：走 `group.update`，
   // 链运行中禁用（链的语义在起链时已拍快照，中途改会让它不可解释）。
   const toggleParallel = async (next: boolean) => {
+    if (writesBlocked) return;
     setTogglingParallel(true);
     try {
       await client.request('group.update', {
@@ -589,7 +605,7 @@ export function GroupView({
 
   // 保存上限：留空 ⇒ `maxRounds: null`（恢复默认）；1..100 ⇒ 整数。越界不静默改正。
   const saveRoundCap = async () => {
-    if (savingRoundCap) return;
+    if (writesBlocked || savingRoundCap) return;
     const parsed = parseMaxRoundsInput(roundCapDraft);
     if ('error' in parsed) {
       onError(parsed.error);
@@ -620,7 +636,7 @@ export function GroupView({
   };
 
   const applyOwner = async (memberId: string) => {
-    if (savingOwner) return;
+    if (writesBlocked || savingOwner) return;
     setSavingOwner(true);
     try {
       if (externalOwner) await client.request('group.owner.transfer', {
@@ -676,6 +692,7 @@ export function GroupView({
   };
 
   const saveOverrides = async (member: GroupMemberSummary) => {
+    if (writesBlocked) return;
     // 已移除成员的面板是只读的：保存不发任何写请求（D5）。
     if (member.removedAt !== null) return;
     const overrides: InstanceOverrides = {};
@@ -720,6 +737,7 @@ export function GroupView({
 
   const removeMember = async (member: GroupMemberSummary) => {
     // 已移除成员的面板只读：移除按钮标 aria-disabled 且点击不发请求（D5）。
+    if (writesBlocked) return;
     if (member.removedAt !== null) return;
     if (group.ownerMemberId === member.id || !owner) return;
     setBusy(true);
@@ -894,7 +912,7 @@ export function GroupView({
       return <GroupCorrectionNotice
         key={JSON.stringify([chain?.groupId, step.stepId ?? index, step.attemptId])}
         step={step} member={member} groupId={chain?.groupId ?? group.id} client={client}
-        memberView={tab === 'members'} offline={sendBlocked} refresh={onReload}
+        memberView={tab === 'members'} offline={writesBlocked} refresh={onReload}
         openMember={tab === 'chat' && member ? trigger => openMemberFromStatus(member.id, trigger) : undefined} />;
     });
   const noticesBySend = new Map<string, typeof correctionNotices>();
@@ -1350,6 +1368,34 @@ export function GroupView({
   }
 
   const notices = <>
+      {archived && (
+        <div
+          data-testid="group-archive-banner"
+          className="border-b border-line bg-surface-2 px-4 py-2 text-sm text-fg"
+        >
+          <p>{`该群已归档（由 ${archiveSource} 归档），历史记录完整保留`}</p>
+          {onRestore && (
+            <button
+              type="button"
+              data-testid="group-restore"
+              onClick={onRestore}
+              className="mt-1 min-h-6 rounded-card border border-accent px-2 py-1 text-xs text-accent hover:bg-surface"
+            >
+              恢复到列表
+            </button>
+          )}
+        </div>
+      )}
+
+      {group.createdByCallerName && (
+        <p
+          data-testid="group-caller-origin"
+          className="border-b border-line px-4 py-1 text-xs text-muted"
+        >
+          {`由 ${group.createdByCallerName}（应用外）创建`}
+        </p>
+      )}
+
       {error !== null && error !== undefined && (
         <div
           data-testid="group-view-error"
@@ -1663,7 +1709,7 @@ export function GroupView({
             timeline={timeline}
             groupDraftStore={groupDraftStore}
             sendTracker={sendTracker}
-            sendBlocked={sendBlocked}
+            sendBlocked={writesBlocked}
             sendProgress={sendProgress}
             busy={busy}
             setBusy={setBusy}
@@ -1732,12 +1778,14 @@ export function GroupView({
               <button
                 type="button"
                 data-testid="group-workspace-edit"
-                disabled={chainRunning}
-                aria-disabled={chainRunning ? 'true' : undefined}
+                disabled={chainRunning || archived}
+                aria-disabled={chainRunning || archived ? 'true' : undefined}
                 title={
-                  chainRunning
-                    ? '链运行中：不能切换工作路径（先取消，或等链结束）'
-                    : '打开文件夹选择框'
+                  archived
+                    ? '该群已归档，恢复后方可切换工作路径'
+                    : chainRunning
+                      ? '链运行中：不能切换工作路径（先取消，或等链结束）'
+                      : '打开文件夹选择框'
                 }
                 onClick={openWorkspace}
                 className="min-h-6 shrink-0 rounded-card border border-line px-2 py-1 text-xs text-muted hover:text-fg disabled:opacity-40"
@@ -1758,16 +1806,16 @@ export function GroupView({
           </div>
           <section className="mb-3 rounded-card border border-line bg-bg/40 p-2">
             <h2 className="text-xs font-semibold text-muted">群公告</h2>
-            <button type="button" data-testid="group-announcement-open" onClick={e => openEditor('announcement', e.currentTarget)}
-              className="mt-1 block w-full text-left text-sm hover:text-accent">
+            <button type="button" data-testid="group-announcement-open" disabled={archived} onClick={e => openEditor('announcement', e.currentTarget)}
+              className="mt-1 block w-full text-left text-sm hover:text-accent disabled:cursor-not-allowed disabled:opacity-40">
               <span className="line-clamp-2 whitespace-pre-wrap break-words">{group.commonNotes || '设置群公告'}</span>
             </button>
           </section>
           <p className="mb-2 text-xs text-muted">新成员仅能看到加入后的群消息和工作。群公告和工作区文件会共享给新成员。</p>
           <div className="mb-2 flex items-center gap-2">
             <h2 className="mr-auto text-xs font-semibold text-muted">成员（{activeMembers.length}）</h2>
-            <button type="button" aria-label="添加成员" title="添加成员" data-testid="member-add-open"
-              className="h-7 w-7 rounded-card border border-line hover:text-accent"
+            <button type="button" aria-label="添加成员" title="添加成员" data-testid="member-add-open" disabled={archived}
+              className="h-7 w-7 rounded-card border border-line hover:text-accent disabled:cursor-not-allowed disabled:opacity-40"
               onClick={e => openEditor('member', e.currentTarget)}>＋</button>
             <button
               type="button"
@@ -1898,12 +1946,12 @@ export function GroupView({
                         <div className="flex flex-wrap gap-2">
                           {member.id !== owner?.id && !(remote && externalOwner) &&
                             <button type="button" data-testid={`member-set-owner-${member.id}`}
-                              disabled={busy || savingOwner || ownerControlState.setOwnerDisabled}
+                              disabled={busy || savingOwner || ownerControlState.setOwnerDisabled || archived}
                               className="min-h-8 rounded-card border border-line px-2" onClick={() => void applyOwner(member.id)}>
                               {owner ? '转让群主' : '设为群主'}
                             </button>}
                           {owner && member.id !== owner.id && <button type="button"
-                            data-testid={`member-remove-${member.id}`} disabled={busy || chainRunning}
+                            data-testid={`member-remove-${member.id}`} disabled={busy || chainRunning || archived}
                             className="min-h-8 rounded-card border border-line px-2 text-danger"
                             onClick={() => { if (window.confirm('移除「' + member.name + '」？历史记录仍将保留。')) void removeMember(member); }}>移除</button>}
                         </div>
@@ -1982,8 +2030,8 @@ export function GroupView({
                         <button
                           type="button"
                           data-testid={`member-save-${member.id}`}
-                          disabled={busy || controls.saveDisabled}
-                          aria-disabled={controls.saveDisabled ? 'true' : undefined}
+                          disabled={busy || controls.saveDisabled || archived}
+                          aria-disabled={controls.saveDisabled || archived ? 'true' : undefined}
                           onClick={() => void saveOverrides(member)}
                           className="min-h-6 rounded-card border border-accent px-2 py-1 text-accent disabled:opacity-40"
                         >
@@ -2275,7 +2323,7 @@ export function GroupView({
                 type="checkbox"
                 data-testid="reactions-toggle"
                 checked={group.reactionsEnabled}
-                disabled={chainRunning || togglingReactions}
+                disabled={writesBlocked || chainRunning || togglingReactions}
                 onChange={(event) => void toggleReactions(event.target.checked)}
               />
               允许成员主动接话
@@ -2287,7 +2335,7 @@ export function GroupView({
                 type="checkbox"
                 data-testid="parallel-toggle"
                 checked={group.parallelEnabled}
-                disabled={chainRunning || togglingParallel}
+                disabled={writesBlocked || chainRunning || togglingParallel}
                 onChange={(event) => void toggleParallel(event.target.checked)}
               />
               允许多名成员同时处理任务
@@ -2304,13 +2352,13 @@ export function GroupView({
                 data-testid="group-round-cap"
                 value={roundCapDraft}
                 placeholder={`默认 ${kDefaultMaxReactionRounds}`}
-                disabled={chainRunning || savingRoundCap}
+                disabled={writesBlocked || chainRunning || savingRoundCap}
                 onChange={(event) => setRoundCapDraft(event.target.value)}
                 onKeyDown={event => { if (event.key === 'Enter') void saveRoundCap(); }}
                 className="h-7 w-16 rounded-card border border-line bg-surface px-1 text-xs"
               />
             </label>
-              <button type="button" disabled={chainRunning || savingRoundCap} onClick={() => void saveRoundCap()}>保存轮数</button>
+              <button type="button" disabled={writesBlocked || chainRunning || savingRoundCap} onClick={() => void saveRoundCap()}>保存轮数</button>
             </details>
         </div>}
       </GroupSettingsDialog>}
@@ -2321,7 +2369,7 @@ export function GroupView({
       {editor === 'member' && <AddMemberDialog key={group.id} client={client} groupId={group.id} commonNotes={group.commonNotes}
         templates={templates} summaries={templateSummaries} toolNames={toolNames}
         memberIds={activeMembers.map(m => m.id)} existingNames={[...activeMembers.map(m => m.name), ...(group.externalParticipants ?? []).filter(m => !m.revokedAt).map(m => m.name)]}
-        offline={sendBlocked} onTemplatesChanged={onTemplatesChanged} onSaved={async () => {
+        offline={writesBlocked} onTemplatesChanged={onTemplatesChanged} onSaved={async () => {
           // The member is already stored: wait for the roster refresh before the
           // dialog closes; a failed reload goes to the group error banner so a
           // successful add never looks failed nor invites a duplicate submit.
@@ -2333,7 +2381,7 @@ export function GroupView({
         }} onClose={closeEditor} />}
       {editor === 'announcement' && <AnnouncementEditor value={group.commonNotes ?? ''} onClose={closeEditor}
         onSave={async commonNotes => {
-          await client.request('group.update', { groupId: group.id, commonNotes });
+          if (writesBlocked) return; await client.request('group.update', { groupId: group.id, commonNotes });
           await onReload();
         }} />}
       {workspacePickerOpen && (

@@ -79,6 +79,20 @@ export interface Session {
   latestPublicSeq?: number;
   needsAttention?: boolean;
   attentionKey?: string | null;
+  /**
+   * 软归档状态（change `add-isolated-caller-group-lifecycle` D4 / D5）。
+   *
+   * `null` 或缺席 = 未归档。归档不删任何消息/工作/摘要，只把会话从活跃列表与配额里移出。
+   */
+  archivedAt?: number | null;
+  /** 谁归档的：`user` = 本机管理，`caller` = 应用外调用者（自建群）。 */
+  archivedByKind?: 'user' | 'caller' | null;
+  /** 归档者 id（应用外调用者时是 callerId；仅限本机桌面/CLI，配对端不返回）。 */
+  archivedById?: string | null;
+  /** 由应用外调用者自建时的归属（桌面端有；配对端剥去该 callerId）。 */
+  createdByCallerId?: string | null;
+  /** 创建者可读展示名（“由 XXX（应用外）创建”），配对端也保留。 */
+  createdByCallerName?: string | null;
 }
 
 /**
@@ -1033,6 +1047,30 @@ export interface GroupSummary extends Session {
 /** `group.list` 的结果形状。 */
 export interface GroupListResult {
   groups: GroupSummary[];
+  /** 顶层已归档总数（核心恒返回；旧核心缺席时按 0 处理）。 */
+  archivedCount?: number;
+}
+
+/** `session.list` 的结果形状（change `add-isolated-caller-group-lifecycle` D5）。 */
+export interface SessionListResult {
+  sessions: Session[];
+  /** 顶层已归档总数（核心恒返回；旧核心缺席时按 0 处理）。 */
+  archivedCount?: number;
+}
+
+/** `group.archive` 的结果形状（软归档：不删任何历史原件）。 */
+export interface GroupArchiveResult {
+  groupId: string;
+  archived: boolean;
+  archivedAt: number;
+  alreadyArchived: boolean;
+}
+
+/** `group.restore` 的结果形状（恢复到活跃列表；不重新授予已撤销的权限）。 */
+export interface GroupRestoreResult {
+  groupId: string;
+  restored: boolean;
+  alreadyActive: boolean;
 }
 
 /** `group.create` 的结果形状。 */
@@ -1180,7 +1218,7 @@ export interface GroupCancelResult {
   memberId?: string | null;
 }
 
-/** 群聊 RPC 方法名（与核心 `rpc.rs` 路由的 30 个群聊方法一一对应）。 */
+/** 群聊 RPC 方法名（与核心 `rpc.rs` 路由的 32 个群聊方法一一对应）。 */
 export const GROUP_RPC_METHODS = [
   'group.create',
   'group.create.status',
@@ -1191,6 +1229,8 @@ export const GROUP_RPC_METHODS = [
   'group.step.end',
   'group.list',
   'group.delete',
+  'group.archive',
+  'group.restore',
   'group.member.add',
   'group.member.remove',
   'group.member.update',

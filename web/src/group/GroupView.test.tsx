@@ -2265,3 +2265,41 @@ it('不同名单宽度和占用状态复用外框、滚动锚点和设置焦点'
   fireEvent.click(settings);
   expect(screen.getByTestId('override-editor-c')).toBeTruthy();
 });
+
+it('已归档群展示归档横幅与恢复按钮并禁用发送及写入口，应用外创建者单独标注', () => {
+  const members = [member('a', '甲'), member('b', '乙')];
+  const onRestore = vi.fn();
+  const { update } = renderGroup({
+    members,
+    timeline: [{ seq: 1, role: 'user', author: null, authorName: null, content: '归档前的消息' }],
+  });
+  // 未归档时没有任何归档横幅或归属标注。
+  expect(screen.queryByTestId('group-archive-banner')).toBeNull();
+  expect(screen.queryByTestId('group-caller-origin')).toBeNull();
+  update({
+    group: {
+      ...groupOf(members),
+      archivedAt: 100,
+      archivedByKind: 'caller' as const,
+      archivedById: 'caller-1',
+      createdByCallerId: 'caller-1',
+      createdByCallerName: 'Codex',
+    },
+    onRestore,
+  });
+  expect(screen.getByTestId('group-caller-origin').textContent).toContain('由 Codex（应用外）创建');
+  const banner = screen.getByTestId('group-archive-banner');
+  expect(banner.textContent).toContain('该群已归档（由 Codex 归档），历史记录完整保留');
+  // 只读历史与成员名单仍然完整可见；归档态禁用发送及工作区/公告/添加成员写入口。
+  expect(screen.getByTestId('timeline-user-message').textContent).toContain('归档前的消息');
+  expect((screen.getByTestId('group-send') as HTMLButtonElement).disabled).toBe(true);
+  expect((screen.getByTestId('group-workspace-edit') as HTMLButtonElement).disabled).toBe(true);
+  expect((screen.getByTestId('group-announcement-open') as HTMLButtonElement).disabled).toBe(true);
+  expect((screen.getByTestId('member-add-open') as HTMLButtonElement).disabled).toBe(true);
+  fireEvent.click(screen.getByTestId('member-edit-b'));
+  expect((screen.getByTestId('member-set-owner-b') as HTMLButtonElement).disabled).toBe(true);
+  expect((screen.getByTestId('member-remove-b') as HTMLButtonElement).disabled).toBe(true);
+  expect((screen.getByTestId('member-save-b') as HTMLButtonElement).disabled).toBe(true);
+  fireEvent.click(screen.getByTestId('group-restore'));
+  expect(onRestore).toHaveBeenCalledTimes(1);
+});

@@ -1408,3 +1408,260 @@ fn reopen_v37_rebuilds_old_triggers_adds_indexes_enables_wal_and_stops_phantom_r
     let rev_after_edit: i64 = db.query_row("SELECT count(*) FROM history_messages WHERE message='m1' AND number IS NOT NULL", [], |r| r.get(0)).unwrap();
     assert_eq!(rev_after_edit, 1);
 }
+
+/// A pre-existing v37 root holds none of the three additive tables. Reopening
+/// must install them and the immutable owner trigger without touching the
+/// existing column layouts.
+#[test]
+fn v37_reopen_installs_lifecycle_tables_and_immutable_owner_trigger() {
+    let dir = Temp::new();
+    let db = dir.db();
+    db.execute_batch(
+        "DROP TRIGGER immutable_session_owner;
+         DROP TABLE session_archives;
+         DROP TABLE session_ownership;
+         DROP TABLE caller_group_policies;",
+    )
+    .unwrap();
+    assert_eq!(db.query_row("PRAGMA user_version", [], |r| r.get::<_, i64>(0)).unwrap(), 37);
+    drop(db);
+    let db = dir.db();
+    for table in ["caller_group_policies", "session_ownership", "session_archives"] {
+        assert!(db.table_exists(None, table).unwrap(), "missing {table}");
+    }
+    assert!(db.query_row("SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='trigger' AND name='immutable_session_owner')", [], |r| r.get::<_, bool>(0)).unwrap());
+    // Positional inserts against the untouched independent_callers layout still work.
+    db.execute("INSERT INTO independent_callers VALUES('legacy','Legacy',1,NULL)", []).unwrap();
+    db.execute("INSERT INTO sessions(id,created_at,updated_at) VALUES('s1',1,1)", []).unwrap();
+    db.execute("INSERT INTO session_ownership(session_id,created_by_caller_id,created_at) VALUES('s1','legacy',1)", []).unwrap();
+    // Ownership is write-once: every UPDATE is refused by the trigger.
+    assert!(db.execute("UPDATE session_ownership SET created_by_caller_id='legacy' WHERE session_id='s1'", []).is_err());
+    assert!(db.execute("UPDATE session_ownership SET created_at=2 WHERE session_id='s1'", []).is_err());
+    assert_eq!(db.query_row("SELECT created_by_caller_id FROM session_ownership WHERE session_id='s1'", [], |r| r.get::<_, String>(0)).unwrap(), "legacy");
+    // The DDL constraints hold: quota bounds and the archive kind enum.
+    assert!(db.execute("INSERT INTO caller_group_policies(caller,max_active_groups,updated_at) VALUES('legacy',0,1)", []).is_err());
+    assert!(db.execute("INSERT INTO caller_group_policies(caller,max_active_groups,updated_at) VALUES('legacy',201,1)", []).is_err());
+    assert!(db.execute("INSERT INTO session_archives(session_id,archived_at,archived_by_kind) VALUES('s1',1,'nobody')", []).is_err());
+    db.execute("INSERT INTO session_archives(session_id,archived_at,archived_by_kind,archived_by_id) VALUES('s1',1,'caller','legacy')", []).unwrap();
+    drop(db);
+    // Reopening again keeps exactly one row and the same owner.
+    let db = dir.db();
+    assert_eq!(db.query_row("SELECT created_by_caller_id FROM session_ownership WHERE session_id='s1'", [], |r| r.get::<_, String>(0)).unwrap(), "legacy");
+    assert_eq!(db.query_row("SELECT archived_by_kind FROM session_archives WHERE session_id='s1'", [], |r| r.get::<_, String>(0)).unwrap(), "caller");
+}
+
+#[test]
+fn caller_register_grants_nothing_and_policy_set_updates_partially() {
+    let dir = Temp::new();
+    fs::write(
+        dir.0.join("config.json"),
+        json!({
+            "version":1,
+            "providers":{"P":{"api_key":"test","base_url":"https://example.invalid/v1",
+                "models":[{"id":"m","context_window":128000}]}},
+            "agent_types":{"general":{"provider":"P","model":"m","system_prompt":"fixture",
+                "input_modalities":["text"],"max_context_tokens":8192,"tools":["read_file"]}}
+        })
+        .to_string(),
+    )
+    .unwrap();
+    let core = crate::native::fixture::core(&dir.0);
+    let admin = |method: &str, p: Value| crate::native::chat::independent::admin(&core, method, &p);
+    let registered = admin("caller.register", json!({"name":"Codex"})).unwrap();
+    let caller = registered["callerId"].as_str().unwrap().to_owned();
+    // Registration alone leaves no policy row: every switch stays off.
+    let listed = admin("caller.list", json!({})).unwrap();
+    assert_eq!(listed["callers"][0]["policy"], json!({
+        "canCreateGroup": false, "canArchiveOwnGroup": false, "maxActiveGroups": 20,
+        "allowedWorkspaces": [], "allowedTemplates": []
+    }));
+    assert_eq!(listed["callers"][0]["activeOwnedGroups"], 0);
+    {
+        let c = core.db.lock().unwrap();
+        assert_eq!(c.query_row("SELECT count(*) FROM caller_group_policies", [], |r| r.get::<_, i64>(0)).unwrap(), 0);
+    }
+    let workspace = dir.0.join("ws");
+    fs::create_dir_all(&workspace).unwrap();
+    let plain = workspace.to_string_lossy().into_owned();
+    let first = admin(
+        "caller.policy.set",
+        json!({"callerId":caller,"canCreateGroup":true,"allowedTemplates":["general"],
+            "allowedWorkspaces":[plain.clone(), format!("{plain}/.")]}),
+    )
+    .unwrap();
+    assert_eq!(first["policy"]["canCreateGroup"], true);
+    assert_eq!(first["policy"]["canArchiveOwnGroup"], false);
+    assert_eq!(first["policy"]["maxActiveGroups"], 20);
+    // Canonical path without the Windows verbatim prefix, deduplicated.
+    assert_eq!(first["policy"]["allowedWorkspaces"], json!([plain]));
+    assert_eq!(first["policy"]["allowedTemplates"], json!(["general"]));
+    // Omitting fields keeps the stored policy; only an explicit [] clears a list.
+    let partial = admin("caller.policy.set", json!({"callerId":caller,"maxActiveGroups":5})).unwrap();
+    assert_eq!(partial["policy"]["canCreateGroup"], true);
+    assert_eq!(partial["policy"]["allowedTemplates"], json!(["general"]));
+    assert_eq!(partial["policy"]["maxActiveGroups"], 5);
+    let cleared = admin("caller.policy.set", json!({"callerId":caller,"allowedTemplates":[],"allowedWorkspaces":[]})).unwrap();
+    assert_eq!(cleared["policy"]["allowedTemplates"], json!([]));
+    assert_eq!(cleared["policy"]["allowedWorkspaces"], json!([]));
+    assert_eq!(cleared["policy"]["maxActiveGroups"], 5);
+    // Every malformed or unknown field is refused, never coerced.
+    for bad in [
+        json!({"callerId":caller,"maxActiveGroups":0}),
+        json!({"callerId":caller,"maxActiveGroups":201}),
+        json!({"callerId":caller,"maxActiveGroups":20.5}),
+        json!({"callerId":caller,"maxActiveGroups":"20"}),
+        json!({"callerId":caller,"maxActiveGroups":true}),
+        json!({"callerId":caller,"canCreateGroup":"yes"}),
+        json!({"callerId":caller,"allowedWorkspaces":"C:/"}),
+        json!({"callerId":caller,"allowedWorkspaces":[123]}),
+        json!({"callerId":caller,"allowedWorkspaces":[""]}),
+        json!({"callerId":caller,"allowedWorkspaces":["Z:/no/such/dir/here"]}),
+        json!({"callerId":caller,"allowedTemplates":[""]}),
+        json!({"callerId":caller,"allowedTemplates":["ghost"]}),
+        json!({"callerId":"missing","canCreateGroup":true}),
+        json!({"callerId":caller,"author":"x"}),
+    ] {
+        assert!(admin("caller.policy.set", bad.clone()).is_err(), "{bad}");
+    }
+    // Shrinking the quota below the current count blocks new groups but never archives one.
+    {
+        let c = core.db.lock().unwrap();
+        for index in 0..2 {
+            let id = format!("owned-{index}");
+            c.execute("INSERT INTO sessions(id,title,kind,created_at,updated_at) VALUES(?1,'G','group',1,1)", [&id]).unwrap();
+            c.execute("INSERT INTO session_ownership(session_id,created_by_caller_id,created_at) VALUES(?1,?2,1)", params![id, caller]).unwrap();
+        }
+    }
+    let shrunk = admin("caller.policy.set", json!({"callerId":caller,"maxActiveGroups":1})).unwrap();
+    assert_eq!(shrunk["policy"]["maxActiveGroups"], 1);
+    assert_eq!(shrunk["activeOwnedGroups"], 2);
+    {
+        let c = core.db.lock().unwrap();
+        assert_eq!(c.query_row("SELECT count(*) FROM session_archives", [], |r| r.get::<_, i64>(0)).unwrap(), 0);
+    }
+    admin("caller.revoke", json!({"callerId":caller})).unwrap();
+    assert!(admin("caller.policy.set", json!({"callerId":caller,"canCreateGroup":true})).is_err());
+}
+
+#[tokio::test]
+async fn group_archive_needs_every_idle_condition_and_restore_returns_to_the_list() {
+    use crate::native::store::handle as store;
+    let dir = Temp::new();
+    let core = crate::native::fixture::core(&dir.0);
+    core.db
+        .lock()
+        .unwrap()
+        .execute_batch(
+            "INSERT INTO sessions(id,title,kind,created_at,updated_at) VALUES('g1','G','group',1,1);
+             INSERT INTO sessions(id,title,kind,created_at,updated_at,parent_group_id) VALUES('child','C','group',1,1,'g1');
+             INSERT INTO independent_callers VALUES('one','one',1,NULL);
+             INSERT INTO session_ownership(session_id,created_by_caller_id,created_at) VALUES('g1','one',1);",
+        )
+        .unwrap();
+    // (7) an unarchived child group blocks archiving.
+    let child = store(&core, "group.archive", &json!({"groupId":"g1"})).await.unwrap().unwrap_err();
+    assert!(child.message.starts_with("has_children"), "{}", child.message);
+    // (6) an active delegation blocks archiving.
+    {
+        let c = core.db.lock().unwrap();
+        c.execute_batch(
+            "DELETE FROM sessions WHERE id='child';
+             INSERT INTO delegations(id,source,member,client_key,fingerprint,operation,target,participant,target_send,trigger_seq,status,created)
+             VALUES('d1','origin','m','k','f','send','g1','p','send-1',0,'accepted',1);",
+        )
+        .unwrap();
+    }
+    let delegation = store(&core, "group.archive", &json!({"groupId":"g1"})).await.unwrap().unwrap_err();
+    assert!(delegation.message.contains("委托"), "{}", delegation.message);
+    // (5) a live work grant blocks archiving.
+    {
+        let c = core.db.lock().unwrap();
+        c.execute_batch(
+            "DELETE FROM delegations;
+             INSERT INTO group_members(id,group_session_id,name,template_name,created_at) VALUES('m1','g1','甲','general',1);
+             INSERT INTO group_work(id,sid,title,publisher,state,runner,execution,updated) VALUES('w1','g1','W','m1','active','m1','e1',1);
+             INSERT INTO work_grants(execution,work,member,claim_seq,scope,live,started_at) VALUES('e1','w1','m1',1,'s',1,1);",
+        )
+        .unwrap();
+    }
+    let working = store(&core, "group.archive", &json!({"groupId":"g1"})).await.unwrap().unwrap_err();
+    assert!(working.message.contains("工作仍在执行"), "{}", working.message);
+    // (1) a busy group blocks archiving.
+    {
+        let c = core.db.lock().unwrap();
+        c.execute_batch("DELETE FROM group_work;").unwrap();
+    }
+    core.set_busy("g1", true);
+    let busy = store(&core, "group.archive", &json!({"groupId":"g1"})).await.unwrap().unwrap_err();
+    assert!(busy.message.starts_with("busy:"), "{}", busy.message);
+    core.set_busy("g1", false);
+    // Nothing above wrote an archive row: every refusal kept the group active.
+    {
+        let c = core.db.lock().unwrap();
+        assert_eq!(c.query_row("SELECT count(*) FROM session_archives", [], |r| r.get::<_, i64>(0)).unwrap(), 0);
+    }
+    let archived = store(&core, "group.archive", &json!({"groupId":"g1"})).await.unwrap().unwrap();
+    assert_eq!(archived["archived"], true);
+    assert_eq!(archived["alreadyArchived"], false);
+    let again = store(&core, "group.archive", &json!({"groupId":"g1"})).await.unwrap().unwrap();
+    assert_eq!(again["alreadyArchived"], true);
+    assert_eq!(again["archivedAt"], archived["archivedAt"]);
+    // The archived group leaves the active list and stays readable by explicit id.
+    let active = store(&core, "session.list", &json!({})).await.unwrap().unwrap();
+    assert_eq!(active["archivedCount"], 1);
+    assert!(active["sessions"].as_array().unwrap().iter().all(|s| s["id"] != "g1"));
+    let only = store(&core, "session.list", &json!({"archivedOnly":true})).await.unwrap().unwrap();
+    assert_eq!(only["sessions"][0]["id"], "g1");
+    assert_eq!(only["sessions"][0]["archivedByKind"], "user");
+    assert!(only["sessions"][0]["archivedById"].is_null());
+    assert_eq!(only["sessions"][0]["createdByCallerId"], "one");
+    assert_eq!(only["sessions"][0]["createdByCallerName"], "one");
+    assert_eq!(only["archivedCount"], 1);
+    let all = store(&core, "group.list", &json!({"includeArchived":true})).await.unwrap().unwrap();
+    assert_eq!(all["groups"].as_array().unwrap().len(), 1);
+    assert_eq!(all["archivedCount"], 1);
+    for bad in [
+        json!({"includeArchived":true,"archivedOnly":true}),
+        json!({"includeArchived":"true"}),
+        json!({"archivedOnly":1}),
+    ] {
+        assert_eq!(store(&core, "session.list", &bad).await.unwrap().unwrap_err().code, -32602, "{bad}");
+    }
+    // An archived parent accepts no new children and no new parent link.
+    let child_error = store(
+        &core,
+        "group.child.create",
+        &json!({"parentGroupId":"g1","sourceMemberId":"m1","clientRequestId":"c1","members":[{"templateName":"general"}]}),
+    )
+    .await
+    .unwrap()
+    .unwrap_err();
+    assert!(child_error.message.contains("该群已归档"), "{}", child_error.message);
+    {
+        let c = core.db.lock().unwrap();
+        c.execute("INSERT INTO sessions(id,title,kind,created_at,updated_at) VALUES('other','O','group',1,1)", []).unwrap();
+    }
+    let parent_error = store(
+        &core,
+        "group.parent.set",
+        &json!({"groupId":"other","expectedParentGroupId":null,"parentGroupId":"g1"}),
+    )
+    .await
+    .unwrap()
+    .unwrap_err();
+    assert!(parent_error.message.contains("该群已归档"), "{}", parent_error.message);
+    // Read-only history is untouched by archiving.
+    let messages = store(&core, "message.query", &json!({"sessionId":"g1","pageSize":50})).await.unwrap().unwrap();
+    assert!(messages["messages"].is_array());
+    let restored = store(&core, "group.restore", &json!({"groupId":"g1"})).await.unwrap().unwrap();
+    assert_eq!(restored["restored"], true);
+    assert_eq!(restored["alreadyActive"], false);
+    let restored_again = store(&core, "group.restore", &json!({"groupId":"g1"})).await.unwrap().unwrap();
+    assert_eq!(restored_again["alreadyActive"], true);
+    let active = store(&core, "session.list", &json!({})).await.unwrap().unwrap();
+    assert_eq!(active["archivedCount"], 0);
+    assert!(active["sessions"].as_array().unwrap().iter().any(|s| s["id"] == "g1"));
+    let visible = active["sessions"].as_array().unwrap().iter().find(|s| s["id"] == "g1").unwrap();
+    assert!(visible["archivedAt"].is_null());
+    assert_eq!(visible["createdByCallerId"], "one");
+}

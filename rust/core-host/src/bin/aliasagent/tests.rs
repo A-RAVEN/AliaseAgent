@@ -1517,3 +1517,73 @@ fn dev_group_status_argument_negatives_are_input_errors() {
     assert_eq!(ok.send_id.as_deref(), Some("s1"));
     assert!(!ok.auto_start_background);
 }
+
+#[tokio::test]
+async fn participant_actions_cover_templates_create_and_archive_without_connecting() {
+    for action in [
+        "whoami",
+        "templates",
+        "read",
+        "post",
+        "delegate",
+        "receipt",
+        "events",
+        "create",
+        "archive",
+    ] {
+        assert!(participant::allowed_action(action), "{action} 应在纯 CLI 白名单内");
+    }
+    for bad in ["", "list", "delete", "templates ", "WHOAMI", "mcp-server"] {
+        assert!(!participant::allowed_action(bad), "{bad} 不应通过白名单");
+    }
+    // 未知动作与参数个数错误属于输入错误：退出码 2，且在连接核心之前返回。
+    let mut target: Option<String> = None;
+    for bad in ["mcp-server".to_owned(), "list".to_owned()] {
+        let error = run(
+            &[
+                "--profile".to_owned(),
+                "dev".to_owned(),
+                "participant".to_owned(),
+                bad.clone(),
+            ],
+            &mut target,
+        )
+        .await
+        .unwrap_err();
+        assert!(matches!(error, Error::Input(_)), "{bad}: {error:?}");
+    }
+    assert!(target.is_none(), "未知动作不得解析出连接目标");
+    let endpoint = Endpoint {
+        profile: "dev".into(),
+        port: 1,
+        root: None,
+        explicit_port: Some(1),
+        explicit_config: None,
+    };
+    let too_many = participant::execute(&endpoint, &args("templates extra"))
+        .await
+        .unwrap_err();
+    assert!(matches!(too_many, Error::Input(_)), "{too_many:?}");
+    let bogus = participant::execute(&endpoint, &args("publish"))
+        .await
+        .unwrap_err();
+    assert!(matches!(&bogus, Error::Input(message) if message.contains("participant whoami |")), "{bogus:?}");
+}
+
+#[test]
+fn participant_stdin_payloads_are_objects_or_input_errors() {
+    assert_eq!(stdin_object(b"").unwrap(), json!({}));
+    assert_eq!(stdin_object(br#"  {"groupId":"g"} "#).unwrap(), json!({"groupId": "g"}));
+    for bad in [b"not json".as_slice(), b"[]".as_slice(), b"\"text\"".as_slice()] {
+        assert!(
+            matches!(stdin_object(bad), Err(Error::Input(_))),
+            "{bad:?}"
+        );
+    }
+    // 纯 CLI 帮助覆盖新动作，且仍不出现已下线的 mcp-server。
+    let text = usage();
+    assert!(text.contains("participant templates"));
+    assert!(text.contains("participant create | archive"));
+    assert!(text.contains("caller.policy.set"));
+    assert!(!text.contains("mcp-server"));
+}

@@ -137,7 +137,8 @@ pub(super) fn handle(core: &Core, method: &str, p: &Value) -> RpcResult {
     };
     let mut db = core.db.lock().map_err(|_| internal("数据库锁不可用"))?;
     match method {
-        "session.list" | "group.list" => return list(core, &db, &cfg, method == "group.list"),
+        "session.list" | "group.list" => return list(core, &db, &cfg, method == "group.list", p),
+        "group.archive" | "group.restore" => return archive(core, &mut db, method, p),
         "session.create" | "group.create" | "group.create.status" => {
             return create(
                 core,
@@ -398,6 +399,93 @@ pub(super) fn sole_member(db: &Connection, id: &str) -> Result<String, RpcError>
         AND (SELECT count(*) FROM group_members WHERE group_session_id=?1 AND removed_at IS NULL)=1",
         [id],|r|r.get(0)).optional()?.ok_or_else(||invalid("single_member_required: 请使用群聊的成员或工作区接口"))
 }
+/// All seven idle preconditions shared by `group.archive` and the restricted
+/// `participant archive`. The returned guard keeps new sends out until the
+/// archive row commits. Nothing here cancels, blocks or deletes anything.
+pub(crate) fn archive_ready(
+    core: &Core,
+    db: &Connection,
+    id: &str,
+) -> Result<tokio::sync::OwnedRwLockWriteGuard<()>, RpcError> {
+    if core.is_busy(id) {
+        return Err(invalid("busy: 群正在运行，请等待结束后再归档"));
+    }
+    if !chat::running(id).is_empty() {
+        return Err(invalid("busy: 群成员正在回答，请等待结束后再归档"));
+    }
+    let idle = chat::idle(id)?;
+    // Paused steps live in the group chain; try_lock keeps this path non-blocking.
+    chat::archive_idle(id)?;
+    check_stopping(db, id)?;
+    if db.query_row(
+        "SELECT EXISTS(SELECT 1 FROM delegations WHERE (source=?1 OR target=?1)
+            AND status IN ('accepted','running','stopping'))",
+        [id],
+        |r| r.get::<_, bool>(0),
+    )? {
+        return Err(invalid("busy: 该群仍有进行中的委托"));
+    }
+    if db.query_row(
+        "SELECT EXISTS(SELECT 1 FROM sessions s WHERE s.parent_group_id=?1
+            AND NOT EXISTS(SELECT 1 FROM session_archives a WHERE a.session_id=s.id))",
+        [id],
+        |r| r.get::<_, bool>(0),
+    )? {
+        return Err(invalid("has_children: 请先归档或移走未归档的子群"));
+    }
+    Ok(idle)
+}
+pub(crate) fn archived_at(db: &Connection, id: &str) -> Result<Option<i64>, RpcError> {
+    Ok(db
+        .query_row(
+            "SELECT archived_at FROM session_archives WHERE session_id=?",
+            [id],
+            |r| r.get::<_, i64>(0),
+        )
+        .optional()?)
+}
+/// Soft archive: the session leaves the active list and frees its quota while
+/// every message, summary and work original stays untouched.
+pub(crate) fn archive_write(
+    db: &Connection,
+    id: &str,
+    kind: &str,
+    by: Option<&str>,
+    at: i64,
+) -> Result<(), RpcError> {
+    db.execute(
+        "INSERT INTO session_archives(session_id,archived_at,archived_by_kind,archived_by_id) VALUES(?,?,?,?)",
+        params![id, at, kind, by],
+    )?;
+    Ok(())
+}
+/// `group.archive` / `group.restore`: the local management archive path.
+fn archive(core: &Core, db: &mut Connection, method: &str, p: &Value) -> RpcResult {
+    let id = text(p, "groupId")?;
+    let session = get(db, id)?;
+    if session["kind"] != "group" {
+        return Err(invalid(format!("group_not_found: {id} 不是组会话")));
+    }
+    if method == "group.restore" {
+        // Restoring never re-grants a revoked caller and ignores their quota.
+        if db.execute("DELETE FROM session_archives WHERE session_id=?", [id])? == 0 {
+            return Ok(json!({"groupId":id,"restored":true,"alreadyActive":true}));
+        }
+        event(core, id, "session.list.changed", json!({"restored":true}));
+        return Ok(json!({"groupId":id,"restored":true,"alreadyActive":false}));
+    }
+    if let Some(at) = archived_at(db, id)? {
+        return Ok(json!({"groupId":id,"archived":true,"archivedAt":at,"alreadyArchived":true}));
+    }
+    let _idle = archive_ready(core, db, id)?;
+    if let Some(at) = archived_at(db, id)? {
+        return Ok(json!({"groupId":id,"archived":true,"archivedAt":at,"alreadyArchived":true}));
+    }
+    let at = now_ms();
+    archive_write(db, id, "user", None, at)?;
+    event(core, id, "session.list.changed", json!({"archived":true}));
+    Ok(json!({"groupId":id,"archived":true,"archivedAt":at,"alreadyArchived":false}))
+}
 
 fn settings_event(core: &Core, id: &str) {
     event(core, id, "group.settings.changed", json!({}));
@@ -462,11 +550,46 @@ pub(super) fn get(db: &Connection, id: &str) -> RpcResult {
     Ok(v)
 }
 
-fn list(core: &Core, db: &Connection, cfg: &Value, groups: bool) -> RpcResult {
-    let mut q=db.prepare("SELECT * FROM sessions WHERE parent_session_id IS NULL AND (?=0 OR kind='group') ORDER BY updated_at DESC")?;
+/// Decorated group row with its roster and notes, shared by `group.create`
+/// replay and the restricted `participant create` receipt.
+pub(crate) fn group_view(db: &Connection, cfg: &Value, id: &str) -> RpcResult {
+    let mut row = get(db, id)?;
+    row["members"] = members::list(db, cfg, id)?;
+    row["commonNotes"] = json!(notes(db, id)?);
+    Ok(row)
+}
+
+fn list(core: &Core, db: &Connection, cfg: &Value, groups: bool, p: &Value) -> RpcResult {
+    let flag = |key: &str| -> Result<bool, RpcError> {
+        match &p[key] {
+            Value::Null => Ok(false),
+            Value::Bool(value) => Ok(*value),
+            _ => Err(invalid(format!("{key} 必须是布尔值"))),
+        }
+    };
+    let include_archived = flag("includeArchived")?;
+    let archived_only = flag("archivedOnly")?;
+    if include_archived && archived_only {
+        return Err(invalid("includeArchived 与 archivedOnly 不能同时为 true"));
+    }
+    let visible = if archived_only {
+        "AND EXISTS(SELECT 1 FROM session_archives a WHERE a.session_id=s.id)"
+    } else if include_archived {
+        ""
+    } else {
+        "AND NOT EXISTS(SELECT 1 FROM session_archives a WHERE a.session_id=s.id)"
+    };
+    let mut q=db.prepare(&format!("SELECT s.* FROM sessions s WHERE s.parent_session_id IS NULL AND (?1=0 OR s.kind='group') {visible} ORDER BY s.updated_at DESC"))?;
     let mut items = q
         .query_map([groups], row)?
         .collect::<rusqlite::Result<Vec<_>>>()?;
+    drop(q);
+    let archived_count: i64 = db.query_row(
+        "SELECT count(*) FROM sessions s WHERE s.parent_session_id IS NULL AND (?1=0 OR s.kind='group')
+            AND EXISTS(SELECT 1 FROM session_archives a WHERE a.session_id=s.id)",
+        [groups],
+        |r| r.get(0),
+    )?;
 
     let mut latest_seqs = std::collections::HashMap::<String, i64>::new();
     {
@@ -542,9 +665,9 @@ fn list(core: &Core, db: &Connection, cfg: &Value, groups: bool) -> RpcResult {
         }
     }
     if !groups {
-        return Ok(json!({"sessions":items}));
+        return Ok(json!({"sessions":items,"archivedCount":archived_count}));
     }
-    Ok(json!({"groups":items}))
+    Ok(json!({"groups":items,"archivedCount":archived_count}))
 }
 
 pub(super) fn notes(db: &Connection, id: &str) -> Result<Option<String>, RpcError> {
@@ -672,7 +795,7 @@ fn create(
     Ok(result)
 }
 
-pub(super) fn create_in(tx: &Connection, cfg: &Value, p: &Value, group: bool) -> RpcResult {
+pub(crate) fn create_in(tx: &Connection, cfg: &Value, p: &Value, group: bool) -> RpcResult {
     let explicit = optional(p, "title")?
         .map(str::trim)
         .filter(|s| !s.is_empty());

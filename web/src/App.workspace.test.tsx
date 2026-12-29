@@ -443,3 +443,187 @@ it('非选中群收到 session.activity 仅 O(1) 更新侧栏状态不触发重�
   );
   expect(groupListCalls.length).toBe(callsBefore);
 });
+
+it('workspace.show 命中已归档群时回退查归档列表、自动展开侧栏归档区并展示归档横幅', async () => {
+  const methods: string[] = [];
+  const archivedQueries: unknown[] = [];
+  const archivedGroup = {
+    id: 'g-archived',
+    title: '已归档群',
+    kind: 'group',
+    agentType: 'general',
+    createdAt: 1,
+    updatedAt: 2,
+    ownerMemberId: 'm-a',
+    busy: false,
+    archivedAt: 100,
+    archivedByKind: 'caller',
+    archivedById: 'caller-1',
+    createdByCallerId: 'caller-1',
+    createdByCallerName: 'Codex',
+    members: [
+      { id: 'm-a', name: '甲', template: 'general', overrides: null, removedAt: null, configRevision: 'r1', effective: { tools: [] } },
+    ],
+  };
+  const activeGroup = {
+    ...archivedGroup,
+    id: 'g-active',
+    title: '活跃群',
+    archivedAt: null,
+    archivedByKind: null,
+    archivedById: null,
+    createdByCallerId: null,
+    createdByCallerName: null,
+  };
+  let socket!: Socket;
+  class Socket {
+    readyState = 1;
+    onopen?: () => void;
+    onmessage?: (event: { data: string }) => void;
+    constructor() { socket = this; queueMicrotask(() => this.onopen?.()); }
+    send(data: string) {
+      const { method, id, params } = JSON.parse(data);
+      methods.push(method);
+      let result: unknown = {};
+      if (method === 'session.list') {
+        if (params?.archivedOnly === true) {
+          archivedQueries.push(params);
+          result = { sessions: [archivedGroup], archivedCount: 1 };
+        } else {
+          result = { sessions: [activeGroup], archivedCount: 1 };
+        }
+      } else if (method === 'group.list') {
+        // 含归档查询：两个群都在，已归档群不被当成「当前群已不可见」。
+        result = { groups: [activeGroup, archivedGroup], archivedCount: 1 };
+      } else if (method === 'core.ping') {
+        result = { profile: 'test', dataRoot: 'test-archived', sessionListEvents: true };
+      } else if (method === 'template.list') {
+        result = { templates: [{ name: 'general', provider: 'gateway', system_prompt: '', tools: [] }], tools: [], providers: ['gateway'], defaultTools: [], thinkingEfforts: [] };
+      } else if (method === 'group.chain') {
+        result = { status: 'idle', runningMemberIds: [], steps: [] };
+      } else if (method === 'group.work.list') {
+        result = { work: [] };
+      } else if (method === 'message.query') {
+        result = { messages: [], hasEarlier: false, earlierCursor: null };
+      } else if (method === 'config.get') {
+        result = { missing: false, providers: { gateway: { models: [] } } };
+      }
+      queueMicrotask(() => this.onmessage?.({ data: JSON.stringify({ jsonrpc: '2.0', id, result }) }));
+    }
+    close() { this.readyState = 3; }
+    notify(method: string, params: unknown) {
+      this.onmessage?.({ data: JSON.stringify({ jsonrpc: '2.0', method, params }) });
+    }
+  }
+  vi.stubGlobal('WebSocket', Socket);
+  render(<App />);
+  await waitFor(() => expect(methods).toContain('group.list'));
+  // 初始选中活跃群；折叠区只显示计数，未展开前不拉归档列表。
+  expect(screen.getAllByTestId('session-row').map((row) => row.dataset.sessionId)).toEqual(['g-active']);
+  expect(screen.getByTestId('archived-toggle').textContent).toContain('已归档（1）');
+  expect(archivedQueries).toHaveLength(0);
+
+  await act(async () => socket.notify('workspace.show', { target: 'group', id: 'g-archived' }));
+
+  await waitFor(() => expect(screen.getByTestId('group-archive-banner')).toBeTruthy());
+  expect(archivedQueries.length).toBeGreaterThanOrEqual(1);
+  // 侧栏自动展开并高亮该已归档群，主区不误报「当前群已不可见」。
+  const row = screen.getByTestId('archived-row');
+  expect(row.dataset.sessionId).toBe('g-archived');
+  expect(row.getAttribute('aria-current')).toBe('true');
+  expect(screen.getByTestId('archived-toggle').getAttribute('aria-expanded')).toBe('true');
+  expect(screen.getByTestId('group-archive-banner').textContent).toContain('该群已归档（由 Codex 归档）');
+  expect(screen.queryByTestId('group-view-error')).toBeNull();
+});
+
+it('当前已打开的群被外部软归档与恢复时就地同步归档横幅、发送禁用态与侧栏归档区', async () => {
+  let isArchived = false;
+  const makeGroup = (archived: boolean) => ({
+    id: 'g-live-archive',
+    title: '实测归档群',
+    kind: 'group',
+    agentType: 'general',
+    createdAt: 1,
+    updatedAt: 2,
+    ownerMemberId: 'm-a',
+    busy: false,
+    archivedAt: archived ? 200 : null,
+    archivedByKind: archived ? 'caller' : null,
+    archivedById: archived ? 'caller-1' : null,
+    createdByCallerId: 'caller-1',
+    createdByCallerName: 'Antigravity',
+    members: [
+      { id: 'm-a', name: '甲', template: 'general', overrides: null, removedAt: null, configRevision: 'r1', effective: { tools: [] } },
+    ],
+  });
+  let socket!: Socket;
+  class Socket {
+    readyState = 1;
+    onopen?: () => void;
+    onmessage?: (event: { data: string }) => void;
+    constructor() { socket = this; queueMicrotask(() => this.onopen?.()); }
+    send(data: string) {
+      const { method, id, params } = JSON.parse(data);
+      const current = makeGroup(isArchived);
+      let result: unknown = {};
+      if (method === 'session.list') {
+        if (params?.archivedOnly === true) {
+          result = { sessions: isArchived ? [current] : [], archivedCount: isArchived ? 1 : 0 };
+        } else {
+          result = { sessions: isArchived ? [] : [current], archivedCount: isArchived ? 1 : 0 };
+        }
+      } else if (method === 'group.list') {
+        result = { groups: [current], archivedCount: isArchived ? 1 : 0 };
+      } else if (method === 'core.ping') {
+        result = { profile: 'test', dataRoot: 'test-live-archive', sessionListEvents: true };
+      } else if (method === 'template.list') {
+        result = { templates: [{ name: 'general', provider: 'gateway', system_prompt: '', tools: [] }], tools: [], providers: ['gateway'], defaultTools: [], thinkingEfforts: [] };
+      } else if (method === 'group.chain') {
+        result = { status: 'idle', runningMemberIds: [], steps: [] };
+      } else if (method === 'group.work.list') {
+        result = { work: [] };
+      } else if (method === 'message.query') {
+        result = { messages: [], hasEarlier: false, earlierCursor: null };
+      } else if (method === 'config.get') {
+        result = { missing: false, providers: { gateway: { models: [] } } };
+      }
+      queueMicrotask(() => this.onmessage?.({ data: JSON.stringify({ jsonrpc: '2.0', id, result }) }));
+    }
+    close() { this.readyState = 3; }
+    notify(method: string, params: unknown) {
+      this.onmessage?.({ data: JSON.stringify({ jsonrpc: '2.0', method, params }) });
+    }
+  }
+  vi.stubGlobal('WebSocket', Socket);
+  render(<App />);
+  await waitFor(() => expect(screen.getByTestId('group-caller-origin')).toBeTruthy());
+  expect(screen.queryByTestId('group-archive-banner')).toBeNull();
+  expect((screen.getByTestId('group-send') as HTMLButtonElement).disabled).toBe(false);
+
+  // 1) 当前已打开的群被外部 CLI 软归档：发出 session.list.changed（即使无 workspace.show）
+  isArchived = true;
+  await act(async () => {
+    socket.notify('agent.event', {
+      sessionId: 'g-live-archive',
+      type: 'session.list.changed',
+      data: { archived: true },
+    });
+  });
+  await waitFor(() => expect(screen.getByTestId('group-archive-banner')).toBeTruthy());
+  expect(screen.getByTestId('group-archive-banner').textContent).toContain('该群已归档（由 Antigravity 归档）');
+  expect((screen.getByTestId('group-send') as HTMLButtonElement).disabled).toBe(true);
+  expect(screen.getByTestId('archived-row').dataset.sessionId).toBe('g-live-archive');
+
+  // 2) 外部 CLI 恢复该群：发出 session.list.changed 后横幅消失、发送重新可用
+  isArchived = false;
+  await act(async () => {
+    socket.notify('agent.event', {
+      sessionId: 'g-live-archive',
+      type: 'session.list.changed',
+      data: { restored: true },
+    });
+  });
+  await waitFor(() => expect(screen.queryByTestId('group-archive-banner')).toBeNull());
+  expect((screen.getByTestId('group-send') as HTMLButtonElement).disabled).toBe(false);
+  expect(screen.getAllByTestId('session-row').map((row) => row.dataset.sessionId)).toEqual(['g-live-archive']);
+});

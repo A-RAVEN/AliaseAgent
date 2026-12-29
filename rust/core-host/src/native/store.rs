@@ -21,6 +21,9 @@ mod sessions;
 mod templates;
 mod video_tools;
 pub(super) use video_tools::resolve as resolved_tools;
+// Shared with the restricted caller channel (`participant templates`/`create`/`archive`).
+pub(crate) use sessions::{archive_ready, archive_write, archived_at, create_in, group_view};
+pub(crate) use templates::{caller_summary, role_presets};
 
 pub use database::open;
 pub use legacy_images::native_image_candidates;
@@ -32,6 +35,22 @@ fn internal(msg: impl Into<String>) -> RpcError {
 }
 fn invalid(msg: impl Into<String>) -> RpcError {
     RpcError::invalid(msg)
+}
+/// A soft-archived session keeps every message, summary and work original. It
+/// only leaves the active list and rejects new writes until it is restored.
+pub(crate) const ARCHIVED: &str = "该群已归档，恢复后方可继续操作";
+pub(crate) fn archived(db: &Connection, id: &str) -> Result<bool, RpcError> {
+    Ok(db.query_row(
+        "SELECT EXISTS(SELECT 1 FROM session_archives WHERE session_id=?)",
+        [id],
+        |r| r.get(0),
+    )?)
+}
+pub(crate) fn require_active(db: &Connection, id: &str) -> Result<(), RpcError> {
+    if archived(db, id)? {
+        return Err(invalid(ARCHIVED));
+    }
+    Ok(())
 }
 fn text<'a>(p: &'a Value, key: &str) -> Result<&'a str, RpcError> {
     p[key]
@@ -134,6 +153,8 @@ pub async fn handle(core: &Core, method: &str, params: &Value) -> Option<RpcResu
         | "group.create.status"
         | "group.update"
         | "group.list"
+        | "group.archive"
+        | "group.restore"
         | "group.setWorkspace"
         | "group.member.add"
         | "group.view" => Some(sessions::handle(core, method, params)),

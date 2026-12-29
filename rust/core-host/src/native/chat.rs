@@ -222,6 +222,11 @@ pub fn idle(sid: &str) -> Result<OwnedRwLockWriteGuard<()>, RpcError> {
         .try_write_owned()
         .map_err(|_| invalid("会话正在执行任务"))
 }
+/// Archiving needs an idle chain without paused steps. A locked chain counts
+/// as busy instead of blocking, and nothing is cancelled by this check.
+pub(super) fn archive_idle(sid: &str) -> Result<(), RpcError> {
+    group::archive_idle(sid)
+}
 pub fn forget(id: &str) {
     slots().lock().unwrap().remove(id);
 }

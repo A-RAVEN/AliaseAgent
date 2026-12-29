@@ -81,12 +81,14 @@ import {
   type ConnectionStatus,
   type Profile,
   type Session,
-  type GroupListResult,
   type GroupChainResult,
+  type GroupListResult,
+  type GroupRestoreResult,
   type GroupSummary,
   type GroupViewResult,
   type Message,
 
+  type SessionListResult,
   type SessionResult,
   type SessionSwitchResult,
   type SnapshotEventData,
@@ -240,6 +242,16 @@ export default function App() {
   const [sessions, setSessions] = useState<Session[]>([]);
   const sessionsRef = useRef<Session[]>([]);
   sessionsRef.current = sessions;
+  /**
+   * 已归档群（change `add-isolated-caller-group-lifecycle` D5 / D6）：
+   * `archivedCount` 来自核心顶层字段（恒返回），`archivedSessions` 仅在展开归档区、
+   * 选中已归档群或 `workspace.show` 回退时按需加载。
+   */
+  const [archivedCount, setArchivedCount] = useState(0);
+  const [archivedSessions, setArchivedSessions] = useState<Session[]>([]);
+  const archivedSessionsRef = useRef<Session[]>([]);
+  archivedSessionsRef.current = archivedSessions;
+  const [archivedLoading, setArchivedLoading] = useState(false);
   const [sessionReadState, setSessionReadState] = useState<SessionReadState>(emptySessionReadState);
   const sessionReadScopeRef = useRef<string | null>(null);
   const workspaceAttachedRef = useRef(false);
@@ -410,7 +422,10 @@ export default function App() {
   const cancelAcceptedRef = useRef<Set<string>>(new Set());
 
   currentSessionIdRef.current = currentSessionId;
-  const currentSession = sessions.find((session) => session.id === currentSessionId) ?? null;
+  // 当前群可能已被软归档：从活跃列表与归档列表统一解析，不误判为已删除。
+  const currentSession = sessions.find((session) => session.id === currentSessionId)
+    ?? archivedSessions.find((session) => session.id === currentSessionId)
+    ?? null;
   const currentAgentType = currentSession?.agentType ?? null;
   const mode = workspaceMode(currentSession);
   const currentTemplateTools = useMemo(
@@ -719,10 +734,21 @@ export default function App() {
         try {
           // 成功拉到组数据前先清掉上一次的错误横幅（组模式下它是唯一错误出口）。
           setError(null);
-          const list = await client.request<GroupListResult>('group.list');
+          // 配对移动端被核心禁止归档查询（`includeArchived`/`archivedOnly` 会得 `-32602`），
+          // 所以只在桌面端带归档参数；移动端永远只查活跃列表。
+          const list = await client.request<GroupListResult>(
+            'group.list',
+            remoteMobile ? {} : { includeArchived: true },
+          );
           if (!isCurrent()) return false;
           listed = true;
-          const summary = list.groups.find((entry) => entry.id === sessionId) ?? null;
+          let summary = list.groups.find((entry) => entry.id === sessionId) ?? null;
+          if (!summary && !remoteMobile) {
+            // 旧核心不认 includeArchived：未命中时回退归档专用查询。
+            const archived = await client.request<GroupListResult>('group.list', { archivedOnly: true });
+            if (!isCurrent()) return false;
+            summary = archived.groups.find((entry) => entry.id === sessionId) ?? null;
+          }
           const queue = snapshotQueue.current ??= new SnapshotQueue(sessionId,
             memberId => client.request<GroupViewResult>('group.view', { groupId: sessionId, memberId }),
             setGroupSnapshots);
@@ -909,9 +935,33 @@ export default function App() {
     [client, loadGroup, loadLatestPage, resetGroupReads, updateSessionReadState],
   );
 
+  /**
+   * 按需加载已归档群（change `add-isolated-caller-group-lifecycle` D5 / D6）。
+   * 展开归档区、选中已归档群、`workspace.show` 回退与恢复前都会用到；
+   * 只拉归档列表，不动活跃列表。
+   */
+  const loadArchived = useCallback(async (): Promise<Session[]> => {
+    // 配对移动端核心一律拒纯归档查询（含 `-32602`），不发任何请求。
+    if (remoteMobile) return archivedSessionsRef.current;
+    const scope = verifiedStorage.current;
+    setArchivedLoading(true);
+    try {
+      const result = await client.request<SessionListResult>('session.list', { archivedOnly: true });
+      if (scope && verifiedStorage.current !== scope) return archivedSessionsRef.current;
+      setArchivedSessions(result.sessions);
+      setArchivedCount(result.archivedCount ?? result.sessions.length);
+      return result.sessions;
+    } catch {
+      return archivedSessionsRef.current;
+    } finally {
+      setArchivedLoading(false);
+    }
+  }, [client]);
+
   const loadSessions = useCallback(async () => {
-    const result = await client.request<{ sessions: Session[] }>('session.list');
+    const result = await client.request<SessionListResult>('session.list');
     setSessions(result.sessions);
+    setArchivedCount(result.archivedCount ?? 0);
     updateSessionReadState((previous) => ensureReadBaseline(previous, result.sessions));
     const pendingGroupId = pendingOpenGroupRef.current;
     if (pendingGroupId !== null) {
@@ -935,8 +985,17 @@ export default function App() {
     const preferred = pendingGroupId
       ? result.sessions.find((session) => session.id === pendingGroupId && session.kind === 'group')
       : undefined;
+    if (pendingGroupId && !preferred) {
+      // 冷启动目标可能是已归档群：回退查归档列表后再选中。
+      const archived = await loadArchived();
+      const target = archived.find((session) => session.id === pendingGroupId && session.kind === 'group');
+      if (target) {
+        await activateSession(target);
+        return;
+      }
+    }
     await activateSession(preferred ?? result.sessions[0]);
-  }, [client, activateSession, updateSessionReadState]);
+  }, [client, activateSession, updateSessionReadState, loadArchived]);
 
   /** 模板 / 工具目录 / 思考档位（覆盖层编辑器用）。 */
   const loadGroupOptions = useCallback(async () => {
@@ -960,8 +1019,32 @@ export default function App() {
 
   const reloadSessions = useCallback(async (isCurrent?: () => boolean): Promise<Session[]> => {
     const scope = verifiedStorage.current;
-    const result = await client.request<{ sessions: Session[] }>('session.list');
+    const result = await client.request<SessionListResult>('session.list');
+    const nextArchivedCount = result.archivedCount ?? 0;
+    let nextArchived: Session[] | null = null;
+    if (
+      !remoteMobile &&
+      nextArchivedCount > 0 &&
+      (archivedSessionsRef.current.length > 0 ||
+        (currentSessionIdRef.current !== null &&
+          !result.sessions.some((item) => item.id === currentSessionIdRef.current)))
+    ) {
+      try {
+        const archived = await client.request<SessionListResult>('session.list', { archivedOnly: true });
+        nextArchived = archived.sessions;
+      } catch {
+        nextArchived = null;
+      }
+    }
     if (scope && verifiedStorage.current === scope && (isCurrent?.() ?? true)) {
+      setArchivedCount(nextArchivedCount);
+      if (nextArchivedCount === 0) {
+        archivedSessionsRef.current = [];
+        setArchivedSessions([]);
+      } else if (nextArchived !== null) {
+        archivedSessionsRef.current = nextArchived;
+        setArchivedSessions(nextArchived);
+      }
       setSessions((previous) => {
         const prevById = new Map(previous.map((item) => [item.id, item]));
         return result.sessions.map((incoming) => {
@@ -990,14 +1073,22 @@ export default function App() {
     if (event.type === 'session.list.changed') {
       const scope = verifiedStorage.current;
       void reloadSessions().then((rows) => {
-        const active=currentSessionIdRef.current;
-        if(data.participantsChanged===true && active && scope===verifiedStorage.current &&
-          rows.some(row=>row.id===active && row.kind==='group')){
-          void loadGroup(active,{preserveLoadedContent:true});
-        }
-        if (data.deleted === true && scope === verifiedStorage.current &&
-            currentSessionIdRef.current === event.sessionId) {
+        if (scope !== verifiedStorage.current) return;
+        const active = currentSessionIdRef.current;
+        if (data.deleted === true && active === event.sessionId) {
           void activateSession(rows[0] ?? null);
+          return;
+        }
+        if (!active) return;
+        const activeGroup =
+          rows.find((row) => row.id === active && row.kind === 'group') ??
+          archivedSessionsRef.current.find((row) => row.id === active && row.kind === 'group');
+        if (!activeGroup) return;
+        const archiveChanged =
+          Boolean(roster.current?.archivedAt) !== Boolean(activeGroup.archivedAt) ||
+          ((data.archived === true || data.restored === true) && event.sessionId === active);
+        if (data.participantsChanged === true || archiveChanged) {
+          void loadGroup(active, { preserveLoadedContent: true });
         }
       }).catch(() => undefined);
       return;
@@ -1030,6 +1121,8 @@ export default function App() {
           : null;
       const exists = sessionsRef.current.some((item) => item.id === sid);
       if (!exists) {
+        // 已知的已归档群收到迟到活动事件：忽略，不重载也不点假未读（D6）。
+        if (archivedSessionsRef.current.some((item) => item.id === sid)) return;
         void reloadSessions().catch(() => undefined);
       } else {
         setSessions((previous) =>
@@ -1224,13 +1317,21 @@ export default function App() {
       loadGenerationRef.current === generation && verifiedStorage.current === verified;
     const lastSeenSeq = highWater.current.sessionId === sessionId ? highWater.current.seq : undefined;
     try {
-      const sessionsResult = await client.request<{ sessions: Session[] }>('session.list');
+      const sessionsResult = await client.request<SessionListResult>('session.list');
       if (!isCurrent()) return;
       setSessions(sessionsResult.sessions);
+      setArchivedCount(sessionsResult.archivedCount ?? 0);
       if (!sessionId || !isCurrent()) return;
       // 组会话：重拉组数据恢复 `busy` / `runningMemberId`（本地 `sending` 与
       // `streamingMembers` 在断线时都丢了，取消按钮靠核心的只读状态恢复可用）。
-      const current = sessionsResult.sessions.find((session) => session.id === sessionId);
+      let current = sessionsResult.sessions.find((session) => session.id === sessionId);
+      if (!current) {
+        // 当前群可能刚被软归档：先回退查归档列表，命中就留在本群展示归档横幅，
+        // 不误判为已删除、也不强制切走（change `add-isolated-caller-group-lifecycle` D5）。
+        const archived = await loadArchived();
+        if (!isCurrent()) return;
+        current = archived.find((session) => session.id === sessionId);
+      }
       if (!current) {
         await activateSession(sessionsResult.sessions[0] ?? null);
         return;
@@ -1273,7 +1374,7 @@ export default function App() {
     } catch (refreshError: unknown) {
       if (isCurrent()) setError(errorText(refreshError));
     }
-  }, [client, loadGroup, activateSession]);
+  }, [client, loadGroup, activateSession, loadArchived]);
 
   useEffect(() => {
     let connectionGeneration = 0;
@@ -1442,7 +1543,8 @@ export default function App() {
   };
 
   const selectSession = async (sessionId: string) => {
-    const selected = sessions.find((session) => session.id === sessionId);
+    const selected = sessions.find((session) => session.id === sessionId)
+      ?? archivedSessions.find((session) => session.id === sessionId);
     if (selected) await showSession(selected);
   };
 
@@ -1498,8 +1600,14 @@ export default function App() {
       setPreviewTemplate(destination.id);
     } else if (selected) {
       setMemberTarget(destination.memberId ? { groupId: selected.id, memberId: destination.memberId, sourceRef:destination.sourceRef } : null);
-      if (selected.id === currentSessionIdRef.current && !phoneNavigation.phone) setPanel(null);
-      else void showSession(selected);
+      if (selected.id === currentSessionIdRef.current && !phoneNavigation.phone) {
+        setPanel(null);
+        if (selected.kind === 'group') {
+          void loadGroup(selected.id, { preserveLoadedContent: true });
+        }
+      } else {
+        void showSession(selected);
+      }
     }
   });
 
@@ -1528,8 +1636,15 @@ export default function App() {
       }
       const sessions = await reloadSessions(isCurrent);
       if (!isCurrent()) return;
-      const selected = sessions.find((session) => session.id === destination.id &&
+      let selected = sessions.find((session) => session.id === destination.id &&
         session.kind === (destination.target === 'session' ? 'single' : 'group'));
+      if (!selected && destination.target === 'group' && destination.id) {
+        // 活跃列表未命中 ⇒ 回退查已归档群（change `add-isolated-caller-group-lifecycle` D5 / D6）：
+        // 命中后选中它并让侧栏自动展开「已归档」区。
+        const archived = await loadArchived();
+        if (!isCurrent()) return;
+        selected = archived.find((session) => session.id === destination.id && session.kind === 'group');
+      }
       if (selected) showWorkspace(destination, selected);
     };
     void apply().catch(() => undefined).finally(() => {
@@ -1538,7 +1653,7 @@ export default function App() {
       }
     });
     return () => { active = false; };
-  }, [checkConfig, creatingSession, reloadSessions, workspaceRequest]);
+  }, [checkConfig, creatingSession, reloadSessions, workspaceRequest, loadArchived]);
 
   const send = (text: string, images: PendingImage[] = [], expectImagesSupported?: boolean): Promise<SendOutcome> => {
     if (creatingSessionRef.current) {
@@ -1713,6 +1828,28 @@ export default function App() {
       window.removeEventListener('focus', refreshLists);
     };
   }, [status, reloadSessions, refreshChatConfiguration]);
+
+  /**
+   * 把已归档群恢复到主列表（核心 `group.restore`，change
+   * `add-isolated-caller-group-lifecycle` D4 / D6）：刷新活跃/归档列表；当前正在看的
+   * 就是它时重新加载本群，归档横幅随之消失、可继续对话。
+   */
+  const handleRestoreGroup = async (groupId: string) => {
+    // 配对移动端无归档管理入口（`group.restore` 在移动白名单之外）。
+    if (remoteMobile) return;
+    setError(null);
+    try {
+      await client.request<GroupRestoreResult>('group.restore', { groupId });
+      const rows = await reloadSessions();
+      await loadArchived();
+      if (currentSessionIdRef.current !== groupId) return;
+      const restored = rows.find((row) => row.id === groupId);
+      if (restored) await showSession(restored);
+      else await loadGroup(groupId, { preserveLoadedContent: true });
+    } catch (restoreError: unknown) {
+      setError(`恢复失败：${errorText(restoreError)}`);
+    }
+  };
 
   const createGroup = async (params: Record<string, unknown>, lookup = false) => {
     if (verifiedStorage.current !== storage) throw new RpcNotSentError('等待核验电脑身份');
@@ -1969,6 +2106,11 @@ export default function App() {
           disabled={status !== 'open'}
           readState={sessionReadState}
           documentVisible={documentVisible}
+          archivedCount={remoteMobile ? 0 : archivedCount}
+          archivedSessions={remoteMobile ? [] : archivedSessions}
+          archivedLoading={archivedLoading}
+          onLoadArchived={remoteMobile ? undefined : () => void loadArchived()}
+          onRestoreArchived={remoteMobile ? undefined : (sessionId) => void handleRestoreGroup(sessionId)}
         />
       }
       sidebarFooter={
@@ -2083,6 +2225,7 @@ export default function App() {
             chainCompletedTick={groupChainCompletedTick}
             error={error}
             onReload={() => loadGroup(groupSummary.id, { preserveLoadedContent: true })}
+            onRestore={() => void handleRestoreGroup(groupSummary.id)}
             onReadMember={async (memberId) => {
               const groupId = groupSummary.id;
               const scope = lane.current;

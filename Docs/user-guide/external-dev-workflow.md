@@ -212,6 +212,43 @@ $OutputEncoding = [System.Text.UTF8Encoding]::new($false)
 - 严格遵守 `historyAfterSeq` 边界，不包含成员私有工具参数、私有思考或授权前的历史消息。
 - 未授予 `can_read` 时不返回 `delivery` 字段；`post` / `delegate` 幂等重放仍返回原始基础回执，不引入可变漂移。
 
+## 3.1 多外部 Agent 独立建群与自建群软归档（纯 CLI）
+
+同一本机可以登记多名应用外调用者（Antigravity、Codex、Claude Code 等）。它们彼此**完全隔离**：调用者不能列出、读取或归档其他调用者与用户的群，也不能物理删除任何群。
+
+### 显式最小授权（`caller.policy.set`，仅本机管理）
+
+`caller.register` 仍然**零默认权**：新登记的调用者既不能发现模板、也不能建群或归档。必须由管理者显式授权：
+
+```powershell
+'{"callerId":"<callerId>","canCreateGroup":true,"canArchiveOwnGroup":true,"maxActiveGroups":2,"allowedWorkspaces":["E:\\Projects\\AliasAgent"],"allowedTemplates":["general"]}' | .\aliasagent.exe --profile dev call caller.policy.set
+```
+
+- **部分更新**：省略字段或显式 `null` 等同省略，保留现有策略值；首次配置落默认 `false/false/20/[]/[]`；只有显式 `[]` 才清空对应白名单。
+- `maxActiveGroups` 默认 `20`，范围 `1..=200`；允许下调到低于当前 `activeOwnedGroups`（仅阻断后续新建，**绝不自动归档已有群**）。
+- `allowedWorkspaces` 保存已存在目录的规范路径（已剥离 Windows `\\?\` 前缀并去重）；`allowedTemplates` 每项必须存在于当前配置。
+- 不存在或已撤销的 `callerId` 一律拒绝。`caller.list` 返回每个调用者的 `policy` 与当前 `activeOwnedGroups`。
+
+### 调用者侧闭环（`participant templates` / `create` / `archive`）
+
+```powershell
+& .\aliasagent.exe --profile dev participant templates
+'{"clientRequestId":"ask-01","title":"外部协作群","workspace":"E:\\Projects\\AliasAgent","owner":{"name":"甲","templateName":"general"},"members":[{"name":"乙","templateName":"general","rolePreset":"dev-coder"}]}' | .\aliasagent.exe --profile dev participant create
+'{"groupId":"<groupId>"}' | .\aliasagent.exe --profile dev participant archive
+```
+
+- `templates` 只返回白名单内仍在当前配置中的窄摘要（名称、工具、是否外部）与只读 `rolePresets`、获准工作区与配额，不返回任何密钥、Provider 地址或提示词。
+- `create` 走严格字段白名单；`workspace` 必须严格位于获准目录内（按路径组件比对，`..`、`Repo2` 撞 `Repo` 一律拒），全部成员模板命中白名单且存在于配置，成员名称不得与调用者同名、内部不重名；`rolePreset` 与 `overrides` 只收紧工具集。
+- **幂等**：同一 `clientRequestId` 的合法重放只返回原建群回执且**不消耗配额**（重放只返回原回执，不改变群当前归档态；判断某群当前是否已归档，看 `participant whoami` 的 `groups`（已归档群不在其中）、`session.list`/`group.list` 的 `archivedCount` 与行级 `archivedAt`）；载荷不同报 `request_conflict`；原群已删报 `group_deleted`；本群授权已被管理员撤销报统一无授权错误，绝不重新授权。
+- `archive` 只接受 `groupId`；只能归档**本人自建**且空闲的群（无运行中成员、无暂停步骤、无未结束工作、无活跃委托、无未归档子群）；重复归档幂等返回 `alreadyArchived: true`。
+
+### 已知边界
+
+- 外部调用者**不能物理删除群**，也不能归档用户群或其他调用者的群；对这类目标一律返回同一条无授权错误，不泄露群是否存在。
+- 归档后该群从活跃 `session.list` / `whoami.groups` 隐藏并释放调用者配额，写入与拉起模型全面被拒（文案：该群已归档，恢复后方可继续操作）；持有未撤销授权仍可按显式 `groupId` 只读 `participant read` / `receipt` / `events`。
+- 本机恢复用 `group.restore`（或 Web 已归档区「恢复到列表」）：恢复**不会**重新授予已撤销调用者的权限，也不受调用者 `maxActiveGroups` 限制。
+- 撤销整个绑定用 `caller.revoke`；只撤一个群的授权用 `group.participant.revoke`。
+
 ## 4. 无人值守长任务协作约定
 
 批量推进 OpenSpec change 或无人值守长跑时，按 `.agent/skills/unattended-long-task/SKILL.md` 的纯 CLI 委派模板与三道可核门禁执行：

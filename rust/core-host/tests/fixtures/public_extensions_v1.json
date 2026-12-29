@@ -126,7 +126,16 @@
     "methods": [
       "caller.register",
       "caller.list",
-      "caller.revoke"
+      "caller.revoke",
+      "caller.policy.set"
+    ]
+  },
+  {
+    "anchor": "group.delete",
+    "after": false,
+    "methods": [
+      "group.archive",
+      "group.restore"
     ]
   }
 ]

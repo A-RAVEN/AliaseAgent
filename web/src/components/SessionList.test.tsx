@@ -203,3 +203,82 @@ describe('会话树', () => {
     expect(indicatorFor('父群')?.getAttribute('aria-label')).toBe('含子群正在工作');
   });
 });
+
+describe('已归档（N）折叠区', () => {
+  const active = (id: string, title: string): Session => ({ ...session, id, title, kind: 'group' });
+  const archived = (id: string, title: string): Session => ({
+    ...active(id, title),
+    archivedAt: 100,
+    archivedByKind: 'caller',
+    createdByCallerName: 'Codex',
+  });
+  const baseProps = {
+    sessions: [active('活跃群', '活跃群')],
+    currentSessionId: '活跃群',
+    onSelect: vi.fn(),
+    onCreate: vi.fn(),
+    onRename: vi.fn(),
+    onDelete: vi.fn(),
+  };
+
+  it('archivedCount 为 0 时不渲染任何归档占位（零空闲噪声）', () => {
+    render(<SessionList {...baseProps} archivedCount={0} />);
+    expect(screen.queryByTestId('archived-section')).toBeNull();
+    expect(screen.queryByText(/已归档/)).toBeNull();
+    // 未传 archivedCount（旧核心）同样不渲染。
+    cleanup();
+    render(<SessionList {...baseProps} />);
+    expect(screen.queryByTestId('archived-section')).toBeNull();
+  });
+
+  it('archivedCount > 0 时在虚拟列表外渲染折叠区，展开才加载并按需回调恢复', () => {
+    const onLoadArchived = vi.fn();
+    const onRestoreArchived = vi.fn();
+    render(
+      <SessionList
+        {...baseProps}
+        archivedCount={1}
+        archivedSessions={[archived('旧群', '旧群')]}
+        onLoadArchived={onLoadArchived}
+        onRestoreArchived={onRestoreArchived}
+      />,
+    );
+    const section = screen.getByTestId('archived-section');
+    // 折叠区必须在虚拟滚动容器（session-list）之外，绝不混入行数组。
+    expect(screen.getByTestId('session-list').contains(section)).toBe(false);
+    expect(screen.getByTestId('archived-toggle').textContent).toContain('已归档（1）');
+    expect(screen.queryByTestId('archived-row')).toBeNull();
+    expect(onLoadArchived).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByTestId('archived-toggle'));
+    expect(onLoadArchived).toHaveBeenCalledTimes(1);
+    expect(screen.getByTestId('archived-row').dataset.sessionId).toBe('旧群');
+    // 主列表的活跃行不受归档区影响。
+    expect(screen.getAllByTestId('session-row').map(row => row.dataset.sessionId)).toEqual(['活跃群']);
+
+    fireEvent.click(screen.getByTestId('archived-restore'));
+    expect(onRestoreArchived).toHaveBeenCalledExactlyOnceWith('旧群');
+    expect(baseProps.onSelect).not.toHaveBeenCalled();
+  });
+
+  it('当前会话指向已归档群时自动展开并高亮该项', () => {
+    const onLoadArchived = vi.fn();
+    const onSelect = vi.fn();
+    render(
+      <SessionList
+        {...baseProps}
+        currentSessionId="旧群"
+        onSelect={onSelect}
+        archivedCount={1}
+        archivedSessions={[archived('旧群', '旧群')]}
+        onLoadArchived={onLoadArchived}
+      />,
+    );
+    const row = screen.getByTestId('archived-row');
+    expect(row.dataset.sessionId).toBe('旧群');
+    expect(row.getAttribute('aria-current')).toBe('true');
+    expect(screen.getByTestId('archived-toggle').getAttribute('aria-expanded')).toBe('true');
+    fireEvent.click(row);
+    expect(onSelect).toHaveBeenCalledWith('旧群');
+  });
+});

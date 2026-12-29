@@ -605,3 +605,524 @@ async fn receipt_matches_client_or_server_id_within_current_participant_only() {
     assert_eq!(other.code, -32602);
     assert!(other.message.contains("找不到这条回执"));
 }
+
+fn canonical(path: &std::path::Path) -> String {
+    let text = std::fs::canonicalize(path).unwrap().to_string_lossy().into_owned();
+    text.strip_prefix(r"\\?\").map(str::to_owned).unwrap_or(text)
+}
+async fn register(core: &Core, name: &str, policy: Value) -> String {
+    let created = admin(core, "caller.register", &json!({"name": name})).unwrap();
+    let id = created["callerId"].as_str().unwrap().to_owned();
+    if !policy.is_null() {
+        let mut p = policy;
+        p["callerId"] = json!(id);
+        admin(core, "caller.policy.set", &p).unwrap();
+    }
+    id
+}
+fn add_template(core: &Core, name: &str, tools: Value) {
+    let mut settings: Value = serde_json::from_slice(&std::fs::read(&core.config).unwrap()).unwrap();
+    let mut template = settings["agent_types"]["general"].clone();
+    template["tools"] = tools;
+    settings["agent_types"][name] = template;
+    std::fs::write(&core.config, settings.to_string()).unwrap();
+}
+#[tokio::test]
+async fn participant_lifecycle_needs_explicit_policy_and_narrow_templates() {
+    let tmp = Scratch::new();
+    let core = fixture::core(&tmp.0);
+    let ws = tmp.0.join("ws");
+    std::fs::create_dir_all(&ws).unwrap();
+    let id = register(&core, "Codex", Value::Null).await;
+    // Zero default rights: every lifecycle action refuses with one message and no detail.
+    for (action, payload) in [
+        ("templates", json!({})),
+        ("create", json!({"clientRequestId":"k","workspace":ws.to_string_lossy(),"owner":{"name":"甲","templateName":"general"}})),
+        ("archive", json!({"groupId":"any"})),
+    ] {
+        let err = invoke(&core, &id, action, &payload).await.unwrap_err();
+        assert!(err.message.contains("没有有效授权"), "{action}: {}", err.message);
+    }
+    admin(
+        &core,
+        "caller.policy.set",
+        &json!({"callerId":id,"canCreateGroup":true,"allowedTemplates":["general"],
+            "allowedWorkspaces":[ws.to_string_lossy()]}),
+    )
+    .unwrap();
+    // `templates` accepts no fields at all.
+    let extra = invoke(&core, &id, "templates", &json!({"group":"x"})).await.unwrap_err();
+    assert!(extra.message.contains("额外参数"), "{}", extra.message);
+    let listed = invoke(&core, &id, "templates", &json!({})).await.unwrap();
+    let names: Vec<_> = listed["templates"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|t| t["name"].as_str().unwrap())
+        .collect();
+    assert_eq!(names, vec!["general"]);
+    let summary = listed["templates"][0].as_object().unwrap();
+    let keys: Vec<_> = summary.keys().cloned().collect();
+    assert_eq!(keys, vec!["external", "name", "tools"]);
+    assert_eq!(listed["maxActiveGroups"], 20);
+    assert_eq!(listed["activeOwnedGroups"], 0);
+    assert_eq!(listed["allowedWorkspaces"], json!([canonical(&ws)]));
+    assert_eq!(listed["rolePresets"].as_array().unwrap().len(), 3);
+    // Zero secret leakage: the fixture config holds an api_key, a base URL and a prompt.
+    let text = listed.to_string();
+    for secret in ["example.invalid", "\"test\"", "api_key", "base_url", "fixture", "provider", "system_prompt"] {
+        assert!(!text.contains(secret), "templates leaked {secret}: {text}");
+    }
+    // A template that disappears from the config drops out of the live view.
+    let mut settings: Value = serde_json::from_slice(&std::fs::read(&core.config).unwrap()).unwrap();
+    settings["agent_types"].as_object_mut().unwrap().remove("general");
+    std::fs::write(&core.config, settings.to_string()).unwrap();
+    let emptied = invoke(&core, &id, "templates", &json!({})).await.unwrap();
+    assert_eq!(emptied["templates"], json!([]));
+}
+#[tokio::test]
+async fn participant_create_validates_allowlists_names_quota_and_replays() {
+    let tmp = Scratch::new();
+    let core = fixture::core(&tmp.0);
+    add_template(&core, "other", json!(["read_file"]));
+    let repo = tmp.0.join("repo");
+    let repo2 = tmp.0.join("repo2");
+    for dir in [&repo, &repo2] {
+        std::fs::create_dir_all(dir).unwrap();
+    }
+    let a = register(
+        &core,
+        "Codex",
+        json!({"canCreateGroup":true,"canArchiveOwnGroup":true,"maxActiveGroups":1,
+            "allowedTemplates":["general"],"allowedWorkspaces":[repo.to_string_lossy()]}),
+    )
+    .await;
+    let valid = |key: &str| {
+        json!({"clientRequestId":key,"title":"隔离群","workspace":repo.to_string_lossy(),
+            "owner":{"name":"甲","templateName":"general"},
+            "members":[{"name":"乙","templateName":"general"}]})
+    };
+    // Strict top-level whitelist: no privileged or forged field is accepted.
+    for (key, value) in [
+        ("_createScope", json!("local")),
+        ("parentGroupId", json!("other")),
+        ("sourceGroupId", json!("other")),
+        ("sourceMemberId", json!("m")),
+        ("participantId", json!("p")),
+        ("ownerKind", json!("external")),
+        ("externalParticipants", json!([])),
+        ("parentSessionId", json!("other")),
+        ("callerId", json!(a)),
+        ("author", json!("甲")),
+    ] {
+        let mut payload = valid("k-forged");
+        payload[key] = value;
+        let err = invoke(&core, &a, "create", &payload).await.unwrap_err();
+        assert!(err.message.contains("额外参数"), "{key}: {}", err.message);
+    }
+    // Member objects accept only name/templateName/rolePreset/overrides.
+    for (key, value) in [
+        ("id", json!("m1")),
+        ("memberId", json!("m1")),
+        ("overrides", json!({"model":"other"})),
+    ] {
+        let mut payload = valid("k-member");
+        if key == "overrides" {
+            payload["members"][0]["overrides"] = value;
+        } else {
+            payload["members"][0][key] = value;
+        }
+        assert!(invoke(&core, &a, "create", &payload).await.is_err(), "{key}");
+    }
+    let mut extra_member = valid("k-extra");
+    extra_member["members"][0]["author"] = json!("甲");
+    assert!(invoke(&core, &a, "create", &extra_member).await.is_err());
+    // A member may not take the caller's own name, nor repeat another member's name.
+    let mut same_as_caller = valid("k-name");
+    same_as_caller["owner"]["name"] = json!("Codex");
+    let err = invoke(&core, &a, "create", &same_as_caller).await.unwrap_err();
+    assert!(err.message.contains("同名"), "{}", err.message);
+    let mut duplicate = valid("k-dup");
+    duplicate["members"][0]["name"] = json!("甲");
+    let err = invoke(&core, &a, "create", &duplicate).await.unwrap_err();
+    assert!(err.message.contains("重名") || err.message.contains("重复"), "{}", err.message);
+    // Template allowlist and live config both gate the template.
+    let mut outside_template = valid("k-template");
+    outside_template["owner"]["templateName"] = json!("other");
+    let err = invoke(&core, &a, "create", &outside_template).await.unwrap_err();
+    assert!(err.message.contains("template_not_allowed"), "{}", err.message);
+    // Workspace escapes: sibling prefix collision, parent traversal, missing directory.
+    for (label, workspace) in [
+        ("prefix", repo2.to_string_lossy().into_owned()),
+        ("parent", format!("{}\\..\\repo2", repo.to_string_lossy())),
+        ("missing", tmp.0.join("nope").to_string_lossy().into_owned()),
+        ("relative", "repo".to_owned()),
+    ] {
+        let mut payload = valid("k-ws");
+        payload["workspace"] = json!(workspace);
+        assert!(invoke(&core, &a, "create", &payload).await.is_err(), "{label}");
+    }
+    let mut no_key = valid("");
+    no_key.as_object_mut().unwrap().remove("clientRequestId");
+    assert!(invoke(&core, &a, "create", &no_key).await.is_err());
+    let mut no_workspace = valid("k-ws-missing");
+    no_workspace.as_object_mut().unwrap().remove("workspace");
+    assert!(invoke(&core, &a, "create", &no_workspace).await.is_err());
+    // None of the refusals above created anything.
+    {
+        let c = db(&core).unwrap();
+        assert_eq!(c.query_row("SELECT count(*) FROM sessions", [], |r| r.get::<_, i64>(0)).unwrap(), 0);
+    }
+    // The first real create is atomic: group, ownership, receipt and one grant.
+    let created = invoke(&core, &a, "create", &valid("k1")).await.unwrap();
+    assert_eq!(created["replayed"], false);
+    assert_eq!(created["createdByCallerId"], a);
+    assert_eq!(created["clientRequestId"], "k1");
+    assert_eq!(created["title"], "隔离群");
+    assert_eq!(created["workspace"], json!(canonical(&repo)));
+    assert!(created["ownerMemberId"].is_string());
+    assert_eq!(created["members"].as_array().unwrap().len(), 2);
+    let group = created["groupId"].as_str().unwrap().to_owned();
+    let participant = created["participantId"].as_str().unwrap().to_owned();
+    {
+        let c = db(&core).unwrap();
+        assert_eq!(c.query_row("SELECT created_by_caller_id FROM session_ownership WHERE session_id=?", [&group], |r| r.get::<_, String>(0)).unwrap(), a);
+        let row: (String, String, String, bool, bool, bool, i64) = c.query_row(
+            "SELECT id,source,member,can_read,can_send,can_delegate,after_seq FROM external_participants WHERE target=?",
+            [&group], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?, r.get(6)?))).unwrap();
+        assert_eq!(row, (participant.clone(), "@caller".into(), a.clone(), true, true, true, 0));
+        assert_eq!(c.query_row("SELECT count(*) FROM external_participants WHERE target=?", [&group], |r| r.get::<_, i64>(0)).unwrap(), 1);
+    }
+    // Quota: one active owned group fills maxActiveGroups = 1, but a replay is free.
+    let mut second = valid("k2");
+    second["title"] = json!("第二个群");
+    let quota = invoke(&core, &a, "create", &second).await.unwrap_err();
+    assert!(quota.message.contains("group_quota_exceeded"), "{}", quota.message);
+    let replayed = invoke(&core, &a, "create", &valid("k1")).await.unwrap();
+    assert_eq!(replayed["replayed"], true);
+    assert_eq!(replayed["groupId"], json!(group));
+    assert_eq!(replayed["participantId"], json!(participant));
+    assert_eq!(replayed["createdByCallerId"], json!(a));
+    {
+        let c = db(&core).unwrap();
+        assert_eq!(c.query_row("SELECT count(*) FROM sessions", [], |r| r.get::<_, i64>(0)).unwrap(), 1);
+    }
+    let mut conflict = valid("k1");
+    conflict["title"] = json!("另一个标题");
+    let conflict = invoke(&core, &a, "create", &conflict).await.unwrap_err();
+    assert!(conflict.message.contains("request_conflict"), "{}", conflict.message);
+    // The idempotency domain is per caller: the same key for caller B is a new group.
+    let b = register(
+        &core,
+        "Claude",
+        json!({"canCreateGroup":true,"allowedTemplates":["general"],
+            "allowedWorkspaces":[repo.to_string_lossy()]}),
+    )
+    .await;
+    let mut other = valid("k1");
+    other["owner"]["name"] = json!("丙");
+    other["members"][0]["name"] = json!("丁");
+    let created_b = invoke(&core, &b, "create", &other).await.unwrap();
+    assert_ne!(created_b["groupId"], json!(group));
+    assert_eq!(created_b["createdByCallerId"], json!(b));
+    assert_eq!(created_b["replayed"], false);
+    // The caller's own view flags own groups and reports the quota in use.
+    let who = invoke(&core, &a, "whoami", &json!({})).await.unwrap();
+    assert_eq!(who["capabilities"], json!({"canCreateGroup":true,"canArchiveOwnGroup":true,"maxActiveGroups":1,"activeOwnedGroups":1}));
+    assert_eq!(who["groups"].as_array().unwrap().len(), 1);
+    assert_eq!(who["groups"][0]["createdBySelf"], true);
+    // A revoked in-group grant is never re-created by a replay.
+    store::handle(&core, "group.participant.revoke", &json!({"groupId":group,"participantId":participant})).await.unwrap().unwrap();
+    let denied = invoke(&core, &a, "create", &valid("k1")).await.unwrap_err();
+    assert!(denied.message.contains("没有有效授权"), "{}", denied.message);
+    // A deleted group is reported, never rebuilt.
+    store::handle(&core, "group.delete", &json!({"groupId":group})).await.unwrap().unwrap();
+    let deleted = invoke(&core, &a, "create", &valid("k1")).await.unwrap_err();
+    assert!(deleted.message.contains("group_deleted") || deleted.message.contains("没有有效授权"), "{}", deleted.message);
+    {
+        let c = db(&core).unwrap();
+        assert_eq!(c.query_row("SELECT count(*) FROM sessions WHERE id=?", [&group], |r| r.get::<_, i64>(0)).unwrap(), 0);
+    }
+}
+#[tokio::test]
+async fn participant_create_presets_only_narrow_tools_and_append_the_prompt() {
+    let tmp = Scratch::new();
+    let core = fixture::core(&tmp.0);
+    let ws = tmp.0.join("ws");
+    std::fs::create_dir_all(&ws).unwrap();
+    let id = register(
+        &core,
+        "Codex",
+        json!({"canCreateGroup":true,"maxActiveGroups":20,"allowedTemplates":["general"],
+            "allowedWorkspaces":[ws.to_string_lossy()]}),
+    )
+    .await;
+    let base = json!({"clientRequestId":"k-preset","workspace":ws.to_string_lossy()});
+    // Template `general` carries read_file/read_image; dev-coder may only keep read_file.
+    let mut payload = base.clone();
+    payload["owner"] = json!({"name":"甲","templateName":"general","rolePreset":"dev-coder",
+        "overrides":{"systemPromptAppend":"补充要求"}});
+    payload["members"] = json!([{"name":"乙","templateName":"general","rolePreset":"dev-reviewer"}]);
+    let created = invoke(&core, &id, "create", &payload).await.unwrap();
+    let presets = created["appliedPresets"].as_array().unwrap();
+    assert_eq!(presets.len(), 2);
+    assert_eq!(presets[0]["member"], "甲");
+    assert_eq!(presets[0]["preset"], "dev-coder");
+    assert_eq!(presets[0]["tools"], json!(["read_file"]));
+    assert_eq!(presets[1]["member"], "乙");
+    assert_eq!(presets[1]["preset"], "dev-reviewer");
+    let group = created["groupId"].as_str().unwrap().to_owned();
+    let owner = created["ownerMemberId"].as_str().unwrap().to_owned();
+    let owner_row = store::handle(&core, "group.view", &json!({"groupId":group,"memberId":owner})).await.unwrap();
+    assert!(owner_row.is_ok());
+    let members = store::handle(&core, "group.list", &json!({})).await.unwrap().unwrap();
+    let row = members["groups"].as_array().unwrap().iter().find(|g| g["id"] == json!(group)).unwrap().clone();
+    let owner_view = row["members"].as_array().unwrap().iter().find(|m| m["id"] == json!(owner)).unwrap().clone();
+    assert_eq!(owner_view["overrides"]["toolsSubset"], json!(["read_file"]));
+    let prompt = owner_view["overrides"]["systemPromptAppend"].as_str().unwrap();
+    assert!(prompt.contains("你是软件开发群的编码员"), "{prompt}");
+    assert!(prompt.ends_with("补充要求"), "{prompt}");
+    assert_eq!(owner_view["effective"]["tools"], json!(["read_file"]));
+    // The caller's own toolsSubset narrows further and never widens the preset.
+    let mut narrowed = base.clone();
+    narrowed["clientRequestId"] = json!("k-narrow");
+    narrowed["owner"] = json!({"name":"甲","templateName":"general","rolePreset":"dev-owner",
+        "overrides":{"toolsSubset":["read_image"]}});
+    let created = invoke(&core, &id, "create", &narrowed).await.unwrap();
+    assert_eq!(created["appliedPresets"][0]["tools"], json!([]));
+    // An unknown preset is refused, never silently ignored.
+    let mut unknown = base.clone();
+    unknown["clientRequestId"] = json!("k-unknown");
+    unknown["owner"] = json!({"name":"甲","templateName":"general","rolePreset":"dev-nobody"});
+    let err = invoke(&core, &id, "create", &unknown).await.unwrap_err();
+    assert!(err.message.contains("rolePreset"), "{}", err.message);
+    // Forbidden override fields are still rejected by the shared validator.
+    let mut forbidden = base.clone();
+    forbidden["clientRequestId"] = json!("k-forbidden");
+    forbidden["owner"] = json!({"name":"甲","templateName":"general","overrides":{"model":"other"}});
+    assert!(invoke(&core, &id, "create", &forbidden).await.is_err());
+    // Malformed override types or unknown tools with rolePreset are rejected, never silently dropped.
+    for (req_id, overrides) in [
+        ("k-bad-tools-type", json!({"toolsSubset": "read_file"})),
+        ("k-unknown-tool", json!({"toolsSubset": ["no_such_tool"]})),
+        ("k-bad-prompt-type", json!({"systemPromptAppend": 123})),
+    ] {
+        let mut bad = base.clone();
+        bad["clientRequestId"] = json!(req_id);
+        bad["owner"] = json!({"name":"甲","templateName":"general","rolePreset":"dev-coder","overrides":overrides});
+        assert!(invoke(&core, &id, "create", &bad).await.is_err(), "{req_id} must be rejected");
+    }
+}
+#[tokio::test]
+async fn participant_archive_is_owner_only_idempotent_and_blocks_every_write() {
+    let tmp = Scratch::new();
+    let core = fixture::core(&tmp.0);
+    let ws = tmp.0.join("ws");
+    std::fs::create_dir_all(&ws).unwrap();
+    let policy = json!({"canCreateGroup":true,"canArchiveOwnGroup":true,"maxActiveGroups":20,
+        "allowedTemplates":["general"],"allowedWorkspaces":[ws.to_string_lossy()]});
+    let a = register(&core, "Codex", policy.clone()).await;
+    let b = register(&core, "Claude", policy).await;
+    let created = invoke(
+        &core,
+        &a,
+        "create",
+        &json!({"clientRequestId":"k1","title":"自建群","workspace":ws.to_string_lossy(),
+            "owner":{"name":"甲","templateName":"general"}}),
+    )
+    .await
+    .unwrap();
+    let group = created["groupId"].as_str().unwrap().to_owned();
+    let owner_member = created["ownerMemberId"].as_str().unwrap().to_owned();
+    // A receipt for a post that happened while the group was still active.
+    invoke(&core, &a, "post", &json!({"groupId":group,"text":"归档前的发言","clientRequestId":"p1"})).await.unwrap();
+    // `archive` accepts one field only.
+    let extra = invoke(&core, &a, "archive", &json!({"groupId":group,"archivedByKind":"user"})).await.unwrap_err();
+    assert!(extra.message.contains("额外参数"), "{}", extra.message);
+    // Foreign group, user group and missing group all answer with the same denial.
+    let foreign = invoke(&core, &b, "archive", &json!({"groupId":group})).await.unwrap_err();
+    assert!(foreign.message.contains("没有有效授权"), "{}", foreign.message);
+    let missing = invoke(&core, &a, "archive", &json!({"groupId":"no-such-group"})).await.unwrap_err();
+    assert_eq!(foreign.message, missing.message);
+    let user_group = store::handle(
+        &core,
+        "group.create",
+        &json!({"title":"用户群","owner":{"name":"甲","templateName":"general"},"workspace":ws.to_string_lossy()}),
+    )
+    .await
+    .unwrap()
+    .unwrap()["group"]["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let user_err = invoke(&core, &a, "archive", &json!({"groupId":user_group})).await.unwrap_err();
+    assert_eq!(user_err.message, foreign.message);
+    // Caller B is refused on every entry with the very same denial, so neither
+    // the group's existence nor its content leaks, and nothing on it changes.
+    let messages_before: i64 = db(&core)
+        .unwrap()
+        .query_row("SELECT count(*) FROM messages WHERE session_id=?", [&group], |r| r.get(0))
+        .unwrap();
+    assert!(messages_before > 0);
+    for (action, payload) in [
+        ("read", json!({"groupId":group})),
+        ("post", json!({"groupId":group,"text":"越权发言","clientRequestId":"b1"})),
+        ("delegate", json!({"groupId":group,"text":"越权委托","clientRequestId":"b2"})),
+    ] {
+        let err = invoke(&core, &b, action, &payload).await.unwrap_err();
+        assert_eq!(err.message, DENIED, "{action}: {}", err.message);
+    }
+    assert_eq!(foreign.message, DENIED);
+    assert_eq!(
+        db(&core)
+            .unwrap()
+            .query_row("SELECT count(*) FROM messages WHERE session_id=?", [&group], |r| r.get::<_, i64>(0))
+            .unwrap(),
+        messages_before
+    );
+    let after_foreign = store::handle(&core, "group.list", &json!({})).await.unwrap().unwrap();
+    assert!(after_foreign["groups"].as_array().unwrap().iter().any(|g| g["id"] == json!(group)));
+    assert_eq!(after_foreign["archivedCount"], 0);
+    // Idle preconditions: a locked chain and a busy group are both refused, never awaited.
+    {
+        let state = slot(&group);
+        let held = state.chain.lock().await;
+        let busy = invoke(&core, &a, "archive", &json!({"groupId":group})).await.unwrap_err();
+        assert!(busy.message.starts_with("busy:"), "{}", busy.message);
+        drop(held);
+    }
+    core.set_busy(&group, true);
+    let busy = invoke(&core, &a, "archive", &json!({"groupId":group})).await.unwrap_err();
+    assert!(busy.message.starts_with("busy:"), "{}", busy.message);
+    core.set_busy(&group, false);
+    // An unarchived child group blocks the parent until it is archived itself.
+    {
+        let c = db(&core).unwrap();
+        c.execute("INSERT INTO sessions(id,title,kind,created_at,updated_at,parent_group_id,owner_member_id) VALUES('child','子群','group',1,1,?1,'m-child')", [&group]).unwrap();
+    }
+    let child = invoke(&core, &a, "archive", &json!({"groupId":group})).await.unwrap_err();
+    assert!(child.message.starts_with("has_children"), "{}", child.message);
+    {
+        let c = db(&core).unwrap();
+        c.execute("DELETE FROM sessions WHERE id='child'", []).unwrap();
+        assert_eq!(c.query_row("SELECT count(*) FROM session_archives", [], |r| r.get::<_, i64>(0)).unwrap(), 0);
+    }
+    let archived = invoke(&core, &a, "archive", &json!({"groupId":group})).await.unwrap();
+    assert_eq!(archived["archived"], true);
+    assert_eq!(archived["alreadyArchived"], false);
+    let again = invoke(&core, &a, "archive", &json!({"groupId":group})).await.unwrap();
+    assert_eq!(again["alreadyArchived"], true);
+    assert_eq!(again["archivedAt"], archived["archivedAt"]);
+    {
+        let c = db(&core).unwrap();
+        let row: (String, Option<String>) = c.query_row(
+            "SELECT archived_by_kind,archived_by_id FROM session_archives WHERE session_id=?", [&group],
+            |r| Ok((r.get(0)?, r.get(1)?))).unwrap();
+        assert_eq!(row, ("caller".to_owned(), Some(a.clone())));
+    }
+    // Archiving released the quota and hid the group from the active views.
+    let who = invoke(&core, &a, "whoami", &json!({})).await.unwrap();
+    assert_eq!(who["capabilities"]["activeOwnedGroups"], 0);
+    assert_eq!(who["groups"], json!([]));
+    let listed = store::handle(&core, "session.list", &json!({})).await.unwrap().unwrap();
+    assert_eq!(listed["archivedCount"], 1);
+    assert!(listed["sessions"].as_array().unwrap().iter().all(|s| s["id"] != json!(group)));
+    // Every write and model-launch path is refused with the same message.
+    for (action, payload) in [
+        ("post", json!({"groupId":group,"text":"再来一句","clientRequestId":"p2"})),
+        ("delegate", json!({"groupId":group,"text":"请回复","clientRequestId":"d1"})),
+    ] {
+        let err = invoke(&core, &a, action, &payload).await.unwrap_err();
+        assert!(err.message.contains("该群已归档"), "{action}: {}", err.message);
+    }
+    for (method, payload) in [
+        ("group.send", json!({"groupId":group,"text":"hi"})),
+        ("agent.send", json!({"sessionId":group,"text":"hi"})),
+        ("group.step.retry", json!({"groupId":group,"stepId":"s","attemptId":"a"})),
+        ("group.step.end", json!({"groupId":group,"stepId":"s","attemptId":"a"})),
+    ] {
+        let err = crate::native::chat::handle(&core, method, &payload).await.unwrap().unwrap_err();
+        assert!(err.message.contains("该群已归档"), "{method}: {}", err.message);
+    }
+    let child_err = store::handle(
+        &core,
+        "group.child.create",
+        &json!({"parentGroupId":group,"sourceMemberId":owner_member,"clientRequestId":"c1","members":[{"templateName":"general"}]}),
+    )
+    .await
+    .unwrap()
+    .unwrap_err();
+    assert!(child_err.message.contains("该群已归档"), "{}", child_err.message);
+    let parent_err = store::handle(
+        &core,
+        "group.parent.set",
+        &json!({"groupId":user_group,"expectedParentGroupId":null,"parentGroupId":group}),
+    )
+    .await
+    .unwrap()
+    .unwrap_err();
+    assert!(parent_err.message.contains("该群已归档"), "{}", parent_err.message);
+    // Explicit groupId read-only access still works for an authorized caller.
+    let read = invoke(&core, &a, "read", &json!({"groupId":group})).await.unwrap();
+    assert!(read["messages"].as_array().unwrap().iter().any(|m| m["text"] == "归档前的发言"));
+    let receipt = invoke(&core, &a, "receipt", &json!({"groupId":group,"clientRequestId":"p1"})).await.unwrap();
+    assert_eq!(receipt["clientRequestId"], "p1");
+    let view = store::handle(&core, "group.view", &json!({"groupId":group,"memberId":owner_member})).await.unwrap();
+    assert!(view.is_ok());
+    let messages = store::handle(&core, "message.query", &json!({"sessionId":group,"pageSize":50})).await.unwrap();
+    assert!(messages.is_ok());
+}
+#[tokio::test]
+async fn restore_returns_the_group_without_regranting_and_ignores_the_quota() {
+    let tmp = Scratch::new();
+    let core = fixture::core(&tmp.0);
+    let ws = tmp.0.join("ws");
+    std::fs::create_dir_all(&ws).unwrap();
+    let a = register(
+        &core,
+        "Codex",
+        json!({"canCreateGroup":true,"canArchiveOwnGroup":true,"maxActiveGroups":2,
+            "allowedTemplates":["general"],"allowedWorkspaces":[ws.to_string_lossy()]}),
+    )
+    .await;
+    let mut groups = Vec::new();
+    for key in ["k1", "k2"] {
+        let created = invoke(
+            &core,
+            &a,
+            "create",
+            &json!({"clientRequestId":key,"title":format!("群{key}"),"workspace":ws.to_string_lossy(),
+                "owner":{"name":"甲","templateName":"general"}}),
+        )
+        .await
+        .unwrap();
+        groups.push(created);
+    }
+    let first = groups[0]["groupId"].as_str().unwrap().to_owned();
+    let second = groups[1]["groupId"].as_str().unwrap().to_owned();
+    let participant = groups[0]["participantId"].as_str().unwrap().to_owned();
+    // Revoke the caller's in-group grant, then let the user archive and restore.
+    store::handle(&core, "group.participant.revoke", &json!({"groupId":first,"participantId":participant})).await.unwrap().unwrap();
+    assert!(invoke(&core, &a, "read", &json!({"groupId":first})).await.is_err());
+    store::handle(&core, "group.archive", &json!({"groupId":first})).await.unwrap().unwrap();
+    // Restoring ignores the caller's quota: it may exceed maxActiveGroups again.
+    admin(&core, "caller.policy.set", &json!({"callerId":a,"maxActiveGroups":1})).unwrap();
+    store::handle(&core, "group.archive", &json!({"groupId":second})).await.unwrap().unwrap();
+    let who = invoke(&core, &a, "whoami", &json!({})).await.unwrap();
+    assert_eq!(who["capabilities"]["activeOwnedGroups"], 0);
+    for group in [&first, &second] {
+        let restored = store::handle(&core, "group.restore", &json!({"groupId":group})).await.unwrap().unwrap();
+        assert_eq!(restored["restored"], true);
+        assert_eq!(restored["alreadyActive"], false);
+    }
+    let who = invoke(&core, &a, "whoami", &json!({})).await.unwrap();
+    assert_eq!(who["capabilities"]["activeOwnedGroups"], 2);
+    assert_eq!(who["groups"].as_array().unwrap().len(), 1);
+    assert_eq!(who["groups"][0]["groupId"], json!(second));
+    // The revoked grant stays revoked after the restore.
+    assert!(invoke(&core, &a, "read", &json!({"groupId":first})).await.is_err());
+    assert!(invoke(&core, &a, "post", &json!({"groupId":first,"text":"x","clientRequestId":"p1"})).await.is_err());
+    let listed = store::handle(&core, "session.list", &json!({})).await.unwrap().unwrap();
+    assert_eq!(listed["archivedCount"], 0);
+    assert_eq!(listed["sessions"].as_array().unwrap().len(), 2);
+}

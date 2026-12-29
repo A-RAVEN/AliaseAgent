@@ -15,11 +15,13 @@ import {
   RpcNotSentError,
   type ConnectionStatus,
   type GroupChainResult,
+  type GroupListResult,
   type GroupSendResult,
   type GroupSendStepSource,
   type GroupSendStepStatus,
   type GroupSummary,
   type Session,
+  type SessionListResult,
   type WorkspaceTarget,
 } from './protocol';
 import { readLayoutConfig } from './tokens';
@@ -361,7 +363,7 @@ describe('断线期间的请求', () => {
 // ---------------------------------------------------------------------------
 
 describe('群聊协议形状', () => {
-  it('群聊方法名在客户端清单里齐备（与核心 rpc.rs 路由的 30 个群聊方法同步）', () => {
+  it('群聊方法名在客户端清单里齐备（与核心 rpc.rs 路由的 32 个群聊方法同步）', () => {
     expect([...GROUP_RPC_METHODS]).toEqual([
       'group.create',
       'group.create.status',
@@ -372,6 +374,8 @@ describe('群聊协议形状', () => {
       'group.step.end',
       'group.list',
       'group.delete',
+      'group.archive',
+      'group.restore',
       'group.member.add',
       'group.member.remove',
       'group.member.update',
@@ -517,6 +521,48 @@ describe('群聊协议形状', () => {
     expect(summary.runningMemberId, 'member-a');
     expect(summary.runningMemberIds).toEqual(['member-a', 'member-b']);
     expect(session.parallelEnabled).toBe(true);
+  });
+
+  it('归档与创建者字段是可选的附加项：旧核心不带它们仍然成立，带它们时原样透传', () => {
+    // 既有形状：完全不带归档字段也能满足 Session（向后兼容旧核心）。
+    const legacy: Session = {
+      id: 'g-old',
+      title: '旧核心群',
+      agentType: 'general',
+      parentSessionId: null,
+      createdAt: 1,
+      updatedAt: 2,
+      kind: 'group',
+      overrides: null,
+      reactionsEnabled: true,
+      maxRounds: null,
+      parallelEnabled: true,
+      workspace: null,
+      ownerMemberId: null,
+    };
+    expect(legacy.archivedAt).toBeUndefined();
+    // 新核心：行级归档与归属字段，以及顶层 archivedCount。
+    const archived: Session = {
+      ...legacy,
+      archivedAt: 7,
+      archivedByKind: 'caller',
+      archivedById: 'caller-1',
+      createdByCallerId: 'caller-1',
+      createdByCallerName: 'Codex',
+    };
+    const listed: SessionListResult = { sessions: [archived], archivedCount: 1 };
+    const groups: GroupListResult = {
+      groups: [{ ...archived, members: [], busy: false, runningMemberId: null, runningMemberIds: [] }],
+      archivedCount: 1,
+    };
+    obs('归档会话行', archived);
+    expect(listed.archivedCount).toBe(1);
+    expect(groups.archivedCount).toBe(1);
+    expect(archived.archivedByKind).toBe('caller');
+    expect(archived.createdByCallerName).toBe('Codex');
+    // 旧核心不带 archivedCount：按可选字段对待，不假装读到了。
+    const oldCore: SessionListResult = { sessions: [legacy] };
+    expect(oldCore.archivedCount).toBeUndefined();
   });
 
   it('group.update 的实际 params 带 groupId 与 reactionsEnabled（payload 判据）', async () => {

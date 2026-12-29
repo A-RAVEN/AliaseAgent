@@ -246,3 +246,10 @@
 
 - **WHEN** documentation checks inspect `Docs/user-guide/external-dev-workflow.md`, `Docs/user-guide/agent-management-cli.md`, and `README.md`
 - **THEN** every documented `dev-group` and `participant` subcommand matches `aliasagent --help` and `rust/core-host/src/bin/aliasagent/`, no `aliasagent mcp-server` configuration or tool list remains, and `Docs/user-guide/mcp.md` remains indexed and intact
+
+### S-e6fa47539d693d94.d8eeabd30d2d0587 文档与纯 CLI 入口及 RPC 目录双向一致
+
+**用户文档覆盖多外部 Agent 独立建群隔离、策略授权与软归档恢复** · add-isolated-caller-group-lifecycle (ADDED)
+
+- **WHEN** 核对 `external-dev-workflow.md`、`agent-management-cli.md`、`group-chat.md` 与 `web-core-shim.md`
+- **THEN** 新增 RPC（`caller.policy.set`、`group.archive`、`group.restore`）与受限 CLI 动作（`participant templates` / `create` / `archive`）全部与实现、`methods.json` 及 `aliasagent --help` 一致，且通过 `python scripts/check_native_sources.py`

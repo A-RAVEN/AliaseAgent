@@ -26,8 +26,16 @@ dev-group 全部 6 个子命令支持显式无值开关 --auto-start-background�
 管理者使用 caller.register 登记，再用 group.participant.grant 授予指定群权限。
 在调用环境设置 ALIASAGENT_CALLER 为登记返回的 callerId。只向调用者提供以下受限入口。
   aliasagent --profile dev participant whoami
+  aliasagent --profile dev participant templates
   aliasagent --profile dev participant read | post | delegate | receipt | events
-后五项从标准输入读取 JSON。用 group 选唯一群名，或用 groupId。read 可传 afterSeq、requestId。
+  aliasagent --profile dev participant create | archive
+read / post / delegate / receipt / events 五项从标准输入读取 JSON。用 group 选唯一群名，或用 groupId。read 可传 afterSeq、requestId。
 post 仅发言，可传 notifyParticipantId。delegate 请求群内模型答复，可能计费，可传 previousRequestId。
 两者均需 text 和 clientRequestId。只在相同请求重试时复用键。receipt 传 clientRequestId 或 requestId（至少其一，同传须指向同一条回执）。
 events 可传上次的 cursor 和 waitMs，按 Ctrl+C 停止等待。示例见 Docs/user-guide/group-chat.md。
+建群与归档需管理者先用 caller.policy.set 显式授权。whoami 与 templates 不读标准输入。
+create 必填 clientRequestId、workspace 与 owner，成员只收 name、templateName、rolePreset、overrides；
+工作区须位于获准目录内，成员模板须在获准模板内，并受 maxActiveGroups 活跃自建群上限约束。
+archive 只接受 groupId，仅能归档本人自建且空闲、无活跃工单与委托、无未归档子群的群。
+归档群不出现在 whoami 的 groups 与默认 session.list；持有未撤销授权仍可按 groupId 调用只读 read、receipt、events。
+本机管理用 group.archive 与 group.restore 归档或恢复。

@@ -8,7 +8,7 @@
 // 模板 props、页脚模板下拉 / 群说明 / 失败提示区块全部移除；页脚槽只剩 `ChatShell`
 // 的 `sidebarFooter`（全局设置菜单 + 用户头像块）。
 import { useVirtualizer } from '@tanstack/react-virtual';
-import { ChevronRight, Pencil, Plus, Trash2 } from 'lucide-react';
+import { ArchiveRestore, ChevronRight, Pencil, Plus, RotateCcw, Trash2 } from 'lucide-react';
 import { useLayoutEffect, useMemo, useRef, useState } from 'react';
 
 import { sessionKindBadge, sessionKindLabel } from '../layout/model';
@@ -40,6 +40,19 @@ export interface SessionListProps {
   readState?: SessionReadState;
   /** 当前文档是否可见（后台标签页时当前群收到新消息暂不消退）。 */
   documentVisible?: boolean;
+  /**
+   * 已归档群总数（change `add-isolated-caller-group-lifecycle` D6）：`0`/缺省时
+   * 侧栏不渲染任何归档占位，零空闲噪声。
+   */
+  archivedCount?: number;
+  /** 已归档群列表（展开时按需由 App 加载）。 */
+  archivedSessions?: Session[];
+  /** 展开已归档区时按需拉取（已加载过则由 App 直接给出数据）。 */
+  onLoadArchived?: () => void;
+  /** 把已归档群恢复到主列表（核心 `group.restore`）。 */
+  onRestoreArchived?: (sessionId: string) => void;
+  /** 已归档列表正在加载。 */
+  archivedLoading?: boolean;
 }
 
 export function SessionList({
@@ -52,9 +65,15 @@ export function SessionList({
   disabled = false,
   readState,
   documentVisible = true,
+  archivedCount = 0,
+  archivedSessions = [],
+  onLoadArchived,
+  onRestoreArchived,
+  archivedLoading = false,
 }: SessionListProps) {
   const scrollRef = useRef<HTMLDivElement | null>(null);
   const [menu, setMenu] = useState<string | null>(null);
+  const [archivedOpen, setArchivedOpen] = useState(false);
   const allGroups = sessions.every(item => item.kind === 'group');
   const [pendingDeleteId, setPendingDeleteId] = useState<string | null>(null);
   const [editingId, setEditingId] = useState<string | null>(null);
@@ -115,6 +134,15 @@ export function SessionList({
       return next;
     });
   }
+
+  // 选中的群已在归档区（包括 `workspace.show` 跳转过来）时自动展开并高亮该项。
+  const currentArchived = currentSessionId !== null && archivedSessions.some((item) => item.id === currentSessionId);
+  const showArchived = archivedCount > 0;
+  useLayoutEffect(() => {
+    if (!currentArchived || archivedOpen) return;
+    setArchivedOpen(true);
+    onLoadArchived?.();
+  }, [archivedOpen, currentArchived, onLoadArchived]);
 
   const pendingDelete = sessions.find((session) => session.id === pendingDeleteId) ?? null;
 
@@ -347,6 +375,74 @@ export function SessionList({
           </div>
         )}
       </div>
+
+      {/* 已归档（N）：放在虚拟滚动容器 `scrollRef` 的**外部下方**（change
+          `add-isolated-caller-group-lifecycle` D6）——绝不混入 `useVirtualizer` 的行数组，
+          主列表 36/48px 行高、`sessionTree` 与状态上卷不受影响。`archivedCount === 0` 时零渲染。 */}
+      {showArchived && (
+        <div className="shrink-0 border-t border-line px-2 py-1" data-testid="archived-section">
+          <button
+            type="button"
+            data-testid="archived-toggle"
+            aria-expanded={archivedOpen}
+            onClick={() => {
+              const next = !archivedOpen;
+              setArchivedOpen(next);
+              if (next) onLoadArchived?.();
+            }}
+            className="flex w-full items-center gap-1 rounded-card px-2 py-2 text-left text-xs text-muted hover:bg-surface-2 hover:text-fg"
+          >
+            <ChevronRight size={14} aria-hidden="true" className={archivedOpen ? 'rotate-90' : ''} />
+            <span className="min-w-0 flex-1 truncate">已归档（{archivedCount}）</span>
+            <ArchiveRestore size={14} aria-hidden="true" />
+          </button>
+          {archivedOpen && (
+            <div className="max-h-64 overflow-y-auto" data-testid="archived-list">
+              {archivedLoading && archivedSessions.length === 0 && (
+                <p className="px-2 py-1 text-xs text-muted">正在加载已归档群…</p>
+              )}
+              {!archivedLoading && archivedSessions.length === 0 && (
+                <p className="px-2 py-1 text-xs text-muted">没有可回看的已归档群。</p>
+              )}
+              {archivedSessions.map((session) => {
+                const selected = session.id === currentSessionId;
+                return (
+                  <div
+                    key={session.id}
+                    className={'flex items-center rounded-card ' + (selected ? 'bg-surface-2' : 'hover:bg-surface-2')}
+                  >
+                    <button
+                      type="button"
+                      data-testid="archived-row"
+                      data-session-id={session.id}
+                      aria-current={selected ? 'true' : undefined}
+                      onClick={() => onSelect(session.id)}
+                      className={
+                        selected
+                          ? 'min-h-8 min-w-0 flex-1 truncate px-2 py-1 text-left text-sm font-medium text-fg'
+                          : 'min-h-8 min-w-0 flex-1 truncate px-2 py-1 text-left text-sm text-muted hover:text-fg'
+                      }
+                    >
+                      {session.title}
+                    </button>
+                    <button
+                      type="button"
+                      data-testid="archived-restore"
+                      title="恢复到列表"
+                      aria-label={'恢复 ' + session.title}
+                      disabled={disabled}
+                      onClick={() => onRestoreArchived?.(session.id)}
+                      className="flex h-8 w-7 shrink-0 items-center justify-center rounded-card text-muted hover:text-accent disabled:opacity-30"
+                    >
+                      <RotateCcw size={13} aria-hidden="true" />
+                    </button>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </div>
+      )}
 
       {menu && sessions.filter(s => s.id === menu).map(item => (
         <div key={item.id} role="dialog" aria-label={item.title + ' 更多操作'} className="absolute inset-x-2 bottom-2 z-20 rounded-panel border border-line bg-surface p-3 shadow-e2"

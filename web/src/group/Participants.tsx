@@ -31,13 +31,17 @@ export function Participants({memberAvatars={},group,sessions,client,onReload,on
   const [chosen,choose]=useState('');
   const [scope,setScope]=useState('read');
   const available=remote?[]:group.availableCallers??[];
+  // 已归档群（change `add-isolated-caller-group-lifecycle` D4）：界面仅保留只读回看，
+  // 不再开放邀请/转让/撤销入口。
+  const archived=Boolean(group.archivedAt);
+  const locked=remote||archived;
   const selected=available.find(c=>c.callerId===chosen);
   useEffect(()=>{
     if(invite&&!selected){setInvite(false);choose('');setScope('read')}
   },[invite,selected]);
   if(!list.length&&!available.length)return null;
   const grant=async()=>{
-    if(!selected||busy||remote)return;
+    if(!selected||busy||locked)return;
     setBusy(true);
     try {
       await client.request('group.participant.grant',{groupId:group.id,callerId:selected.callerId,
@@ -46,7 +50,7 @@ export function Participants({memberAvatars={},group,sessions,client,onReload,on
     }catch(e){onError(String(e))}finally{setBusy(false)}
   };
   const update=async(participantId:string)=>{
-    if(busy||!confirm||remote)return;
+    if(busy||!confirm||locked)return;
     setBusy(true);
     try{
       const transfer=confirm==='transfer';
@@ -58,10 +62,10 @@ export function Participants({memberAvatars={},group,sessions,client,onReload,on
   return <section aria-label="外部参与者" className="mt-4 space-y-2 text-xs">
     <div className="flex items-center justify-between gap-2">
       <h2 className="font-semibold text-muted">外部参与者（{list.length}）</h2>
-      {!!available.length&&!invite&&<button type="button" className="text-accent"
+      {!archived&&!!available.length&&!invite&&<button type="button" className="text-accent"
         onClick={()=>{choose(available[0].callerId);setScope('read');setInvite(true)}}>邀请应用外 Agent</button>}
     </div>
-    {invite&&selected&&<fieldset disabled={busy} className="space-y-2 rounded-card border border-line p-2">
+    {invite&&selected&&!archived&&<fieldset disabled={busy||archived} className="space-y-2 rounded-card border border-line p-2">
       <label className="block">邀请到「{group.title}」
         <select className="block w-full bg-panel p-1" aria-label="应用外调用者" value={chosen}
           onChange={e=>{choose(e.target.value);setScope('read')}}>
@@ -97,12 +101,12 @@ export function Participants({memberAvatars={},group,sessions,client,onReload,on
           {p.mentionFailure&&<p>上次点名未送达，{failureReason(p.mentionFailure)}。原消息仍在本群，可重新点名。</p>}
           <div className="flex flex-wrap gap-3">
             {source&&onNavigate&&<button className="text-accent" onClick={()=>void onNavigate(source.id).catch(e=>onError(String(e)))}>查看归属群</button>}
-            {!remote&&!owner&&!confirm&&<>
+            {!locked&&!owner&&!confirm&&<>
               {!outside&&p.read&&p.send&&p.delegate&&<button onClick={()=>setConfirm('transfer')}>转让群主</button>}
               <button className="text-danger" onClick={()=>setConfirm('revoke')}>撤销参与</button>
             </>}
           </div>
-          {!remote&&!owner&&confirm&&<div className="space-y-2">
+          {!locked&&!owner&&confirm&&<div className="space-y-2">
             <p>{confirm==='transfer'?'转让后将由 '+p.name+' 在归属群派工和验收。':'撤销后 '+p.name+' 将失去本群访问权限。历史消息保留。'}</p>
             <button disabled={busy} className="mr-3" onClick={()=>setConfirm(undefined)}>取消</button>
             <button disabled={busy} className="text-danger" onClick={()=>void update(p.id)}>确认{confirm==='transfer'?'转让':'撤销'}</button>

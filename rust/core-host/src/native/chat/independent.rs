@@ -26,7 +26,589 @@ fn caller(c: &Connection, id: &str) -> Result<String, RpcError> {
     .optional()?
     .ok_or_else(|| invalid(DENIED))
 }
+const DEFAULT_MAX_ACTIVE_GROUPS: i64 = 20;
+/// Registration grants nothing: a caller without a policy row keeps these defaults.
+fn default_policy() -> Value {
+    json!({
+        "canCreateGroup": false,
+        "canArchiveOwnGroup": false,
+        "maxActiveGroups": DEFAULT_MAX_ACTIVE_GROUPS,
+        "allowedWorkspaces": [],
+        "allowedTemplates": []
+    })
+}
+fn list_json(raw: &str) -> Value {
+    serde_json::from_str::<Value>(raw)
+        .ok()
+        .filter(Value::is_array)
+        .unwrap_or_else(|| json!([]))
+}
+fn policy(c: &Connection, id: &str) -> Result<Value, RpcError> {
+    let row = c
+        .query_row(
+            "SELECT can_create_group,can_archive_own_group,max_active_groups,allowed_workspaces_json,allowed_templates_json FROM caller_group_policies WHERE caller=?",
+            [id],
+            |r| {
+                Ok((
+                    r.get::<_, i64>(0)?,
+                    r.get::<_, i64>(1)?,
+                    r.get::<_, i64>(2)?,
+                    r.get::<_, String>(3)?,
+                    r.get::<_, String>(4)?,
+                ))
+            },
+        )
+        .optional()?;
+    Ok(match row {
+        Some((create, archive, max, workspaces, templates)) => json!({
+            "canCreateGroup": create != 0,
+            "canArchiveOwnGroup": archive != 0,
+            "maxActiveGroups": max,
+            "allowedWorkspaces": list_json(&workspaces),
+            "allowedTemplates": list_json(&templates)
+        }),
+        None => default_policy(),
+    })
+}
+/// Active owned groups are the ones not soft-archived: archiving frees quota.
+fn active_owned(c: &Connection, id: &str) -> Result<i64, RpcError> {
+    Ok(c.query_row(
+        "SELECT count(*) FROM session_ownership o JOIN sessions s ON s.id=o.session_id
+         LEFT JOIN session_archives a ON a.session_id=o.session_id
+         WHERE o.created_by_caller_id=?1 AND a.session_id IS NULL",
+        [id],
+        |r| r.get(0),
+    )?)
+}
+/// Workspace allowlists store canonical local directories, without the Windows
+/// verbatim prefix that `fs::canonicalize` returns.
+fn canonical_dir(raw: &str) -> Result<String, RpcError> {
+    let s = raw.trim();
+    if s.is_empty() {
+        return Err(invalid("目录不能为空"));
+    }
+    let path = std::path::Path::new(s);
+    if !path.is_absolute() || !path.is_dir() {
+        return Err(invalid(format!("目录不存在或不是本机绝对目录：{s}")));
+    }
+    let clean = std::fs::canonicalize(path)
+        .map_err(|e| invalid(format!("目录无法规范化：{s}：{e}")))?;
+    let text = clean.to_string_lossy().into_owned();
+    Ok(match text.strip_prefix(r"\\?\UNC\") {
+        Some(rest) => format!(r"\\{rest}"),
+        None => text
+            .strip_prefix(r"\\?\")
+            .map(str::to_owned)
+            .unwrap_or(text),
+    })
+}
+fn part_bool(p: &Value, current: &Value, key: &str) -> Result<bool, RpcError> {
+    match &p[key] {
+        Value::Null => current[key]
+            .as_bool()
+            .ok_or_else(|| invalid(format!("{key} 必须是布尔值"))),
+        Value::Bool(value) => Ok(*value),
+        _ => Err(invalid(format!("{key} 必须是布尔值"))),
+    }
+}
+fn policy_set(c: &Connection, cfg: &Value, p: &Value) -> RpcResult {
+    only(
+        p,
+        "callerId canCreateGroup canArchiveOwnGroup maxActiveGroups allowedWorkspaces allowedTemplates",
+    )?;
+    let id = required(p, "callerId")?;
+    // A revoked or unknown caller never receives a policy row.
+    caller(c, id)?;
+    let current = policy(c, id)?;
+    let create = part_bool(p, &current, "canCreateGroup")?;
+    let archive = part_bool(p, &current, "canArchiveOwnGroup")?;
+    // Shrinking below the current count only blocks new groups: nothing is archived.
+    let max = match &p["maxActiveGroups"] {
+        Value::Null => current["maxActiveGroups"]
+            .as_i64()
+            .unwrap_or(DEFAULT_MAX_ACTIVE_GROUPS),
+        value => value
+            .as_i64()
+            .filter(|n| (1..=200).contains(n))
+            .ok_or_else(|| invalid("maxActiveGroups 必须是 1..200 的整数"))?,
+    };
+    let workspaces = match &p["allowedWorkspaces"] {
+        Value::Null => current["allowedWorkspaces"].clone(),
+        value => {
+            let list = value
+                .as_array()
+                .ok_or_else(|| invalid("allowedWorkspaces 必须是字符串数组"))?;
+            let mut kept: Vec<String> = Vec::new();
+            for item in list {
+                let raw = item
+                    .as_str()
+                    .ok_or_else(|| invalid("allowedWorkspaces 必须是字符串数组"))?;
+                let dir = canonical_dir(raw)?;
+                if !kept.contains(&dir) {
+                    kept.push(dir);
+                }
+            }
+            json!(kept)
+        }
+    };
+    let templates = match &p["allowedTemplates"] {
+        Value::Null => current["allowedTemplates"].clone(),
+        value => {
+            let list = value
+                .as_array()
+                .ok_or_else(|| invalid("allowedTemplates 必须是字符串数组"))?;
+            let mut kept: Vec<String> = Vec::new();
+            for item in list {
+                let name = item
+                    .as_str()
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .ok_or_else(|| invalid("allowedTemplates 每一项必须是非空模板名"))?;
+                if !cfg["agent_types"].get(name).is_some_and(Value::is_object) {
+                    return Err(invalid(format!("template_not_found: Agent 模板 \"{name}\" 不存在")));
+                }
+                if !kept.iter().any(|kept| kept == name) {
+                    kept.push(name.to_owned());
+                }
+            }
+            json!(kept)
+        }
+    };
+    c.execute(
+        "INSERT INTO caller_group_policies(caller,can_create_group,can_archive_own_group,max_active_groups,allowed_workspaces_json,allowed_templates_json,updated_at)
+         VALUES(?,?,?,?,?,?,?)
+         ON CONFLICT(caller) DO UPDATE SET can_create_group=excluded.can_create_group,can_archive_own_group=excluded.can_archive_own_group,
+           max_active_groups=excluded.max_active_groups,allowed_workspaces_json=excluded.allowed_workspaces_json,
+           allowed_templates_json=excluded.allowed_templates_json,updated_at=excluded.updated_at",
+        params![
+            id,
+            i64::from(create),
+            i64::from(archive),
+            max,
+            workspaces.to_string(),
+            templates.to_string(),
+            now_ms()
+        ],
+    )?;
+    Ok(json!({
+        "callerId": id,
+        "policy": {
+            "canCreateGroup": create,
+            "canArchiveOwnGroup": archive,
+            "maxActiveGroups": max,
+            "allowedWorkspaces": workspaces,
+            "allowedTemplates": templates
+        },
+        "activeOwnedGroups": active_owned(c, id)?
+    }))
+}
+/// A restricted action needs an explicit grant on an active caller. Refusals
+/// share one `DENIED` so no template, directory or quota detail leaks.
+fn granted(c: &Connection, id: &str, right: &str) -> Result<Value, RpcError> {
+    caller(c, id)?;
+    let policy = policy(c, id)?;
+    if policy[right] != true {
+        return Err(invalid(DENIED));
+    }
+    Ok(policy)
+}
+const MEMBER_KEYS: &str = "name templateName rolePreset overrides";
+const CREATE_KEYS: &str = "clientRequestId title workspace owner members commonNotes reactionsEnabled parallelEnabled maxRounds";
+/// `participant templates`: narrow discovery inside the caller's allowlist.
+fn caller_templates(core: &Core, id: &str, input: &Value) -> RpcResult {
+    only(input, "")?;
+    let cfg = store::load_config(core)?;
+    let c = db(core)?;
+    let policy = granted(&c, id, "canCreateGroup")?;
+    let mut templates = Vec::new();
+    for name in policy["allowedTemplates"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+    {
+        if let Some(t) = cfg["agent_types"].get(name).filter(|v| v.is_object()) {
+            templates.push(store::caller_summary(&cfg, name, t));
+        }
+    }
+    Ok(json!({
+        "templates": templates,
+        "rolePresets": store::role_presets(),
+        "allowedWorkspaces": policy["allowedWorkspaces"],
+        "maxActiveGroups": policy["maxActiveGroups"],
+        "activeOwnedGroups": active_owned(&c, id)?
+    }))
+}
+/// A workspace must stay inside an allowed directory. Both sides are canonical,
+/// then compared by path component so `..`, junctions and `Repo2` vs `Repo`
+/// prefix collisions cannot escape.
+fn caller_workspace(raw: &str, allowed: &[String]) -> Result<String, RpcError> {
+    let workspace = canonical_dir(raw)?;
+    if allowed.is_empty() {
+        return Err(invalid("workspace_not_allowed: 该调用者没有获准的工作区"));
+    }
+    let target = path_parts(&workspace);
+    if !allowed.iter().any(|base| {
+        let base = path_parts(base);
+        !base.is_empty() && target.len() >= base.len() && target[..base.len()] == base[..]
+    }) {
+        return Err(invalid("workspace_not_allowed: 该目录不在获准的工作区内"));
+    }
+    Ok(workspace)
+}
+fn path_parts(plain: &str) -> Vec<String> {
+    plain
+        .split(['\\', '/'])
+        .filter(|part| !part.is_empty())
+        .map(str::to_lowercase)
+        .collect()
+}
+fn member_name(raw: &Value) -> Result<String, RpcError> {
+    match raw["name"].as_str().map(str::trim).filter(|s| !s.is_empty()) {
+        Some(name) => Ok(name.to_owned()),
+        None => Ok(required(raw, "templateName")?.trim().to_owned()),
+    }
+}
+/// Validates one member against the caller allowlists and folds an optional role
+/// preset into the stored overrides. Preset tools only ever narrow the template
+/// tool set; the caller's own `overrides` are validated by `templates::overrides`.
+fn prepare_member(
+    cfg: &Value,
+    raw: &Value,
+    allowed_templates: &[String],
+    name: &str,
+) -> Result<(Value, Option<Value>), RpcError> {
+    if !raw.is_object() {
+        return Err(invalid("成员必须是对象"));
+    }
+    only(raw, MEMBER_KEYS)?;
+    let template = required(raw, "templateName")?;
+    if !allowed_templates.iter().any(|t| t == template) {
+        return Err(invalid("template_not_allowed: 此模板不在调用者获准的范围内"));
+    }
+    let t = cfg["agent_types"]
+        .get(template)
+        .filter(|v| v.is_object())
+        .ok_or_else(|| invalid(format!("template_not_found: Agent 模板 \"{template}\" 不存在")))?;
+    let mut overrides = if raw["overrides"].is_null() {
+        json!({})
+    } else {
+        raw["overrides"].clone()
+    };
+    if !overrides.is_object() {
+        return Err(invalid("overrides 必须是对象"));
+    }
+    let mut applied = None;
+    if let Some(preset_name) = opt(raw, "rolePreset")? {
+        let presets = store::role_presets();
+        let preset = presets
+            .as_array()
+            .into_iter()
+            .flatten()
+            .find(|p| p["name"] == preset_name)
+            .ok_or_else(|| invalid(format!("rolePreset \"{preset_name}\" 不存在")))?;
+        let template_tools: Vec<Value> = store::resolved_tools(cfg, t)["tools"]
+            .as_array()
+            .cloned()
+            .unwrap_or_default();
+        let requested_tools: Option<Vec<String>> = match overrides.get("toolsSubset") {
+            None | Some(Value::Null) => None,
+            Some(Value::Array(items)) => {
+                let mut names = Vec::with_capacity(items.len());
+                for item in items {
+                    let tool_name = item
+                        .as_str()
+                        .ok_or_else(|| invalid("overrides.toolsSubset 必须是字符串数组"))?;
+                    if !template_tools.iter().any(|t| t.as_str() == Some(tool_name)) {
+                        return Err(invalid(format!(
+                            "overrides.toolsSubset 包含模板未开放的工具 \"{tool_name}\""
+                        )));
+                    }
+                    names.push(tool_name.to_owned());
+                }
+                Some(names)
+            }
+            Some(_) => return Err(invalid("overrides.toolsSubset 必须是字符串数组")),
+        };
+        let requested_append: Option<&str> = match overrides.get("systemPromptAppend") {
+            None | Some(Value::Null) => None,
+            Some(Value::String(text)) => Some(text.as_str()),
+            Some(_) => return Err(invalid("overrides.systemPromptAppend 必须是字符串")),
+        };
+        let narrowed: Vec<Value> = template_tools
+            .into_iter()
+            .filter(|tool| preset["tools"].as_array().is_some_and(|list| list.contains(tool)))
+            .filter(|tool| {
+                requested_tools
+                    .as_ref()
+                    .is_none_or(|list| tool.as_str().is_some_and(|name| list.iter().any(|x| x == name)))
+            })
+            .collect();
+        let mut prompt = preset["systemPrompt"].as_str().unwrap_or("").to_owned();
+        if let Some(append) = requested_append.map(str::trim).filter(|s| !s.is_empty()) {
+            if !prompt.is_empty() {
+                prompt.push('\n');
+            }
+            prompt.push_str(append);
+        }
+        overrides["toolsSubset"] = json!(narrowed);
+        if prompt.is_empty() {
+            overrides.as_object_mut().unwrap().remove("systemPromptAppend");
+        } else {
+            overrides["systemPromptAppend"] = json!(prompt);
+        }
+        applied = Some(json!({"member": name, "preset": preset_name, "tools": narrowed}));
+    }
+    let mut member = json!({"name": name, "templateName": template});
+    if overrides != json!({}) {
+        member["overrides"] = overrides;
+    }
+    Ok((member, applied))
+}
+fn created_receipt(
+    row: &Value,
+    group_id: &str,
+    participant_id: &str,
+    key: &str,
+    caller_id: &str,
+    replayed: bool,
+    applied: Value,
+) -> Value {
+    let mut out = json!({
+        "groupId": group_id,
+        "title": row["title"],
+        "workspace": row["workspace"],
+        "ownerMemberId": row["ownerMemberId"],
+        "members": row["members"],
+        "participantId": participant_id,
+        "clientRequestId": key,
+        "createdByCallerId": caller_id,
+        "replayed": replayed
+    });
+    if !row["commonNotes"].is_null() {
+        out["commonNotes"] = row["commonNotes"].clone();
+    }
+    if !applied.is_null() {
+        out["appliedPresets"] = applied;
+    }
+    out
+}
+/// `participant create`: one transaction builds the group, records immutable
+/// ownership, stores the `caller/<callerId>` idempotency receipt and grants this
+/// caller only. Replays never consume quota and never re-grant a revoked caller.
+fn caller_create(core: &Core, id: &str, input: &Value) -> RpcResult {
+    use sha2::{Digest, Sha256};
+    only(input, CREATE_KEYS)?;
+    let cfg = store::load_config(core)?;
+    let mut c = db(core)?;
+    let caller_name = caller(&c, id)?;
+    let policy = granted(&c, id, "canCreateGroup")?;
+    let key = required(input, "clientRequestId")?;
+    if key.len() > 256 || key.chars().any(char::is_control) {
+        return Err(invalid("clientRequestId 不能为空或超过 256 字节"));
+    }
+    let digest = format!("{:x}", Sha256::digest(input.to_string()));
+    let scope = format!("caller/{id}");
+    let tx = c.transaction()?;
+    let saved = tx
+        .query_row(
+            "SELECT digest,group_id FROM group_create_receipts WHERE scope=? AND request_id=?",
+            params![scope, key],
+            |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)),
+        )
+        .optional()?;
+    if let Some((saved, group_id)) = saved {
+        if saved != digest {
+            return Err(invalid("request_conflict: 同一 clientRequestId 的建群内容不同"));
+        }
+        if !tx.query_row(
+            "SELECT EXISTS(SELECT 1 FROM sessions WHERE id=?)",
+            [&group_id],
+            |r| r.get::<_, bool>(0),
+        )? {
+            return Err(invalid("group_deleted: 该请求创建的群已删除"));
+        }
+        // A replay never resurrects a revoked grant.
+        let granted_row = tx
+            .query_row(
+                "SELECT id,revoked FROM external_participants WHERE target=? AND source='@caller' AND member=? ORDER BY rowid DESC LIMIT 1",
+                params![group_id, id],
+                |r| Ok((r.get::<_, String>(0)?, r.get::<_, Option<i64>>(1)?)),
+            )
+            .optional()?;
+        return match granted_row {
+            Some((participant_id, None)) => {
+                let row = store::group_view(&tx, &cfg, &group_id)?;
+                Ok(created_receipt(&row, &group_id, &participant_id, key, id, true, Value::Null))
+            }
+            _ => Err(invalid(DENIED)),
+        };
+    }
+    let workspace = caller_workspace(
+        required(input, "workspace")?,
+        &policy["allowedWorkspaces"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(Value::as_str)
+            .map(str::to_owned)
+            .collect::<Vec<_>>(),
+    )?;
+    let allowed_templates: Vec<String> = policy["allowedTemplates"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+        .map(str::to_owned)
+        .collect();
+    if !input["owner"].is_object() {
+        return Err(invalid(
+            r#"owner_required: participant create 需要 owner，例如 {"owner":{"name":"甲","templateName":"general"}}"#,
+        ));
+    }
+    let members_input: Vec<Value> = match input.get("members") {
+        None | Some(Value::Null) => vec![],
+        Some(Value::Array(list)) => list.clone(),
+        Some(_) => return Err(invalid("members 必须为数组")),
+    };
+    // Final names are resolved first: the caller's own name and internal
+    // duplicates would collide with the external participant name or confuse authors.
+    let mut names = vec![member_name(&input["owner"])?];
+    for raw in &members_input {
+        if !raw.is_object() {
+            return Err(invalid("members 必须为对象数组"));
+        }
+        names.push(member_name(raw)?);
+    }
+    if names.iter().any(|name| *name == caller_name) {
+        return Err(invalid("成员名称不能与调用者同名"));
+    }
+    let mut seen = std::collections::HashSet::new();
+    if names.iter().any(|name| !seen.insert(name.clone())) {
+        return Err(invalid("成员名称不能重复"));
+    }
+    let mut applied: Vec<Value> = Vec::new();
+    let (owner, preset) = prepare_member(&cfg, &input["owner"], &allowed_templates, &names[0])?;
+    if let Some(preset) = preset {
+        applied.push(preset);
+    }
+    let mut members = Vec::new();
+    for (index, raw) in members_input.iter().enumerate() {
+        let (member, preset) = prepare_member(&cfg, raw, &allowed_templates, &names[index + 1])
+            .map_err(|e| invalid(format!("members[{index}]: {}", e.message)))?;
+        if let Some(preset) = preset {
+            applied.push(preset);
+        }
+        members.push(member);
+    }
+    let max = policy["maxActiveGroups"]
+        .as_i64()
+        .unwrap_or(DEFAULT_MAX_ACTIVE_GROUPS);
+    if active_owned(&tx, id)? >= max {
+        return Err(invalid(format!(
+            "group_quota_exceeded: 活跃自建群已达上限 {max}，请先归档空闲的自建群"
+        )));
+    }
+    let mut payload = json!({"owner": owner, "workspace": workspace});
+    for field in [
+        "title",
+        "commonNotes",
+        "reactionsEnabled",
+        "parallelEnabled",
+        "maxRounds",
+    ] {
+        if !input[field].is_null() {
+            payload[field] = input[field].clone();
+        }
+    }
+    if !members.is_empty() {
+        payload["members"] = json!(members);
+    }
+    let created = store::create_in(&tx, &cfg, &payload, true)?;
+    let group = &created["group"];
+    let group_id = group["id"]
+        .as_str()
+        .ok_or_else(|| invalid("建群结果缺少群 ID"))?
+        .to_owned();
+    // Immutable ownership: plain INSERT only. `immutable_session_owner` blocks
+    // UPDATE, so an upsert would silently bypass the tamper protection.
+    tx.execute(
+        "INSERT INTO session_ownership(session_id,created_by_caller_id,created_at) VALUES(?,?,?)",
+        params![group_id, id, now_ms()],
+    )?;
+    let member_ids: Vec<&str> = group["members"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|m| m["id"].as_str())
+        .collect();
+    tx.execute(
+        "INSERT INTO group_create_receipts(scope,request_id,digest,group_id,member_ids) VALUES(?,?,?,?,?)",
+        params![scope, key, digest, group_id, json!(member_ids).to_string()],
+    )?;
+    let participant_id = new_id();
+    tx.execute(
+        "INSERT INTO external_participants(id,target,source,member,name,can_read,can_send,can_delegate,after_seq) VALUES(?1,?2,'@caller',?3,?4,1,1,1,0)",
+        params![participant_id, group_id, id, caller_name],
+    )?;
+    tx.commit()?;
+    drop(c);
+    event(core, &group_id, true, None, "session.list.changed", json!({}));
+    Ok(created_receipt(
+        group,
+        &group_id,
+        &participant_id,
+        key,
+        id,
+        false,
+        if applied.is_empty() {
+            Value::Null
+        } else {
+            json!(applied)
+        },
+    ))
+}
+/// `participant archive`: soft archive of an own idle group. Ownership and grant
+/// are checked before the idempotent short-circuit; every refusal is `DENIED`
+/// so a foreign group, a user group and a missing group are indistinguishable.
+fn caller_archive(core: &Core, id: &str, input: &Value) -> RpcResult {
+    only(input, "groupId")?;
+    let group_id = required(input, "groupId")?;
+    let c = db(core)?;
+    caller(&c, id)?;
+    if policy(&c, id)?["canArchiveOwnGroup"] != true {
+        return Err(invalid(DENIED));
+    }
+    if !c.query_row(
+        "SELECT EXISTS(SELECT 1 FROM session_ownership o JOIN sessions s ON s.id=o.session_id
+            WHERE o.session_id=? AND o.created_by_caller_id=?)",
+        params![group_id, id],
+        |r| r.get::<_, bool>(0),
+    )? {
+        return Err(invalid(DENIED));
+    }
+    if let Some(at) = store::archived_at(&c, group_id)? {
+        return Ok(json!({"groupId":group_id,"archived":true,"archivedAt":at,"alreadyArchived":true}));
+    }
+    // The seven idle preconditions of `group.archive`, reusing the same check.
+    let _idle = store::archive_ready(core, &c, group_id)?;
+    if let Some(at) = store::archived_at(&c, group_id)? {
+        return Ok(json!({"groupId":group_id,"archived":true,"archivedAt":at,"alreadyArchived":true}));
+    }
+    let at = now_ms();
+    store::archive_write(&c, group_id, "caller", Some(id), at)?;
+    drop(c);
+    event(core, group_id, true, None, "session.list.changed", json!({"archived":true}));
+    Ok(json!({"groupId":group_id,"archived":true,"archivedAt":at,"alreadyArchived":false}))
+}
 pub(in crate::native) fn admin(core: &Core, method: &str, p: &Value) -> RpcResult {
+    // The template allowlist is checked against the live configuration, read
+    // before the database lock is taken.
+    let cfg = if method == "caller.policy.set" {
+        store::load_config(core)?
+    } else {
+        Value::Null
+    };
     let mut c = db(core)?;
     let tx = c.transaction()?;
     let v = match method {
@@ -50,8 +632,17 @@ pub(in crate::native) fn admin(core: &Core, method: &str, p: &Value) -> RpcResul
             let mut q =
                 tx.prepare("SELECT id,name,revoked FROM independent_callers ORDER BY rowid")?;
             let rows=q.query_map([],|r|Ok(json!({"callerId":r.get::<_,String>(0)?,"name":r.get::<_,String>(1)?,"revokedAt":r.get::<_,Option<i64>>(2)?})))?.collect::<rusqlite::Result<Vec<_>>>()?;
-            return Ok(json!({"callers":rows}));
+            drop(q);
+            let mut callers = Vec::new();
+            for mut row in rows {
+                let id = row["callerId"].as_str().unwrap_or_default().to_owned();
+                row["policy"] = policy(&tx, &id)?;
+                row["activeOwnedGroups"] = json!(active_owned(&tx, &id)?);
+                callers.push(row);
+            }
+            return Ok(json!({"callers":callers}));
         }
+        "caller.policy.set" => policy_set(&tx, &cfg, p)?,
         "caller.revoke" => {
             only(p, "callerId")?;
             let id = required(p, "callerId")?;
@@ -116,8 +707,22 @@ pub(in crate::native) async fn restricted(
     invoke(core, &id, action, &p["input"]).await
 }
 fn groups(c: &Connection, id: &str) -> Result<Vec<Value>, RpcError> {
-    let mut q=c.prepare("SELECT e.target,s.title,e.id,e.can_read,e.can_send,e.can_delegate,e.after_seq FROM external_participants e JOIN sessions s ON s.id=e.target WHERE e.source='@caller' AND e.member=? AND e.revoked IS NULL ORDER BY e.rowid")?;
-    Ok(q.query_map([id],|r|Ok(json!({"groupId":r.get::<_,String>(0)?,"title":r.get::<_,String>(1)?,"participantId":r.get::<_,String>(2)?,"read":r.get::<_,bool>(3)?,"send":r.get::<_,bool>(4)?,"delegate":r.get::<_,bool>(5)?,"historyAfterSeq":r.get::<_,i64>(6)?})))?.collect::<rusqlite::Result<_>>()?)
+    let mut q=c.prepare("SELECT e.target,s.title,e.id,e.can_read,e.can_send,e.can_delegate,e.after_seq,
+        EXISTS(SELECT 1 FROM session_ownership o WHERE o.session_id=e.target AND o.created_by_caller_id=e.member)
+        FROM external_participants e JOIN sessions s ON s.id=e.target
+        LEFT JOIN session_archives a ON a.session_id=e.target
+        WHERE e.source='@caller' AND e.member=? AND e.revoked IS NULL AND a.session_id IS NULL ORDER BY e.rowid")?;
+    Ok(q.query_map([id],|r|Ok(json!({"groupId":r.get::<_,String>(0)?,"title":r.get::<_,String>(1)?,"participantId":r.get::<_,String>(2)?,"read":r.get::<_,bool>(3)?,"send":r.get::<_,bool>(4)?,"delegate":r.get::<_,bool>(5)?,"historyAfterSeq":r.get::<_,i64>(6)?,"createdBySelf":r.get::<_,bool>(7)?})))?.collect::<rusqlite::Result<_>>()?)
+}
+/// Narrow capability summary: the same numbers the local policy view reports.
+fn capabilities(c: &Connection, id: &str) -> Result<Value, RpcError> {
+    let policy = policy(c, id)?;
+    Ok(json!({
+        "canCreateGroup": policy["canCreateGroup"],
+        "canArchiveOwnGroup": policy["canArchiveOwnGroup"],
+        "maxActiveGroups": policy["maxActiveGroups"],
+        "activeOwnedGroups": active_owned(c, id)?
+    }))
 }
 fn access(c: &Connection, id: &str, p: &Value, right: &str) -> RpcResult {
     caller(c, id)?;
@@ -248,6 +853,13 @@ fn delivery_summary(c: &Connection, a: &Value, base: &Value) -> RpcResult {
     Ok(json!({"publicSeqs": public_seqs, "works": works}))
 }
 pub(super) async fn invoke(core: &Core, id: &str, action: &str, input: &Value) -> RpcResult {
+    // Group lifecycle actions own their transaction and configuration read.
+    match action {
+        "templates" => return caller_templates(core, id, input),
+        "create" => return caller_create(core, id, input),
+        "archive" => return caller_archive(core, id, input),
+        _ => {}
+    }
     let mut p = input.clone();
     {
         let c = db(core)?;
@@ -255,7 +867,7 @@ pub(super) async fn invoke(core: &Core, id: &str, action: &str, input: &Value) -
         let keys = match action {
             "whoami" => {
                 only(&p, "")?;
-                return Ok(json!({"callerId":id,"name":name,"groups":groups(&c,id)?}));
+                return Ok(json!({"callerId":id,"name":name,"groups":groups(&c,id)?,"capabilities":capabilities(&c,id)?}));
             }
             "read" => "afterSeq limit requestId",
             "post" => "clientRequestId text notifyParticipantId",

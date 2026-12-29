@@ -51,6 +51,35 @@ pub(super) fn decorate(c: &Connection, g: &mut Value) -> Result<(), RpcError> {
     }
     g["externalParticipants"] = Value::Array(participants);
     g["ownerKind"] = json!(if external { "external" } else { "internal" });
+    // Archive state and the immutable creator travel with every row, so the
+    // list and single-session views never disagree.
+    let id = field(g, "id");
+    let archive = c
+        .query_row(
+            "SELECT archived_at,archived_by_kind,archived_by_id FROM session_archives WHERE session_id=?",
+            [id],
+            |r| {
+                Ok((
+                    r.get::<_, i64>(0)?,
+                    r.get::<_, String>(1)?,
+                    r.get::<_, Option<String>>(2)?,
+                ))
+            },
+        )
+        .optional()?;
+    let created_by = c
+        .query_row(
+            "SELECT o.created_by_caller_id,k.name FROM session_ownership o
+             JOIN independent_callers k ON k.id=o.created_by_caller_id WHERE o.session_id=?",
+            [id],
+            |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)),
+        )
+        .optional()?;
+    g["archivedAt"] = json!(archive.as_ref().map(|a| a.0));
+    g["archivedByKind"] = json!(archive.as_ref().map(|a| a.1.clone()));
+    g["archivedById"] = json!(archive.as_ref().and_then(|a| a.2.clone()));
+    g["createdByCallerId"] = json!(created_by.as_ref().map(|o| o.0.clone()));
+    g["createdByCallerName"] = json!(created_by.as_ref().map(|o| o.1.clone()));
     Ok(())
 }
 pub(super) fn check_delete(c: &Connection, id: &str) -> Result<(), RpcError> {
@@ -270,6 +299,8 @@ pub(crate) fn create(c: &Connection, cfg: &Value, p: &Value) -> RpcResult {
     let member = text(p, "sourceMemberId")?;
     let client = text(p, "clientRequestId")?;
     group(c, src)?;
+    // An archived parent may not grow new children.
+    require_active(c, src)?;
     let mut payload = p.clone();
     for k in ["sourceClientSendId", "executionId", "callId", "stepId"] {
         payload.as_object_mut().unwrap().remove(k);
@@ -395,6 +426,8 @@ fn change(c: &Connection, method: &str, p: &Value) -> RpcResult {
             let parent = optional(p, "parentGroupId")?;
             if let Some(a) = parent {
                 group(c, a)?;
+                // An archived group may not receive new children.
+                require_active(c, a)?;
                 if c.query_row(
                     "WITH RECURSIVE ancestors(id) AS (SELECT ?1 UNION SELECT s.parent_group_id
             FROM sessions s

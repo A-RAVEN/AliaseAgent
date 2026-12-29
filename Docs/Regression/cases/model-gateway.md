@@ -330,3 +330,17 @@
 
 - **WHEN** `(base_url, "kimi/kimi-for-coding-highspeed")` is learned as requiring `max_tokens` and another model (e.g. `deepseek/deepseek-flash`) on the same `base_url` runs a summary
 - **THEN** the sibling model still omits `max_tokens` unless it also returns an HTTP 400 requiring an output limit.
+
+### S-a0ff84239c1ffe8b.e824d0bf7762083d 指定成员级 user_id 写入 `/v1/messages` 请求体
+
+**按会话与成员隔离的稳定 `metadata.user_id`** · fix-group-kv-cache-and-compaction-reliability (ADDED)
+
+- **WHEN** 调用方在发起网关请求前调用 `set_gateway_user_id(transport, "aliasagent-0123456789abcdef01234567")`
+- **THEN** `/v1/messages` 出站 JSON 包含 `metadata.user_id == "aliasagent-0123456789abcdef01234567"`
+
+### S-05340bf0c504a28b.3b88506a791dbb98 未指定或非法字符安全回退默认值
+
+**按会话与成员隔离的稳定 `metadata.user_id`** · fix-group-kv-cache-and-compaction-reliability (ADDED)
+
+- **WHEN** 调用方未调用 `set_gateway_user_id` 或传入空字符串
+- **THEN** `/v1/messages` 出站 JSON 保持默认 `metadata.user_id == "aliasagent"`，既有 FFI 调用方零破坏

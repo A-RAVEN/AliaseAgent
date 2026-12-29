@@ -984,6 +984,10 @@ async fn send(
     compat: bool,
     external: Option<(Option<&Turn>, &Value)>,
 ) -> RpcResult {
+    // A soft-archived group keeps its history readable but accepts no write or
+    // model launch from any entry: `group.send`, the single-member `agent.send`
+    // path, `participant delegate` and `group_external_send` all land here.
+    store::require_active(&*db(core)?, sid)?;
     if external.is_none()
         && [
             "participantId","callerId","sourceKind","notifyParticipantId","authorId",
@@ -2108,10 +2112,27 @@ mod tests {
     }
 }
 
+/// Archiving requires a chain with no paused step. A chain that is locked
+/// right now counts as busy: never block or cancel from the archive path.
+pub(super) fn archive_idle(sid: &str) -> Result<(), RpcError> {
+    let state = slot(sid);
+    let chain = state
+        .chain
+        .try_lock()
+        .map_err(|_| invalid("busy: 群正在执行任务"))?;
+    if !chain.pauses.is_empty() {
+        return Err(invalid("busy: 群还有暂停等待重试的步骤"));
+    }
+    Ok(())
+}
+
 pub(super) async fn handle(core: &Core, method: &str, p: &Value) -> RpcResult {
     let sid = required(p, "groupId")?;
     if !is_group(&*db(core)?, sid)? {
         return Err(invalid("目标不是组会话"));
+    }
+    if matches!(method, "group.send" | "group.step.retry" | "group.step.end") {
+        store::require_active(&*db(core)?, sid)?;
     }
     let state = slot(sid);
     let _writing = state.enter()?;
@@ -2275,6 +2296,8 @@ pub(super) async fn wake_member(core:&Core,sid:&str,member:&str,seq:i64)->Result
 
 pub(super) async fn independent_send(core:&Core,id:&str,action:&str,p:&Value)->RpcResult{
  let sid=required(p,"groupId")?;
+ // `participant post` and `participant delegate` never write into an archived group.
+ store::require_active(&*db(core)?,sid)?;
  let state=slot(sid);
  let _writing=state.enter()?;
  // A retry only needs the durable receipt, even while the first reply owns the floor.

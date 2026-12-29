@@ -57,3 +57,32 @@
 
 - **WHEN** 显示名和本地地址不变但上游或计数语义变化、字段冲突、确认不足或不满足复用条件
 - **THEN** 失效对应依据，保留原始计数和真实回退原因。无法确认的实际输入保持未知，不用本地估算冒充回报，不为取样重复发送
+
+### S-62fa5c0c848313c8.58b20cea45105a5c 连续大上下文未命中触发诊断告警与可恢复保护
+
+**持久记录前缀指纹、缓存命中拆分与雪崩诊断保护** · fix-group-kv-cache-and-compaction-reliability (ADDED)
+
+- **WHEN** 一名成员在支持缓存计数的端点上单次运行中连续 3 次大上下文工具续轮的实测缓存命中率低于 20%
+- **THEN** 核心记录结构化 `cacheAnomaly` 诊断并可通过 `group.task.get` 与 `context.usage.list` 读取
+- **AND** 若累计未命中输入继续越过由模型窗口派生的安全保护阈值且整体命中率仍低于 30%，核心以 `cache_miss_storm_stopped` 可控中止本轮并保留完整历史与已完成工作，绝不关闭后续上下文压缩
+
+### S-dbaea1ba54293312.d3314f87a8a7abdf 非缓存本地模型不误触雪崩告警或中止
+
+**持久记录前缀指纹、缓存命中拆分与雪崩诊断保护** · fix-group-kv-cache-and-compaction-reliability (ADDED)
+
+- **WHEN** 本地模型端点在多步大上下文工具调用中未返回任何缓存读/写计数字段
+- **THEN** 记录保持 `cacheHitRatio = null`，既不触发 `cacheAnomaly` 也不中止正常运行
+
+### S-4738998e66fe42ec.2c1b3d45d0b75517 Anthropic 风格高缓存命中回报自证互斥并恢复校准
+
+**无歧义 `/v1/messages` 互斥分拆的真实输入确认** · fix-group-kv-cache-and-compaction-reliability (ADDED)
+
+- **WHEN** `/v1/messages` 成功请求返回 `input_tokens=184`、`cache_read_input_tokens=222208`、`cache_creation_input_tokens=0` 且无 `prompt_tokens`
+- **THEN** 系统按 `messages.exclusive_proven.v1` 确认 `actualInputTokens=222392`，不再标为 `unverified_split`，并允许后续同前缀请求利用该样本校准本地估算
+
+### S-87b375747b786bd9.ffa92d9b277a74d4 首次零缓存且无独立总量的未知转发代理仍保守拒认
+
+**无歧义 `/v1/messages` 互斥分拆的真实输入确认** · fix-group-kv-cache-and-compaction-reliability (ADDED)
+
+- **WHEN** 一个尚未自证互斥的 `/v1/messages` 端点首次返回 `input_tokens=5000`、`cache_read_input_tokens=0`、`cache_creation_input_tokens=0` 且无 `prompt_tokens`
+- **THEN** 系统保持 `actualInputTokens=null` 与 `reason="unverified_split"`，不猜测其语义

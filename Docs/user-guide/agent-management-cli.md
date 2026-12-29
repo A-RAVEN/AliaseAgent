@@ -545,3 +545,32 @@ $OutputEncoding = [System.Text.UTF8Encoding]::new($false)
 `workspace.show` 和 `workspace.inspect` 支持 `{"target":"groupTool","id":"群 ID","memberId":"成员 ID","messageSeq":1217,"toolCallId":"该行的调用 ID"}`。先核验归属，再在成员视图展开指定工具。inspect 返回实际展开的结果长度，原文仍通过 message.query 和 tool.detail 读取。成员视图保留私有过程的手动翻页。
 
 模型收到的是实际容量能容纳的正文。过大时工具结果给出 `read_tool_result`、`reference`、`text` 和下一段字节位置 `nextOffset`。按原权限取回后续段，按顺序连接 text，nextOffset 为空时结束。文件翻页和命令的 read_spill 原有入口继续可用。续读只访问原结果，服务绑定或跨群授权改变时会拒绝。真实上下文显示当次实际发送的形式。
+
+## 应用外调用者策略、软归档与归档查询
+
+### 本机管理方法（`device.is_none()`；配对端 `-32601`）
+
+- `caller.policy.set {callerId, canCreateGroup?, canArchiveOwnGroup?, maxActiveGroups?, allowedWorkspaces?, allowedTemplates?}`：显式最小授权，**部分更新**——省略字段或显式 `null` 等同省略，保留现有策略值；首次配置落默认 `false/false/20/[]/[]`；只有显式 `[]` 才清空白名单。`maxActiveGroups` 取 `1..=200` 的整数，可下调到低于当前 `activeOwnedGroups`（仅阻断后续新建，不自动归档）。拒绝不存在或已撤销的 `callerId`。返回 `{callerId, policy, activeOwnedGroups}`；`caller.list` 每项也带这两个字段。
+- `group.archive {groupId}`：**只接受 `groupId`**，多余字段不生效。软归档（方案 A）：不删任何消息、工作、摘要或历史原件，只把群从活跃列表隐藏并释放调用者配额。要求群空闲（无运行中成员、无暂停步骤、无未结束工作、无活跃委托、无未归档子群），否则拒绝且保持活跃。已归档时幂等返回 `alreadyArchived: true`。
+- `group.restore {groupId}`：**只接受 `groupId`**。把已归档群恢复到活跃列表；不会重新授予已撤销调用者的权限，也不受调用者 `maxActiveGroups` 限制；未归档时幂等返回 `alreadyActive: true`。
+
+```powershell
+'{"callerId":"C","canCreateGroup":true,"canArchiveOwnGroup":true,"maxActiveGroups":20,"allowedWorkspaces":["E:\\Projects\\AliasAgent"],"allowedTemplates":["general"]}' | .\aliasagent.exe --profile dev call caller.policy.set
+'{"groupId":"G1"}' | .\aliasagent.exe --profile dev call group.archive
+'{"groupId":"G1"}' | .\aliasagent.exe --profile dev call group.restore
+```
+
+### 归档查询参数（`session.list` / `group.list`）
+
+- `includeArchived?: boolean`：同时列出活跃与已归档项（`group.list` 另含成员名单）。
+- `archivedOnly?: boolean`：只列已归档项。
+- 两个参数同为 `true`，或传非布尔值（如字符串 `"true"`、整数 `1`），返回 `-32602`。默认（都省略）只列未归档项。
+- 顶层恒返回 `archivedCount`（`group.list` 只数顶层群）；行级可选 `archivedAt`、`archivedByKind`（`user` / `caller`）、`archivedById`、`createdByCallerId`、`createdByCallerName`。判断某群当前是否已归档，看 `participant whoami` 的 `groups`（已归档群不在其中）、`session.list`/`group.list` 的 `archivedCount` 与行级 `archivedAt`。
+
+### 受限通道新增三个动作（`aliasagent participant`，纯 CLI）
+
+- `participant templates`：不读标准输入（空输入或 `{}`）；需要未撤销且 `canCreateGroup=true`。返回 `{templates:[{name, tools, external}], rolePresets, allowedWorkspaces, maxActiveGroups, activeOwnedGroups}`，不含任何密钥、Provider 地址或提示词；白名单外的模板与已从配置删除的模板都不返回。
+- `participant create`：从标准输入读 UTF-8 JSON；顶层只接 `clientRequestId title workspace owner members commonNotes reactionsEnabled parallelEnabled maxRounds`，`owner`/`members[]` 只接 `name templateName rolePreset overrides`。需 `clientRequestId` 与 `workspace`；工作区必须位于获准目录内（按路径组件比对），模板必须同时在白名单与当前配置；成员名不得与调用者同名、内部不重名；`rolePreset` 与 `overrides` 只收紧工具集；受 `maxActiveGroups` 配额限制。返回含 `groupId` / `participantId` / `createdByCallerId` / `replayed`（带预设时附 `appliedPresets`）。
+- `participant archive`：从标准输入读 `{groupId}`（**只接受 `groupId`**）；只能归档本人自建且空闲的群，各类拒绝统一为同一条无授权错误（不泄露群是否存在）；幂等返回 `alreadyArchived: true`。
+- 未知动作与非法 JSON 在连接核心之前返回退出码 `2`；`whoami` 与 `templates` 不读标准输入。
+

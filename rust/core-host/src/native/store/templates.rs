@@ -241,7 +241,14 @@ fn preset_tools(list: &[&str]) -> Vec<&'static str> {
         .collect()
 }
 
-fn role_presets() -> Value {
+/// Narrow template summary for the restricted `participant templates` action.
+/// Never carries provider, model, base URL, API key or system prompt.
+pub(crate) fn caller_summary(cfg: &Value, name: &str, t: &Value) -> Value {
+    let resolved = video_tools::resolve(cfg, t);
+    json!({"name": name, "tools": resolved["tools"], "external": external(cfg, t)})
+}
+
+pub(crate) fn role_presets() -> Value {
     let owner_and_reviewer = [
         "read_file",
         "list_dir",

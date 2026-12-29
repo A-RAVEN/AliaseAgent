@@ -94,13 +94,22 @@ pub(super) fn incoming(core: &Core, mut frame: Value) {
                         slot = core.output.history.acquire() => slot.ok(),
                     }
                 } else { None };
-                let result = if restricted {
+                let mut result = if restricted {
                     chat::independent::restricted(&core,id,method,params).await
                 } else if params.is_object() {
                     route(&core, id, device.as_deref(), method, params).await
                 } else {
                     Err(RpcError::invalid("Expected named parameters"))
                 };
+                // A paired device never receives internal caller identity, not
+                // even from a single-session reply such as `session.rename`,
+                // `group.update`, `group.setWorkspace` or `group.member.*`.
+                // Local desktop/CLI replies and errors stay untouched.
+                if device.is_some()
+                    && let Ok(value) = &mut result
+                {
+                    strip_internal(value);
+                }
                 #[cfg(feature = "mobile-fixture")]
                 if core.profile == "test" && device.is_some() && method == "core.ping"
                     && result.is_ok()
@@ -253,6 +262,14 @@ pub(super) fn check_mobile(core: &Core, device: &str, method: &str, params: &Val
                 return Err(RpcError::invalid("移动端仅允许读取公开任务过程"));
             }
         }
+        // Paired devices only ever see the active list: archiving stays local.
+        "session.list" | "group.list" => {
+            for key in ["includeArchived", "archivedOnly"] {
+                if params[key] == json!(true) {
+                    return Err(RpcError::invalid("移动端仅允许查看活跃列表"));
+                }
+            }
+        }
         "attachment.read" | "profile.save" | "template.save" | "template.derive"
         | "template.patch" => {
             let value = match method {
@@ -321,7 +338,8 @@ pub(super) async fn route(core: &Core, id: u64, device: Option<&str>, method: &s
                 .await
                 .ok_or_else(unknown)?
         }
-        "caller.register"|"caller.list"|"caller.revoke" if device.is_none()=>chat::independent::admin(core,method,p),
+        "caller.register"|"caller.list"|"caller.revoke"|"caller.policy.set" if device.is_none()=>chat::independent::admin(core,method,p),
+        "group.archive"|"group.restore" if device.is_none()=>store::handle(core,method,p).await.ok_or_else(unknown)?,
         "group.reading" => chat::brief::rpc(core, permit, p).await,
         "group.list" if device.is_none()=>{
             let mut page=store::handle(core,method,p).await.ok_or_else(unknown)??;
@@ -559,6 +577,27 @@ pub(super) fn scope_seed(id:&str)->String{
     use sha2::{Sha256,Digest};
     format!("{:x}",Sha256::digest(id.as_bytes()))
 }
+/// Internal caller identity never crosses to a paired device, at any depth of a
+/// response. Only `createdByCallerId` and `archivedById` are dropped: the
+/// readable display name `createdByCallerName` and every other archive field
+/// stay, and the rest of the link filtering remains in `filter_group_links`.
+fn strip_internal(value: &mut Value) {
+    match value {
+        Value::Object(map) => {
+            map.remove("createdByCallerId");
+            map.remove("archivedById");
+            for child in map.values_mut() {
+                strip_internal(child);
+            }
+        }
+        Value::Array(items) => {
+            for child in items {
+                strip_internal(child);
+            }
+        }
+        _ => {}
+    }
+}
 fn filter_group_links(rows: &mut Value) {
     let Some(groups) = rows.as_array_mut() else {
         return;
@@ -570,6 +609,8 @@ fn filter_group_links(rows: &mut Value) {
         .collect();
     let allowed = |v: &Value| v.as_str().is_some_and(|id| visible.contains(id));
     for group in groups {
+        // Internal caller identity never crosses to a paired device.
+        strip_internal(group);
         if !allowed(&group["parentGroupId"]) {
             group["parentGroupId"] = Value::Null;
         }
@@ -609,6 +650,26 @@ mod cross_access {
         assert!(!data.to_string().contains("hidden"));
         assert!(!data.to_string().contains("secret"));
         assert_eq!(data[0]["externalParticipants"][0]["name"], "historical");
+    }
+    #[test]
+    fn paired_replies_never_carry_internal_caller_identity() {
+        let mut data = json!({
+            "group": {
+                "id": "g", "ownerKind": "external",
+                "createdByCallerId": "caller-secret", "createdByCallerName": "Codex",
+                "archivedById": "caller-secret", "archivedByKind": "caller", "archivedAt": 7
+            },
+            "members": [{"id":"m","createdByCallerId":"caller-secret","archivedById":"caller-secret"}],
+            "groups": [{"id":"g2","createdByCallerId":"caller-secret"}]
+        });
+        strip_internal(&mut data);
+        assert!(!data.to_string().contains("caller-secret"));
+        // The readable display name and the archive state stay visible.
+        assert_eq!(data["group"]["createdByCallerName"], "Codex");
+        assert_eq!(data["group"]["archivedByKind"], "caller");
+        assert_eq!(data["group"]["archivedAt"], 7);
+        assert_eq!(data["group"]["id"], "g");
+        assert_eq!(data["groups"][0]["id"], "g2");
     }
     #[cfg(feature = "mobile-fixture")]
     #[tokio::test]
@@ -683,6 +744,9 @@ mod cross_access {
             "group.parent.set",
             "group.owner.transfer",
             "group.delegation.get",
+            "group.archive",
+            "group.restore",
+            "caller.policy.set",
             "context.usage.list",
             "group.external.send",
             "mcp.register",
@@ -734,6 +798,58 @@ mod cross_access {
             )
             .is_ok()
         );
+        drop(core);
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[tokio::test]
+    async fn mobile_list_rejects_archive_queries_but_keeps_the_active_list() {
+        let root = std::env::temp_dir().join(crate::native::new_id());
+        std::fs::create_dir_all(&root).unwrap();
+        let core = crate::native::fixture::core(&root);
+        // A paired device never sees the archive view, on either list method.
+        for (method, params) in [
+            ("session.list", json!({"includeArchived": true})),
+            ("group.list", json!({"archivedOnly": true})),
+            ("session.list", json!({"includeArchived": true, "archivedOnly": true})),
+        ] {
+            assert_eq!(
+                check_mobile(&core, "phone", method, &params)
+                    .unwrap_err()
+                    .code,
+                -32602,
+                "{method} {params}"
+            );
+        }
+        // Without the archive flags the active list stays available to the device.
+        for (method, params) in [
+            ("session.list", json!({})),
+            (
+                "group.list",
+                json!({"includeArchived": false, "archivedOnly": false}),
+            ),
+        ] {
+            assert!(
+                check_mobile(&core, "phone", method, &params).is_ok(),
+                "{method} {params}"
+            );
+        }
+        // Only a real boolean `true` is stopped at the device gate. A string or
+        // number passes it and is refused by `sessions::list` itself.
+        for (method, params) in [
+            ("session.list", json!({"includeArchived": "true"})),
+            ("group.list", json!({"archivedOnly": 1})),
+        ] {
+            assert!(
+                check_mobile(&core, "phone", method, &params).is_ok(),
+                "{method} {params}"
+            );
+            let err = crate::native::store::handle(&core, method, &params)
+                .await
+                .unwrap()
+                .unwrap_err();
+            assert_eq!(err.code, -32602, "{method} {params}");
+        }
         drop(core);
         std::fs::remove_dir_all(root).unwrap();
     }

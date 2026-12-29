@@ -1,5 +1,24 @@
 use super::*;
 
+/// The pure CLI participant surface. Unknown actions fail before any connection.
+pub(super) fn allowed_action(action: &str) -> bool {
+    matches!(
+        action,
+        "whoami"
+            | "templates"
+            | "read"
+            | "post"
+            | "delegate"
+            | "receipt"
+            | "events"
+            | "create"
+            | "archive"
+    )
+}
+pub(super) fn action_usage() -> &'static str {
+    "participant whoami | templates | read | post | delegate | receipt | events | create | archive。post 只发言，delegate 会请求群内模型回复。详见 --help。"
+}
+
 pub(super) async fn invoke_action(
     endpoint: &Endpoint,
     caller_id: &str,
@@ -25,11 +44,8 @@ async fn invoke_action_with_notice(
     mut p: Value,
     emit_wait_notice: bool,
 ) -> Result<Value> {
-    if !matches!(
-        action,
-        "whoami" | "read" | "post" | "delegate" | "events" | "receipt"
-    ) {
-        return Err(Error::Input("participant whoami | read | post | delegate | receipt | events。post 只发言，delegate 会请求群内模型回复。详见 --help。".into()));
+    if !allowed_action(action) {
+        return Err(Error::Input(action_usage().into()));
     }
     if !p.is_object() {
         return Err(Error::Input("参数必须是 UTF-8 JSON 对象".into()));
@@ -110,17 +126,13 @@ async fn invoke_action_with_notice(
 
 pub(super) async fn execute(endpoint: &Endpoint, args: &[String]) -> Result<u8> {
     let action = args.first().map(String::as_str).unwrap_or("");
-    if args.len() != 1
-        || !matches!(
-            action,
-            "whoami" | "read" | "post" | "delegate" | "events" | "receipt"
-        )
-    {
-        return Err(Error::Input("participant whoami | read | post | delegate | receipt | events。post 只发言，delegate 会请求群内模型回复。详见 --help。".into()));
+    if args.len() != 1 || !allowed_action(action) {
+        return Err(Error::Input(action_usage().into()));
     }
     let id = env::var("ALIASAGENT_CALLER")
         .map_err(|_| Error::Input("当前调用环境未绑定，请设置已登记的 ALIASAGENT_CALLER".into()))?;
-    let p = if action == "whoami" {
+    // `whoami` and `templates` take no input: an empty payload is always `{}`.
+    let p = if matches!(action, "whoami" | "templates") {
         json!({})
     } else {
         let mut raw = Vec::new();

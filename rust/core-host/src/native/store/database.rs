@@ -139,6 +139,31 @@ CREATE TABLE IF NOT EXISTS automatic_artifacts (
       member TEXT, revision TEXT NOT NULL, run TEXT NOT NULL, call_id TEXT NOT NULL,
       tool TEXT NOT NULL, scope TEXT NOT NULL, body TEXT, message TEXT REFERENCES messages(id) ON DELETE CASCADE);
       CREATE INDEX IF NOT EXISTS delivery_source ON tool_deliveries(sid, member, run, call_id);")?;
+    // Incremental caller-group lifecycle tables. Additive only: existing
+    // v37 roots get the same tables and the immutable owner trigger here.
+    tx.execute_batch("
+CREATE TABLE IF NOT EXISTS caller_group_policies (
+  caller TEXT PRIMARY KEY REFERENCES independent_callers(id) ON DELETE CASCADE,
+  can_create_group INTEGER NOT NULL DEFAULT 0,
+  can_archive_own_group INTEGER NOT NULL DEFAULT 0,
+  max_active_groups INTEGER NOT NULL DEFAULT 20 CHECK(max_active_groups BETWEEN 1 AND 200),
+  allowed_workspaces_json TEXT NOT NULL DEFAULT '[]',
+  allowed_templates_json TEXT NOT NULL DEFAULT '[]',
+  updated_at INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS session_ownership (
+  session_id TEXT PRIMARY KEY REFERENCES sessions(id) ON DELETE CASCADE,
+  created_by_caller_id TEXT NOT NULL REFERENCES independent_callers(id),
+  created_at INTEGER NOT NULL
+);
+CREATE TRIGGER IF NOT EXISTS immutable_session_owner BEFORE UPDATE ON session_ownership
+BEGIN SELECT RAISE(ABORT, 'immutable session owner'); END;
+CREATE TABLE IF NOT EXISTS session_archives (
+  session_id TEXT PRIMARY KEY REFERENCES sessions(id) ON DELETE CASCADE,
+  archived_at INTEGER NOT NULL,
+  archived_by_kind TEXT NOT NULL CHECK(archived_by_kind IN ('user', 'caller')),
+  archived_by_id TEXT
+);")?;
     crate::native::video_jobs::ensure_schema(&tx)?;
     tx.execute(
         "UPDATE gateway_attempts SET status='interrupted' WHERE status='pending'",
