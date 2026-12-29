@@ -430,6 +430,13 @@
 - **WHEN** 调用方对 `--profile test` 传入 `--auto-start-background`
 - **THEN** CLI 以输入错误（退出码 `2`）拒绝，不启动任何新进程
 
+### S-ebfb765a33b4bfa5.921de2887604dbd9 运行中与已结算的 `dev-group status` / `summary` 和 `group.task.get` 输出缓存命中与前缀变动指标
+
+**纯 CLI 委托状态与汇总透出运行中与终态缓存命中率及前缀稳定性诊断** · 主规格
+
+- **WHEN** 开发者或外部编程 Agent 在一次包含多步工具调用的委托执行中或完成后运行 `aliasagent --profile dev dev-group status` / `summary` 或 `call group.task.get`
+- **THEN** 返回 JSON 的计量/诊断结构明确包含 `uncached_input_tokens`、`cache_read_input_tokens`、`cache_hit_ratio` 与 `prefix_changes`，并在存在缓存雪崩告警时包含 `cacheAnomaly` 详情
+
 ### S-0dab9916ee7764c4.1a793ba90971ab5a 纯 CLI `participant` 执行 `templates`、`create` 与 `archive`
 
 **管理 CLI 与纯 CLI 受限参与者通道支持策略授权、软归档与独立建群** · add-isolated-caller-group-lifecycle (ADDED)
@@ -443,10 +450,3 @@
 
 - **WHEN** 运行 `aliasagent methods`、查看 `aliasagent methods caller.policy.set` / `group.archive` / `group.restore` 及运行 `offline_discovery_matches_the_frozen_public_contract` 与 `route_contract` 单元测试
 - **THEN** 新管理方法均在离线目录、冻结扩展清单、帮助与核心桌面路由表中双向一致，不破坏既有公共方法契约
-
-### S-ebfb765a33b4bfa5.921de2887604dbd9 运行中与已结算的 `dev-group status` / `summary` 和 `group.task.get` 输出缓存命中与前缀变动指标
-
-**纯 CLI 委托状态与汇总透出运行中与终态缓存命中率及前缀稳定性诊断** · fix-group-kv-cache-and-compaction-reliability (ADDED)
-
-- **WHEN** 开发者或外部编程 Agent 在一次包含多步工具调用的委托执行中或完成后运行 `aliasagent --profile dev dev-group status` / `summary` 或 `call group.task.get`
-- **THEN** 返回 JSON 的计量/诊断结构明确包含 `uncached_input_tokens`、`cache_read_input_tokens`、`cache_hit_ratio` 与 `prefix_changes`，并在存在缓存雪崩告警时包含 `cacheAnomaly` 详情

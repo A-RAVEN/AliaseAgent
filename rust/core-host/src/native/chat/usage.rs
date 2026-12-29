@@ -1,7 +1,40 @@
 //! One durable record per attempted gateway call. Neither the message body
 //! nor provider credentials belong in this ledger.
 use super::*;
+use std::collections::HashSet;
+use std::sync::{Mutex, OnceLock};
 pub(super) mod forecast;
+
+pub(super) type EndpointKey = (String, i64, String, String, String);
+
+static PROVEN_EXCLUSIVE_MESSAGES: OnceLock<Mutex<HashSet<EndpointKey>>> = OnceLock::new();
+
+pub(super) fn prefix_hash(tools: &Value, system: &str) -> String {
+    let mut h = Sha256::new();
+    h.update(tools.to_string().as_bytes());
+    h.update([0]);
+    h.update(system.as_bytes());
+    format!("{h:x}", h = h.finalize())
+}
+
+pub(super) fn endpoint_key(cfg: &model::Config, protocol: &str) -> Option<EndpointKey> {
+    forecast::binding(&cfg.provider).map(|(pid, rev, base)| {
+        (
+            pid.to_owned(),
+            rev,
+            base.to_ascii_lowercase(),
+            cfg.model.clone(),
+            protocol.to_owned(),
+        )
+    })
+}
+
+pub(super) struct PrefixInput<'a> {
+    pub system: &'a str,
+    pub defs: &'a Value,
+    pub closing: bool,
+    pub reviews: u8,
+}
 
 pub(super) fn counts(raw: &Value) -> Value {
     let mut out = json!({});
@@ -93,9 +126,20 @@ pub(super) fn normalize(v: &Value) -> Result<(i64, &'static str), &'static str> 
 }
 
 // A split is not self-authenticating on a forwarding endpoint. Verify it
-// against an independently reported total from this same successful request.
+// against an independently reported total from this same successful request,
+// or prove mutual exclusion mathematically (`cache_read > 0 && input < cache_read`,
+// plus in-process credential-bound continuity within a sane estimate band).
 // Only allow-listed counters have reached this point.
 pub(super) fn confirmed(fields: &Value) -> Result<(i64, &'static str), &'static str> {
+    confirmed_for(fields, "messages", None, None)
+}
+
+pub(super) fn confirmed_for(
+    fields: &Value,
+    protocol: &str,
+    key: Option<&EndpointKey>,
+    local_estimate: Option<i64>,
+) -> Result<(i64, &'static str), &'static str> {
     let (total, source) = normalize(fields)?;
     if source == "messages.split.v1" {
         if fields["prompt_tokens"].as_i64() == Some(total) {
@@ -109,15 +153,105 @@ pub(super) fn confirmed(fields: &Value) -> Result<(i64, &'static str), &'static 
                 return Ok((total, "prompt.hit_miss.v1"));
             }
         }
+        if protocol == "messages" {
+            let input = fields["input_tokens"].as_i64().unwrap_or(0);
+            let read = fields["cache_read_input_tokens"].as_i64().unwrap_or(0);
+            // Condition A: single-response mathematical proof of mutual exclusion.
+            // If `input_tokens` already included cached tokens, `input_tokens >= cache_read_input_tokens`
+            // would necessarily hold; `input < cache_read` proves disjointness with 100% certainty.
+            if read > 0 && input < read {
+                if let Some(k) = key {
+                    PROVEN_EXCLUSIVE_MESSAGES
+                        .get_or_init(|| Mutex::new(HashSet::new()))
+                        .lock()
+                        .unwrap()
+                        .insert(k.clone());
+                }
+                return Ok((total, "messages.exclusive_proven.v1"));
+            }
+            // Condition B: same-process, same-credential binding already proven exclusive via
+            // Condition A, guarded by a 0.25x..4.0x sanity band against local estimate.
+            if let Some(k) = key
+                && PROVEN_EXCLUSIVE_MESSAGES
+                    .get_or_init(|| Mutex::new(HashSet::new()))
+                    .lock()
+                    .unwrap()
+                    .contains(k)
+                && let Some(est) = local_estimate.filter(|&e| e > 0)
+            {
+                let total_128 = i128::from(total);
+                let est_128 = i128::from(est);
+                if total_128 * 4 >= est_128 && total_128 <= est_128 * 4 {
+                    return Ok((total, "messages.exclusive_proven.v1"));
+                }
+            }
+        }
         return Err("unverified_split");
     }
     Ok((total, source))
+}
+
+pub(super) fn cache_metrics(fields: &Value, actual_total: Option<i64>) -> Value {
+    let get = |k: &str| fields[k].as_i64().filter(|&n| n >= 0);
+    let input = get("input_tokens");
+    let prompt = get("prompt_tokens");
+    let read_raw = get("cache_read_input_tokens");
+    let hit = get("prompt_cache_hit_tokens");
+    let miss = get("prompt_cache_miss_tokens");
+    let cached = get("prompt_tokens_details/cached_tokens");
+    let cached_input = get("input_tokens_details/cached_tokens");
+    let creation = get("cache_creation_input_tokens");
+    let cache_read = read_raw.or(hit).or(cached).or(cached_input);
+    let has_cache_field = cache_read.is_some() || creation.is_some() || miss.is_some();
+
+    if !has_cache_field {
+        let uncached = actual_total.or(prompt).or(input);
+        return json!({
+            "uncachedInputTokens": uncached,
+            "cacheReadInputTokens": Value::Null,
+            "cacheCreationInputTokens": Value::Null,
+            "cacheHitRatio": Value::Null,
+        });
+    }
+
+    let read = cache_read.unwrap_or(0);
+    let write = creation.unwrap_or(0);
+    let messages_split = input.is_some() && read_raw.is_some() && creation.is_some();
+    let (uncached, total_for_ratio) = if messages_split {
+        let u = input.unwrap_or(0);
+        let t = actual_total.unwrap_or_else(|| u.saturating_add(read).saturating_add(write));
+        (Some(u), t)
+    } else if let Some(p) = prompt {
+        let u = miss.unwrap_or_else(|| p.saturating_sub(read));
+        (Some(u), actual_total.unwrap_or(p))
+    } else if let Some(i) = input {
+        let u = i.saturating_sub(read);
+        (Some(u), actual_total.unwrap_or(i))
+    } else if let (Some(h), Some(m)) = (hit, miss) {
+        let t = actual_total.unwrap_or_else(|| h.saturating_add(m));
+        (Some(m), t)
+    } else {
+        let t = actual_total.unwrap_or_else(|| read.saturating_add(write));
+        (None, t)
+    };
+    let ratio = if total_for_ratio > 0 {
+        (read as f64 / total_for_ratio as f64).clamp(0.0, 1.0)
+    } else {
+        0.0
+    };
+    json!({
+        "uncachedInputTokens": uncached,
+        "cacheReadInputTokens": read,
+        "cacheCreationInputTokens": creation,
+        "cacheHitRatio": ratio,
+    })
 }
 
 pub(super) struct Record {
     pub id: String,
     pub data: Value,
     pub main: bool,
+    endpoint: Option<EndpointKey>,
     persisted: bool,
 }
 impl Record {
@@ -128,16 +262,87 @@ impl Record {
         budget: &Value,
         retry: Option<&str>,
     ) -> Result<Self, RpcError> {
+        Self::begin_inner(turn, cfg, purpose, budget, retry, None)
+    }
+
+    pub fn begin_with_prefix(
+        turn: &Turn,
+        cfg: &model::Config,
+        purpose: &str,
+        budget: &Value,
+        retry: Option<&str>,
+        prefix: PrefixInput<'_>,
+    ) -> Result<Self, RpcError> {
+        Self::begin_inner(turn, cfg, purpose, budget, retry, Some(prefix))
+    }
+
+    fn begin_inner(
+        turn: &Turn,
+        cfg: &model::Config,
+        purpose: &str,
+        budget: &Value,
+        retry: Option<&str>,
+        prefix: Option<PrefixInput<'_>>,
+    ) -> Result<Self, RpcError> {
         let id = new_id();
         let main = !matches!(
             purpose,
             "seam" | "l1" | "l2" | "summary_repair" | "video_analysis"
         );
+        let config_hash = digest(&json!([
+            cfg.model,
+            cfg.window,
+            cfg.thinking,
+            cfg.effort,
+            cfg.names,
+            cfg.template_name,
+            cfg.provider["base_url"],
+            cfg.template["_mcpSources"]
+        ]));
+        let computed_prefix = prefix
+            .as_ref()
+            .map(|p| prefix_hash(p.defs, p.system))
+            .or_else(|| budget["prefixHash"].as_str().map(str::to_owned))
+            .unwrap_or_default();
+        let auth_key = match &prefix {
+            Some(p) => json!([
+                turn.mode(),
+                turn.work_execution.is_some(),
+                p.closing,
+                p.reviews > 0
+            ])
+            .to_string(),
+            None => json!([turn.mode(), turn.work_execution.is_some(), false, false]).to_string(),
+        };
+        let constrained =
+            work::dispatch::pending(turn) || turn.dispatch.lock().unwrap().publish_disabled;
+        let (prefix_changed, prefix_change_reason): (bool, Option<&'static str>) =
+            if main && !computed_prefix.is_empty() {
+                let prev_map = turn.state.previous.lock().unwrap();
+                match prev_map.get(turn.member().unwrap_or("")) {
+                    None => (false, Some("initial")),
+                    Some(prev) if prev.prefix_hash.is_empty() => (false, Some("initial")),
+                    Some(prev) if prev.prefix_hash == computed_prefix => (false, None),
+                    Some(prev) if prev.config_hash != config_hash => (true, Some("config_changed")),
+                    Some(prev) if prev.auth_key != auth_key => {
+                        (true, Some("auth_state_transition"))
+                    }
+                    Some(prev) if prev.constrained != constrained => {
+                        (true, Some("dispatch_constraint"))
+                    }
+                    Some(_) => (true, Some("unexpected_mutation")),
+                }
+            } else {
+                (false, None)
+            };
         let mut data = json!({"historyVersion":1,"attemptId":id,"sessionId":turn.sid,"memberId":turn.member(),
           "runId":turn.run_id,"clientSendId":turn.task(),"purpose":purpose,"retryOf":retry,
           "startedAt":now_ms(),"model":cfg.model,"provider":cfg.template["provider"],
           "protocol":"messages","version":1,"window":cfg.window,"budget":budget,
-          "configHash":digest(&json!([cfg.model,cfg.window,cfg.thinking,cfg.effort,cfg.names,cfg.template_name,cfg.provider["base_url"]])),
+          "configHash":config_hash,
+          "prefixHash": if computed_prefix.is_empty() { Value::Null } else { json!(computed_prefix) },
+          "prefixChanged": prefix_changed,
+          "prefixChangeReason": prefix_change_reason,
           "stage":"preflight","uploaded":false,"actualInputTokens":null,"reason":"pending"});
         if !main && !matches!(purpose, "seam" | "video_analysis") {
             let snapshot = cfg.compaction.as_ref().ok().and_then(Option::as_ref);
@@ -159,6 +364,10 @@ impl Record {
                     scope: budget["scope"].as_str().unwrap_or_default().into(),
                     length: budget["messageCount"].as_u64().unwrap_or_default() as usize,
                     hash: budget["messageHash"].as_str().unwrap_or_default().into(),
+                    prefix_hash: computed_prefix,
+                    config_hash,
+                    auth_key,
+                    constrained,
                 },
             );
         }
@@ -172,6 +381,7 @@ impl Record {
             id,
             data,
             main,
+            endpoint: endpoint_key(cfg, "messages"),
             persisted: true,
         })
     }
@@ -224,12 +434,16 @@ impl Record {
         self.data["finishedAt"] = json!(finished);
         self.data["durationMs"] =
             json!((finished - self.data["startedAt"].as_i64().unwrap_or(finished)).max(0));
+        let protocol = self.data["protocol"].as_str().unwrap_or("messages");
+        let local_estimate = self.data["budget"]["localInputTokens"]
+            .as_i64()
+            .or_else(|| self.data["budget"]["inputTokens"].as_i64());
         self.data["reason"] = json!(if status != "completed" {
             status
         } else if self.data["uploaded"] != true {
             "upload_unconfirmed"
         } else {
-            match confirmed(&fields) {
+            match confirmed_for(&fields, protocol, self.endpoint.as_ref(), local_estimate) {
                 Ok((total, source)) => {
                     self.data["actualInputTokens"] = json!(total);
                     self.data["source"] = json!(source);
@@ -238,7 +452,9 @@ impl Record {
                 Err(reason) => reason,
             }
         });
-        self.data["counts"] = fields;
+        self.data["counts"] = fields.clone();
+        self.data["cacheMetrics"] =
+            cache_metrics(&fields, self.data["actualInputTokens"].as_i64());
         self.persisted &= self.persist(turn,status);
         if !self.persisted || !self.main || self.data["uploaded"] != true {
             return;
@@ -270,12 +486,44 @@ impl Record {
             if snapshot["attemptId"] != self.id {
                 return;
             }
-            for k in ["actualInputTokens", "source", "reason"] {
+            for k in [
+                "actualInputTokens",
+                "source",
+                "reason",
+                "cacheMetrics",
+                "prefixHash",
+                "prefixChanged",
+                "prefixChangeReason",
+            ] {
                 snapshot["breakdown"][k] = self.data[k].clone();
             }
             snapshot.clone()
         };
         turn.event("context.snapshot", updated);
+    }
+
+    pub fn record_cache_anomaly(&mut self, turn: &Turn, anomaly: Value) {
+        self.data["cacheAnomaly"] = anomaly.clone();
+        let _ = db(&turn.core).and_then(|c| {
+            Ok(c.execute(
+                "UPDATE gateway_attempts SET record=json_set(record,'$.cacheAnomaly',json(?1)) WHERE attempt_id=?2",
+                params![anomaly.to_string(), self.id],
+            )?)
+        });
+        let updated = {
+            let mut latest = turn.state.latest.lock().unwrap();
+            if let Some(snapshot) = latest.get_mut(turn.member().unwrap_or(""))
+                && snapshot["attemptId"] == self.id
+            {
+                snapshot["breakdown"]["cacheAnomaly"] = anomaly;
+                Some(snapshot.clone())
+            } else {
+                None
+            }
+        };
+        if let Some(snapshot) = updated {
+            turn.event("context.snapshot", snapshot);
+        }
     }
 }
 
@@ -304,7 +552,8 @@ pub(in crate::native) fn last_usage(conn: &Connection, sid: &str, member: &str) 
         "usedTokens":b["localInputTokens"].as_i64().or(b["inputTokens"].as_i64()),
         "calibrationSource":b["decision"],"estimatedInputTokens":b["inputTokens"],"calibrationTokens":b["adjustment"].as_i64().unwrap_or(0),
         "reservedOutputTokens":b["reservedOutputTokens"],"actualInputTokens":v["actualInputTokens"],
-        "reason":if status=="interrupted"{json!("interrupted")}else{v["reason"].clone()},"source":v["source"]}),
+        "reason":if status=="interrupted"{json!("interrupted")}else{v["reason"].clone()},"source":v["source"],
+        "cacheMetrics":v["cacheMetrics"],"prefixChanged":v["prefixChanged"],"prefixChangeReason":v["prefixChangeReason"],"cacheAnomaly":v["cacheAnomaly"]}),
     )
 }
 
@@ -424,4 +673,73 @@ fn usage_disjoint_needs_corroboration() {
     assert_eq!(confirmed(&counts(&raw)), Ok((29, "prompt.hit_miss.v1")));
     raw["prompt_cache_hit_tokens"] = json!(6);
     assert_eq!(confirmed(&counts(&raw)), Err("counter_conflict"));
+}
+
+#[test]
+fn stage_n_messages_exclusive_proven_and_non_caching_metrics() {
+    let key_a: EndpointKey = (
+        "prov-stage-n-a".into(),
+        1,
+        "http://127.0.0.1:3425".into(),
+        "claude-sonnet-stage-n".into(),
+        "messages".into(),
+    );
+    let key_cold: EndpointKey = (
+        "prov-stage-n-cold".into(),
+        1,
+        "http://127.0.0.1:3425".into(),
+        "claude-cold-stage-n".into(),
+        "messages".into(),
+    );
+
+    // Cold-start first request with cache_read == 0 on unproven endpoint MUST stay unverified_split.
+    let cold_fields = counts(&json!({
+        "input_tokens": 5000,
+        "cache_read_input_tokens": 0,
+        "cache_creation_input_tokens": 0
+    }));
+    assert_eq!(
+        confirmed_for(&cold_fields, "messages", Some(&key_cold), Some(4900)),
+        Err("unverified_split")
+    );
+
+    // Condition A: input_tokens (184) < cache_read_input_tokens (222208) proves mutual exclusion.
+    let hit_fields = counts(&json!({
+        "input_tokens": 184,
+        "cache_read_input_tokens": 222208,
+        "cache_creation_input_tokens": 0
+    }));
+    assert_eq!(
+        confirmed_for(&hit_fields, "messages", Some(&key_a), Some(200000)),
+        Ok((222392, "messages.exclusive_proven.v1"))
+    );
+    let hit_metrics = cache_metrics(&hit_fields, Some(222392));
+    assert_eq!(hit_metrics["uncachedInputTokens"], 184);
+    assert_eq!(hit_metrics["cacheReadInputTokens"], 222208);
+    assert_eq!(hit_metrics["cacheCreationInputTokens"], 0);
+    assert!(hit_metrics["cacheHitRatio"].as_f64().unwrap() > 0.99);
+
+    // Condition B: same credential/model/base_url binding with cache_read == 0 confirms within 0.25x..4.0x band.
+    let follow_fields = counts(&json!({
+        "input_tokens": 5000,
+        "cache_read_input_tokens": 0,
+        "cache_creation_input_tokens": 0
+    }));
+    assert_eq!(
+        confirmed_for(&follow_fields, "messages", Some(&key_a), Some(4800)),
+        Ok((5000, "messages.exclusive_proven.v1"))
+    );
+    // Outside 0.25x..4.0x sanity band stays unverified_split.
+    assert_eq!(
+        confirmed_for(&follow_fields, "messages", Some(&key_a), Some(500)),
+        Err("unverified_split")
+    );
+
+    // Non-caching local model (no cache counter fields returned): cacheHitRatio MUST be null, NOT 0.0.
+    let local_fields = counts(&json!({"input_tokens": 3000, "output_tokens": 120}));
+    let local_metrics = cache_metrics(&local_fields, None);
+    assert_eq!(local_metrics["uncachedInputTokens"], 3000);
+    assert_eq!(local_metrics["cacheReadInputTokens"], Value::Null);
+    assert_eq!(local_metrics["cacheCreationInputTokens"], Value::Null);
+    assert_eq!(local_metrics["cacheHitRatio"], Value::Null);
 }

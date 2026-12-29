@@ -107,6 +107,11 @@ SIDECAR_API void observe_gateway_upload(void* gateway, GatewayStreamCallback cal
       [callback, user_data](const char* body) { callback(user_data, body); });
 }
 
+SIDECAR_API void set_gateway_user_id(void* gateway, const char* user_id) {
+  if (!gateway) return;
+  static_cast<ModelGateway*>(gateway)->set_user_id(user_id);
+}
+
 SIDECAR_API void cancel_gateway_transport(void* gateway, int request_id) {
   if (gateway != nullptr && request_id > 0)
     static_cast<ModelGateway*>(gateway)->cancel(request_id);

@@ -13,6 +13,7 @@ const INTERNAL_CODE_LABELS: Readonly<Record<string, string>> = {
   execution_grant_expired: '该操作授权已过期，请重新确认',
   protocol_corrections_exhausted: '成员未能按要求完成本次回复，请查看过程或重试',
   tool_recovery_blocked: '操作受阻，成员未能答复，请查看过程后重试',
+  cache_miss_storm_stopped: '检测到连续缓存未命中并超出安全保护阈值，已主动暂停本轮（历史与已完成工作均已保留，可查看成员上下文诊断后重试）',
   group_work_runner_incompatible: '当前所选成员暂不支持承接这项工作',
   owner_required: '需要由群主执行此操作',
   no_speaker: '请先选择要发言的成员',

@@ -1024,6 +1024,21 @@
 - **WHEN** a compaction summary fails with HTTP 401 or HTTP 500
 - **THEN** the core does not record `(base_url, model)` in the output-limit cache and does not execute a `max_tokens` fallback retry.
 
+### S-da28d956ffbbc2b0.8e2a3904685202fb 同群其他成员并发发言期间 L1 摘要仍成功落盘且回合后后台压缩纳入尾部工具轮
+
+**群聊有界可见性下的可持久化 L1 切分与无损发布** · 主规格
+
+- **WHEN** 编码员持有 `visibilitySeq=V` 并已执行多步私有工具调用（其 `seq > V`），同时群主或审查员并发写入了 `seq > V` 的公开消息，且编码员在 `seq <= V` 的历史前缀已越过 L1 百分比阈值
+- **THEN** 本步仅对 `seq <= V` 的已落定前缀生成 L1 摘要并在 `publish()` 中一次成功写入 `summary_nodes`，不触发 `摘要覆盖范围已变更`
+- **AND** 本步结束后 `Turn::fold_when_idle` 以 `visibilitySeq = null` 运行后台压缩，后续越过阈值的 `seq > V` 私有工具消息亦可正常落盘
+
+### S-c70b1ef65629089b.77c1006a06bf3458 内置默认压缩与自定义压缩在无本人发言批次下正确抑制自指标记且失败可见
+
+**群聊有界可见性下的可持久化 L1 切分与无损发布** · 主规格
+
+- **WHEN** 群聊成员（无论使用内置默认压缩或自定义压缩模板）在某一待压缩 L1 批次中不包含任何本人发言（`"A"` 不在 `authors.names`）
+- **THEN** 摘要提示词明确禁止使用任何作者标记（绝不要求 `- <@A>`），不误触发 `unsafe_tag` / `invalid_summary_speaker`；若确有校验或发布失败，除记录尝试原件外还在 `group.view` 暴露可归因诊断状态
+
 ### S-3a4fb5e34374a7c2.5d2b7bc04b6a9a95 非法类型不阻断发送
 
 **存量压缩阈值在决策前独立规范化** · correct-context-calibration-and-threshold-fallback (ADDED)
@@ -1037,18 +1052,3 @@
 
 - **WHEN** 存量配置缺省、为合法整数边界，或新写入非法百分比
 - **THEN** 缺省正常继承，合法值不被重置。新写入维持原校验，不能把其他无效预算参数或真实调用失败吞掉
-
-### S-da28d956ffbbc2b0.8e2a3904685202fb 同群其他成员并发发言期间 L1 摘要仍成功落盘且回合后后台压缩纳入尾部工具轮
-
-**群聊有界可见性下的可持久化 L1 切分与无损发布** · fix-group-kv-cache-and-compaction-reliability (ADDED)
-
-- **WHEN** 编码员持有 `visibilitySeq=V` 并已执行多步私有工具调用（其 `seq > V`），同时群主或审查员并发写入了 `seq > V` 的公开消息，且编码员在 `seq <= V` 的历史前缀已越过 L1 百分比阈值
-- **THEN** 本步仅对 `seq <= V` 的已落定前缀生成 L1 摘要并在 `publish()` 中一次成功写入 `summary_nodes`，不触发 `摘要覆盖范围已变更`
-- **AND** 本步结束后 `Turn::fold_when_idle` 以 `visibilitySeq = null` 运行后台压缩，后续越过阈值的 `seq > V` 私有工具消息亦可正常落盘
-
-### S-c70b1ef65629089b.77c1006a06bf3458 内置默认压缩与自定义压缩在无本人发言批次下正确抑制自指标记且失败可见
-
-**群聊有界可见性下的可持久化 L1 切分与无损发布** · fix-group-kv-cache-and-compaction-reliability (ADDED)
-
-- **WHEN** 群聊成员（无论使用内置默认压缩或自定义压缩模板）在某一待压缩 L1 批次中不包含任何本人发言（`"A"` 不在 `authors.names`）
-- **THEN** 摘要提示词明确禁止使用任何作者标记（绝不要求 `- <@A>`），不误触发 `unsafe_tag` / `invalid_summary_speaker`；若确有校验或发布失败，除记录尝试原件外还在 `group.view` 暴露可归因诊断状态

@@ -36,6 +36,7 @@ pub(super) use ledger::{PROCESS_EVIDENCE, WORK_PROJECTION, activity_page};
 pub(super) use model::media::member_info;
 pub(crate) use model::projection::links::rewrite as rewrite_links;
 pub(super) use usage::last_usage;
+pub(in crate::native) use fold::first_marker_kind;
 pub(crate) fn link_path(raw: &str, workspace: &std::path::Path) -> Option<PathBuf> {
     model::projection::links::image_path(workspace, raw)
 }
@@ -427,6 +428,9 @@ impl Turn {
         }
         let mut turn = self.clone();
         turn.stop = rx;
+        if turn.member().is_some() {
+            turn.lease["visibilitySeq"] = Value::Null;
+        }
         let cfg = cfg.clone();
         tokio::spawn(async move {
             let elapsed = tokio::select! {biased;

@@ -44,8 +44,13 @@ const reasons: Record<string, string> = {
 
 export function UsageDetails({ detail }: { detail: UsageDetail }) {
   const actual = detail.actualInputTokens;
-  const source = detail.source === 'messages.split.v1' ? '含缓存分项' : '含缓存总量';
+  const source =
+    detail.source === 'messages.split.v1' || detail.source === 'messages.exclusive_proven.v1'
+      ? '含缓存分项'
+      : '含缓存总量';
   const reason = detail.reason ? (reasons[detail.reason] ?? '缺少完整用量') : '旧版快照';
+  const hitRatio = detail.cacheMetrics?.cacheHitRatio;
+  const anomaly = detail.cacheAnomaly;
   return (
     <dl className="mt-2 grid grid-cols-context-stats gap-x-3 gap-y-1 border-t border-line pt-2 text-xs text-muted tabular-nums">
       <dt>本地合计</dt><dd>{detail.usedTokens}（估算）</dd>
@@ -55,6 +60,26 @@ export function UsageDetails({ detail }: { detail: UsageDetail }) {
       <dt>发送前预算</dt><dd>{detail.estimatedInputTokens ?? '未知'}</dd>
       <dt>输出预留</dt><dd>{detail.reservedOutputTokens ?? '未知'}</dd>
       <dt>网关输入</dt><dd className="text-fg">{actual == null ? `未知（${reason}）` : `${actual}（${source}）`}</dd>
+      {typeof hitRatio === 'number' && (
+        <>
+          <dt>缓存命中</dt>
+          <dd data-testid="usage-cache-hit">
+            {(hitRatio * 100).toFixed(1)}%（读 {detail.cacheMetrics?.cacheReadInputTokens ?? 0} / 未命中 {detail.cacheMetrics?.uncachedInputTokens ?? 0}）
+          </dd>
+        </>
+      )}
+      {anomaly && (
+        <>
+          <dt>缓存异常</dt>
+          <dd data-testid="usage-cache-anomaly" className="text-warn">
+            {anomaly.stopped
+              ? '已触发缓存未命中保护暂停'
+              : anomaly.kind === 'unexpected_prefix_mutation'
+                ? '检测到意外前缀变化'
+                : `连续低命中（${anomaly.consecutiveLowHit ?? 0} 次）`}
+          </dd>
+        </>
+      )}
     </dl>
   );
 }

@@ -552,6 +552,107 @@ pub(super) fn record_tool(turn: &Turn, call: &Value, status: &str) -> Result<(),
     Ok(())
 }
 
+fn task_metering(conn: &Connection, sid: &str, client: &str) -> RpcResult {
+    let has_table: bool = conn.query_row(
+        "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='gateway_attempts')",
+        [],
+        |r| r.get(0),
+    )?;
+    if !has_table {
+        return Ok(json!({
+            "requests": 0,
+            "uncached_input_tokens": 0,
+            "cache_read_input_tokens": Value::Null,
+            "cache_creation_input_tokens": Value::Null,
+            "cache_hit_ratio": Value::Null,
+            "prefix_changes": 0,
+            "cacheAnomaly": Value::Null,
+        }));
+    }
+    let mut stmt = conn.prepare(
+        "SELECT record FROM gateway_attempts
+         WHERE session_id=?1 AND client_send_id=?2
+           AND json_extract(record,'$.uploaded')=1
+         ORDER BY ordinal ASC",
+    )?;
+    let mut rows = stmt.query(params![sid, client])?;
+    let mut requests = 0u64;
+    let mut uncached = 0i64;
+    let mut cache_read = 0i64;
+    let mut cache_creation = 0i64;
+    let mut cache_reported = false;
+    let mut prefix_changes = 0u64;
+    let mut anomaly = Value::Null;
+    while let Some(row) = rows.next()? {
+        let raw: String = row.get(0)?;
+        let Ok(v) = serde_json::from_str::<Value>(&raw) else {
+            continue;
+        };
+        requests += 1;
+        if v["prefixChanged"] == true {
+            prefix_changes += 1;
+        }
+        if v["cacheAnomaly"].is_object() {
+            anomaly = v["cacheAnomaly"].clone();
+        }
+        let metrics = &v["cacheMetrics"];
+        if metrics.is_object() {
+            uncached = uncached
+                .saturating_add(metrics["uncachedInputTokens"].as_i64().unwrap_or(0).max(0));
+            if metrics["cacheHitRatio"].is_number()
+                || metrics["cacheReadInputTokens"].is_number()
+                || metrics["cacheCreationInputTokens"].is_number()
+            {
+                cache_reported = true;
+                cache_read = cache_read
+                    .saturating_add(metrics["cacheReadInputTokens"].as_i64().unwrap_or(0).max(0));
+                cache_creation = cache_creation.saturating_add(
+                    metrics["cacheCreationInputTokens"]
+                        .as_i64()
+                        .unwrap_or(0)
+                        .max(0),
+                );
+            }
+        } else if v["counts"].is_object() {
+            let derived = usage::cache_metrics(&v["counts"], v["actualInputTokens"].as_i64());
+            uncached = uncached
+                .saturating_add(derived["uncachedInputTokens"].as_i64().unwrap_or(0).max(0));
+            if derived["cacheHitRatio"].is_number() {
+                cache_reported = true;
+                cache_read = cache_read
+                    .saturating_add(derived["cacheReadInputTokens"].as_i64().unwrap_or(0).max(0));
+                cache_creation = cache_creation.saturating_add(
+                    derived["cacheCreationInputTokens"]
+                        .as_i64()
+                        .unwrap_or(0)
+                        .max(0),
+                );
+            }
+        }
+    }
+    let ratio = if cache_reported {
+        let total = uncached
+            .saturating_add(cache_read)
+            .saturating_add(cache_creation);
+        if total > 0 {
+            json!((cache_read as f64 / total as f64).clamp(0.0, 1.0))
+        } else {
+            json!(0.0)
+        }
+    } else {
+        Value::Null
+    };
+    Ok(json!({
+        "requests": requests,
+        "uncached_input_tokens": uncached,
+        "cache_read_input_tokens": if cache_reported { json!(cache_read) } else { Value::Null },
+        "cache_creation_input_tokens": if cache_reported { json!(cache_creation) } else { Value::Null },
+        "cache_hit_ratio": ratio,
+        "prefix_changes": prefix_changes,
+        "cacheAnomaly": anomaly,
+    }))
+}
+
 pub(super) fn task(core: &Core, p: &Value) -> RpcResult {
     task_at(&*db(core)?, p)
 }
@@ -600,6 +701,8 @@ fn task_at(conn: &Connection, p: &Value) -> RpcResult {
         "evidenceCompleteness":complete,"receipt":receipt,"nextCursor":null,"steps":[],"routingDecisions":[],"publicMessages":[],"workEvents":[],"toolSummaries":[]});
     if p["publicOnly"] == true {
         out.as_object_mut().unwrap().remove("receipt");
+    } else {
+        out["metering"] = task_metering(conn, sid, client)?;
     }
     let mut stmt=conn.prepare("SELECT id,kind,ref,detail FROM group_task_evidence WHERE group_id=?1 AND client_send_id=?2 AND id>?3 ORDER BY id LIMIT ?4")?;
     let mut rows = stmt.query(params![sid, client, cursor, size + 1])?;
@@ -617,7 +720,7 @@ fn task_at(conn: &Connection, p: &Value) -> RpcResult {
             "steps"|"routingDecisions"=>{
                 let mut detail = serde_json::from_str::<Value>(&r.get::<_,String>(3)?)?;
                 if p["publicOnly"] == true && let Some(fields) = detail.as_object_mut() {
-                    fields.retain(|key,value| (key == "reasonCode" && *value == model::recovery::BLOCKED)
+                    fields.retain(|key,value| (key == "reasonCode" && (*value == model::recovery::BLOCKED || *value == model::CACHE_MISS_STORM_STOPPED))
                         || (key == "hadToolError" && *value == true)
                         || (key=="dispatchIssue" && matches!(value.as_str(),Some("mixed"|"member"|"goal"|"invalid"|"unknown")))
                         || matches!(key.as_str(),"memberId"|"stepId"|"attemptId"|"status"|
@@ -711,6 +814,69 @@ mod tests {
         assert_eq!(status(&conn, "g", "b").unwrap()["status"], "accepted");
         query["pageSize"] = json!(101);
         assert_eq!(task_at(&conn, &query).unwrap_err().code, -32602);
+    }
+
+    #[test]
+    fn stage_n_task_get_live_metering_and_public_only_boundary() {
+        let conn = Connection::open_in_memory().unwrap();
+        conn.execute_batch(
+            "
+            CREATE TABLE work_events(sid,actor,turn_key,action,result);
+            CREATE TABLE send_receipts(session_id TEXT, client_send_id TEXT, kind TEXT, user_seq INTEGER, status TEXT, result_json TEXT);
+            CREATE TABLE group_tasks(group_id TEXT, client_send_id TEXT, status TEXT, stop_reason TEXT);
+            CREATE TABLE group_task_evidence(id INTEGER PRIMARY KEY AUTOINCREMENT,group_id TEXT,client_send_id TEXT,kind TEXT,ref TEXT,detail TEXT,UNIQUE(group_id,client_send_id,kind,ref));
+            CREATE TABLE messages(id TEXT,seq INTEGER,session_id TEXT,role TEXT,visibility TEXT,author TEXT,content TEXT,attachments TEXT);
+            CREATE TABLE gateway_attempts(ordinal INTEGER PRIMARY KEY AUTOINCREMENT,attempt_id TEXT,session_id TEXT,member_id TEXT,client_send_id TEXT,run_id TEXT,status TEXT,record TEXT);
+            INSERT INTO send_receipts VALUES ('g','live-1','group',1,'accepted',NULL);
+            INSERT INTO group_tasks VALUES ('g','live-1','running',NULL);
+            ",
+        )
+        .unwrap();
+        let rec1 = json!({
+            "uploaded": true,
+            "prefixChanged": false,
+            "cacheMetrics": {"uncachedInputTokens": 200, "cacheReadInputTokens": 19800, "cacheCreationInputTokens": 0, "cacheHitRatio": 0.99}
+        });
+        let rec2 = json!({
+            "uploaded": true,
+            "prefixChanged": true,
+            "cacheMetrics": {"uncachedInputTokens": 100, "cacheReadInputTokens": 19900, "cacheCreationInputTokens": 0, "cacheHitRatio": 0.995},
+            "cacheAnomaly": {"kind": "low_cache_hit_streak", "consecutiveLowHit": 3, "stopped": false}
+        });
+        conn.execute(
+            "INSERT INTO gateway_attempts(attempt_id,session_id,member_id,client_send_id,run_id,status,record) VALUES ('a1','g','B','live-1','r1','completed',?1),('a2','g','B','live-1','r1','completed',?2)",
+            params![rec1.to_string(), rec2.to_string()],
+        )
+        .unwrap();
+        evidence(
+            &conn,
+            "g",
+            Some("live-1"),
+            "steps",
+            Some("a2"),
+            Some(&json!({"attemptId": "a2", "memberId": "B", "reasonCode": model::CACHE_MISS_STORM_STOPPED, "error": "internal detail"})),
+        )
+        .unwrap();
+
+        let local = task_at(&conn, &json!({"groupId": "g", "clientSendId": "live-1"})).unwrap();
+        assert_eq!(local["status"], "running");
+        assert_eq!(local["metering"]["requests"], 2);
+        assert_eq!(local["metering"]["uncached_input_tokens"], 300);
+        assert_eq!(local["metering"]["cache_read_input_tokens"], 39700);
+        assert_eq!(local["metering"]["cache_creation_input_tokens"], 0);
+        assert_eq!(local["metering"]["prefix_changes"], 1);
+        assert!(local["metering"]["cache_hit_ratio"].as_f64().unwrap() > 0.99);
+        assert_eq!(local["metering"]["cacheAnomaly"]["kind"], "low_cache_hit_streak");
+
+        let public = task_at(
+            &conn,
+            &json!({"groupId": "g", "clientSendId": "live-1", "publicOnly": true}),
+        )
+        .unwrap();
+        assert!(public.get("metering").is_none());
+        assert!(public.get("receipt").is_none());
+        assert_eq!(public["steps"][0]["reasonCode"], model::CACHE_MISS_STORM_STOPPED);
+        assert!(public["steps"][0].get("error").is_none());
     }
 }
 

@@ -151,6 +151,9 @@ SIDECAR_API void destroy_gateway_transport(void* gateway);
 typedef int (*GatewayBodyWriter)(void*, int phase, const char*, uint64_t);
 SIDECAR_API void bind_gateway_body_writer(void* gateway, GatewayBodyWriter writer, void* user_data);
 SIDECAR_API void observe_gateway_upload(void* gateway, GatewayStreamCallback callback, void* user_data);
+/// Optional per-request metadata.user_id override ([a-zA-Z0-9\-_], max 512 bytes).
+/// Null, empty, or invalid values fall back to the default "aliasagent".
+SIDECAR_API void set_gateway_user_id(void* gateway, const char* user_id);
 SIDECAR_API void cancel_gateway_transport(void* gateway, int request_id);
 SIDECAR_API int send_message_with_userdata(
     void* gateway, const char* api_key, const char* base_url, const char* model,

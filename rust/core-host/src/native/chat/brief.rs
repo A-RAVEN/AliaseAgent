@@ -535,6 +535,7 @@ fn request(t: &Target, src: &Source) -> GatewayRequest {
         thinking_mode: Some("summary".into()),
         thinking_effort: Some(String::new()),
         max_tokens,
+        user_id: None,
     }
 }
 

@@ -9,15 +9,24 @@ mod summaries;
 pub(super) use summaries::verify_route as verify_summary_route;
 
 // Diagnose a rejected checkpoint without exposing its private text or tags.
-// An empty author map makes the normal parser stop at the first actual marker,
-// skipping quoted examples and code fences even for pre-diagnostic checkpoints.
-pub(super) fn first_marker_kind(text: &str) -> &'static str {
-    match speakers::Speakers::default().parts(text) {
-        Ok(_) => "none",
+// First probe with `<@A>` allowed so a valid self marker does not mask a later
+// `empty_action`, `unterminated`, `member`, or `other` rejection; fall back to
+// an empty author map to identify an unauthorized `<@A>` on a zero-self batch.
+pub(in crate::native) fn first_marker_kind(text: &str) -> &'static str {
+    let mut allow_self = speakers::Speakers::default();
+    allow_self.names.insert("A".into(), String::new());
+    match allow_self.parts(text) {
+        Err(tag) if tag == "empty_action" => "empty_action",
         Err(tag) if tag == "missing_delimiter" => "unterminated",
-        Err(tag) if tag.trim().eq_ignore_ascii_case("A") => "self",
         Err(tag) if tag.trim().starts_with('M') => "member",
         Err(_) => "other",
+        Ok(_) => match speakers::Speakers::default().parts(text) {
+            Ok(_) => "none",
+            Err(tag) if tag == "missing_delimiter" => "unterminated",
+            Err(tag) if tag.trim().eq_ignore_ascii_case("A") => "self",
+            Err(tag) if tag.trim().starts_with('M') => "member",
+            Err(_) => "other",
+        },
     }
 }
 
@@ -986,9 +995,18 @@ async fn roll_up(
             if parent.generation["accepted"] == false {
                 return Ok(None);
             }
+            let attempt_ids: Vec<String> = parent.generation["attemptIds"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(|v| v.as_str().map(str::to_owned))
+                .collect();
             publish(turn, cfg, &consumer.rows[lo..hi], parent, &deps)
                 .await
                 .map(Some)
+                .inspect_err(|err| {
+                    checkpoint::publish_error(turn, &attempt_ids, &err.message);
+                })
         }
         .await;
         match result {
@@ -1343,6 +1361,17 @@ pub(super) async fn project(
     defs: &Value,
     background: bool,
 ) -> Result<Projection, RpcError> {
+    let owned_turn;
+    let turn = if background && turn.member().is_some() && !turn.lease["visibilitySeq"].is_null() {
+        owned_turn = {
+            let mut t = turn.clone();
+            t.lease["visibilitySeq"] = Value::Null;
+            t
+        };
+        &owned_turn
+    } else {
+        turn
+    };
     // Authorized tool checks reload Config too. Report once per actual
     // projection, outside both the fast path and the recheck under the gate.
     for (key, default) in &cfg.percentage_defaults {
@@ -1380,6 +1409,57 @@ pub(super) async fn project(
         .ok_or_else(|| failed("missing_compaction_projection"))
 }
 
+fn plan_bounded_tree(
+    args: &Value,
+    view_len: usize,
+    settled_end: Option<usize>,
+    initial_spans: &[Span],
+) -> RpcResult {
+    let Some(end) = settled_end.filter(|&e| e < view_len) else {
+        return plan("plan.tree", args);
+    };
+    // If an already-published summary node covers past `end` (e.g. a concurrent
+    // background `fold_when_idle` committed first), advance `effective_end` to
+    // include the full published span so `plan.tree` preserves its exact `reuse`
+    // without straddling or duplicating tail rows. Because `floor >= max(n.hi)`,
+    // `plan.tree` never generates any new L1 beyond `end` inside `end..effective_end`.
+    let published_end = initial_spans
+        .iter()
+        .filter(|s| s.node.is_some())
+        .map(|s| s.end)
+        .max()
+        .unwrap_or(0)
+        .min(view_len);
+    let effective_end = end.max(published_end);
+    if effective_end >= view_len {
+        return plan("plan.tree", args);
+    }
+    if effective_end == 0 {
+        return Ok(json!({
+            "shouldCompact": false,
+            "segments": [{"start": 0, "end": view_len, "summary": false, "reuse": Value::Null}],
+            "choices": [],
+        }));
+    }
+    let mut bounded = args.clone();
+    let prefix = args["history"]
+        .as_array()
+        .map(|arr| Value::Array(arr[..effective_end].to_vec()))
+        .unwrap_or_else(|| json!([]));
+    bounded["history"] = prefix;
+    let mut tree = plan("plan.tree", &bounded)?;
+    let segments = tree["segments"]
+        .as_array_mut()
+        .ok_or_else(|| failed("invalid_compaction_segments"))?;
+    segments.push(json!({
+        "start": effective_end,
+        "end": view_len,
+        "summary": false,
+        "reuse": Value::Null,
+    }));
+    Ok(tree)
+}
+
 async fn project_inner(
     turn: &Turn,
     cfg: &Config,
@@ -1396,6 +1476,21 @@ async fn project_inner(
         }
         let conn = db(&turn.core)?;
         remember(turn, cfg, &conn, view, prefix_len)
+    };
+    let work_snapshot = if background || turn.mode() == "ordinary" {
+        None
+    } else {
+        work::snapshot_for_turn(turn)?
+    };
+    let roster_note = if background || turn.mode() == "ordinary" || turn.speech.is_none() {
+        None
+    } else {
+        participation::roster_text(turn)?
+    };
+    let forced_note = if !background && turn.mode() != "ordinary" && turn.lease["forced"] == true {
+        Some(model::group_prompts::forced_notice())
+    } else {
+        None
     };
     let mut retry = false;
     loop {
@@ -1440,12 +1535,25 @@ async fn project_inner(
         let assignment = if background { String::new() } else { work::assignment(turn)? };
         let finish = |mut projection: Projection| {
             if !background && turn.mode() != "ordinary" {
-                let instruction = if participation::waking(turn) {
+                let mut parts: Vec<String> = Vec::new();
+                if let Some(ref s) = work_snapshot {
+                    parts.push(s.clone());
+                }
+                if let Some(ref r) = roster_note {
+                    parts.push(r.clone());
+                }
+                if !assignment.is_empty() {
+                    parts.push(assignment.clone());
+                }
+                if let Some(f) = forced_note {
+                    parts.push(f.to_owned());
+                }
+                parts.push(if participation::waking(turn) {
                     "本轮只处理接下来的跨群提醒。无需回答历史问题，用 group_react 私下收尾。".to_owned()
-                } else {"请根据当前可见消息和可用工具完成本轮。".to_owned()};
-                let instruction = if assignment.is_empty() { instruction }
-                    else { format!("{assignment}\n{instruction}") };
-                projection.messages.push(json!({"role":"user","content":instruction}));
+                } else {
+                    "请根据当前可见消息和可用工具完成本轮。".to_owned()
+                });
+                projection.messages.push(json!({"role":"user","content":parts.join("\n")}));
             }
             projection
         };
@@ -1464,6 +1572,13 @@ async fn project_inner(
             settle(&view, &initial_spans, &bands)?;
             return Ok(Some(baseline));
         }
+        let settled_end = if !background && turn.member().is_some() {
+            turn.lease["visibilitySeq"]
+                .as_i64()
+                .map(|limit| view.items.partition_point(|item| item.seq <= limit))
+        } else {
+            None
+        };
         if !background {
             if !baseline.retained_ids.is_empty()
                 && let Some(mid) = turn.member()
@@ -1500,7 +1615,10 @@ async fn project_inner(
                 &json!({"window":cfg.window,"projected":cost["inputTokens"],"percent":cfg.template["compaction_wait_threshold_percent"]}),
             )?;
             args["generate"] = json!(true);
-            let eligible = plan("plan.tree", &args)?["shouldCompact"] == true;
+            let eligible =
+                plan_bounded_tree(&args, view.history.len(), settled_end, &initial_spans)?
+                    ["shouldCompact"]
+                    == true;
             baseline.wait = json!({"eligible":eligible,"above":wait["wait"],"inputTokens":cost["inputTokens"],"localInputTokens":cost["localInputTokens"],"candidateTokens":cost["candidateTokens"],"batchThreshold":bands["threshold"],"waitThreshold":wait["threshold"]});
             if wait["wait"] != true && cost["fits"] == true {
                 settle(&view, &initial_spans, &bands)?;
@@ -1508,7 +1626,7 @@ async fn project_inner(
             }
         }
         args["generate"] = json!(true);
-        let mut tree = plan("plan.tree", &args)?;
+        let mut tree = plan_bounded_tree(&args, view.history.len(), settled_end, &initial_spans)?;
         if tree["shouldCompact"] != true {
             settle(&view, &initial_spans, &bands)?;
             return Ok(Some(baseline));
@@ -1549,15 +1667,25 @@ async fn project_inner(
         }
         if !proposals.is_empty() {
             args["proposals"] = json!(proposals);
-            tree = plan("plan.tree", &args)?;
+            tree = plan_bounded_tree(&args, view.history.len(), settled_end, &initial_spans)?;
         }
-        separate_claims(&mut tree,&view.rows,&reservations(turn,"l1")?)?;
+        let used_l1 = reservations(turn, "l1")?;
+        separate_claims(&mut tree, &view.rows, &used_l1)?;
         let mut table = spans(&tree, &closed);
-        let total = table
-            .iter()
-            .enumerate()
-            .filter(|(index, s)| s.node.is_none() && tree["segments"][*index]["summary"] == true)
-            .count();
+        let mut runnable = vec![false; table.len()];
+        for (index, span) in table.iter().enumerate() {
+            if span.node.is_some() || tree["segments"][index]["summary"] != true {
+                continue;
+            }
+            let batch = &view.rows[span.start..span.end];
+            let has_reserved = batch
+                .iter()
+                .any(|row| used_l1.contains_key(&row["id"].to_string()));
+            if !has_reserved || checkpoint::can_publish_reserved(turn, "l1", batch)? {
+                runnable[index] = true;
+            }
+        }
+        let total = runnable.iter().filter(|&&ok| ok).count();
         let mut segment = 0;
         let consumer = Consumer {
             rows: &view.rows,
@@ -1567,10 +1695,10 @@ async fn project_inner(
             finish: &finish,
         };
         for index in 0..table.len() {
-            let span = &table[index];
-            if span.node.is_some() || tree["segments"][index]["summary"] != true {
+            if !runnable[index] {
                 continue;
             }
+            let span = &table[index];
             turn.check()?;
             segment += 1;
             progress.stage("level1", segment, Some(total));
@@ -1587,7 +1715,18 @@ async fn project_inner(
                 if node.generation["accepted"] != true {
                     return Ok(None);
                 }
-                publish(turn, cfg, batch, node, &deps).await.map(Some)
+                let attempt_ids: Vec<String> = node.generation["attemptIds"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter_map(|v| v.as_str().map(str::to_owned))
+                    .collect();
+                publish(turn, cfg, batch, node, &deps)
+                    .await
+                    .map(Some)
+                    .inspect_err(|err| {
+                        checkpoint::publish_error(turn, &attempt_ids, &err.message);
+                    })
             }
             .await;
             match result {

@@ -10,6 +10,10 @@ pub(in crate::native::chat) struct Previous {
     pub scope: String,
     pub length: usize,
     pub hash: String,
+    pub prefix_hash: String,
+    pub config_hash: String,
+    pub auth_key: String,
+    pub constrained: bool,
 }
 
 fn signature(messages: &[Value]) -> String {
@@ -68,7 +72,7 @@ pub(super) fn text_only(b: &Value) -> bool {
 
 // These identify a *local* authorization, not an upstream. A display
 // name lookup has already happened in Config::load_from.
-fn binding(provider: &Value) -> Option<(&str, i64, &str)> {
+pub(super) fn binding(provider: &Value) -> Option<(&str, i64, &str)> {
     let id = provider["provider_id"].as_str()?.trim();
     let endpoint = provider["base_url"].as_str()?.trim().trim_end_matches('/');
     let revision = provider
@@ -123,6 +127,7 @@ pub(in crate::native::chat) fn prepare(
         Ok(value) => Ok(value),
     };
     b["scope"] = json!(scope);
+    b["prefixHash"] = json!(super::prefix_hash(defs, system));
     b["messageHash"] = json!(signature(messages));
     b["messageCount"] = json!(messages.len());
     b["class"] = json!(purpose);
@@ -160,6 +165,10 @@ mod tests {
             scope: "a".into(),
             length: 1,
             hash: signature(&m),
+            prefix_hash: String::new(),
+            config_hash: String::new(),
+            auth_key: String::new(),
+            constrained: false,
         };
         m.push(json!({"role":"assistant","content":"答复"}));
         assert_eq!(predict(Some(&p), "a", &m, 2100), Ok(2500));

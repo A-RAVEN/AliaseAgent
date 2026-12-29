@@ -2800,21 +2800,21 @@
 
 ### S-f9e9ea4b8b608a65.65452e67500d4f1d 活跃工作内连续工具调用前缀逐字节不变
 
-**群聊请求遵守静态前缀与尾部增量分离以稳定 KV Cache** · fix-group-kv-cache-and-compaction-reliability (ADDED)
+**群聊请求遵守静态前缀与尾部增量分离以稳定 KV Cache** · 主规格
 
 - **WHEN** 群成员已认领一项正式工作，并连续执行多次文件读取、编辑与命令工具调用，期间同群其他成员并发发布、认领或完成其他工作
 - **THEN** 该成员连续多次出站请求的 `system`、`tools` 与既有历史消息前缀 `messages[0..k]` 逐字节完全一致，`prefixChanged` 为 `false`
 
 ### S-ee3e77a24564a28e.35d45a88db80adc6 单人自动直接工作跨步骤保持前缀稳定
 
-**群聊请求遵守静态前缀与尾部增量分离以稳定 KV Cache** · fix-group-kv-cache-and-compaction-reliability (ADDED)
+**群聊请求遵守静态前缀与尾部增量分离以稳定 KV Cache** · 主规格
 
 - **WHEN** 单人群群主直接触发自动工作并在 Step 1 执行首个工具后进入 Step 2 续轮
 - **THEN** Step 1 与 Step 2 的 `system` 与工具描述前缀保持逐字节一致，不因自动工作创建而击穿缓存
 
 ### S-808ea84d877a43b4.7cabf786888ac183 仅在合法授权态跃迁、纠错约束或配置变更时更新工具前缀
 
-**群聊请求遵守静态前缀与尾部增量分离以稳定 KV Cache** · fix-group-kv-cache-and-compaction-reliability (ADDED)
+**群聊请求遵守静态前缀与尾部增量分离以稳定 KV Cache** · 主规格
 
 - **WHEN** 群成员从空闲态成功认领一项工作（解锁受限工具并返回 `unlockedTools`），或放弃认领回到空闲态，或触发派工混批纠错约束（`dispatch::constrain`），或管理员修改模板/MCP 绑定
 - **THEN** 系统在紧接的下一次请求按新状态更新 `tools` 并记录合法 `prefixChangeReason`，同时每步继续实时核验执行授权与撤权；回到稳定授权态后的连续工具调用恢复逐字节稳定

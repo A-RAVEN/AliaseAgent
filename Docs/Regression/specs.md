@@ -6,10 +6,10 @@
 | --- | ---: | ---: | ---: |
 | [agent-config](cases/agent-config.md) | 48 | 0 | 48 |
 | [agent-conversation-history](cases/agent-conversation-history.md) | 5 | 0 | 5 |
-| [agent-group-chat](cases/agent-group-chat.md) | 397 | 3 | 400 |
+| [agent-group-chat](cases/agent-group-chat.md) | 400 | 0 | 400 |
 | [agent-image-generation](cases/agent-image-generation.md) | 12 | 0 | 12 |
 | [agent-instance-overrides](cases/agent-instance-overrides.md) | 22 | 0 | 22 |
-| [agent-management-cli](cases/agent-management-cli.md) | 61 | 3 | 64 |
+| [agent-management-cli](cases/agent-management-cli.md) | 62 | 2 | 64 |
 | [agent-runtime](cases/agent-runtime.md) | 68 | 0 | 68 |
 | [agent-template-management](cases/agent-template-management.md) | 82 | 0 | 82 |
 | [agent-video-generation](cases/agent-video-generation.md) | 18 | 0 | 18 |
@@ -30,7 +30,7 @@
 | [command-tool-tests](cases/command-tool-tests.md) | 18 | 0 | 18 |
 | [compaction-templates](cases/compaction-templates.md) | 6 | 0 | 6 |
 | [config-service-tests](cases/config-service-tests.md) | 6 | 0 | 6 |
-| [context-compaction](cases/context-compaction.md) | 146 | 4 | 150 |
+| [context-compaction](cases/context-compaction.md) | 148 | 2 | 150 |
 | [context-handle](cases/context-handle.md) | 28 | 0 | 28 |
 | [context-occupancy-ring](cases/context-occupancy-ring.md) | 28 | 0 | 28 |
 | [context-source-recall](cases/context-source-recall.md) | 6 | 0 | 6 |
@@ -50,12 +50,12 @@
 | [ffi-tracing](cases/ffi-tracing.md) | 13 | 0 | 13 |
 | [file-edit-tools](cases/file-edit-tools.md) | 51 | 0 | 51 |
 | [file-search](cases/file-search.md) | 25 | 0 | 25 |
-| [gateway-context-usage](cases/gateway-context-usage.md) | 6 | 6 | 12 |
+| [gateway-context-usage](cases/gateway-context-usage.md) | 10 | 2 | 12 |
 | [get-current-time-tool](cases/get-current-time-tool.md) | 2 | 0 | 2 |
 | [group-audio-timeline](cases/group-audio-timeline.md) | 14 | 0 | 14 |
 | [group-hierarchy](cases/group-hierarchy.md) | 6 | 0 | 6 |
 | [group-memory-evaluation](cases/group-memory-evaluation.md) | 4 | 0 | 4 |
-| [group-task-authorization](cases/group-task-authorization.md) | 34 | 2 | 36 |
+| [group-task-authorization](cases/group-task-authorization.md) | 36 | 0 | 36 |
 | [group-video-attachments](cases/group-video-attachments.md) | 10 | 0 | 10 |
 | [http-client-tests](cases/http-client-tests.md) | 11 | 0 | 11 |
 | [image-budget](cases/image-budget.md) | 11 | 0 | 11 |
@@ -71,7 +71,7 @@
 | [mobile-connection-guidance](cases/mobile-connection-guidance.md) | 10 | 0 | 10 |
 | [mobile-remote-access](cases/mobile-remote-access.md) | 26 | 0 | 26 |
 | [mobile-web-chat](cases/mobile-web-chat.md) | 17 | 0 | 17 |
-| [model-gateway](cases/model-gateway.md) | 47 | 2 | 49 |
+| [model-gateway](cases/model-gateway.md) | 49 | 0 | 49 |
 | [music-analysis](cases/music-analysis.md) | 9 | 0 | 9 |
 | [music-transcription](cases/music-transcription.md) | 5 | 0 | 5 |
 | [provider-model-discovery](cases/provider-model-discovery.md) | 37 | 0 | 37 |
@@ -111,4 +111,4 @@
 | [widget-interaction-tests](cases/widget-interaction-tests.md) | 7 | 0 | 7 |
 | [widget-ui-tests](cases/widget-ui-tests.md) | 8 | 0 | 8 |
 | [windows-release-directory](cases/windows-release-directory.md) | 20 | 0 | 20 |
-| **合计** | 2939 | 35 | 2974 |
+| **合计** | 2953 | 21 | 2974 |

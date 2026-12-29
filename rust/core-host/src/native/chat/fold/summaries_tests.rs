@@ -376,3 +376,255 @@ async fn invalidated_summary_never_requeues_rejected_compaction_loop() {
     t.finish();
     forget(&sid);
 }
+
+#[tokio::test]
+async fn stage_n_bounded_visibility_splits_l1_and_builtin_zero_self_speaker_and_group_view_error() {
+    use crate::native::{
+        chat::tests::{Scratch, tracked_group, work_turn},
+        fixture, store,
+    };
+
+    // 1) first_marker_kind accurately reports empty_action / other / member even after a valid <@A>.
+    assert_eq!(first_marker_kind("- <@A> 合法行动\n- <@A>"), "empty_action");
+    assert_eq!(first_marker_kind("- <@A> 合法行动\n- <@B> 伪造"), "other");
+    assert_eq!(first_marker_kind("- <@A> 合法行动\n- <@M123456> 成员"), "member");
+    assert_eq!(first_marker_kind("- <@A> 下达了审核决定"), "self");
+    assert_eq!(first_marker_kind("> <@A> 引文"), "none");
+
+    // 2) Built-in compaction (cfg.compaction == Ok(None)) with zero self-authored messages forbids author tags
+    //    and validates a clean tag-free summary through member_part().
+    let root = Scratch::new();
+    let (core, mut commands) = fixture::with_pipe(&root.0);
+    let sid = tracked_group(&core);
+    let mut b = work_turn(&core, &sid, "B");
+    let cfg_b = Config::load(&core, &sid, Some("B")).unwrap();
+    assert!(matches!(cfg_b.compaction, Ok(None)));
+    let peer_only = [
+        json!({"id":"r1","seq":1,"role":"user","content":"请检查","author":null,"attachmentAuthor":null,"proof":"p1"}),
+        json!({"id":"r2","seq":2,"role":"assistant","content":"甲 说：我来改","author":"A","attachmentAuthor":null,"proof":"p2"}),
+    ];
+    let built = batch(&b, &cfg_b, &peer_only, &[], 1).unwrap();
+    assert!(!built.authors.names.contains_key("A"));
+    assert!(built.system.contains("禁止使用任何作者标记"), "system was: {}", built.system);
+    assert!(!built.system.contains("以 - <@A> 开头"), "must not ask for <@A>: {}", built.system);
+    assert!(built.authors.instructions().contains("禁止使用任何作者标记"));
+    let clean_part = checkpoint::Part {
+        id: "att-clean".into(),
+        text: "用户请求检查；甲表示将负责修改。".into(),
+        cost: 12,
+        truncated: false,
+    };
+    let validated = member_part(&cfg_b, &built, &clean_part, "B", 1)
+        .expect("zero-self built-in summary without author tags must pass validation");
+    assert!(validated["text"].as_str().unwrap().contains("用户请求检查"));
+
+    // 3) Bounded visibilitySeq split: settled_end keeps seq > V verbatim while planning L1 strictly inside seq <= V,
+    //    publish() commits once without 摘要覆盖范围已变更 despite concurrent peer public seq 7 & private seq 8,
+    //    and background fold clears visibilitySeq so seq 7 & seq 8 are both visible afterward.
+    {
+        let conn = db(&core).unwrap();
+        let big = "settled-content ".repeat(120);
+        // tracked_group already seeded seq=1; insert seq 2..=7 as settled prefix.
+        for seq_i in 2..=7 {
+            let (role, author, vis) = if seq_i % 2 == 0 {
+                ("user", None, "public")
+            } else {
+                ("assistant", Some("A"), "public")
+            };
+            conn.execute(
+                "INSERT INTO messages(id,session_id,seq,role,content,visibility,author,created_at) VALUES(?1,?2,?3,?4,?5,?6,?7,0)",
+                params![format!("m-{seq_i}"), sid, seq_i, role, big, vis, author],
+            )
+            .unwrap();
+        }
+        // Concurrent peer public row at seq 8 (> visibilitySeq=7) and B's private tool turn at seq 9 (> visibilitySeq=7).
+        conn.execute(
+            "INSERT INTO messages(id,session_id,seq,role,content,visibility,author,created_at) VALUES('m-8',?1,8,'assistant','peer concurrent public','public','A',0)",
+            [&sid],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO messages(id,session_id,seq,role,content,visibility,author,created_at) VALUES('m-9',?1,9,'assistant',?2,'private-to-author','B',0)",
+            params![sid, "private-tool ".repeat(120)],
+        )
+        .unwrap();
+    }
+    b.lease["visibilitySeq"] = json!(7);
+    let mut cfg_small = cfg_b.clone();
+    cfg_small.window = 3000;
+    cfg_small.template["compaction_threshold_percent"] = json!(15);
+    cfg_small.template["compaction_wait_threshold_percent"] = json!(15);
+
+    let view = {
+        let conn = db(&core).unwrap();
+        let rows = model::history(&b, &conn).unwrap();
+        // B sees seq 1..=7 and own private seq 9, NOT concurrent peer seq 8.
+        let seqs: Vec<i64> = rows.iter().map(seq).collect();
+        assert_eq!(seqs, vec![1, 2, 3, 4, 5, 6, 7, 9]);
+        rows
+    };
+    let history_vals: Vec<Value> = view
+        .iter()
+        .map(|row| json!({"seq":row["seq"],"role":row["role"],"tools":row["toolCalls"].is_array(),"raw":raw_cost(row)}))
+        .collect();
+    let settled_end = view.iter().position(|r| seq(r) > 7).unwrap();
+    assert_eq!(settled_end, 7);
+    let args = json!({
+        "history": history_vals,
+        "window": cfg_small.window,
+        "percent": cfg_small.template["compaction_threshold_percent"],
+        "closed": [],
+        "stale": [],
+        "floor": -1,
+        "rebuild": [],
+        "generate": true
+    });
+    let tree = plan_bounded_tree(&args, view.len(), Some(settled_end), &[]).unwrap();
+    let segs = tree["segments"].as_array().unwrap();
+    // Every summary segment MUST end at or before settled_end (seq <= 6), and tail seq 8 MUST be verbatim!
+    let mut first_l1_range: Option<(usize, usize)> = None;
+    for s in segs {
+        if s["summary"] == true {
+            let st = s["start"].as_u64().unwrap() as usize;
+            let en = s["end"].as_u64().unwrap() as usize;
+            assert!(en <= settled_end);
+            first_l1_range.get_or_insert((st, en));
+        }
+    }
+    let (l1_start, l1_end) = first_l1_range.expect("expected L1 inside settled prefix <= visibilitySeq");
+    let last_seg = segs.last().unwrap();
+    assert_eq!(last_seg["start"], settled_end);
+    assert_eq!(last_seg["end"], view.len());
+    assert_eq!(last_seg["summary"], false);
+
+    // Publish the settled L1 batch [l1_start..l1_end] through the real publish() proof check!
+    let settled_slice = &view[l1_start..l1_end];
+    let candidate_node = Node {
+        id: 0,
+        lo: seq(&settled_slice[0]),
+        hi: seq(settled_slice.last().unwrap()),
+        level: 1,
+        cost: 20,
+        text: "已落定前缀摘要".into(),
+        identity: json!({"text":"已落定前缀摘要","actionText":"已落定前缀摘要","parts":["已落定前缀摘要"]}),
+        generation: json!({"accepted":true,"model":"test","attemptIds":[]}),
+        covered: false,
+        structured: true,
+    };
+    let host = async {
+        while let Some(frame) = commands.recv().await {
+            let cmd: Value = serde_json::from_slice(&frame).unwrap();
+            let send = |sequence: i64, event: Value| {
+                core.event(json!({"generation":core.generation,"run":cmd["run"],"sequence":sequence,"event":event}))
+            };
+            match cmd["action"].as_str() {
+                Some("start") if cmd["payload"]["operation"] == "compaction.publish" => {
+                    send(1, json!({"kind":"compactionPermit","permit":"p-stage-n"}))
+                }
+                Some("published") => {
+                    send(
+                        2,
+                        json!({"kind":"compactionPublished","permit":cmd["payload"]["permit"],"nodeId":cmd["payload"]["nodeId"]}),
+                    );
+                    send(3, json!({"kind":"complete"}));
+                    break;
+                }
+                _ => {}
+            }
+        }
+    };
+    let do_publish = async {
+        publish(&b, &cfg_small, settled_slice, candidate_node, &[])
+            .await
+            .expect("publish of settled prefix <= visibilitySeq must succeed without 摘要覆盖范围已变更")
+    };
+    let (published_node, ()) = tokio::join!(do_publish, host);
+    assert!(published_node.id > 0);
+    assert!(published_node.hi <= 7);
+
+    // Background fold (simulating Turn::fold_when_idle) clears stale visibilitySeq=6 and sees seq 7 + seq 8.
+    let mut cfg_large = cfg_b.clone();
+    cfg_large.window = 200_000;
+    let bg_proj = crate::native::chat::fold::project(&b, &cfg_large, "", &json!([]), true)
+        .await
+        .unwrap();
+    let bg_rendered = json!(bg_proj.messages).to_string();
+    assert!(
+        bg_rendered.contains("peer concurrent public"),
+        "background fold must clear stale visibilitySeq and see seq 7"
+    );
+    assert!(
+        bg_rendered.contains("private-tool"),
+        "background fold must include B's seq 8 private tool turn"
+    );
+
+    // 4) group.view exposes compactionLastError when latest l1 attempt recorded publishError / unsafe_tag.
+    {
+        let conn = db(&core).unwrap();
+        let failed_rec = json!({
+            "purpose": "l1",
+            "reason": "confirmed",
+            "finishedAt": 99999,
+            "compaction": {
+                "outcome": "validated",
+                "publishError": "摘要覆盖范围已变更"
+            }
+        });
+        conn.execute(
+            "INSERT INTO gateway_attempts(attempt_id,session_id,member_id,client_send_id,run_id,status,record)
+             VALUES('l1-err-1',?1,'B','cs-1','run-1','completed',?2)",
+            params![sid, failed_rec.to_string()],
+        )
+        .unwrap();
+    }
+    let gv = store::handle(&core, "group.view", &json!({"groupId": sid, "memberId": "B"}))
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(gv["compactionLastError"]["attemptId"], "l1-err-1");
+    assert_eq!(gv["compactionLastError"]["purpose"], "l1");
+    assert_eq!(gv["compactionLastError"]["reason"], "摘要覆盖范围已变更");
+
+    // 5) plan_bounded_tree preserves a published closed node that straddles or lies beyond settled_end
+    //    without duplicating tail rows or losing `reuse`.
+    let straddle_node = Node {
+        id: 99,
+        lo: 5,
+        hi: 9,
+        level: 1,
+        cost: 20,
+        text: "跨界已发布摘要".into(),
+        identity: json!({}),
+        generation: json!({}),
+        covered: false,
+        structured: true,
+    };
+    let straddle_closed = [straddle_node.clone()];
+    let straddle_args = json!({
+        "history": history_vals,
+        "window": cfg_small.window,
+        "percent": cfg_small.template["compaction_threshold_percent"],
+        "closed": [straddle_node.descriptor()],
+        "stale": [],
+        "floor": 9,
+        "rebuild": [],
+        "generate": true
+    });
+    let straddle_initial_spans = vec![
+        Span { start: 0, end: 4, node: None, attempted: false },
+        Span { start: 4, end: view.len(), node: Some(straddle_node), attempted: false },
+    ];
+    let straddle_tree =
+        plan_bounded_tree(&straddle_args, view.len(), Some(settled_end), &straddle_initial_spans)
+            .unwrap();
+    let straddle_spans = spans(&straddle_tree, &straddle_closed);
+    // Must cover 0..view.len() contiguously with no duplicate tail and keep reuse of node 99.
+    assert_eq!(straddle_spans.last().unwrap().end, view.len());
+    assert!(
+        straddle_spans.iter().any(|s| s.node.as_ref().is_some_and(|n| n.id == 99) && s.end == view.len()),
+        "straddling published node must remain reused without duplicating tail rows"
+    );
+
+    b.finish();
+    forget(&sid);
+}

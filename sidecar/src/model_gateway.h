@@ -44,6 +44,9 @@ public:
   using BodyWriter = std::function<bool(int, const char*, uint64_t)>;
   void bind_writer(BodyWriter writer);
   void observe_upload(StreamCallback callback);
+  /// Set optional per-request metadata.user_id ([a-zA-Z0-9\-_], <= 512 bytes).
+  /// Reset automatically at the end of execute().
+  void set_user_id(const char* user_id);
 
   /// Cancel the in-flight request (if any). Thread-safe; returns immediately.
   /// The curl thread observes the flag (XFERINFO callback), aborts the

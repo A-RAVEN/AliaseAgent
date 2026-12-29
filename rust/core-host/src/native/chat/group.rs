@@ -230,6 +230,9 @@ impl Chain {
                 } else if !request.failures.is_empty()
                     && request.failures.values().all(|e| e == model::recovery::BLOCKED) {
                     model::recovery::BLOCKED
+                } else if !request.failures.is_empty()
+                    && request.failures.values().all(|e| e == model::CACHE_MISS_STORM_STOPPED) {
+                    model::CACHE_MISS_STORM_STOPPED
                 } else if notice_only {
                     "job_notice_failed"
                 } else {
@@ -756,6 +759,8 @@ impl Chain {
                     step["error"] = json!(err.message);
                     if err.message == model::recovery::BLOCKED {
                         step["reasonCode"] = json!(model::recovery::BLOCKED);
+                    } else if err.message == model::CACHE_MISS_STORM_STOPPED {
+                        step["reasonCode"] = json!(model::CACHE_MISS_STORM_STOPPED);
                     }
                     if context.exhausted {
                         step["reasonCode"] = json!("protocol_corrections_exhausted");

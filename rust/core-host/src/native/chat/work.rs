@@ -23,7 +23,7 @@ mod handoff;
 pub(super) mod proof;
 mod surface;
 pub(super) use handoff::{assignment, assignment_seqs, offers};
-pub(super) use surface::surface;
+pub(super) use surface::{step_notices, surface};
 fn list(c: &Connection, sid: &str, id: Option<&str>, current: bool) -> RpcResult {
     list_for(c, sid, id, current, None)
 }
@@ -879,13 +879,12 @@ pub(super) fn describe_access(
     Ok(())
 }
 
-pub(super) fn configure(
-    turn: &Turn,
-    system: &mut String,
-    defs: &mut Value,
-) -> Result<(), RpcError> {
+/// Build the turn-entry work snapshot shown to the model in the trailing user
+/// instruction (never in `system`) and record `proof::remember` strictly for
+/// the exact versions displayed. Strips volatile per-tool `operations` counters.
+pub(super) fn snapshot_for_turn(turn: &Turn) -> Result<Option<String>, RpcError> {
     let Some(member) = turn.member() else {
-        return Ok(());
+        return Ok(None);
     };
     let c = db(&turn.core)?;
     let mut jobs = visible_work(&c, &turn.sid, None, true, Some(member), None)?;
@@ -896,17 +895,34 @@ pub(super) fn configure(
                 !v.is_null()
                     && !matches!(
                         key.as_str(),
-                        "executionId" | "updatedAt" | "acceptance" | "historicalTargets"
+                        "executionId"
+                            | "updatedAt"
+                            | "acceptance"
+                            | "historicalTargets"
+                            | "operations"
                     )
             });
         }
     }
+    if jobs.as_array().is_some_and(|v| !v.is_empty()) {
+        Ok(Some(format!("当前工作（数据）：{jobs}")))
+    } else {
+        Ok(None)
+    }
+}
+
+pub(super) fn configure(
+    turn: &Turn,
+    system: &mut String,
+    defs: &mut Value,
+) -> Result<(), RpcError> {
+    if turn.member().is_none() {
+        return Ok(());
+    }
+    let c = db(&turn.core)?;
     let owner = owner(&c, &turn.sid)?;
     if c.query_row("SELECT EXISTS(SELECT 1 FROM external_participants WHERE target=? AND id=? AND revoked IS NULL)",params![turn.sid,owner],|r|r.get::<_,bool>(0))?{
      system.push_str("\n由来源群的外部群主派工和结束任务。");
-    }
-    if jobs.as_array().is_some_and(|v| !v.is_empty()) {
-        system.push_str(&format!("\n当前工作（数据）：{jobs}"));
     }
     defs.as_array_mut().unwrap().push(json!({"name":"group_work",
         "description":"工作清单。按 id 操作。","input_schema":{"type":"object","properties":{

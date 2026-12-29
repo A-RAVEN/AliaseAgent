@@ -203,6 +203,7 @@ struct ModelGateway::Impl {
   curl_off_t last_download = 0;
   curl_off_t last_upload = 0;
   bool timed_out = false;
+  std::string user_id;
 
   // FFI ring buffer (always on, independent of log level)
   FfiRingBuffer ffi_ring;
@@ -763,6 +764,27 @@ void ModelGateway::observe_upload(StreamCallback callback) {
   impl_->on_upload = std::move(callback);
 }
 
+static bool valid_gateway_user_id(const char* raw) {
+  if (!raw || raw[0] == '\0') return false;
+  size_t len = 0;
+  for (const unsigned char* p = reinterpret_cast<const unsigned char*>(raw); *p != '\0'; ++p) {
+    if (++len > 512) return false;
+    const unsigned char c = *p;
+    const bool ok = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
+                    (c >= '0' && c <= '9') || c == '-' || c == '_';
+    if (!ok) return false;
+  }
+  return len > 0;
+}
+
+void ModelGateway::set_user_id(const char* user_id) {
+  if (valid_gateway_user_id(user_id)) {
+    impl_->user_id = user_id;
+  } else {
+    impl_->user_id.clear();
+  }
+}
+
 static int xferinfo_cb(void* userdata,
                        curl_off_t dltotal, curl_off_t dlnow,
                        curl_off_t ultotal, curl_off_t ulnow) {
@@ -828,6 +850,7 @@ int ModelGateway::execute(
       impl->writer = nullptr;
       impl->on_upload = nullptr;
       impl->upload_body = nullptr;
+      impl->user_id.clear();
       if (rid != 0 && impl->cancel_request_id.load(std::memory_order_relaxed) == rid) {
         impl->cancel_request_id.store(0, std::memory_order_relaxed);
       }
@@ -913,7 +936,7 @@ int ModelGateway::execute(
   // (not a per-session id) is the first cut — it avoids threading session_id through
   // the summary profile, which has no session context; per-session isolation is a
   // later refinement.
-  body["metadata"]["user_id"] = "aliasagent";
+  body["metadata"]["user_id"] = impl_->user_id.empty() ? std::string("aliasagent") : impl_->user_id;
 
   // Thinking on/off + intensity (unified for DeepSeek /v1/messages, Anthropic format).
   // Docs/DeepSeekAPIDoc.md §2.7 "思考模式（Thinking）相关":

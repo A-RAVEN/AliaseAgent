@@ -37,15 +37,16 @@ pub(super) fn member(
     Ok(())
 }
 
-pub(super) fn round(system: &mut String, owner: bool, forced: bool, solo: bool) -> Value {
+pub(in crate::native::chat) fn forced_notice() -> &'static str {
+    FORCED
+}
+
+pub(super) fn round(system: &mut String, owner: bool, _forced: bool, solo: bool) -> Value {
     if owner && !solo {
         system.push_str("\n");
         system.push_str(HOST);
     }
-    if forced {
-        system.push_str("\n");
-        system.push_str(FORCED);
-    } else if !owner && !solo {
+    if !owner && !solo {
         system.push_str("\n");
         system.push_str(REACTION);
     }
@@ -191,9 +192,10 @@ mod tests {
                     let required=if !owner{json!(["pass","message"])}else if solo{json!(["message"])}else{json!(["message","members"])};
                     assert_eq!(tool["input_schema"]["required"], required);
                     assert_eq!(tool["input_schema"]["properties"]["members"].is_object(), owner);
-                    assert_eq!(prompt.contains(FORCED), forced);
+                    assert!(!prompt.contains(FORCED));
+                    assert_eq!(forced_notice(), FORCED);
                     assert_eq!(prompt.contains(HOST), owner && !solo);
-                    assert_eq!(prompt.contains(REACTION), !forced && !owner && !solo);
+                    assert_eq!(prompt.contains(REACTION), !owner && !solo);
                     for absent in ["group_route", "group_react", "attachment_ids", "逐帧", "generate_image", "交卷纪律"] {
                         assert!(!prompt.contains(absent));
                     }

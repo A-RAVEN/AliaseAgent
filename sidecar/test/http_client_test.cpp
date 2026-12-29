@@ -223,6 +223,57 @@ TEST_CASE("HTTP: request body with all fields", "[http_client]") {
     REQUIRE(body["metadata"]["user_id"] == "aliasagent");
 }
 
+TEST_CASE("HTTP: set_gateway_user_id overrides metadata.user_id, validates charset/length, and resets after execute", "[http_client]") {
+    MockServer server;
+    server.start(fixture("text_delta.txt"));
+    server.wait_ready();
+
+    ModelGateway gw;
+    gw.set_timeout(5);
+    gw.set_user_id("aliasagent-0123456789abcdef01234567");
+    gw.execute(
+        "sk-key", server.base_url().c_str(), "claude-sonnet-4-6",
+        "", VALID_MSG, nullptr, "", "", nullptr, nullptr, nullptr, s_done_nop
+    );
+    server.join();
+    REQUIRE(json::parse(server.last_body())["metadata"]["user_id"] == "aliasagent-0123456789abcdef01234567");
+
+    // Next execute without calling set_user_id must reset back to default "aliasagent".
+    MockServer server2;
+    server2.start(fixture("text_delta.txt"));
+    server2.wait_ready();
+    gw.execute(
+        "sk-key", server2.base_url().c_str(), "claude-sonnet-4-6",
+        "", VALID_MSG, nullptr, "", "", nullptr, nullptr, nullptr, s_done_nop
+    );
+    server2.join();
+    REQUIRE(json::parse(server2.last_body())["metadata"]["user_id"] == "aliasagent");
+
+    // Invalid characters and >512 length fall back to default "aliasagent".
+    MockServer server3;
+    server3.start(fixture("text_delta.txt"));
+    server3.wait_ready();
+    gw.set_user_id("bad user:id/with spaces");
+    gw.execute(
+        "sk-key", server3.base_url().c_str(), "claude-sonnet-4-6",
+        "", VALID_MSG, nullptr, "", "", nullptr, nullptr, nullptr, s_done_nop
+    );
+    server3.join();
+    REQUIRE(json::parse(server3.last_body())["metadata"]["user_id"] == "aliasagent");
+
+    MockServer server4;
+    server4.start(fixture("text_delta.txt"));
+    server4.wait_ready();
+    std::string too_long(513, 'a');
+    gw.set_user_id(too_long.c_str());
+    gw.execute(
+        "sk-key", server4.base_url().c_str(), "claude-sonnet-4-6",
+        "", VALID_MSG, nullptr, "", "", nullptr, nullptr, nullptr, s_done_nop
+    );
+    server4.join();
+    REQUIRE(json::parse(server4.last_body())["metadata"]["user_id"] == "aliasagent");
+}
+
 // ============================================================================
 // 4.3 — Optional fields omitted when system/tools are empty
 // ============================================================================

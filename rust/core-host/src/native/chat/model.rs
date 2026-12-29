@@ -4,7 +4,7 @@ use std::collections::HashSet;
 use std::path::Path;
 use std::sync::{Mutex, OnceLock};
 
-mod group_prompts;
+pub(super) mod group_prompts;
 pub(super) mod recovery;
 pub(super) mod media;
 pub(super) mod projection;
@@ -767,6 +767,114 @@ async fn reserve_gateway(turn: &Turn, gateway: &Gateway) -> Result<crate::gatewa
     Ok(slot)
 }
 
+pub(super) const CACHE_MISS_STORM_STOPPED: &str = "cache_miss_storm_stopped";
+
+#[derive(Default)]
+struct CacheGuard {
+    consecutive_low_hit: u32,
+    cache_reported_requests: u64,
+    cumulative_non_hit_tokens: i64,
+    cumulative_cache_read_tokens: i64,
+    cumulative_total_tokens: i64,
+}
+
+impl CacheGuard {
+    /// Observes one completed main/tool attempt. Non-caching local models
+    /// (`cacheHitRatio == null` and no `unexpected_mutation`) never increment
+    /// any counter and are 100% immune to false positives.
+    fn observe(
+        &mut self,
+        window: i64,
+        record_data: &Value,
+    ) -> (Option<Value>, bool) {
+        let est = record_data["budget"]["localInputTokens"]
+            .as_i64()
+            .or_else(|| record_data["budget"]["inputTokens"].as_i64())
+            .unwrap_or(0);
+        let large_context =
+            window > 0 && i128::from(est) * 100 > i128::from(window) * 5;
+        let cache_ratio = record_data["cacheMetrics"]["cacheHitRatio"].as_f64();
+        let unexpected_mutation =
+            record_data["prefixChangeReason"].as_str() == Some("unexpected_mutation");
+
+        if cache_ratio.is_some() {
+            let uncached = record_data["cacheMetrics"]["uncachedInputTokens"]
+                .as_i64()
+                .unwrap_or(0)
+                .max(0);
+            let created = record_data["cacheMetrics"]["cacheCreationInputTokens"]
+                .as_i64()
+                .unwrap_or(0)
+                .max(0);
+            let read = record_data["cacheMetrics"]["cacheReadInputTokens"]
+                .as_i64()
+                .unwrap_or(0)
+                .max(0);
+            let non_hit = uncached.saturating_add(created);
+            let total = non_hit.saturating_add(read);
+            self.cache_reported_requests += 1;
+            self.cumulative_non_hit_tokens =
+                self.cumulative_non_hit_tokens.saturating_add(non_hit);
+            self.cumulative_cache_read_tokens =
+                self.cumulative_cache_read_tokens.saturating_add(read);
+            self.cumulative_total_tokens =
+                self.cumulative_total_tokens.saturating_add(total);
+        }
+
+        if large_context && (cache_ratio.is_some_and(|r| r < 0.20) || unexpected_mutation) {
+            self.consecutive_low_hit += 1;
+        } else if cache_ratio.is_some() {
+            self.consecutive_low_hit = 0;
+        }
+
+        let overall_ratio = if self.cumulative_total_tokens > 0 {
+            Some(
+                (self.cumulative_cache_read_tokens as f64
+                    / self.cumulative_total_tokens as f64)
+                    .clamp(0.0, 1.0),
+            )
+        } else {
+            None
+        };
+        let storm_threshold = i128::from(window).saturating_mul(30);
+        let storm = self.cache_reported_requests > 0
+            && window > 0
+            && i128::from(self.cumulative_non_hit_tokens) > storm_threshold
+            && overall_ratio.is_some_and(|r| r < 0.30);
+
+        if storm || self.consecutive_low_hit >= 3 || (large_context && unexpected_mutation) {
+            let kind = if storm {
+                CACHE_MISS_STORM_STOPPED
+            } else if unexpected_mutation {
+                "unexpected_prefix_mutation"
+            } else {
+                "low_cache_hit_streak"
+            };
+            let anomaly = json!({
+                "kind": kind,
+                "consecutiveLowHit": self.consecutive_low_hit,
+                "lastCacheHitRatio": cache_ratio,
+                "overallCacheHitRatio": overall_ratio,
+                "cumulativeUncachedInputTokens": self.cumulative_non_hit_tokens,
+                "windowTokens": window,
+                "prefixChangeReason": record_data["prefixChangeReason"],
+                "stopped": storm,
+            });
+            return (Some(anomaly), storm);
+        }
+        (None, false)
+    }
+}
+
+fn cache_scope_user_id(turn: &Turn) -> String {
+    let hash = digest(&json!([
+        &turn.core.profile,
+        &turn.sid,
+        turn.member().unwrap_or("single")
+    ]));
+    format!("aliasagent-{}", &hash[..24])
+}
+
 pub(super) async fn request(
     turn: &Turn,
     cfg: &Config,
@@ -777,6 +885,9 @@ pub(super) async fn request(
     validate_source: impl FnOnce() -> Result<(), RpcError>,
 ) -> Result<Output, RpcError> {
     let summary = !record.main;
+    if record.data["prefixHash"].is_null() {
+        record.data["prefixHash"] = json!(usage::prefix_hash(definitions, system));
+    }
     let sensitive=definitions.as_array().into_iter().flatten()
         .any(|d|d["name"].as_str().is_some_and(crate::native::mcp::registration_name));
     let mut registration=false;
@@ -826,6 +937,7 @@ pub(super) async fn request(
             } else {
                 cfg.effort.clone()
             }),
+            user_id: Some(cache_scope_user_id(turn)),
         },origin.writer(&turn.core))?;
         let mut response = Response::default();
         let mut watch = turn.core.health.watch();
@@ -1666,7 +1778,8 @@ fn capture(
         "windowTokens":cfg.window,"usedTokens":budget["localInputTokens"],"conversationTokens":budget["messageTokens"].as_i64().unwrap_or(0)+budget["imageTokens"].as_i64().unwrap_or(0)+budget["videoReserveTokens"].as_i64().unwrap_or(0),
         "videoReserveTokens":budget["videoReserveTokens"],
         "requestedMaxTokens":budget["requestedMaxTokens"],"reservedOutputTokens":budget["reservedOutputTokens"],"estimatedInputTokens":budget["inputTokens"],
-        "calibrationTokens":budget["adjustment"],"calibrationSource":budget["decision"],"reason":"pending","actualInputTokens":null}});
+        "calibrationTokens":budget["adjustment"],"calibrationSource":budget["decision"],"reason":"pending","actualInputTokens":null,
+        "prefixHash":record.data["prefixHash"],"prefixChanged":record.data["prefixChanged"],"prefixChangeReason":record.data["prefixChangeReason"]}});
     history::save_snapshot(turn,&snapshot)?;
     turn.state
         .latest
@@ -1806,7 +1919,6 @@ pub(super) async fn execute(
         work::describe_access(turn, cfg, &mut defs)?;
         if turn.speech.is_some() {
             speech::configure(&mut system, &mut defs);
-            participation::roster(turn,&mut system)?;
         }
     }
     if defs.as_array().is_some_and(|v|!v.is_empty()) {
@@ -1825,6 +1937,20 @@ pub(super) async fn execute(
         }
         // Keep the candidate catalog in the bridge for the next refresh.
         work::surface(&mut turn.clone(),cfg,&mut system,&mut defs.clone())?;
+        if let Some(work_note) = work::snapshot_for_turn(turn)? {
+            system.push('\n');
+            system.push_str(&work_note);
+        }
+        if turn.speech.is_some()
+            && let Some(roster_note) = participation::roster_text(turn)?
+        {
+            system.push('\n');
+            system.push_str(&roster_note);
+        }
+        if turn.mode() != "ordinary" && turn.lease["forced"] == true {
+            system.push('\n');
+            system.push_str(group_prompts::forced_notice());
+        }
         let notices=participation::take(turn)?;
         for notice in &notices { system.push_str(notice); }
         let result = external::execute(turn, cfg, meter, attempt, &system, &defs).await;
@@ -1849,12 +1975,27 @@ pub(super) async fn execute(
     let mut previous_corrections = 0;
     let mut first = true;
 
+    let mut mcp_digest = digest(&json!([
+        &configured.template["_mcpSources"],
+        super::super::mcp::bindings()
+    ]));
+    let mut cache_guard = CacheGuard::default();
     loop {
         let initial = std::mem::take(&mut first);
         turn.check()?;
         let mut scoped = first_scope.clone();
         if !initial && attempt.reviews == 0 {
-            super::super::mcp::refresh(&mut configured.names, &mut configured.template, &mut candidates);
+            let next_mcp = digest(&json!([
+                &configured.template["_mcpSources"],
+                super::super::mcp::bindings()
+            ]));
+            if next_mcp != mcp_digest {
+                super::super::mcp::refresh(&mut configured.names, &mut configured.template, &mut candidates);
+                mcp_digest = digest(&json!([
+                    &configured.template["_mcpSources"],
+                    super::super::mcp::bindings()
+                ]));
+            }
             defs = candidates.clone();
             system = base_system.clone();
             if turn.member().is_some() {
@@ -1862,7 +2003,6 @@ pub(super) async fn execute(
                 work::describe_access(turn, &configured, &mut defs)?;
                 if turn.speech.is_some() {
                     speech::configure(&mut system, &mut defs);
-                    participation::roster(turn,&mut system)?;
                 }
                 work::surface(&mut scoped,&configured,&mut system,&mut defs)?;
             }
@@ -1912,7 +2052,14 @@ pub(super) async fn execute(
         } else {
             vec![]
         };
-        for notice in participation::take(turn)? {
+        for notice in participation::take(turn)?
+            .into_iter()
+            .chain(if attempt.reviews == 0 {
+                work::step_notices(turn)?
+            } else {
+                vec![]
+            })
+        {
             let block=json!({"type":"text","text":notice});
             if let Some(end)=attempt.messages.last_mut().filter(|m|m["role"]=="user" && m["content"].is_array()){
                 end["content"].as_array_mut().unwrap().push(block);
@@ -1931,7 +2078,19 @@ pub(super) async fn execute(
             None,
         )?;
 
-        let mut record = usage::Record::begin(turn, cfg, purpose, &budget, None)?;
+        let mut record = usage::Record::begin_with_prefix(
+            turn,
+            cfg,
+            purpose,
+            &budget,
+            None,
+            usage::PrefixInput {
+                system: &system,
+                defs: &defs,
+                closing,
+                reviews: attempt.reviews,
+            },
+        )?;
         let response = request(turn, cfg, &system, &attempt.messages, &defs, &mut record,
             || attempt.projection.check(turn)).await;
         media::release(&mut attempt.messages);
@@ -1945,6 +2104,10 @@ pub(super) async fn execute(
             Ok(o) => o,
             Err(e) => return Err(e),
         };
+        let (cache_anomaly, cache_storm_stopped) = cache_guard.observe(cfg.window, &record.data);
+        if let Some(anomaly) = cache_anomaly {
+            record.record_cache_anomaly(turn, anomaly);
+        }
         scoped.response_id = Some(record.id);
         let turn = &scoped;
         group::acknowledge_notices(turn, &notices, &attempt.messages).await;
@@ -1954,6 +2117,9 @@ pub(super) async fn execute(
         meter.requests += 1;
         meter.tools += (calls.len() + refused.len()) as i64;
         turn.event("agent.metering", meter.json());
+        if cache_storm_stopped {
+            return Err(failed(CACHE_MISS_STORM_STOPPED));
+        }
         let structured = turn.mode() != "ordinary";
         let ctl = control_name(turn);
         let mut checked = None;
@@ -3044,9 +3210,11 @@ mod dispatch_tests {
         let active = member_tools(&mut member);
         assert!(active.as_array().unwrap().iter().any(|d| d["name"]=="run_command"
             && d["description"].as_str().unwrap().starts_with("【本次工作已授权】")));
+        // `group_route.continueWork` stays static `type: "string"` (no dynamic `enum`)
+        // so peer work transitions never mutate the owner's tool schema prefix.
         assert!(options(&mut owner).is_null());
         work::close_request(&db(&core).unwrap(), &sid, "request", "all_passed").unwrap();
-        assert_eq!(options(&mut owner), json!([id]));
+        assert!(options(&mut owner).is_null());
         let talk = json!({"name":"group_route","input":{"message":"问一下","members":["B"]}});
         assert!(control(&talk, true, &cfg.members, "A", &owner).unwrap().continuation.is_none());
         assert!(work::snapshot(&member).unwrap().is_none());
@@ -3111,15 +3279,18 @@ mod dispatch_tests {
         assert!(desc1.contains("请先 publish 工作并结束本步"), "{desc1}");
         assert!(!desc1.contains("mcp_register_stdio"), "{desc1}");
 
-        // After publishing in Step 1, system prompt instructs ending step and group_work no longer repeats "请先 publish".
+        // After publishing in Step 1, prefix `(system, defs)` stays byte-identical
+        // to preserve KV cache, while trailing `step_notices` instructs ending the step.
         work_call(&turn, "pub1", publish_input("接入本地文件服务")).unwrap();
         let (mut sys2, mut defs2) = cfg.surface(&turn);
         work::configure(&turn, &mut sys2, &mut defs2).unwrap();
         work::describe_access(&turn, &cfg, &mut defs2).unwrap();
         work::surface(&mut turn, &cfg, &mut sys2, &mut defs2).unwrap();
+        assert_eq!(sys2, sys1);
+        assert_eq!(defs2, defs1);
+        let notices = work::step_notices(&turn).unwrap();
+        assert!(notices.iter().any(|n| n.contains("本步骤已发布工作，同一步不能认领")), "{notices:?}");
         let desc2 = defs2.as_array().unwrap().iter().find(|d| d["name"] == "group_work").unwrap()["description"].as_str().unwrap();
-        assert!(sys2.contains("本步骤已发布工作，同一步不能认领"), "{sys2}");
-        assert!(!desc2.contains("请先 publish 工作并结束本步"), "{desc2}");
         assert!(desc2.contains("接入或管理本机/远程 MCP 服务"), "{desc2}");
 
         // A member without MCP capabilities MUST NOT see any MCP capability disclosure.
@@ -3857,5 +4028,337 @@ mod dispatch_tests {
         assert_eq!(ro_unlocked, expected_ro);
         work_call(&ro, "rel-ro", json!({"action":"release","id":job_readonly})).unwrap();
         ro.finish();
+    }
+
+    #[tokio::test]
+    async fn stage_n_ten_step_concurrent_work_keeps_prefix_byte_identical_after_claim() {
+        let scratch = Scratch::new();
+        let core = crate::native::fixture::core(&scratch.0);
+        let sid = tracked_group(&core);
+        let mut settings = store::load_config(&core).unwrap();
+        settings["agent_types"]["general"]["tools"] = json!([
+            "read_file", "write_file", "edit_file", "list_dir", "run_command", "read_spill"
+        ]);
+        std::fs::write(&core.config, settings.to_string()).unwrap();
+        *core.config_guard.lock().unwrap() = None;
+
+        // Owner A publishes initial task for B.
+        let mut owner = work_turn(&core, &sid, "A");
+        owner.lease["mode"] = json!("owner");
+        owner.lease["stepId"] = json!("owner-init");
+        let owner_cfg = Config::load(&core, &sid, Some("A")).unwrap();
+        catalog(&mut owner, &owner_cfg);
+        let jobs = work_call(
+            &owner,
+            "pub-1",
+            json!({"action":"publish","tasks":[{"title":"B's task"}]}),
+        )
+        .unwrap();
+        let job_b = jobs[0]["id"].as_str().unwrap().to_owned();
+        owner.finish();
+
+        let build_prefix = |turn: &mut Turn, cfg: &Config| -> (String, Value, String) {
+            let (mut system, mut defs) = cfg.surface(turn);
+            work::configure(turn, &mut system, &mut defs).unwrap();
+            work::describe_access(turn, cfg, &mut defs).unwrap();
+            work::surface(turn, cfg, &mut system, &mut defs).unwrap();
+            let ph = usage::prefix_hash(&defs, &system);
+            (system, defs, ph)
+        };
+
+        let mut b = work_turn(&core, &sid, "B");
+        b.lease["mode"] = json!("reaction");
+        b.lease["stepId"] = json!("step-b");
+        let cfg_b = Config::load(&core, &sid, Some("B")).unwrap();
+
+        // Step 0 (idle): records initial prefixHash.
+        let (idle_sys, idle_defs, idle_hash) = build_prefix(&mut b, &cfg_b);
+        let r0 = usage::Record::begin_with_prefix(
+            &b,
+            &cfg_b,
+            "main",
+            &json!({"localInputTokens": 1000}),
+            None,
+            usage::PrefixInput {
+                system: &idle_sys,
+                defs: &idle_defs,
+                closing: false,
+                reviews: 0,
+            },
+        )
+        .unwrap();
+        assert_eq!(r0.data["prefixChanged"], false);
+        assert_eq!(r0.data["prefixChangeReason"], "initial");
+
+        // B claims job_b -> unlocks tools -> legitimate auth_state_transition.
+        work_call(&b, "claim-b", json!({"action":"claim","id":job_b})).unwrap();
+        let (active_sys, active_defs, active_hash) = build_prefix(&mut b, &cfg_b);
+        assert_ne!(active_hash, idle_hash);
+        let r1 = usage::Record::begin_with_prefix(
+            &b,
+            &cfg_b,
+            "tool",
+            &json!({"localInputTokens": 1200}),
+            None,
+            usage::PrefixInput {
+                system: &active_sys,
+                defs: &active_defs,
+                closing: false,
+                reviews: 0,
+            },
+        )
+        .unwrap();
+        assert_eq!(r1.data["prefixChanged"], true);
+        assert_eq!(r1.data["prefixChangeReason"], "auth_state_transition");
+        assert!(!active_sys.contains("当前工作（数据）"));
+        assert!(!active_sys.contains("\"operations\""));
+
+        // 10 consecutive tool steps with concurrent peer publications/completions & growing audit operations.
+        for step in 1..=10 {
+            let mut peer = work_turn(&core, &sid, "A");
+            peer.lease["mode"] = json!("owner");
+            peer.lease["stepId"] = json!(format!("peer-step-{step}"));
+            let extra = work_call(
+                &peer,
+                &format!("peer-pub-{step}"),
+                json!({"action":"publish","tasks":[{"title":format!("concurrent-{step}")}]}),
+            )
+            .unwrap();
+            let extra_id = extra[0]["id"].as_str().unwrap();
+            peer.lease["stepId"] = json!(format!("peer-claim-step-{step}"));
+            work_call(&peer, &format!("peer-claim-{step}"), json!({"action":"claim","id":extra_id})).unwrap();
+            work_call(&peer, &format!("peer-done-{step}"), json!({"action":"complete","id":extra_id,"summary":"done"})).unwrap();
+            peer.finish();
+
+            // Increment B's own work_audit operations counter via the real work::admit path
+            // (the exact trigger of the ¥140 incident).
+            work::admit(
+                &b,
+                &json!({"id": format!("call-{step}"), "name": "read_file", "input": {"path": "README.md"}}),
+            )
+            .unwrap()
+            .finish(true)
+            .unwrap();
+
+            let (step_sys, step_defs, step_hash) = build_prefix(&mut b, &cfg_b);
+            assert_eq!(step_sys, active_sys, "system mutated on tool step {step}");
+            assert_eq!(step_defs, active_defs, "tools mutated on tool step {step}");
+            assert_eq!(step_hash, active_hash, "prefixHash mutated on tool step {step}");
+
+            let rec = usage::Record::begin_with_prefix(
+                &b,
+                &cfg_b,
+                "tool",
+                &json!({"localInputTokens": 1200 + step * 50}),
+                None,
+                usage::PrefixInput {
+                    system: &step_sys,
+                    defs: &step_defs,
+                    closing: false,
+                    reviews: 0,
+                },
+            )
+            .unwrap();
+            assert_eq!(rec.data["prefixChanged"], false, "step {step} must have prefixChanged=false");
+            assert!(rec.data["prefixChangeReason"].is_null());
+        }
+        b.finish();
+    }
+
+    #[tokio::test]
+    async fn stage_n_solo_owner_auto_work_step_one_to_two_prefix_byte_identical() {
+        let scratch = Scratch::new();
+        let core = crate::native::fixture::core(&scratch.0);
+        let sid = tracked_group(&core);
+        {
+            let conn = db(&core).unwrap();
+            conn.execute("UPDATE group_members SET removed_at=1 WHERE group_session_id=?1 AND id='B'", [&sid]).unwrap();
+        }
+        let mut settings = store::load_config(&core).unwrap();
+        // Include non-auto gated capabilities (MCP + child group) alongside auto tools
+        // so Step 1 -> Step 2 proves `group_work.description` does not flip when automated begins.
+        settings["agent_types"]["general"]["tools"] = json!([
+            "read_file",
+            "write_file",
+            "run_command",
+            "mcp_register",
+            "group_create_child"
+        ]);
+        std::fs::write(&core.config, settings.to_string()).unwrap();
+        *core.config_guard.lock().unwrap() = None;
+
+        let mut solo = work_turn(&core, &sid, "A");
+        solo.lease["mode"] = json!("owner");
+        solo.lease["stepId"] = json!("solo-step");
+        solo.direct_owner = true;
+        let floor = Arc::new(tokio::sync::Mutex::new(()));
+        let front = speech::reserve(floor.clone()).await;
+        solo.speech = Some(Arc::new(speech::Speech::new(floor, front, 0)));
+        solo.response_id = Some("solo-resp-1".into());
+        let cfg = Config::load(&core, &sid, Some("A")).unwrap();
+
+        let build = |turn: &mut Turn| -> (String, Value) {
+            let (mut system, mut defs) = cfg.surface(turn);
+            work::configure(turn, &mut system, &mut defs).unwrap();
+            work::describe_access(turn, &cfg, &mut defs).unwrap();
+            work::surface(turn, &cfg, &mut system, &mut defs).unwrap();
+            (system, defs)
+        };
+
+        // Step 1: auto == true (before automated work is created).
+        let (sys1, defs1) = build(&mut solo);
+        assert!(solo.work_execution.is_none());
+
+        // Trigger automated solo work (simulating Step 1 tool call creating automated execution).
+        let call = json!({"id":"auto-call-1","name":"run_command","input":{"command":"echo hi"}});
+        work::automatic::prepare(&mut solo, &call, false).unwrap();
+        let (sys2, defs2) = build(&mut solo);
+        assert!(solo.work_execution.is_some());
+        assert_eq!(sys1, sys2, "solo auto Step 1->2 system must stay byte-identical");
+        assert_eq!(defs1, defs2, "solo auto Step 1->2 tools must stay byte-identical");
+        solo.finish();
+    }
+
+    #[tokio::test]
+    async fn stage_n_continue_work_version_conflict_and_external_snapshot() {
+        let scratch = Scratch::new();
+        let core = crate::native::fixture::core(&scratch.0);
+        let sid = tracked_group(&core);
+
+        let mut owner = work_turn(&core, &sid, "A");
+        owner.lease["mode"] = json!("owner");
+        owner.lease["stepId"] = json!("owner-s1");
+        let cfg_a = Config::load(&core, &sid, Some("A")).unwrap();
+        let jobs = work_call(
+            &owner,
+            "pub-cw",
+            json!({"action":"publish","tasks":[{"title":"follow-up task"}]}),
+        )
+        .unwrap();
+        let wid = jobs[0]["id"].as_str().unwrap().to_owned();
+
+        // B claims the work, then B's step finishes so the work is active (inactive grant, continuable).
+        let mut b = work_turn(&core, &sid, "B");
+        b.lease["stepId"] = json!("b-s1");
+        work_call(&b, "claim-cw", json!({"action":"claim","id":wid})).unwrap();
+        work::abort(&b, "step_ended").unwrap();
+        b.finish();
+
+        // New owner turn sees initial snapshot via work::snapshot_for_turn (populates review_versions once).
+        owner.finish();
+        let owner2 = work_turn(&core, &sid, "A");
+        let snap = work::snapshot_for_turn(&owner2).unwrap().expect("initial work snapshot");
+        assert!(snap.contains(&wid));
+        assert!(!snap.contains("\"operations\""));
+
+        let b_name = cfg_a.members.iter().find(|m| m.id == "B").unwrap().name.clone();
+
+        // continueWork succeeds while version matches what was shown in snapshot_for_turn.
+        let ok_reply = control(
+            &json!({"input":{"pass":false,"message":"请继续完善","members":[&b_name],"continueWork":wid}}),
+            true,
+            &cfg_a.members,
+            "A",
+            &owner2,
+        )
+        .expect("continueWork should succeed on matching version");
+        assert!(ok_reply.continuation.is_some());
+
+        // Concurrent modification bumps updated version; owner2 has NOT refreshed via group_work(list) -> rejected!
+        db(&core)
+            .unwrap()
+            .execute("UPDATE group_work SET updated=updated+1 WHERE id=?1", [&wid])
+            .unwrap();
+        let Err(err) = control(
+            &json!({"input":{"pass":false,"message":"请继续完善","members":[&b_name],"continueWork":wid}}),
+            true,
+            &cfg_a.members,
+            "A",
+            &owner2,
+        ) else {
+            panic!("expected version conflict");
+        };
+        assert!(err.contains("工作已变化"), "expected version conflict, got: {err}");
+
+        // Refreshing via group_work(list) updates review_versions and succeeds again.
+        work::manage(&owner2, &json!({"id":"list-1","input":{"action":"list"}})).unwrap();
+        let ok_after_list = control(
+            &json!({"input":{"pass":false,"message":"请继续完善","members":[&b_name],"continueWork":wid}}),
+            true,
+            &cfg_a.members,
+            "A",
+            &owner2,
+        );
+        assert!(ok_after_list.is_ok());
+
+        // External participant roster text is still produced via participation::roster_text.
+        db(&core)
+            .unwrap()
+            .execute(
+                "INSERT INTO external_participants(id,target,source,member,name,can_read,can_send,can_delegate,after_seq)
+                 VALUES('ext-1',?1,'another','member-ext','外部协作者',1,1,1,0)",
+                [&sid],
+            )
+            .unwrap();
+        let roster = participation::roster_text(&owner2).unwrap().expect("roster note");
+        assert!(roster.contains("外部协作者"));
+        owner2.finish();
+    }
+
+    #[test]
+    fn stage_n_cache_guard_anomaly_storm_and_local_model_immunity() {
+        let window = 100_000;
+
+        // 1) Local non-caching model: 40 large-context turns with cacheHitRatio=null -> ZERO anomaly, ZERO stop.
+        let mut local_guard = CacheGuard::default();
+        for _ in 0..40 {
+            let rec = json!({
+                "budget": {"localInputTokens": 80_000},
+                "prefixChangeReason": Value::Null,
+                "cacheMetrics": {
+                    "uncachedInputTokens": 80_000,
+                    "cacheReadInputTokens": Value::Null,
+                    "cacheCreationInputTokens": Value::Null,
+                    "cacheHitRatio": Value::Null
+                }
+            });
+            let (anomaly, stopped) = local_guard.observe(window, &rec);
+            assert!(anomaly.is_none());
+            assert!(!stopped);
+        }
+
+        // 2) Caching endpoint: 3 consecutive low-hit (<20%) large-context turns -> anomaly; > window*30 -> storm stop.
+        let mut guard = CacheGuard::default();
+        for i in 1..=2 {
+            let rec = json!({
+                "budget": {"localInputTokens": 80_000},
+                "prefixChangeReason": Value::Null,
+                "cacheMetrics": {"uncachedInputTokens": 80_000, "cacheReadInputTokens": 0, "cacheCreationInputTokens": 0, "cacheHitRatio": 0.0}
+            });
+            let (anomaly, stopped) = guard.observe(window, &rec);
+            assert!(anomaly.is_none(), "turn {i} should not alarm yet");
+            assert!(!stopped);
+        }
+        let low_rec = json!({
+            "budget": {"localInputTokens": 80_000},
+            "prefixChangeReason": Value::Null,
+            "cacheMetrics": {"uncachedInputTokens": 80_000, "cacheReadInputTokens": 1000, "cacheCreationInputTokens": 0, "cacheHitRatio": 0.012}
+        });
+        let (a3, s3) = guard.observe(window, &low_rec);
+        assert_eq!(a3.as_ref().unwrap()["kind"], "low_cache_hit_streak");
+        assert_eq!(a3.as_ref().unwrap()["consecutiveLowHit"], 3);
+        assert!(!s3);
+
+        // Push cumulative uncached past window * 30 (3_000_000) -> triggers cache_miss_storm_stopped.
+        let mut storm_triggered = false;
+        for _ in 0..40 {
+            let (anom, stopped) = guard.observe(window, &low_rec);
+            if stopped {
+                assert_eq!(anom.unwrap()["kind"], CACHE_MISS_STORM_STOPPED);
+                storm_triggered = true;
+                break;
+            }
+        }
+        assert!(storm_triggered, "storm guard must stop once cumulative uncached > window * 30");
     }
 }

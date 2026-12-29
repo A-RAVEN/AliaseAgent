@@ -486,7 +486,16 @@ pub(in crate::native) fn snapshot_at(
         }
     };
     let usage: Value = serde_json::from_str(&data)?;
-    for k in ["actualInputTokens", "source", "reason"] {
+    for k in [
+        "actualInputTokens",
+        "source",
+        "reason",
+        "cacheMetrics",
+        "prefixHash",
+        "prefixChanged",
+        "prefixChangeReason",
+        "cacheAnomaly",
+    ] {
         v["breakdown"][k] = usage[k].clone();
     }
     Ok(Some(v))

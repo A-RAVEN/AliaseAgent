@@ -30,6 +30,7 @@ describe('userError 统一错误格式化', () => {
       'execution_grant_expired',
       'protocol_corrections_exhausted',
       'tool_recovery_blocked',
+      'cache_miss_storm_stopped',
       'group_work_runner_incompatible',
       'owner_required',
       'no_speaker',

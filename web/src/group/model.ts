@@ -49,7 +49,7 @@ export interface GroupSplit {
  * `null` 同时表示「读取失败」与「没有已保存的上下文」，界面无法区分；四态把
  * 错误与空明确分开：`error` 显示可重试提示，`empty` 才显示「没发过言」。
  */
-export type MemberSnapshotState = Pick<GroupViewResult, 'compactionWarning' | 'recentCompactions'> & (
+export type MemberSnapshotState = Pick<GroupViewResult, 'compactionWarning' | 'compactionLastError' | 'recentCompactions'> & (
   | { status: 'loading'; snapshot: null; error: null }
   | { status: 'empty'; snapshot: null; error: null; lastUsage?: GroupViewResult['lastUsage'] }
   | { status: 'ok'; snapshot: SnapshotEventData; error: null }
@@ -58,9 +58,25 @@ export type MemberSnapshotState = Pick<GroupViewResult, 'compactionWarning' | 'r
   // 假快照，显示核心给的同一句说明。
   | { status: 'external'; snapshot: null; error: null; note: string });
 
+export function formatCompactionLastError(
+  err: NonNullable<GroupViewResult['compactionLastError']>,
+): string {
+  const outcome = err.outcome ?? null;
+  const reason = err.reason ?? null;
+  const primary =
+    outcome && outcome !== 'validated'
+      ? reason && reason !== 'confirmed'
+        ? `${outcome}（${reason}）`
+        : outcome
+      : (reason ?? '未知错误');
+  const marker = err.firstMarkerKind ? ` · ${err.firstMarkerKind}` : '';
+  return `最近压缩失败（${err.purpose?.toUpperCase() ?? 'L1'}）：${primary}${marker}`;
+}
+
 /** `group.view` → 界面四态（+ 外部占位）。 */
 export function snapshotStateFromView(view: {
   compactionWarning?: string;
+  compactionLastError?: GroupViewResult['compactionLastError'];
   recentCompactions?: GroupViewResult['recentCompactions'];
   lastUsage?: GroupViewResult['lastUsage'];
   snapshot: SnapshotEventData | null;
@@ -75,8 +91,11 @@ export function snapshotStateFromView(view: {
       note: view.note ?? '上下文由外部 harness 的原生 thread 管理。',
     };
   }
-  const summary = { ...(view.recentCompactions && { recentCompactions: view.recentCompactions }),
-    ...(view.compactionWarning && { compactionWarning: view.compactionWarning }) };
+  const summary = {
+    ...(view.recentCompactions && { recentCompactions: view.recentCompactions }),
+    ...(view.compactionWarning && { compactionWarning: view.compactionWarning }),
+    ...(view.compactionLastError && { compactionLastError: view.compactionLastError }),
+  };
   return view.snapshot
     ? { ...summary, status: 'ok', snapshot: view.snapshot, error: null }
     : { ...summary, status: 'empty', snapshot: null, error: null, ...(view.lastUsage ? { lastUsage: view.lastUsage } : {}) };

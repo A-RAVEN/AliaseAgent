@@ -393,6 +393,24 @@ export interface Message {
   visibility: 'public' | 'private-to-author';
 }
 
+export interface CacheMetrics {
+  uncachedInputTokens?: number | null;
+  cacheReadInputTokens?: number | null;
+  cacheCreationInputTokens?: number | null;
+  cacheHitRatio?: number | null;
+}
+
+export interface CacheAnomaly {
+  kind?: string;
+  consecutiveLowHit?: number;
+  lastCacheHitRatio?: number | null;
+  overallCacheHitRatio?: number | null;
+  cumulativeUncachedInputTokens?: number;
+  windowTokens?: number;
+  prefixChangeReason?: string | null;
+  stopped?: boolean;
+}
+
 export interface UsageDetail {
   estimatedInputTokens?: number;
   calibrationTokens?: number;
@@ -402,6 +420,11 @@ export interface UsageDetail {
   source?: string | null;
   reason?: string;
   usedTokens: number;
+  cacheMetrics?: CacheMetrics | null;
+  prefixHash?: string | null;
+  prefixChanged?: boolean;
+  prefixChangeReason?: string | null;
+  cacheAnomaly?: CacheAnomaly | null;
 }
 
 export interface ContextBreakdown extends UsageDetail {
@@ -1194,6 +1217,15 @@ export interface GroupChainResult {
 /** `group.view` 的结果形状：没有已保存的上下文时 `snapshot` 为 null。 */
 export interface GroupViewResult {
   compactionWarning?: string;
+  compactionLastError?: {
+    attemptId?: string;
+    purpose?: string;
+    status?: string;
+    outcome?: string | null;
+    reason?: string | null;
+    firstMarkerKind?: string | null;
+    finishedAt?: number | null;
+  } | null;
   recentCompactions?: Array<{
     level: number; template: string; model: string; version: string; currentVersion: string;
     accepted: boolean; generationTokens: number; actualOutputTokens: number | null;

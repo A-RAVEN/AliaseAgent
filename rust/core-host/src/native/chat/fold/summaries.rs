@@ -247,7 +247,7 @@ fn batch<'a>(
         .unwrap_or_default();
     let instruction = if turn.member().is_some() {
         system.push('\n');
-        if matches!(cfg.compaction, Ok(Some(_))) && !authors.names.contains_key("A") {
+        if !authors.names.contains_key("A") {
             system.push_str("输出简洁 Markdown，禁止 JSON 和外层代码围栏。本段没有经确认的本人行动。禁止使用任何作者标记。其他人保留原署名，用户写用户，不得把用户决定归给成员。引语、路径及代码保持原样。");
         } else {
             system.push_str(&authors.instructions());

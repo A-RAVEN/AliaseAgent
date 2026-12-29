@@ -367,6 +367,67 @@ pub(super) fn handle(core: &Core, method: &str, p: &Value) -> RpcResult {
                 if !recent.is_empty() {
                     out["recentCompactions"] = json!(recent);
                 }
+                let last_compaction = db
+                    .query_row(
+                        "SELECT attempt_id, status, record FROM gateway_attempts
+                         WHERE session_id=?1 AND member_id=?2
+                           AND json_extract(record,'$.purpose') IN ('l1','l2')
+                         ORDER BY ordinal DESC LIMIT 1",
+                        params![id, member],
+                        |r| {
+                            Ok((
+                                r.get::<_, String>(0)?,
+                                r.get::<_, String>(1)?,
+                                r.get::<_, String>(2)?,
+                            ))
+                        },
+                    )
+                    .optional()?;
+                if let Some((attempt_id, status, raw)) = last_compaction
+                    && let Ok(v) = serde_json::from_str::<Value>(&raw)
+                {
+                    let outcome = v["compaction"]["outcome"].as_str();
+                    let publish_error = v["compaction"]["publishError"].as_str();
+                    let bad_outcome = matches!(
+                        outcome,
+                        Some(
+                            "unsafe_tag"
+                                | "invalid_identity"
+                                | "empty"
+                                | "forbidden_tool"
+                                | "incomplete"
+                                | "repair_failed"
+                        )
+                    );
+                    if status != "completed" || bad_outcome || publish_error.is_some() {
+                        let first_marker = if outcome == Some("unsafe_tag") {
+                            db.query_row(
+                                "SELECT json_extract(payload,'$.text') FROM compaction_parts
+                                 WHERE session_id=?1 AND member_id=?2 AND attempt_id=?3 AND fingerprint=?4",
+                                params![
+                                    id,
+                                    member,
+                                    &attempt_id,
+                                    v["compaction"]["fingerprint"].as_str()
+                                ],
+                                |r| r.get::<_, String>(0),
+                            )
+                            .optional()?
+                            .map(|body| chat::first_marker_kind(&body))
+                        } else {
+                            None
+                        };
+                        out["compactionLastError"] = json!({
+                            "attemptId": attempt_id,
+                            "purpose": v["purpose"],
+                            "status": status,
+                            "outcome": outcome,
+                            "reason": publish_error.or_else(|| v["reason"].as_str()),
+                            "firstMarkerKind": first_marker,
+                            "finishedAt": v["finishedAt"],
+                        });
+                    }
+                }
             }
             Ok(out)
         }

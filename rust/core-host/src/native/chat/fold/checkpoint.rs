@@ -116,6 +116,100 @@ pub(super) fn outcome(turn: &Turn, id: &str, status: &str) -> Result<(), RpcErro
     Ok(())
 }
 
+pub(super) fn publish_error(turn: &Turn, ids: &[String], message: &str) {
+    let Ok(conn) = db(&turn.core) else {
+        return;
+    };
+    for id in ids {
+        let _ = conn.execute(
+            "UPDATE gateway_attempts SET record=json_set(record,'$.compaction.publishError',?1)
+             WHERE attempt_id=?2 AND session_id=?3 AND member_id IS ?4",
+            params![message, id, turn.sid, turn.member()],
+        );
+    }
+}
+
+/// Checks whether a previously reserved L1 batch still has a valid, publishable
+/// local checkpoint (so transient publish failures keep 0-token local reuse),
+/// while permanently unpublishable/orphaned/terminal-rejected reservations are
+/// skipped during planning without relaxing Stage A `summary_inputs` exclusivity.
+pub(super) fn can_publish_reserved(
+    turn: &Turn,
+    purpose: &str,
+    rows: &[Value],
+) -> Result<bool, RpcError> {
+    if rows.is_empty() {
+        return Ok(false);
+    }
+    let conn = db(&turn.core)?;
+    let member = turn.member().unwrap_or("");
+    let mut attempt_id: Option<String> = None;
+    let mut fingerprint: Option<String> = None;
+    for row in rows {
+        let source = row["id"].to_string();
+        let entry: Option<(String, String)> = conn
+            .query_row(
+                "SELECT attempt, fingerprint FROM summary_inputs
+                 WHERE session_id=?1 AND member=?2 AND purpose=?3 AND source=?4 AND incomplete=0",
+                params![turn.sid, member, purpose, source],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .optional()?;
+        let Some((att, fp)) = entry else {
+            return Ok(false);
+        };
+        if let Some(ref prev_att) = attempt_id {
+            if prev_att != &att || fingerprint.as_deref() != Some(fp.as_str()) {
+                return Ok(false);
+            }
+        } else {
+            attempt_id = Some(att);
+            fingerprint = Some(fp);
+        }
+    }
+    let (Some(att), Some(fp)) = (attempt_id, fingerprint) else {
+        return Ok(false);
+    };
+    let reserved_count: i64 = conn.query_row(
+        "SELECT count(*) FROM summary_inputs
+         WHERE session_id=?1 AND member=?2 AND purpose=?3 AND attempt=?4 AND incomplete=0",
+        params![turn.sid, member, purpose, att],
+        |r| r.get(0),
+    )?;
+    if reserved_count as usize != rows.len() {
+        return Ok(false);
+    }
+    let status_and_outcome: Option<(String, Option<String>)> = conn
+        .query_row(
+            "SELECT a.status, json_extract(a.record,'$.compaction.outcome')
+             FROM compaction_parts p
+             JOIN gateway_attempts a ON a.attempt_id=p.attempt_id
+             WHERE p.fingerprint=?1 AND p.session_id=?2 AND p.member_id IS ?3
+               AND p.attempt_id=?4 AND a.session_id=p.session_id AND a.member_id IS p.member_id",
+            params![fp, turn.sid, turn.member(), att],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .optional()?;
+    let Some((status, outcome)) = status_and_outcome else {
+        return Ok(false);
+    };
+    if status != "completed" {
+        return Ok(false);
+    }
+    Ok(!matches!(
+        outcome.as_deref(),
+        Some(
+            "unsafe_tag"
+                | "invalid_identity"
+                | "empty"
+                | "forbidden_tool"
+                | "no_gain"
+                | "repair_failed"
+                | "incomplete"
+        )
+    ))
+}
+
 pub(super) fn prior_references(turn: &Turn, rows: &[Value]) -> Result<Option<Vec<i64>>, RpcError> {
     let Some(first) = rows.first() else {
         return Ok(None);
@@ -406,6 +500,56 @@ mod exclusivity {
             reserve(&b, purpose, &source(3, 4), "independent", "attempt-5").unwrap();
             b.finish();
         }
+    }
+
+    #[tokio::test]
+    async fn can_publish_reserved_distinguishes_reusable_checkpoint_from_orphaned_or_rejected() {
+        let root = Scratch::new();
+        let core = fixture::core(&root.0);
+        let sid = tracked_group(&core);
+        let t = work_turn(&core, &sid, "A");
+        let rows = [json!({"id": "row-10"}), json!({"id": "row-11"})];
+        let source = json!([[["row-10", "p1"], ["row-11", "p2"]]]);
+
+        // 1) Orphaned reservation (no compaction_parts row): MUST return false.
+        reserve(&t, "l1", &source, "fp-orphan", "att-orphan").unwrap();
+        assert!(!can_publish_reserved(&t, "l1", &rows).unwrap());
+
+        // 2) Valid completed checkpoint (transient publish failure): MUST return true for exact slice, false for partial slice.
+        let rows_ok = [json!({"id": "row-20"}), json!({"id": "row-21"})];
+        let source_ok = json!([[["row-20", "p1"], ["row-21", "p2"]]]);
+        reserve(&t, "l1", &source_ok, "fp-ok", "att-ok").unwrap();
+        {
+            let conn = db(&core).unwrap();
+            conn.execute(
+                "INSERT INTO gateway_attempts(attempt_id,session_id,member_id,client_send_id,run_id,status,record)
+                 VALUES('att-ok',?1,'A','cs','run','completed',?2)",
+                params![sid, json!({"purpose":"l1","compaction":{"outcome":"validated","publishError":"transient"}}).to_string()],
+            )
+            .unwrap();
+            let payload = json!({"text":"valid summary","cost":10,"truncated":false}).to_string();
+            let checksum = digest(&json!(["fp-ok", "att-ok", payload]));
+            conn.execute(
+                "INSERT INTO compaction_parts(fingerprint,session_id,member_id,attempt_id,payload,checksum)
+                 VALUES('fp-ok',?1,'A','att-ok',?2,?3)",
+                params![sid, payload, checksum],
+            )
+            .unwrap();
+        }
+        assert!(can_publish_reserved(&t, "l1", &rows_ok).unwrap());
+        assert!(!can_publish_reserved(&t, "l1", &rows_ok[..1]).unwrap());
+
+        // 3) Terminal rejected checkpoint (unsafe_tag): MUST return false.
+        {
+            let conn = db(&core).unwrap();
+            conn.execute(
+                "UPDATE gateway_attempts SET record=json_set(record,'$.compaction.outcome','unsafe_tag') WHERE attempt_id='att-ok'",
+                [],
+            )
+            .unwrap();
+        }
+        assert!(!can_publish_reserved(&t, "l1", &rows_ok).unwrap());
+        t.finish();
     }
 
     #[tokio::test]

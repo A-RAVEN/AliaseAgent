@@ -29,6 +29,8 @@ pub struct GatewayRequest {
     pub thinking_mode: Option<String>,
     pub thinking_effort: Option<String>,
     pub max_tokens: Option<i64>,
+    #[serde(default)]
+    pub user_id: Option<String>,
 }
 
 #[derive(Debug, PartialEq, Serialize)]
@@ -277,6 +279,7 @@ impl Drop for GatewayCall {
 struct NativeRequest {
     args: [CString; 8],
     max_tokens: i64,
+    user_id: Option<CString>,
 }
 
 impl TryFrom<GatewayRequest> for NativeRequest {
@@ -317,8 +320,18 @@ impl TryFrom<GatewayRequest> for NativeRequest {
                     "gateway request contained a NUL",
                 )
             })?;
+        let user_id = match request.user_id {
+            Some(ref value) if !value.is_empty() => Some(CString::new(value.as_str()).map_err(|_| {
+                io::Error::new(
+                    io::ErrorKind::InvalidInput,
+                    "gateway user_id contained a NUL",
+                )
+            })?),
+            _ => None,
+        };
         Ok(Self {
             max_tokens: request.max_tokens.unwrap_or_default(),
+            user_id,
             args: args
                 .try_into()
                 .map_err(|_| io::Error::other("invalid gateway request shape"))?,
@@ -470,6 +483,7 @@ unsafe extern "C" fn on_done(
 type BodyCallback=unsafe extern "C" fn(*mut c_void,i32,*const c_char,u64)->i32;
 type BindWriter=unsafe extern "C" fn(*mut c_void,BodyCallback,*mut c_void);
 type Observe = unsafe extern "C" fn(*mut c_void, Stream, *mut c_void);
+type SetUserId = unsafe extern "C" fn(*mut c_void, *const c_char);
 type Create = unsafe extern "C" fn() -> *mut c_void;
 type Destroy = unsafe extern "C" fn(*mut c_void);
 type Cancel = unsafe extern "C" fn(*mut c_void, i32);
@@ -502,6 +516,7 @@ struct NativeApi {
     send: SendMessage,
     bind_writer: Option<BindWriter>,
     observe: Option<Observe>,
+    set_user_id: Option<SetUserId>,
     #[cfg(windows)]
     _library: Arc<windows::Library>,
 }
@@ -546,6 +561,9 @@ impl NativeTransport {
                     on_upload,
                     std::ptr::from_ref(state).cast_mut().cast(),
                 );
+            }
+            if let (Some(setter), Some(uid)) = (self.api.set_user_id, request.user_id.as_ref()) {
+                setter(self.handle.as_ptr(), uid.as_ptr());
             }
             (self.api.send)(
                 self.handle.as_ptr(),
@@ -677,6 +695,10 @@ mod windows {
                     .symbol(c"observe_gateway_upload")
                     .ok()
                     .map(|f| unsafe { std::mem::transmute::<FARPROC, Observe>(f) }),
+                set_user_id: library
+                    .symbol(c"set_gateway_user_id")
+                    .ok()
+                    .map(|f| unsafe { std::mem::transmute::<FARPROC, SetUserId>(f) }),
                 _library: library,
             })
         }
@@ -914,6 +936,7 @@ pub(crate) mod tests {
             thinking_mode: None,
             thinking_effort: None,
             max_tokens: None,
+            user_id: None,
         }
     }
 

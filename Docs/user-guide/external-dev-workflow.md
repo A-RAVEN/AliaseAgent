@@ -167,9 +167,29 @@ $OutputEncoding = [System.Text.UTF8Encoding]::new($false)
   "pendingDirectOperations": [],
   "requestedRequestId": "...",
   "delegation": {"requestId": "...", "clientRequestId": "...", "clientSendId": "...", "groupId": "...", "status": "running"},
-  "task": {"clientSendId": "...", "status": "running", "pages": 1, "publicMessageCount": 2, "toolSummaryCount": 3, "workEventCount": 1, "nextCursor": null, "truncated": false}
+  "task": {
+    "clientSendId": "...",
+    "status": "running",
+    "pages": 1,
+    "publicMessageCount": 2,
+    "toolSummaryCount": 3,
+    "workEventCount": 1,
+    "nextCursor": null,
+    "truncated": false,
+    "metering": {
+      "requests": 5,
+      "uncached_input_tokens": 1200,
+      "cache_read_input_tokens": 180000,
+      "cache_creation_input_tokens": 12000,
+      "cache_hit_ratio": 0.9317,
+      "prefix_changes": 1,
+      "cacheAnomaly": null
+    }
+  }
 }
 ```
+
+- **实时与终态缓存计量（`task.metering` / `cacheAnomaly`）**：`group.task.get`（本机管理通道，非 `publicOnly`）直接聚合 `gateway_attempts`，在任务运行中与终态均返回 `uncached_input_tokens`、`cache_read_input_tokens`、`cache_creation_input_tokens`、`cache_hit_ratio`、`prefix_changes` 与 `cacheAnomaly`；若触发连续大上下文低命中告警或 `cache_miss_storm_stopped` 可恢复保护中止，会在 `task.cacheAnomaly` 中直接透出（未上报缓存字段的本地非缓存模型保持 `cache_hit_ratio: null`，不触发误报）。
 
 - **重启阻塞诊断在 `executions[]` 的同一条记录行内判定**（绝不跨行聚合）：`decision=="started" && live==false && endReason=="core_restarted"` → `restartBlocked: true`；`decision=="unknown"`（重启时视频工具转未知）→ `hasUnknownOperation: true`。历史重启已核销（`decision=="operator_reconciled"`）而当前有新执行 `live: true` 在跑时**不会误报** `restartBlocked`。
 - 两者任一为真时附带标准核销模板 `resolveHint`：`params` 严格为 `group.work.resolve` 必填键 `{groupId, id, requestId}`（`requestId` 为本轮新幂等键占位，`executionIds` 仅作只读上下文）。`group.work.resolve` 只解除重启残留占用、保留任务归属，不会自动撤销正式工单。
@@ -181,7 +201,7 @@ $OutputEncoding = [System.Text.UTF8Encoding]::new($false)
 ```
 
 - 支持 `--request-id`（自动经 `group.delegation.get` / `participant receipt` 解析对应的 `clientSendId`）、`--send-id` 或按群查询最近公开消息（`--limit` 默认 20）。
-- 返回结构化 `{groupId, requestId, clientSendId, status, works, publicMessages}`。
+- 返回结构化 `{groupId, requestId, clientSendId, status, works, publicMessages, metering}`（当解析到 `clientSendId` 时一并透出缓存命中率、未命中输入与前缀变动计量；存在缓存异常时同步附带 `cacheAnomaly`）。
 
 ## 3. 显式 `participant receipt` 的 `delivery` 摘要
 

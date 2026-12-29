@@ -748,8 +748,11 @@ async fn unclaimed_prompt_uses_committed_open_work_and_a_fresh_owner_step() {
     let mut tools = json!([]);
     work::configure(&back, &mut system, &mut tools).unwrap();
     speech::configure(&mut system, &mut tools);
-    assert!(system.contains("stock") && system.contains("orders"));
+    assert!(!system.contains("stock") && !system.contains("orders") && !system.contains("operations"));
     assert!(!system.contains("本次待认领工作"));
+    let snapshot = work::snapshot_for_turn(&back).unwrap().unwrap();
+    assert!(snapshot.contains("stock") && snapshot.contains("orders"));
+    assert!(!snapshot.contains("\"operations\""));
     assert!(work::closing_ids(&back).unwrap().is_empty());
     let cfg = model::Config::load(&core,&sid,Some("A")).unwrap();
     work::surface(&mut back.clone(), &cfg, &mut system,&mut tools).unwrap();

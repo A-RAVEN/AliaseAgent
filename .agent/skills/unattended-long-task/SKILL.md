@@ -19,6 +19,7 @@ metadata:
 2. **严禁对 `--profile daily` 传入 `--auto-start-background`**：日常正式版（`--profile daily`，数据根 `%USERPROFILE%\.aliasagent`）只允许只读探测 `core.ping` —— 已运行才复用，未运行绝不拉起。
 3. **严禁删除、清空、隐藏、归档或迁移开发版聊天**：测试群、真实提问、失败与重试记录都必须留在唯一开发版（`--profile dev`，数据根 `%USERPROFILE%\.aliasagent-dev`）。
 4. **无人值守期间严禁触发用户登录或任何弹窗**：需要凭据、授权或前台交互时停下来如实报告，绝不代替用户确认。
+5. **严禁无保护异步等待（防 Agent 静默卡死）**：不得改动应用自身合理的阻塞/stdin 语义来掩盖 Agent 问题；Agent 侧必须守住三条铁律：① 所有非 daemon `run_command` 一律显式传入 `NotificationTimeoutSeconds`（短命令 30–60 秒、构建/测试 180–300 秒）；② 凡调用读取 stdin 的 CLI 且无正文时，一律显式传 `--empty` 或管道输入（如 `'{}' |`）；③ 凡结束回合等待任何后台命令或子 Agent 时，必须同时挂一个 `schedule(DurationSeconds=180..300, TimerCondition="any")` 一次性看门狗定时器（正常返回自动取消，异常卡死则在 3–5 分钟内强制唤醒核查并止损）。
 
 ## 纯 CLI 标准委派模板
 

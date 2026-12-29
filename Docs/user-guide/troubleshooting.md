@@ -38,6 +38,8 @@ Windows 上就是 `C:\Users\你的名字\.aliasagent\logs\sidecar.log`。应用�
 | 模型完全不知道有浏览器工具 | 启动探测没通过（缺 Playwright / 没有可用的 Edge 或 Chromium） | 装好后重启应用。详见 [浏览器工具](tools-browser.md) |
 | 弹出一个浏览器窗口自己在动 | 模型在用浏览器工具，**设计如此** | 不用管，也别手动关那个窗口（关了下一步会重开） |
 | 对话越来越短、前面出现 `## 更早上下文(压缩xN,非用户发言)` 这样的开头 | 长对话被压缩了，老内容换成了摘要 | 正常行为；想少压就调大 `compaction_threshold_percent`。详见 [上下文压缩](context-compaction.md) |
+| 回复中断并提示「检测到连续缓存未命中并超出安全保护阈值，已主动暂停本轮」（`cache_miss_storm_stopped`） | 某次大上下文运行在支持缓存计数的端点上连续缓存未命中且累计未命中输入超过安全保护阈值，核心主动中止以防雪崩扣费 | 历史记录、已完成工作与上下文压缩均已完整保留；请通过 `context.usage.list` 或成员「真实上下文」核对 `prefixChanged`/`prefixChangeReason`/`cacheMetrics` 与上游缓存路由后重试 |
+| 成员上下文视图显示「最近压缩失败」或 `group.view` 返回 `compactionLastError` | 最近一次 L1/L2 摘要在校验（如说话人标记非法）或发布阶段失败 | 核对 `compactionLastError.outcome`/`reason`/`firstMarkerKind` 与 `context.usage.list` 原件；系统保留完整原文，不会重复扣费重跑已预留区间 |
 | 日志里一行 `compaction_threshold_percent=... is absent or not an integer in 1..100 — using the default 25% ...` | 这个键的值不合法，按 25% 走了 | 改成 1 到 100 的整数 |
 | 日志里 `browser_available probe failed: ...` | 启动时探测浏览器环境时抛了异常 | 按后面的异常信息查；四个浏览器工具这次不会出现 |
 | 日志里 `Search infra init failed` / `Failed to parse search config: ...` | `search` 这一块的配置有问题 | 对照 [配置](configuration.md) 检查 `search` 段 |

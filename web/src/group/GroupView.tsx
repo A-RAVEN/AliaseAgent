@@ -55,6 +55,7 @@ import type { ReadToolImage } from '../components/ToolCard';
 import {
   chainIsRunning,
   externalEffortOptions,
+  formatCompactionLastError,
   kDefaultMaxReactionRounds,
   kMaxMaxReactionRounds,
   kMinMaxReactionRounds,
@@ -2155,6 +2156,11 @@ export function GroupView({
                   setJump({seq});
                 }} />}
               {snapshotState?.compactionWarning && <p role="alert">{snapshotState.compactionWarning}</p>}
+              {snapshotState?.compactionLastError && (
+                <p data-testid="member-compaction-last-error" className="mb-1 text-xs text-warn [overflow-wrap:anywhere]">
+                  {formatCompactionLastError(snapshotState.compactionLastError)}
+                </p>
+              )}
               {!!snapshotState?.recentCompactions?.length && <details><summary>压缩记录</summary>
               {snapshotState?.recentCompactions?.map(item => (
                 <p key={item.level} className="mb-1 text-xs text-muted [overflow-wrap:anywhere]">

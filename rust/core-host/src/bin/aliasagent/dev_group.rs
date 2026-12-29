@@ -1411,6 +1411,7 @@ where
     let mut cursor: Option<i64> = None;
     let mut pages = 0usize;
     let mut status = Value::Null;
+    let mut metering = Value::Null;
     let mut public_messages = 0u64;
     let mut tool_summaries = 0u64;
     let mut work_events = 0u64;
@@ -1430,6 +1431,12 @@ where
         if status.is_null() {
             status = page["status"].clone();
         }
+        if metering.is_null()
+            && let Some(m) = page.get("metering")
+            && !m.is_null()
+        {
+            metering = m.clone();
+        }
         public_messages += array_len(&page, "publicMessages");
         tool_summaries += array_len(&page, "toolSummaries");
         work_events += array_len(&page, "workEvents");
@@ -1447,7 +1454,7 @@ where
             }
         }
     }
-    Ok(json!({
+    let mut out = json!({
         "clientSendId": send_id,
         "status": status,
         "pages": pages,
@@ -1456,7 +1463,14 @@ where
         "workEventCount": work_events,
         "nextCursor": next_cursor,
         "truncated": truncated,
-    }))
+    });
+    if !metering.is_null() {
+        if metering["cacheAnomaly"].is_object() {
+            out["cacheAnomaly"] = metering["cacheAnomaly"].clone();
+        }
+        out["metering"] = metering;
+    }
+    Ok(out)
 }
 
 fn pick_delegation<'a>(lookup: &'a Value, group: &str, caller_id: Option<&str>) -> Option<&'a Value> {
@@ -1749,7 +1763,7 @@ pub(super) async fn run_summary(endpoint: &Endpoint, args: SummaryArgs) -> Resul
         .cloned()
         .unwrap_or_else(|| json!([]));
 
-    let (status, public_messages) = if let Some(send_id) = &resolved_send_id {
+    let (status, public_messages, metering) = if let Some(send_id) = &resolved_send_id {
         let task_resp = call(
             endpoint,
             "group.task.get",
@@ -1762,7 +1776,11 @@ pub(super) async fn run_summary(endpoint: &Endpoint, args: SummaryArgs) -> Resul
         } else {
             task_resp["status"].clone()
         };
-        (st, task_resp["publicMessages"].clone())
+        (
+            st,
+            task_resp["publicMessages"].clone(),
+            task_resp.get("metering").cloned().unwrap_or(Value::Null),
+        )
     } else {
         let query_resp = call(
             endpoint,
@@ -1771,17 +1789,24 @@ pub(super) async fn run_summary(endpoint: &Endpoint, args: SummaryArgs) -> Resul
             false,
         )
         .await?;
-        (delegation_status, query_resp["messages"].clone())
+        (delegation_status, query_resp["messages"].clone(), Value::Null)
     };
 
-    Ok(json!({
+    let mut out = json!({
         "groupId": args.group,
         "requestId": args.request_id,
         "clientSendId": resolved_send_id,
         "status": status,
         "works": works,
         "publicMessages": public_messages,
-    }))
+    });
+    if !metering.is_null() {
+        if metering["cacheAnomaly"].is_object() {
+            out["cacheAnomaly"] = metering["cacheAnomaly"].clone();
+        }
+        out["metering"] = metering;
+    }
+    Ok(out)
 }
 
 pub(super) async fn execute(endpoint: &Endpoint, args: &[String]) -> Result<u8> {

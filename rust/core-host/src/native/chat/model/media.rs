@@ -401,8 +401,10 @@ pub fn fit_media(cfg: &Config, system: &str, defs: &Value, messages: &mut [Value
 }
 
 pub(in crate::native::chat) fn wire_size(cfg:&Config,system:&str,defs:&Value,messages:&[Value])->Result<usize,RpcError>{
+    // Reserve the 35-byte scoped `aliasagent-<24hex>` user_id length so media
+    // budget matches the exact serialized `/v1/messages` envelope.
     let mut envelope = json!({"messages":[], "stream":true,"model":cfg.model,
-        "metadata":{"user_id":"aliasagent"},"tools":defs,"thinking":{"type":cfg.thinking}});
+        "metadata":{"user_id":"aliasagent-000000000000000000000000"},"tools":defs,"thinking":{"type":cfg.thinking}});
     if !system.is_empty() { envelope["system"] = json!(system); }
     if cfg.thinking == "adaptive" {
         envelope["thinking"]["display"] = json!("summarized");
@@ -668,6 +670,7 @@ async fn analyze(
             tools_json: None,
             thinking_mode: Some("disabled".into()),
             thinking_effort: None,
+            user_id: None,
         };
         authorized(turn, required(page, "videoId")?)?;
         let name=required(&blocks[0]["_video"], "tool")?;

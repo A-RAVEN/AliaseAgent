@@ -1255,6 +1255,36 @@ async fn dev_group_status_task_pagination_caps_and_marks_truncated() {
     assert_eq!(summary["status"], "completed");
 }
 
+#[tokio::test]
+async fn dev_group_status_surfaces_live_metering_and_cache_anomaly() {
+    let summary = dev_group::fetch_task_summary_with("g1", "send-live", move |method, _| async move {
+        assert_eq!(method, "group.task.get");
+        Ok(json!({
+            "status": "running",
+            "publicMessages": [],
+            "toolSummaries": [],
+            "workEvents": [],
+            "nextCursor": Value::Null,
+            "metering": {
+                "requests": 4,
+                "uncached_input_tokens": 500,
+                "cache_read_input_tokens": 99500,
+                "cache_creation_input_tokens": 0,
+                "cache_hit_ratio": 0.995,
+                "prefix_changes": 1,
+                "cacheAnomaly": {"kind": "low_cache_hit_streak", "consecutiveLowHit": 3, "stopped": false}
+            }
+        }))
+    })
+    .await
+    .unwrap();
+    assert_eq!(summary["metering"]["requests"], 4);
+    assert_eq!(summary["metering"]["uncached_input_tokens"], 500);
+    assert_eq!(summary["metering"]["cache_read_input_tokens"], 99500);
+    assert_eq!(summary["metering"]["prefix_changes"], 1);
+    assert_eq!(summary["cacheAnomaly"]["kind"], "low_cache_hit_streak");
+}
+
 #[test]
 fn dev_group_auto_start_background_flag_parses_all_six_subcommands_and_rejects_duplicates() {
     let open = dev_group::parse_open_args(&args(
