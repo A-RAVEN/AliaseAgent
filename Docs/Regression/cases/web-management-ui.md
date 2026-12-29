@@ -627,14 +627,14 @@
 
 ### S-eeb5c2b81f792d73.cac5a52f93461dc8 无归档群时侧栏不变；有归档群时可展开或经 `workspace.show` 打开回看并一键恢复
 
-**左侧会话列表提供按需展开的已归档群回看与恢复入口** · add-isolated-caller-group-lifecycle (ADDED)
+**左侧会话列表提供按需展开的已归档群回看与恢复入口** · 主规格
 
 - **WHEN** `archivedCount` 为 `0` 时渲染 `SessionList`，随后某外部调用者软归档其自建群使 `archivedCount` 变为 `1`，调用 `workspace.show { target: "group", id }` 选中该已归档群并随后点击「恢复到列表」
 - **THEN** `archivedCount == 0` 时侧栏不显示「已归档」区块；归档后底部出现「已归档（1）」，通过 `workspace.show` 选中后自动展开「已归档（1）」区并呈现完整历史、归档横幅及禁用的发送入口；点击「恢复到列表」调用 `group.restore` 后该群回到主列表且可正常继续对话
 
 ### S-c566879a00864cbb.9f97a1d177f59edc 外部调用者自建群展示创建者归属且设置菜单保持两项
 
-**左侧会话列表提供按需展开的已归档群回看与恢复入口** · add-isolated-caller-group-lifecycle (ADDED)
+**左侧会话列表提供按需展开的已归档群回看与恢复入口** · 主规格
 
 - **WHEN** 用户打开由外部调用者创建的群并检查全局设置菜单
 - **THEN** 群视图可见「由 `<调用者名>`（应用外）创建」标识，且左栏底部「设置」菜单仍严格保持「Provider 配置」「模板配置」两项

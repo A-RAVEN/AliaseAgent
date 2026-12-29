@@ -30,11 +30,11 @@
 
 ## 4. 唯一开发版真实用户路径验收（双独立调用者隔离 + 纯 CLI `workspace.show` 软归档/恢复实窗闭环）
 
-- [ ] 4.1 `[主 Agent：唯一开发版原地构建与实窗验收]` 原地更新唯一开发版 `rust/core-host/target/debug/aliasagent-core.exe`、`rust/core-host/target/debug/aliasagent.exe` 与 `web/dist`（严禁碰日常正式版、严禁删除开发版聊天），在 `DesktopMonitor` 实时 stderr 监听（`ALERTS=0`）下可见启动 `E:/Projects/AliasAgent/shell/dist/AliasAgent.Desktop.exe --profile dev`（`%USERPROFILE%\.aliasagent-dev`）：
+- [x] 4.1 `[主 Agent：唯一开发版原地构建与实窗验收]` 原地更新唯一开发版 `rust/core-host/target/debug/aliasagent-core.exe`、`rust/core-host/target/debug/aliasagent.exe` 与 `web/dist`（严禁碰日常正式版、严禁删除开发版聊天），在 `DesktopMonitor` 实时 stderr 监听（`ALERTS=0`）下可见启动 `E:/Projects/AliasAgent/shell/dist/AliasAgent.Desktop.exe --profile dev`（`%USERPROFILE%\.aliasagent-dev`）：
   - **多调用者授权与隔离实测**：使用两名真实独立调用者（Caller A 与 Caller B，复用既有已获准网关模型，零登录弹窗），经 `caller.policy.set` 为 Caller A 授予 `canCreateGroup=true`、`canArchiveOwnGroup=true`、`maxActiveGroups=2`、白名单目录 `E:\Projects\AliasAgent` 与白名单模板 `["general"]`；
   - **纯 CLI `templates` + `create` + 跨调用者拒斥 + 真实网关回复**：Caller A 运行 `aliasagent --profile dev participant templates` 核验仅见白名单模板，运行 `participant create` 建群 `阶段L3·多外部Agent隔离与归档实测群`（验证越界目录建群被拒），验证 Caller B 对该群 `read`/`post`/`delegate`/`archive` 全被拒且不泄存在性；Caller A 通过 `participant delegate` 触发真实网关回复并经 `group.view` / `message.query` 核对真实上下文原件；
   - **纯 CLI 驱动软归档与恢复双实窗截图闭环（零鼠标/零 UI 脚本）**：Caller A 调用 `participant archive` 软归档该群，核对 `session.list` 隐藏该群、`archivedCount >= 1`、配额减 1、继续 `post`/`delegate`/`group.send` 被拒且显式 `groupId` 的 `participant read` 与 `group.view` 无损可读；经纯 CLI `call workspace.show`（`{"target":"group","id":"<gid>"}`）自动展开「已归档」区并在主区打开该群呈现归档横幅与完整原件，只读截存 `build/history-review/stage-l3-archived.png`；随后经 `call group.restore` 恢复该群并核对主列表重新可见且历史完整（满足开发版聊天不隐藏留存红线），截存 `build/history-review/stage-l3-restored.png`，最后经 `core.shutdown` 优雅退出并确认端口 `16706` 释放。
 
 ## 5. 实施记录、独立后审与归档
 
-- [ ] 5.1 `[主 Agent：收口与独立复审]` 编写 `execution.md`（按 `unattended-long-task` 门禁完整填写「AliasAgent 委派核对表」、原群定位、双调用者测试证据、双实窗截图与限制），启动未参与实施的独立复审子 Agent 逐项核对原始需求、产物、真实验收证据与委派合规性；若存在缺陷先修复并复核，待独立后审返回 `VERDICT: PASS` 后执行 `openspec archive`，随后运行 `openspec validate --specs --strict`、`python scripts/sync_regression_cases.py --check`、`python scripts/check_native_sources.py` 并同步更新 `Docs/RoadMap.md` 与 `TODO.md`。
+- [x] 5.1 `[主 Agent：收口与独立复审]` 编写 `execution.md`（按 `unattended-long-task` 门禁完整填写「AliasAgent 委派核对表」、原群定位、双调用者测试证据、双实窗截图与限制），启动未参与实施的独立复审子 Agent 逐项核对原始需求、产物、真实验收证据与委派合规性；若存在缺陷先修复并复核，待独立后审返回 `VERDICT: PASS` 后执行 `openspec archive`，随后运行 `openspec validate --specs --strict`、`python scripts/sync_regression_cases.py --check`、`python scripts/check_native_sources.py` 并同步更新 `Docs/RoadMap.md` 与 `TODO.md`。

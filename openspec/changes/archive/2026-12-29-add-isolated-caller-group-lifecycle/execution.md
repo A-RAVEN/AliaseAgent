@@ -1,8 +1,8 @@
 # Execution Record — `add-isolated-caller-group-lifecycle`（阶段 L3）
 
-- **状态**：**受阻（未归档）** — 全部代码实现、单测、文档同步、全仓回归门禁、双调用者跨群隔离与纯 CLI 软归档/恢复实窗闭环（含发现并根因修复一处真实 GUI 实时归档同步缺陷）均已通过；**仅 Task `4.1` 中「Caller A 经 `participant delegate` 触发已获准网关模型真实回复」被上游 `magpie` 网关返回 `HTTP 402` 阻塞**。依据 `AGENTS.md` 诚实判定规则，整体未完成，保留未归档状态，禁止用本地小模型替代或跳过真实网关回复验收。
-- **日期**：`2026-12-29`
-- **基线提交**：`46d4b33`（`openspec: propose pre-reviewed Stage L3 isolated caller group lifecycle`）
+- **状态**：**已完成、独立后审 `4938b1ba` `VERDICT: PASS` 并归档** — 全部代码实现、单测、文档同步、全仓回归门禁、双调用者跨群隔离、纯 CLI 软归档/恢复实窗闭环及 Task `4.1` 真实网关回复补验（原 `HTTP 402` 首败已完整保留，待 `magpie` 恢复且阶段 N `f716ed1` 闭环后在同群完成补验）均已通过，独立后审复核 `VERDICT: PASS` 后执行 `openspec archive`。
+- **日期**：`2026-12-29`（首轮实现与首败留存 + 阶段 N `f716ed1` 归档后补验通过）
+- **基线提交**：`46d4b33`（立项）→ `45eca02`（阶段 L3 实现）→ `f716ed1`（阶段 N 归档后当前构建补验）
 - **环境**：唯一开发版 `E:\Projects\AliasAgent\shell\dist\AliasAgent.Desktop.exe --profile dev`（数据根 `%USERPROFILE%\.aliasagent-dev`，端口 `16706`）；日常正式版 `1.8.5` 未触碰且未启动。
 
 ---
@@ -27,8 +27,8 @@
 | `2.3` Rust 核心与 CLI 确定性单测 | `[AliasAgent 开发群]` | `b8f33007-2976-456a-926b-d6d944d8487b` | `d7b474cf` → `4935f7aa` (`stage-l3-batch1b-*`) | AliasAgent 开发群 | 无跳过 |
 | `2.4` 4 份用户文档同步 | `[AliasAgent 开发群]` | `b8f33007-2976-456a-926b-d6d944d8487b` | `864b609b` → `7e95f738` (`stage-l3-batch2-*`) | AliasAgent 开发群完成全部 4 份文档更新（`Wb446c1ee`）；主 Agent 补齐 `Wccc2275c` N2 的 3 句微调 | `W585224e7` 遇 `magpie` `HTTP 402` 中断后由主 Agent 补齐 3 句文档微调 |
 | `3.1`–`3.2` 全仓测试、保护边界与静态守卫 | `[主 Agent：全仓验证与门禁]` | — | — | 主 Agent | 属于主 Agent 门禁边界 |
-| `4.1` 唯一开发版原地构建与实窗验收 | `[主 Agent：唯一开发版原地构建与实窗验收]` | 实测群 `6a2dc51a-43b3-4482-b405-ebd2069ef4f7` | `stage-l3-accept-b698b269` / `d8737d94-a309-4834-83c1-54d33c20af0a` | 主 Agent（受 `magpie` `HTTP 402` 阻塞真实网关回复子项） | 属于主 Agent 实窗验收边界 |
-| `5.1` 记录、独立后审与归档 | `[主 Agent：收口与独立复审]` | — | — | 主 Agent + 独立后审子 Agent（待网关回复解除阻塞后再归档） | 属于主 Agent 边界 |
+| `4.1` 唯一开发版原地构建与实窗验收 | `[主 Agent：唯一开发版原地构建与实窗验收]` | 实测群 `6a2dc51a-43b3-4482-b405-ebd2069ef4f7` | 首败 `stage-l3-accept-b698b269` / `d8737d94`（`HTTP 402`）；补验 `stage-l3-real-gateway-verify-20261229` / `615b3096-bf95-410d-a946-568bd5f32b58`（`completed`） | 主 Agent（首败留存，阶段 N 闭环后同群补验通过） | 属于主 Agent 实窗验收边界 |
+| `5.1` 记录、独立后审与归档 | `[主 Agent：收口与独立复审]` | — | — | 主 Agent + 独立后审子 Agent `4938b1ba`（`VERDICT: PASS`） | 属于主 Agent 边界 |
 
 ---
 
@@ -55,7 +55,7 @@
 
 ---
 
-## 3. 唯一开发版真实用户路径验收证据与阻塞说明（Task `4.1` — BLOCKED on Gateway HTTP 402）
+## 3. 唯一开发版真实用户路径验收证据（Task `4.1` — PASSED，含首败留存与补验通过）
 
 - **实测实例**：`E:\Projects\AliasAgent\shell\dist\AliasAgent.Desktop.exe --profile dev`（数据根 `%USERPROFILE%\.aliasagent-dev`，全程实时 stderr 监听 **`DEV_ALERTS=0`**，优雅 `core.shutdown` 后 **`PORT_16706_AFTER=0`**）
 - **实测双独立调用者**：
@@ -90,9 +90,22 @@
   4. `MINOR`：修正 `GroupView.tsx` 与 `Participants.tsx` 两处关于核心层拦截范围的注释表述。
 - 修复后已重新通过全量 Web `tsc --noEmit && npm run build && npm test`（70 文件 / 784 用例全绿）与全量 Rust `cargo test --workspace`（554 用例全绿，0 警告），并交原独立后审子 Agent 复核。
 
-### 未通过 / 受阻项（真实上下文原件定位）
-- **受阻子项**：Task `4.1` 中「Caller A 通过 `participant delegate` 触发真实网关回复并经 `group.view` / `message.query` 核对真实上下文原件」。
-- **原件定位**：唯一开发版群 `6a2dc51a-43b3-4482-b405-ebd2069ef4f7`、`clientSendId=188d7ec4-eb03-4fcc-8080-51cf8be736a0`、`requestId=d8737d94-a309-4834-83c1-54d33c20af0a`、`triggerSeq=5813`、`memberId=abb0c96e-2cc2-4a7b-9e1e-a7a30fff1046`、`attemptId=b9736789-1d0d-466e-a0a6-e87be09dd32e-1`。
-- **原件报错（`group.task.get` 直读）**：
-  `gateway code=-1 stop=: API returned HTTP 402 (HTTP 402, content-type=application/json, end=http_error)`（`status=failed`, `stopReason=member_failed`, `total_tokens=0`）。
-- **结论与限制**：`magpie` 网关账户额度耗尽（HTTP 402），同一错误此前亦在开发群 `b8f33007` 的 `W585224e7` 尾部出现；且开发版配置中所有网关模板均指向 `magpie`，用户已明确禁止使用本地小模型替代网关测试。因此 Task `4.1` 判定为**受阻（未完全通过）**，Stage L3 保持**未归档**，待 `magpie` 额度恢复或用户指定替代已获准网关后补验该单笔真实网关回复，再完成归档。
+### 真实网关回复首败留存与补验通过记录（Task `4.1` — PASSED）
+
+- **首败留存（原记录完整保留，不覆盖）**：
+  - 原群 `6a2dc51a-43b3-4482-b405-ebd2069ef4f7`、`clientSendId=188d7ec4-eb03-4fcc-8080-51cf8be736a0`、`requestId=d8737d94-a309-4834-83c1-54d33c20af0a`、`triggerSeq=5813`、`memberId=abb0c96e-2cc2-4a7b-9e1e-a7a30fff1046`、`attemptId=b9736789-1d0d-466e-a0a6-e87be09dd32e-1`；
+  - 原件报错：`gateway code=-1 stop=: API returned HTTP 402 (HTTP 402, content-type=application/json, end=http_error)`（`status=failed`, `stopReason=member_failed`, `total_tokens=0`），系上游 `magpie` 额度耗尽导致。
+- **阶段 N 归档且 `magpie` 恢复后的同群真实网关补验（`2026-12-29` `f716ed1` 构建，PASSED）**：
+  - **运行二进制 SHA-256**：
+    - `E:\Projects\AliasAgent\rust\core-host\target\debug\aliasagent-core.exe`：`76F09958D3FAE98FECA217D09139E0846685649095CBC16DBFB8337805A9DE8E`
+    - `E:\Projects\AliasAgent\rust\core-host\target\debug\aliasagent.exe`：`3F75A025D54DBB78F227786EB2B9E2CC8088A5A44499B3657C1B44B02339E4F7`
+  - **实测实例与收尾**：唯一开发版 `E:\Projects\AliasAgent\shell\dist\AliasAgent.Desktop.exe --profile dev`（PID `42720`，核心 PID `12696`，数据根 `%USERPROFILE%\.aliasagent-dev`，端口 `16706`），全程实时 stderr 监听 **`DEV_ALERTS=0`**，经 `core.shutdown --empty` 优雅退出 **`EXIT=0`**，确认 `PROCS=0`、`PORT_16706_LISTEN=False`，原群保留在开发版活跃列表未删除/未隐藏。
+  - **Caller A `whoami` 确认**：`dcac17d0-fa47-4d83-bae8-346b767cbf23`（`Antigravity·F3验收`）返回 `capabilities={"activeOwnedGroups":1,"canArchiveOwnGroup":true,"canCreateGroup":true,"maxActiveGroups":2}`，且 `6a2dc51a-43b3-4482-b405-ebd2069ef4f7` 标注 `createdBySelf=true, delegate=true`。
+  - **纯 CLI `participant delegate` 真实网关委托与回执**：
+    - `clientRequestId=stage-l3-real-gateway-verify-20261229`、`clientSendId=8d9b1939-26b0-4830-a162-3671508d3bde`、`requestId=615b3096-bf95-410d-a946-568bd5f32b58`、`triggerSeq=5874`；
+    - `participant receipt` 返回 `status="completed"`, `delivery={"publicSeqs":[5880,5882],"works":[]}`；
+    - Caller A `participant read`（`afterSeq=5873`）读回 `seq=5874`（委托正文）及 `开发群主` 两条公开真实回复 `seq=5880`（`audience="group"`）与 `seq=5882`（`audience="user"`，基于只读核对 `tasks.md` / `execution.md` / `RoadMap.md` 拒绝签发口令且未改动任何文件）。
+  - **原群真实上下文与任务原件核对（`group.task.get` + `group.view`）**：
+    - `group.task.get`（`clientSendId=8d9b1939-26b0-4830-a162-3671508d3bde`）：`status="completed"`、`stopReason="all_passed"`、`evidenceCompleteness="complete"`、`model="deepseek/deepseek-flash"`（真实 `magpie` 网关）、`requests=7`、`tool_calls=11`（`group_read`/`list_dir`/`grep_file`/`glob_file`/`get_current_time`/`group_send` 全 `done`）、`input_tokens=13646`、`output_tokens=2867`、`total_tokens=16513`；同时验证阶段 N 计量生效：`prefix_changes=0`、`cache_read_input_tokens=57728`、`uncached_input_tokens=13646`、`cache_hit_ratio=0.8088`；
+    - `group.view`（`memberId=abb0c96e-2cc2-4a7b-9e1e-a7a30fff1046`）：`attemptId=1e1c4ffc-7318-4cd0-9680-30102f79ae43`（`capturedAt=2026-12-29T11:46:37.818127Z`），`actualInputTokens=15036`、`cacheReadInputTokens=14464`（末轮缓存命中 **96.20%**）、`source="messages.exclusive_proven.v1"`、`prefixChanged=false`。
+  - **结论**：Task `4.1` 全部子项（双调用者隔离、越界目录拒绝、纯 CLI 软归档/恢复双实窗闭环与 Caller A `participant delegate` 真实网关回复及真实上下文核对）现已 100% 通过。

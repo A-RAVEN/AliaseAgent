@@ -9,7 +9,7 @@
 | [agent-group-chat](cases/agent-group-chat.md) | 400 | 0 | 400 |
 | [agent-image-generation](cases/agent-image-generation.md) | 12 | 0 | 12 |
 | [agent-instance-overrides](cases/agent-instance-overrides.md) | 22 | 0 | 22 |
-| [agent-management-cli](cases/agent-management-cli.md) | 62 | 2 | 64 |
+| [agent-management-cli](cases/agent-management-cli.md) | 64 | 0 | 64 |
 | [agent-runtime](cases/agent-runtime.md) | 68 | 0 | 68 |
 | [agent-template-management](cases/agent-template-management.md) | 82 | 0 | 82 |
 | [agent-video-generation](cases/agent-video-generation.md) | 18 | 0 | 18 |
@@ -61,7 +61,7 @@
 | [image-budget](cases/image-budget.md) | 11 | 0 | 11 |
 | [image-input](cases/image-input.md) | 13 | 0 | 13 |
 | [image-read-tool](cases/image-read-tool.md) | 8 | 0 | 8 |
-| [independent-agent-access](cases/independent-agent-access.md) | 15 | 6 | 21 |
+| [independent-agent-access](cases/independent-agent-access.md) | 21 | 0 | 21 |
 | [integration-tests](cases/integration-tests.md) | 8 | 0 | 8 |
 | [keyboard-input-tests](cases/keyboard-input-tests.md) | 4 | 0 | 4 |
 | [live-test-visual-acceptance](cases/live-test-visual-acceptance.md) | 14 | 0 | 14 |
@@ -99,16 +99,16 @@
 | [tool-result-continuation](cases/tool-result-continuation.md) | 4 | 0 | 4 |
 | [truncation-visibility](cases/truncation-visibility.md) | 7 | 0 | 7 |
 | [unified-group-sessions](cases/unified-group-sessions.md) | 19 | 0 | 19 |
-| [user-documentation](cases/user-documentation.md) | 35 | 1 | 36 |
+| [user-documentation](cases/user-documentation.md) | 36 | 0 | 36 |
 | [video-understanding](cases/video-understanding.md) | 26 | 0 | 26 |
 | [visual-assertions](cases/visual-assertions.md) | 10 | 0 | 10 |
 | [visual-regression](cases/visual-regression.md) | 8 | 0 | 8 |
 | [web-chat-screen](cases/web-chat-screen.md) | 118 | 0 | 118 |
 | [web-core-shim](cases/web-core-shim.md) | 96 | 0 | 96 |
 | [web-fetch](cases/web-fetch.md) | 45 | 0 | 45 |
-| [web-management-ui](cases/web-management-ui.md) | 89 | 2 | 91 |
+| [web-management-ui](cases/web-management-ui.md) | 91 | 0 | 91 |
 | [web-search](cases/web-search.md) | 11 | 0 | 11 |
 | [widget-interaction-tests](cases/widget-interaction-tests.md) | 7 | 0 | 7 |
 | [widget-ui-tests](cases/widget-ui-tests.md) | 8 | 0 | 8 |
 | [windows-release-directory](cases/windows-release-directory.md) | 20 | 0 | 20 |
-| **合计** | 2953 | 21 | 2974 |
+| **合计** | 2964 | 10 | 2974 |
