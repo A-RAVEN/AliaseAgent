@@ -9,7 +9,7 @@
 
 ---
 
-## 当前主线执行队列（阶段 A → N，含阶段 G 探索）
+## 当前主线执行队列（阶段 A → O，含阶段 G 探索）
 
 - [x] **阶段 A**：[对话无损保存与 WIP 止血](openspec/changes/archive/2026-12-26-preserve-lossless-agent-history/tasks.md)（已通过开发版核心真实验收与独立后审并归档；全产品大回归解耦至阶段 D）。
 - [x] **阶段 B**：清理僵尸变更（`verify-group-work-before-completion`、`fix-member-mcp-registration` 已按 `--skip-specs` 归档），原题复测 `simplify-group-tools-from-chat-evidence` 6.2（B 通过，A/C1 仍失败故保留活跃），其余未放行变更如实保留开放。
@@ -37,6 +37,8 @@
 - [x] **阶段 M（已完成、独立后审 `9e7cd930` PASS 并归档）**：[彻底移除 `aliasagent mcp-server` 并落地纯 CLI 无人值守长任务 Skill](openspec/changes/archive/2026-12-28-remove-cli-mcp-server-and-add-unattended-cli-skill/execution.md)（全部 5/5 改动类任务由 AliasAgent 开发群 `40ffb576` 完成编码与群内审查，彻底删除 `mcp_server.rs` 与子命令，不动 MCP 客户端与 `/mcp/codex` 桥；双端 `unattended-long-task/SKILL.md` 与 `openspec-apply-change/SKILL.md` 逐字节同步；Rust 6-crate 542/542 0 警告，主规格 106/106，回归手册 2,949 条，唯一开发版新二进制 `42A6B4F6...` Phase A/B 与截图 `stage-m-dev-accept.png` `ALERTS=0` 全通过；详见 `Docs/RoadMap.md`）。
 - [x] **阶段 N（已完成、独立后审 `cb96c218` PASS 并归档；已解除暂停派发 AliasAgent 限制）**：[彻底修复群聊 KV Cache 前缀击穿、用量校准与多成员并发压缩落盘](openspec/changes/archive/2026-12-29-fix-group-kv-cache-and-compaction-reliability/execution.md)（静态前缀/尾部增量架构彻底清掉 `work::configure` `operations` 等前缀抖动 + Sidecar 可选 `set_gateway_user_id` 成员级缓存隔离 + `prefixHash`/`cacheHitRatio` 持久化与 `messages.exclusive_proven.v1` 校准恢复 + 窗口派生缓存雪崩告警与可恢复保护 + `fold.rs` 有界 `visibilitySeq` L1 切分与内置零自发说话人校验修复，严守 `compaction_plan.rs` 零修改 R1–R4 与禁重跑；全部由主 Agent 直接实施与验收：C++ Catch2 446/6,625、Rust 6-crate 全绿 + 真 DLL 2/2、Web 70 文件 785/785、唯一开发版同群多成员真实验收 `9a5b5f2f` 实证 `开发编码员` 认领后连续 8 轮工具调用 `prefixChanged=false`、真实缓存命中率 **96.01%–99.25%**（对比修复前 2.8%）、`messages.exclusive_proven.v1` 52/53 确认、真实 L1 `summary_nodes.id=16` `#5814–5852` 落盘令网关输入 `23,606→8,578 (-63.7%)` 且次轮命中 **96.89%**，实窗截图 `stage-n-cache-compaction-accept.png`、`DEV_ALERTS=0`；并已在 `AGENTS.md` 与双端 `unattended-long-task/SKILL.md` 固化 Agent 侧防卡死三条铁律；详见 `Docs/RoadMap.md`）。
 - [x] **阶段 L3（已完成、独立后审 `4938b1ba` PASS 并归档；已发布 Windows `1.8.6` 正式版）**：[多外部 Agent 独立建群与自建群软归档生命周期隔离](openspec/changes/archive/2026-12-29-add-isolated-caller-group-lifecycle/execution.md)（Rust 554 / Web 784 全绿，双调用者隔离、越界拒绝与纯 CLI 软归档/恢复双实窗截图 `stage-l3-archived.png` / `stage-l3-restored.png` 已通过；原 `HTTP 402` 首败留存，阶段 N `f716ed1` 归档且 `magpie` 恢复后在原群 `6a2dc51a` 补验 Caller A `participant delegate` 真实网关回复通过：`requestId=615b3096`、`publicSeqs=[5880, 5882]`、`deepseek/deepseek-flash` 末轮缓存命中 **96.20%**、`DEV_ALERTS=0`；独立后审 `4938b1ba` 核对原件 `VERDICT: PASS` 并归档；已安装 `AliasAgent-1.8.6-win-x64` 及产出往返校验通过的 `1.8.6` ZIP 归档）。
+- [ ] **阶段 O1（已立项、独立前审复核 `da4dda80` PASS，待开工）**：[统一五层系统提示词加载、群级数据库片段组装与卡片/气泡框 UI](openspec/changes/add-layered-prompts-and-card-assembly/tasks.md)（单一事实源 L0 `{dataRoot}/AGENTS.md` + L1 仓根至工作区 `AGENTS.md`/回退 `CLAUDE.md` 且外部执行器去重 + L2 `prompt_group_fragments` 群级共享数据库片段 + L3 原位快照/群公告解耦防双份 + L4 不可覆盖协议；单轮 KV Cache 冻结与跨轮 `prompt_layers_changed` 归因 + `fold::tokens` 10% 窗口比例截断 + 移动端路径防护 + `workspace.show(promptLibrary)` + 纯 CLI `dev-group open --group-fragment` + Web 卡片网格与圆角气泡框拼装；详见 `Docs/RoadMap.md`）。
+- [ ] **阶段 O2（已立项、独立前审复核 `cbda1017` PASS，待开工）**：[成员交卷与重试循环实时可见性及运行中人工跳过出口](openspec/changes/improve-member-retry-visibility-and-skip/tasks.md)（复用单步 `watch::Sender<bool>` 追踪 `runningSteps` 并经 `terminal_notification` 广播 `group.step.progress` + 仅本机高优控制 RPC `group.step.skip` 释放未汇报独占正式工作/清 `job_stops`/保留已提交原件 + `group_execution.rs` 并行/群主/唯一步收敛 + `dev-group status` `report.runningSteps` + Web 无断路挂载、兄弟按钮跳过与「已由用户跳过」终态，严守不设硬重试上限；详见 `Docs/RoadMap.md`）。
 - [ ] **阶段 G（低优先级探索，未立项）**：群级工作区隔离（不与 Git 强绑定：代码可选 Git Worktree，美术/音视频等非代码资产走隔离目录与版本选版推广）× 子群（`group.child.create`）× 规格驱动协同工作流探索（详见 `Docs/RoadMap.md`）。
 
 ---
@@ -56,7 +58,6 @@
 
 - [ ] **长期群聊记忆真实对照实验**：实验准备已归档（[evaluate-long-term-group-memory](openspec/changes/archive/2026-12-24-evaluate-long-term-group-memory/tasks.md)），真实分组对照尚未执行。
 - [ ] **重复对话下 L1 摘要冗余（设计商榷）**：高度重复对话按阈值切出多条内容重叠的 L1 摘要；任何调整必须先过下方「🔒 钉死的原始要求」自检五问，严禁引入条数门槛。
-- [ ] **系统提示词分层加载（独立候选）**：明确全局、项目与 agent 各自规则的来源和优先级。
 - [ ] **符号索引（定义/调用/所在文件）**：大仓库痛时再立项。
 - [ ] **进程即 agent（每 agent 一个 exe，长期）**：崩溃隔离（将 sidecar 从同进程 DLL 演进为进程隔离帧协议）。
 

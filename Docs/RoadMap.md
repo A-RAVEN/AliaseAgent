@@ -4,7 +4,7 @@
 > **可以勾选的待办条目只有一份，在根目录 `TODO.md`** —— 这里不复制清单，避免两处真相打架。
 > 每个阶段做完，回来改本节的状态行，并在 `TODO.md` 里勾掉对应条目。
 
-## 2026-12-26 全仓审计后的统一执行顺序（阶段 A → N，含阶段 G 探索）
+## 2026-12-26 全仓审计后的统一执行顺序（阶段 A → O，含阶段 G 探索）
 
 > 基线 `d6a2430` 及当前未提交的 `preserve-lossless-agent-history` WIP。本次为全仓只读静态审计，均核实生产可达路径，未运行产品或改动既有聊天与归档证据；可勾选待办另按需落入 `TODO.md`，确认缺陷详目落入 `Docs/known-bugs.md`。2026-12-26 用户明确同意按下列 A → B → C → D → E 顺序推进，并将「无损历史核心能力收口」与「整仓 3,552 项全产品大回归」解耦（不降低全产品回归判据，改为在修完跨端 P0 崩溃/死锁后的阶段 D 独立执行）。下方「对话无损保存…」「2026-12-26 群聊工作简化」「2026-12-25 活跃变更」三节分别对应本节的**阶段 A / 阶段 D**、**阶段 B**、**阶段 B / 阶段 D 收尾**。
 
@@ -171,6 +171,19 @@
 - **静态前缀 / 尾部增量架构**：彻底将动态工作清单（清除 `operations` 计数器）、外部参与者名单与瞬态后台提示移出 `system` 改走尾部增量；`group_work` / `group_route` schema 按静态角色固定（服务端确定性校验兜底），保留认领后 `unlockedTools` 与受锁披露，保证同一活跃工作内连续工具调用及同群他人并发期间 `(tools, system, messages[0..k])` 100% 逐字节不变；Sidecar 新增向后兼容的可选 `set_gateway_user_id` 按 `(profile, session, member)` 隔离 `metadata.user_id`。
 - **前缀不变量、`/v1/messages` 无歧义校准与雪崩保护**：每笔 `gateway_attempts` 持久化 `prefixHash` / `prefixChanged` / `cacheMetrics`；`usage::confirmed` 新增数学排他规则 `messages.exclusive_proven.v1` 恢复真实输入确认与影子校准；`group.task.get`、`context.usage.list`、`dev-group status|summary` 与成员诊断视图透出缓存命中率与前缀变动；实现基于模型窗口比例派生的缓存雪崩告警与可恢复保护（严守 R1–R4 与 `Docs/rejected-approaches.md` #22，绝不关闭压缩）。
 - **多成员群聊 L1/L2 压缩并发落盘与诊断**：有界 `visibilitySeq` 租约下仅对 `seq <= visibilitySeq` 的已全局落定前缀切分可持久化 L1 批次，消除 `摘要覆盖范围已变更`；守住 `compaction_plan.rs` R1–R4 百分比派生与“严禁重复摘要”铁律，修复内置默认压缩零自发成员说话人校验问题（移除 `Ok(Some(_))` 守卫）并在 `group.view` 与 Web `GroupView.tsx` 暴露 `compactionLastError` / `publishError` 诊断。
+
+### 阶段 O · 下一主线（已立项并完成独立前审复核 PASS，待开工；边界清晰项优先派给 AliasAgent 开发群实战）：提示词分层加载与气泡卡片组装 + 成员重试可见性与人工跳过出口
+
+> **状态**：**两项均已立项、经只读子 Agent 独立前审修订并复核 `VERDICT: PASS`，待用户确认/提交后开始实施**（O1 前审 `da4dda80` `PASS`；O2 前审 `cbda1017` `PASS`）。
+> **为什么排在阶段 N 与 `1.8.6` 之后**：阶段 N 与 `1.8.6` 已将群聊 KV Cache 命中率稳定到 96%+、L1 压缩稳定落盘并解除派工限制。接下来直接把 AliasAgent 投入多仓库日常代码开发时，最先撞上的两大效率痛点正是「同一套开发群模板切换仓库时如何自动吃到对应项目的 `AGENTS.md` 并以卡片/气泡框复用数据库提示词片段」以及「多成员并行长任务中单个成员卡顿/反复纠正时如何一眼看清状态并精准跳过该成员而不打断其他并发成员」。两项均边界清晰，适合直接作为解除限制后的首批 AliasAgent 开发群实战任务。
+
+1. **O1 · [统一五层系统提示词加载、群级数据库片段组装与卡片/气泡框 UI](../openspec/changes/add-layered-prompts-and-card-assembly/proposal.md)**（**已立项、前审复核 `da4dda80` `VERDICT: PASS`**；[design](../openspec/changes/add-layered-prompts-and-card-assembly/design.md) / [tasks](../openspec/changes/add-layered-prompts-and-card-assembly/tasks.md)）：
+   - **单一事实源五层加载（L0 → L4）**：不另建平行提示词库，统一组装 L0 `{dataRoot}/AGENTS.md` → L1 仓根至 `workspace` 的 `AGENTS.md`（同级回退 `CLAUDE.md`，对 Codex/Antigravity 外部执行器默认跳过防重）→ L2 新增 `prompt_group_fragments` 群级共享数据库片段（复用 `prompt_items`/`prompt_revisions`，限 `kind='fragment'`、禁重复）→ L3 既有模板/快照/群公告/私有备注/追加（保持原内部顺序且彻底拆离 `prompts::bind()` 与五层预览防双份注入）→ L4 不可覆盖运行时协议；
+   - **KV Cache 冻结、窗口比例预算与纯 CLI/移动端边界**：单轮冻结不击穿缓存，跨轮经 `forecast::Previous.prompt_layers_hash` 归因 `prompt_layers_changed` 不触发雪崩告警；复用 `fold::tokens` 按模型窗口 10% 派生文件层预算截断；显式带 `device` 路由 `prompt.layers.inspect` 与 `prompt.preview`（禁移动端自由探测磁盘并剥离绝对路径）；扩展 `dev-group open`（`--group-fragment` / `--no-workspace-instructions`）、`participant create` 与 `workspace.show { target: "promptLibrary" }`；
+   - **卡片网格与气泡框拼装 UI**：将 `PromptLibrary.tsx`、模板/群/成员组合区及分层预览升级为响应式卡片网格与独立圆角气泡框（角色卡强调边框、片段编号气泡支持展开/调序、自动文件层用虚线边框与路径/状态徽章），严守 `tokens.test.ts` 与归档只读态。
+2. **O2 · [成员交卷与重试循环实时可见性及运行中人工跳过出口](../openspec/changes/improve-member-retry-visibility-and-skip/proposal.md)**（**已立项、前审复核 `cbda1017` `VERDICT: PASS`**；[design](../openspec/changes/improve-member-retry-visibility-and-skip/design.md) / [tasks](../openspec/changes/improve-member-retry-visibility-and-skip/tasks.md)）：
+   - **实时进度控制通道与无死锁单步跳过**：复用既有单步 `watch::Sender<bool>` 通道追踪 `runningSteps`（`startedAt`/`elapsedMs`/`memberName`/`correctionsUsed`/`gatewayAttempts`/脱敏 `lastCorrectionReason`/`canSkip`），经 `terminal_notification` 广播 `group.step.progress` 并在 `group.chain`/`group.task.get`/`dev-group status` 统一透出；新增仅本机高优控制 RPC `group.step.skip`（过 `control` 通道、不持锁等待退出、清理 `job_stops`/`job_ready`、经 `work::skip_release` 将未汇报独占正式工作退回 `'open'`、保留已提交公开原件），并在 `group_execution.rs` 保证并发跳过 A 不影响 B、跳过群主步不丢同请求 `@mention`、唯一步跳过以 `stopReason="user_skipped"` 收敛（绝不设硬重试上限）；
+   - **Web 无断路实时可见与本机跳过入口**：为活跃 `runningSteps` 合成 `hasProcess: true` 解决无工具调用时不挂载问题，`GroupProcessRow` 用非嵌套兄弟按钮展示纠正次数/耗时与防重入「跳过该成员」按钮（配对移动端置 `canSkip=false` 隐藏），默认聊天视图与 `GroupCorrectionNotice` 清晰呈现「已由用户跳过」。
 
 ### 阶段 M · 已完成、独立后审 PASS 并归档（2026-12-28，全部 5/5 改动类任务由 AliasAgent 开发群执行）：彻底移除 `aliasagent mcp-server`，回归纯 CLI 外部协作与无人值守委派规范
 
