@@ -168,6 +168,13 @@ describe('组件只用 tokens（禁裸 hex / 任意值）', () => {
       files.some((file) => path.basename(file) === 'GroupView.tsx'),
       '扫描范围必须包含 src/group/GroupView.tsx（群聊主区）',
     ).toBe(true);
+    // change `improve-member-retry-visibility-and-skip` 阶段 O2：实时进度与跳过 UI 均在守卫范围内。
+    for (const name of ['GroupProcessRow.tsx', 'GroupCorrectionNotice.tsx', 'activity.ts']) {
+      expect(
+        files.some((file) => path.basename(file) === name),
+        `扫描范围必须包含 src/group/${name}`,
+      ).toBe(true);
+    }
 
     const violations: string[] = [];
     for (const file of files) {

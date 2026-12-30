@@ -250,3 +250,21 @@ Configuration keys and tool names that appear in the usage documents SHALL be ve
 - **WHEN** 核对 `external-dev-workflow.md`、`agent-management-cli.md`、`group-chat.md` 与 `web-core-shim.md`
 - **THEN** 新增 RPC（`caller.policy.set`、`group.archive`、`group.restore`）与受限 CLI 动作（`participant templates` / `create` / `archive`）全部与实现、`methods.json` 及 `aliasagent --help` 一致，且通过 `python scripts/check_native_sources.py`
 
+### Requirement: 用户文档覆盖五层提示词加载、群级数据库片段组装与气泡卡片用法
+
+用户指南与核心方法文档 SHALL 同步说明五层系统提示词加载顺序与优先级（L0 `{dataRoot}/AGENTS.md`、L1 仓根至工作区 `AGENTS.md`/`CLAUDE.md` 与 Codex / Antigravity（ACP）外部执行器去重及既有线程复用边界、L2 群共享片段、L3 模板/成员快照与群公告、L4 不可覆盖协议层）、按窗口比例截断说明、Web 卡片网格与气泡框组装操作（含 `Docs/user-guide/web-management.md`），以及纯 CLI `prompt.layers.inspect` / `dev-group open --group-fragment` / `workspace.show`（`promptLibrary`）用法与 `web-core-shim.md` 新方法登记。
+
+#### Scenario: 文档可按代码核对新方法与分层规则
+
+- **WHEN** 运行仓库文档与原生源检查脚本核对 `Docs/user-guide/`
+- **THEN** `web-core-shim.md` 包含 `prompt.layers.inspect` 条目，且群聊、管理界面、CLI 与外部协作文档准确描述五层规则、群级片段组装与卡片气泡界面，无过时 `mcp-server` 引用。
+
+### Requirement: 用户文档覆盖运行中成员重试观察与单成员跳过出口
+
+用户指南与核心方法文档 SHALL 更新说明群聊运行中自动纠正/重试次数与耗时的查看方式、本机 UI 与纯 CLI `group.step.skip` 的单成员跳过语义（含不设硬重试上限、不连坐并发成员、退回独占未完正式工作、移动端仅可观察不提供跳过按钮），并在 `Docs/user-guide/web-core-shim.md` 补齐 `group.step.skip` 条目、在 `Docs/user-guide/agent-management-cli.md` 补充 `dev-group status` `runningSteps` 字段说明，同时同步清理 `Docs/known-bugs.md` 中对应已解决项。
+
+#### Scenario: 核心方法文档与群聊/CLI 指南同步 `group.step.skip`
+
+- **WHEN** 检查 `Docs/user-guide/{web-core-shim.md,group-chat.md,external-dev-workflow.md,agent-management-cli.md}`
+- **THEN** 四份文档均准确记录 `group.step.skip` 与 `runningSteps` 字段及适用范围，并通过 `check_native_sources.py` 检查。
+

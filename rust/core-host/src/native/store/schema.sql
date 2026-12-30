@@ -480,3 +480,14 @@ CREATE TABLE IF NOT EXISTS session_archives (
  archived_by_kind TEXT NOT NULL CHECK(archived_by_kind IN ('user', 'caller')),
  archived_by_id TEXT
 );
+-- Group-level shared prompt fragments. Mirrored in database.rs so that
+-- already-current v37 roots receive the same additive table. Ordered by
+-- position; the referenced revision is validated before binding.
+CREATE TABLE IF NOT EXISTS prompt_group_fragments (
+ session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+ position INTEGER NOT NULL,
+ scene_id TEXT NOT NULL,
+ item_id TEXT NOT NULL,
+ revision INTEGER NOT NULL,
+ PRIMARY KEY (session_id, position)
+);

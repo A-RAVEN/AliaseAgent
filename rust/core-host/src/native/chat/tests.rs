@@ -3532,3 +3532,133 @@ async fn usage_reloads_report_once_at_projection() {
     fold::project(&turn, &cfg, "", &json!([]), false).await.unwrap();
     turn.finish();
 }
+
+/// L0 → L1 (repository root down to the workspace) → L2 → L3 → L4 through the
+/// single source of truth, plus the external executor L1 skip and the group
+/// switch that a member row can never overwrite.
+#[tokio::test]
+async fn layered_prompt_assembly_orders_files_fragments_and_keeps_l3_only_snapshots() {
+    let scratch = Scratch::new();
+    fs::write(scratch.0.join("AGENTS.md"), "全局规则").unwrap();
+    let repo = scratch.0.join("repo");
+    fs::create_dir_all(repo.join(".git")).unwrap();
+    fs::write(repo.join("AGENTS.md"), "仓库规则").unwrap();
+    fs::write(repo.join("CLAUDE.md"), "仓库备用").unwrap();
+    let sub = repo.join("sub");
+    fs::create_dir_all(&sub).unwrap();
+    fs::write(sub.join("CLAUDE.md"), "子目录规则").unwrap();
+    let mut settings: Value =
+        serde_json::from_slice(&fs::read(scratch.0.join("config.json")).unwrap()).unwrap();
+    settings["providers"]["C"] = json!({"kind":"codex"});
+    settings["agent_types"]["codexB"] = json!({"provider":"C","model":"","tools":[],"input_modalities":["text"]});
+    fs::write(scratch.0.join("config.json"), settings.to_string()).unwrap();
+    let core = fixture::core(&scratch.0);
+    let sid = tracked_group(&core);
+    {
+        let conn = db(&core).unwrap();
+        conn.execute("UPDATE sessions SET workspace=? WHERE id=?", params![sub.to_string_lossy(), &sid])
+            .unwrap();
+        conn.execute("INSERT INTO prompt_scenes(id,name) VALUES('S','开发')", []).unwrap();
+        conn.execute("INSERT INTO prompt_items(id,scene_id,kind,latest_revision) VALUES('F','S','fragment',1)", []).unwrap();
+        conn.execute(
+            "INSERT INTO prompt_revisions(item_id,revision,content_json) VALUES('F',1,?)",
+            [json!({"name":"约束","summary":"s","body":"片段正文","tags":[]}).to_string()],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO prompt_group_fragments(session_id,position,scene_id,item_id,revision) VALUES(?1,0,'S','F',1)",
+            [&sid],
+        )
+        .unwrap();
+        // Old snapshots may carry non-L3 sources; they must never be re-injected.
+        conn.execute(
+            "INSERT INTO prompt_snapshots(session_id,recipient_key,member_id,snapshot_json) VALUES(?1,'A','A',?)",
+            params![&sid, json!({"segments":[
+                {"source":"template","text":"模板层"},
+                {"source":"common_notes","text":"旧公告"},
+                {"source":"private_notes","text":"私有-A"},
+                {"source":"global_file","text":"冻结的全局"},
+                {"source":"workspace_file","text":"冻结的规则"},
+                {"source":"group_fragment","text":"冻结的片段"},
+                {"source":"runtime","text":"冻结的运行时"}]}).to_string()],
+        )
+        .unwrap();
+        conn.execute("UPDATE group_members SET template_name='codexB' WHERE id='B' AND group_session_id=?", [&sid]).unwrap();
+        conn.execute(
+            "UPDATE group_members SET overrides_json=? WHERE id='A' AND group_session_id=?",
+            params![json!({"systemPromptAppend":"成员追加","loadWorkspaceInstructions":true}).to_string(), &sid],
+        )
+        .unwrap();
+    }
+    let cfg = model::Config::load(&core, &sid, Some("A")).unwrap();
+    let system = &cfg.system;
+    let at = |needle: &str| system.find(needle).unwrap_or_else(|| panic!("missing {needle} in {system}"));
+    let order = [
+        at("[全局规则 · AGENTS.md]\n全局规则"),
+        at("[项目规则 · AGENTS.md]\n仓库规则"),
+        at("[项目规则 · CLAUDE.md]\n子目录规则"),
+        at("[群共享片段 · 约束 v1]\n片段正文"),
+        at("模板层"),
+        at("私有-A"),
+        at("成员追加"),
+        at("你是「A」，用第一人称回答"),
+        at("当前工作目录："),
+    ];
+    assert!(order.windows(2).all(|w| w[0] < w[1]), "{order:?}");
+    for absent in ["仓库备用", "旧公告", "冻结的"] {
+        assert!(!system.contains(absent), "{absent} leaked into {system}");
+    }
+    let layers = &cfg.prompt_layers;
+    assert_eq!(layers[0]["layer"], "L0");
+    assert_eq!(layers[0]["status"], "loaded");
+    assert_eq!(layers.iter().filter(|l| l["layer"] == "L1" && l["status"] == "loaded").count(), 2);
+    assert!(layers.iter().any(|l| l["layer"] == "L2" && l["id"] == "F" && l["revision"] == 1));
+    assert!(layers.iter().any(|l| l["layer"] == "L4" && l["source"] == "runtime"));
+    assert_eq!(cfg.prompt_layers_hash.len(), 64);
+
+    // Codex/Antigravity delegate the workspace file to their own discovery.
+    let ext = model::Config::load(&core, &sid, Some("B")).unwrap();
+    assert!(ext.system.contains("全局规则") && ext.system.contains("片段正文"));
+    assert!(!ext.system.contains("仓库规则") && !ext.system.contains("子目录规则"));
+    let skipped = ext
+        .prompt_layers
+        .iter()
+        .find(|l| l["layer"] == "L1")
+        .unwrap();
+    assert_eq!(skipped["status"], "skipped");
+    assert_eq!(skipped["reason"], "external_harness_native_discovery");
+
+    // The group switch lives on the session row: a member row that claims
+    // `true` can never overwrite it.
+    let member_override: String = db(&core)
+        .unwrap()
+        .query_row(
+            "SELECT overrides_json FROM group_members WHERE id='A' AND group_session_id=?",
+            [&sid],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(
+        serde_json::from_str::<Value>(&member_override).unwrap()["loadWorkspaceInstructions"],
+        true
+    );
+    db(&core)
+        .unwrap()
+        .execute(
+            "UPDATE sessions SET overrides_json=? WHERE id=?",
+            params![json!({"loadWorkspaceInstructions":false}).to_string(), &sid],
+        )
+        .unwrap();
+    let off = model::Config::load(&core, &sid, Some("A")).unwrap();
+    assert!(off.system.contains("全局规则") && off.system.contains("成员追加"));
+    assert!(!off.system.contains("仓库规则") && !off.system.contains("子目录规则"));
+    let skipped = off
+        .prompt_layers
+        .iter()
+        .find(|l| l["layer"] == "L1")
+        .unwrap();
+    assert_eq!(skipped["status"], "skipped");
+    assert_eq!(skipped["reason"], "workspace_instructions_disabled");
+    forget(&sid);
+}
+

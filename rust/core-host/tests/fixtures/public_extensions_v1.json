@@ -137,5 +137,19 @@
       "group.archive",
       "group.restore"
     ]
+  },
+  {
+    "anchor": "prompt.snapshot",
+    "after": true,
+    "methods": [
+      "prompt.layers.inspect"
+    ]
+  },
+  {
+    "anchor": "group.step.end",
+    "after": true,
+    "methods": [
+      "group.step.skip"
+    ]
   }
 ]

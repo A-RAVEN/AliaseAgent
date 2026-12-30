@@ -1126,3 +1126,74 @@ async fn restore_returns_the_group_without_regranting_and_ignores_the_quota() {
     assert_eq!(listed["archivedCount"], 0);
     assert_eq!(listed["sessions"].as_array().unwrap().len(), 2);
 }
+
+/// `participant create` forwards `loadWorkspaceInstructions` instead of letting
+/// the whitelist swallow it: the group reads back `false` and L1 stays skipped,
+/// and a non-boolean value is an error rather than a silent default.
+#[tokio::test]
+async fn participant_create_forwards_load_workspace_instructions() {
+    let tmp = Scratch::new();
+    let core = fixture::core(&tmp.0);
+    let ws = tmp.0.join("ws");
+    std::fs::create_dir_all(&ws).unwrap();
+    std::fs::write(ws.join("AGENTS.md"), "项目规则正文").unwrap();
+    let a = register(
+        &core,
+        "Codex",
+        json!({"canCreateGroup":true,"allowedTemplates":["general"],
+            "allowedWorkspaces":[ws.to_string_lossy()]}),
+    )
+    .await;
+    let input = |key: &str, flag: Value| {
+        json!({"clientRequestId":key,"workspace":ws.to_string_lossy(),
+            "owner":{"name":"甲","templateName":"general"},"loadWorkspaceInstructions":flag})
+    };
+    let created = invoke(&core, &a, "create", &input("k-off", json!(false)))
+        .await
+        .unwrap();
+    let group = created["groupId"].as_str().unwrap().to_owned();
+    let member = created["ownerMemberId"].as_str().unwrap().to_owned();
+    assert_eq!(created["loadWorkspaceInstructions"], false);
+    let view = store::handle(&core, "group.view", &json!({"groupId":group,"memberId":member}))
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(view["loadWorkspaceInstructions"], false);
+    let skipped = view["promptLayers"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|l| l["layer"] == "L1")
+        .unwrap();
+    assert_eq!(skipped["status"], "skipped");
+    assert_eq!(skipped["reason"], "workspace_instructions_disabled");
+    // The default stays `true`, so an omitted field keeps loading L1.
+    let mut default_input = input("k-default", Value::Null);
+    default_input.as_object_mut().unwrap().remove("loadWorkspaceInstructions");
+    let on = invoke(&core, &a, "create", &default_input).await.unwrap();
+    assert_eq!(on["loadWorkspaceInstructions"], true);
+    let on_group = on["groupId"].as_str().unwrap().to_owned();
+    let on_member = on["ownerMemberId"].as_str().unwrap().to_owned();
+    let on_view = store::handle(&core, "group.view", &json!({"groupId":on_group,"memberId":on_member}))
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(on_view["loadWorkspaceInstructions"], true);
+    assert!(on_view["promptLayers"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|l| l["layer"] == "L1" && l["status"] == "loaded"));
+    // A non-boolean must be refused, never coerced to the default.
+    let error = invoke(&core, &a, "create", &input("k-bad", json!("off")))
+        .await
+        .unwrap_err();
+    assert_eq!(error.code, -32602, "{}", error.message);
+    // The replayed receipt reports the same stored switch.
+    let replay = invoke(&core, &a, "create", &input("k-off", json!(false)))
+        .await
+        .unwrap();
+    assert_eq!(replay["replayed"], true);
+    assert_eq!(replay["groupId"], json!(group));
+    assert_eq!(replay["loadWorkspaceInstructions"], false);
+}

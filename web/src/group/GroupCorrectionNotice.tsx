@@ -56,12 +56,17 @@ export function GroupCorrectionNotice({ step, member, groupId, client, offline, 
   const [pending, setPending] = useState(false);
   const [problem, setProblem] = useState('');
   const resolved = step.resolution;
-  const correction = step.reasonCode === 'protocol_corrections_exhausted' ||
-    step.correctionsUsed !== undefined || step.canRetry || step.canEnd || resolved !== undefined;
+  // 终态「已由用户跳过」（change `improve-member-retry-visibility-and-skip` 阶段 O2）：
+  // 优先判定并与 `correction` / `needsDetail` 彻底解耦 —— 即使带 `correctionsUsed`
+  // （跳过前的重试次数）也不得误报为自动纠正故障暂停。
+  const userSkipped = step.reasonCode === 'user_skipped';
+  const correction = !userSkipped && (step.reasonCode === 'protocol_corrections_exhausted' ||
+    step.correctionsUsed !== undefined || step.canRetry || step.canEnd || resolved !== undefined);
   const blocked = step.reasonCode === 'tool_recovery_blocked' && step.status === 'failed';
   const noticeFailure = !blocked && !correction && step.status === 'failed' && step.source === 'job-settled';
   const ownerFailure = !correction && step.status === 'failed' && step.error?.includes('群主工具同步失败');
-  const summary = blocked ? '操作受阻'
+  const summary = userSkipped ? '已由用户跳过'
+    : blocked ? '操作受阻'
     : noticeFailure ? '后台命令结果回报失败'
     : ownerFailure ? '群主路由同步' + (step.error?.includes('超时') ? '超时' : '失败')
     : resolved === 'ended' ? '本次纠正已结束'
@@ -69,10 +74,10 @@ export function GroupCorrectionNotice({ step, member, groupId, client, offline, 
     : resolved === 'retrying' ? '正在重试此步骤'
     : correction && step.status === 'failed' ? '自动纠正已暂停' : stepStatus[step.status];
 
-  const actionable = Boolean(step.stepId && step.attemptId && !resolved);
+  const actionable = !userSkipped && Boolean(step.stepId && step.attemptId && !resolved);
   const mayRetry = actionable && step.canRetry;
   const mayEnd = actionable && step.canEnd;
-  const needsDetail = correction || step.status === 'failed';
+  const needsDetail = !userSkipped && (correction || step.status === 'failed');
   const reason = blocked ? '多次尝试仍无法完成，未能给出答复。可查看过程后重新提问。'
     : correction ? publicCorrectionReason(step.error)
     : noticeFailure ? '命令已结束，未能补充汇报结果'

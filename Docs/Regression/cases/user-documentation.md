@@ -253,3 +253,17 @@
 
 - **WHEN** 核对 `external-dev-workflow.md`、`agent-management-cli.md`、`group-chat.md` 与 `web-core-shim.md`
 - **THEN** 新增 RPC（`caller.policy.set`、`group.archive`、`group.restore`）与受限 CLI 动作（`participant templates` / `create` / `archive`）全部与实现、`methods.json` 及 `aliasagent --help` 一致，且通过 `python scripts/check_native_sources.py`
+
+### S-6390bb79c22a0faf.9456729bd98bd609 文档可按代码核对新方法与分层规则
+
+**用户文档覆盖五层提示词加载、群级数据库片段组装与气泡卡片用法** · 主规格
+
+- **WHEN** 运行仓库文档与原生源检查脚本核对 `Docs/user-guide/`
+- **THEN** `web-core-shim.md` 包含 `prompt.layers.inspect` 条目，且群聊、管理界面、CLI 与外部协作文档准确描述五层规则、群级片段组装与卡片气泡界面，无过时 `mcp-server` 引用。
+
+### S-730790ead27d71d6.794e0f0c327ee9cb 核心方法文档与群聊/CLI 指南同步 `group.step.skip`
+
+**用户文档覆盖运行中成员重试观察与单成员跳过出口** · 主规格
+
+- **WHEN** 检查 `Docs/user-guide/{web-core-shim.md,group-chat.md,external-dev-workflow.md,agent-management-cli.md}`
+- **THEN** 四份文档均准确记录 `group.step.skip` 与 `runningSteps` 字段及适用范围，并通过 `check_native_sources.py` 检查。

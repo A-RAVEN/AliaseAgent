@@ -683,7 +683,7 @@ async fn analyze(
             return Err(invalid("视觉委托已变更，未发送"));
         }
         record.media_dispatch(turn, blocks.iter().map(|b| b["_video"].clone()).collect())?;
-        let mut stream = slot.start_recorded(request, history::Origin::turn(turn,&record.id).writer(&turn.core))?;
+        let mut stream = slot.start_recorded(request, history::Origin::turn(turn,&record.id).writer(&turn.core), super::dispatch_counter(turn))?;
         let mut text = String::new();
         let mut stop = turn.stop.clone();
         loop {

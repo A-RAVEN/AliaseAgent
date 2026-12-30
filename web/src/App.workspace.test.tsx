@@ -65,6 +65,47 @@ it('工作区从连接登记到模板定位和只读核对，拒绝覆盖未保�
   expect(methods).not.toContain('group.create');
 });
 
+it('workspace.show { target: promptLibrary } 直达场景素材库且可被 inspect 命中', async () => {
+  const methods: string[] = [];
+  const reports: unknown[] = [];
+  const responses: Record<string, unknown> = {
+    'core.ping': { profile: 'test', dataRoot: 'test-library', sessionListEvents: true },
+    'template.list': { templates: [{ name: 'general', provider: 'gateway', system_prompt: '', tools: [] }],
+      tools: [], providers: ['gateway'], defaultTools: [], thinkingEfforts: [] },
+    'session.list': { sessions: [] },
+    'config.get': { missing: false, providers: { gateway: { models: [] } } },
+    'scene.list': { scenes: [{ id: 'dev', name: '开发' }] },
+    'prompt.search': { items: [] },
+  };
+  let socket!: Socket;
+  class Socket {
+    readyState = 1;
+    onopen?: () => void;
+    onmessage?: (event: {data:string}) => void;
+    constructor() { socket = this; queueMicrotask(() => this.onopen?.()); }
+    send(data: string) {
+      const { method, id } = JSON.parse(data);
+      methods.push(method);
+      if (method === 'workspace.report') reports.push(JSON.parse(data).params);
+      queueMicrotask(() => this.onmessage?.({ data: JSON.stringify({ jsonrpc: '2.0', id, result: responses[method] ?? {} }) }));
+    }
+    close() { this.readyState = 3; }
+    notify(method: string, params: unknown) {
+      this.onmessage?.({ data: JSON.stringify({ jsonrpc: '2.0', method, params }) });
+    }
+  }
+  vi.stubGlobal('WebSocket', Socket);
+  render(<App />);
+  await waitFor(() => expect(methods).toContain('workspace.attach'));
+  // 纯 CLI 目标：无必填 id，直接打开场景素材库。
+  await act(async () => socket.notify('workspace.show', { target: 'promptLibrary' }));
+  await screen.findByRole('heading', { name: '场景素材库' });
+  await act(async () => socket.notify('workspace.inspect', { token: 'lib', editor: { target: 'promptLibrary' } }));
+  expect(reports).toEqual([{ token: 'lib', state: expect.objectContaining({ matched: true }) }]);
+  expect(methods).not.toContain('prompt.save');
+  expect(methods).not.toContain('prompt.archive');
+});
+
 it('群聊 external.phase 按 memberId 隔离展示并在输出或结束时清除', async () => {
   const methods: string[] = [];
   const groupSession = {

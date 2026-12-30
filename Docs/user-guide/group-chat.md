@@ -200,6 +200,21 @@
 - 点「结束此步骤」结束这一次尝试。原触发、身份或执行记录已经失效时，可回到群聊重新点名。切换到另一个群工作目录也会结束旧目录里的暂停步骤，以免续跑时读写另一处同名文件。
 - 两端通过 `group.step.retry` 和 `group.step.end` 处理同一尝试，显示同一操作结果。连接中断后先等状态刷新，再查看当前仍可用的操作。
 
+### 成员运行中查看进度与跳过卡住的成员
+
+成员在跑自己的那一轮时，原问题的「查看过程」会实时显示当前成员、已用耗时和自动纠正次数（有纠正或耗时达到 10 秒时直接在主行显示）。没有工具调用、只是反复重交回复也会出现这一行，不会因缺工具卡片而看不到进度。
+
+- 桌面端在过程行旁（以及展开后的每个并发成员行）提供「跳过该成员」：只结束这一个成员当前这一步，其他同时运行的成员继续完成，已经发出的公开回复保留。
+- 被跳过的成员显示为「已由用户跳过」。已发出的公开发言和最终回复会保留。尚无汇报且没有在途或结果未知审计的独占正式工作会回到「待认领」。
+- 如果无法确认跳过，只有对应步骤会提示一次。刷新后若仍在运行，可以重试。切换到跨页状态条也能看到同一提示，步骤结束后提示消失。
+- 如果撤销工作授权失败，核心会隔离对应执行。隔离登记也失败时，核心尝试只将该成员这次执行对应的工作标为失败。确认旧授权已不可用后，所属请求报告撤销与登记错误，健康成员、排队成员、后台监听及同群其他请求继续。若无法持久化安全终止状态，核心会停止整链，并在写入失败回执前逐一撤销或停用所有受影响的旧授权。公开回复落库后若调度确认失败，原件仍保留，请先查回执，避免重复发送。
+- 排除存储故障后，在未归档的群中查询工作清单（`group.work.list`），即可重试撤销，无需重启。已取消的自动工作保留取消原因。重复查询不会撤销后来认领的工作。正常结束且已隔离的成员保留正式认领，跳过成员的工作仅在无汇报且无在途或结果未知的操作时退回。登记失败后已终止的工作保持失败，请核对执行结果再决定是否另行派工。
+- 若核销提示 `work_cleanup_pending`，先查询工作清单完成清理，再核对原操作确已停止并核销。核销不会代替撤销旧授权。
+- 若归档提示工作授权待清理，请先查询工作清单，确认恢复后再归档。重启后也可能需要此步骤。已归档的群只允许读取清单，若旧版留下待清理工作，请先恢复群再查询。
+- 已被自动纠正暂停的步骤仍用上面的「重试此步骤 / 结束此步骤」处理，不提供跳过；已正常完成的步骤不会被跳过改动，重发时请使用原群、步骤和尝试标识。即使同群已经开始新一轮，精确重放也只会确认原步骤已跳过。
+- 配对移动端只可观察进度，不提供跳过按钮，也不能调用 `group.step.skip`。
+- 跳过不会给模型增加任何自动重试上限设置，也不改变自动纠正的计数规则。
+
 > **关闭自发反应时，只选 speaker、没有 `@` 的定向轮不注入 `group_react`**：此时 speaker 定向轮是普通轮，不做 PASS 判定；在提示词里要求它调用 `group_react` 会因本轮工具清单里没有它而被拒绝，这是规格内的正常结果，不是群聊故障。需要结构化交卷时请开启自发反应；定向轮可直接用公开回复交付。
 
 ### 允许多名成员同时处理任务
@@ -329,10 +344,11 @@
 | `group.create` | `owner: {name, templateName}` / `members?` / `clientRequestId?` / `title?` / `workspace?` / `commonNotes?` / `reactionsEnabled?` / `maxRounds?` / `parallelEnabled?` | 原子创建群、群主和同伴，非空同伴列表必须带请求标识，返回 `group.ownerMemberId`。无有效模板或缺少 owner 会拒绝创建。 |
 | `group.setWorkspace` | `groupId` / `workspace` | 切换组的共享工作路径：校验（绝对 / 存在 / 是目录）→ 组上下文生效 → 落库（核对恰好一行）→ **传播到所有在册成员实例** → 返回 `{group}`（含 `workspace`）。非法路径 / 单聊 id ⇒ `-32602`；反应链或任一成员运行中 ⇒ 可归因 busy（不排队、不改值） |
 | `group.update` | `groupId` / `reactionsEnabled?` / `maxRounds?` / `parallelEnabled?` / `ownerMemberId?` / `commonNotes?` | `commonNotes` 更新群公告，省略保留，空串清空。只改公告可在链运行中保存。改组的运行设置（至少给一个字段）；`maxRounds` 显式「null」 = 恢复默认（与**字段缺席**不同：缺席 = 不改）；`ownerMemberId` 必须是该组**未移除成员**的 id（原子条件写入，写入时复核），显式「null」会被拒绝，字段缺席 = 不改；缺字段 / 类型不对 / 越界 / 目标成员已被移除 ⇒ `-32602`；链运行中修改运行设置 ⇒ 可归因 busy |
-| `group.task.get` | `{groupId, clientSendId, cursor?, pageSize?}` | 按发送 ID 读取该次派工的进度、成员尝试和公开交付。返回的 nextCursor 可用于继续读取。 |
+| `group.task.get` | `{groupId, clientSendId, cursor?, pageSize?}` | 按发送 ID 读取该次派工的进度、成员尝试和公开交付。返回的 nextCursor 可用于继续读取。顶层 `runningSteps` 是该发送当前活跃的成员步实时进度。 |
 | `group.step.retry` | `{groupId, stepId, attemptId}` | 从原成员的暂停步骤继续，返回最新群反应链快照。重复提交同一尝试只执行一次。 |
 | `group.step.end` | `{groupId, stepId, attemptId}` | 结束本次纠正并返回最新群反应链快照，保留其他成员的结果。 |
-| `group.chain` | `groupId` | 当前 / 最近一条链的只读状态：`groupId` / `sessionId` / `status` / `triggerSeq` / `rounds` / `stopReason` / `error` / `runningMemberIds` / `steps` / `routingDecisions`。`status ∈ {idle, running, completed, cancelled, failed}`；`stopReason ∈ {all_passed, round_cap, cancelled, failed, no_members, work_failed, member_failed}`（运行中为 null）；`error` 为字符串或 null（`failed` 时非空且含可归因文本，`completed` / `cancelled` 为 null）；`runningMemberIds` 是当前在途成员 id 数组（并行组可多个、空数组 = 无人在跑）；`routingDecisions` 是本次链的群主路由决策数组（未走路由 = 空数组，每项 `{triggerSeq, ownerMemberId, selectedMemberIds, fallback, reason, model, inputTokens, outputTokens}`）；核心重启后为 `idle` |
+| `group.step.skip` | `{groupId, stepId?, memberId?, attemptId?}` | **仅本机**控制：跳过单个运行中的成员步（`stepId` 与 `memberId` 至少传其一），立刻返回 `{ok: true, skipped: true, stepId, attemptId, memberId}`。跳过仅针对目标步，其他并发成员继续。若撤销和隔离登记都失败，核心仅终止相应工作，失败工作不会自动重开。无法确认安全终止时停止整链并报错。授权清理成功后，该步尚无汇报且没有在途或结果未知审计（`work_audit` 的 `started`/`unknown`）的独占正式工作退回「待认领」；已发布的公开过程发言与最终回复保留，跳过不改写也不删除公开原件；步骤记 `status = "cancelled"`、`reasonCode = "user_skipped"`。已暂停步引导改用 `group.step.end`；跨链重放须提供原 `groupId`、`stepId`、`attemptId`，命中已跳过记录返回 `alreadySkipped: true`；已完成步不篡改；归档群与配对移动端被拒 |
+| `group.chain` | `groupId` | 当前 / 最近一条链的只读状态：`groupId` / `sessionId` / `status` / `triggerSeq` / `rounds` / `stopReason` / `error` / `runningMemberIds` / `runningSteps` / `steps` / `routingDecisions`。`status ∈ {idle, running, completed, cancelled, failed}`；`stopReason ∈ {all_passed, round_cap, cancelled, failed, no_members, work_failed, member_failed, user_skipped}`（运行中为 null；`user_skipped` = 活跃步均由用户跳过）；`error` 为字符串或 null（`failed` 时非空且含可归因文本，`completed` / `cancelled` 为 null）；`runningMemberIds` 是当前在途成员 id 数组（并行组可多个、空数组 = 无人在跑）；`runningSteps` 是活跃成员步实时进度数组（`stepId`/`attemptId`/`memberId`/`memberName`/`startedAt`/`elapsedMs`/`correctionsUsed`/`gatewayAttempts`/脱敏 `lastCorrectionReason`/`canSkip`，配对移动端 `canSkip` 恒为 false）；`routingDecisions` 是本次链的群主路由决策数组（未走路由 = 空数组，每项 `{triggerSeq, ownerMemberId, selectedMemberIds, fallback, reason, model, inputTokens, outputTokens}`）；核心重启后为 `idle` |
 | `group.list` | — | 全部组 + 每组成员清单（id / 显示名 / 模板 / `removedAt` / 「overrides」 / 「effective」）；组项另带 `commonNotes`（群公告）、`reactionsEnabled`、`maxRounds`、`parallelEnabled`、`ownerMemberId`（群主成员 id 或 null）、`busy`（布尔）、`runningMemberId`（`runningMemberIds` 首元素或 null）、`runningMemberIds`（在途成员 id 数组）与 `workspace`（组的工作路径设置值，字符串或 null） |
 | `group.delete` | `groupId` | 删组：成员 / 消息 / 摘要随外键级联删除（先停反应链、再取消并销毁成员实例） |
 | `group.member.add` | `groupId` / 「name」 / `templateName` / `overrides?` | 加成员（重名或空名可归因拒绝） |
@@ -348,7 +364,7 @@
 | --- | --- |
 | `session.list` | 每项带 「kind」（「single」 / 「group」）、`reactionsEnabled`、`maxRounds`（整数或 null）、`parallelEnabled`（布尔）、`workspace`（工作路径设置值，字符串或 null）与 「overrides」（会话级覆盖层，可空） |
 | `message.query` | 每条消息带 `author`（稳定成员 id，用户消息为 「null」）与 `visibility`（`public` / `private-to-author`）；分页语义不变 |
-| `agent.event` | 成员运行产生的组事件在 `sessionId` 之外带 `groupId` 与 `memberId`；**组服务自己写入的用户消息只带 `groupId`**（没有成员可归，不伪造 memberId）；链进入终态时发 `group.chain.completed`（本 change 唯一新增的事件类型）；`forced_pass` / `forced_empty` **不走** `turn.failed` |
+| `agent.event` | 成员运行产生的组事件在 `sessionId` 之外带 `groupId` 与 `memberId`；**组服务自己写入的用户消息只带 `groupId`**（没有成员可归，不伪造 memberId）；链进入终态时发 `group.chain.completed`（本 change 唯一新增的事件类型）；`forced_pass` / `forced_empty` **不走** `turn.failed`；成员步启动/发新请求/触发纠正时另发无正文的 `group.step.progress`（带 `runningSteps` 同形字段与 `canSkip`），Web 过程行据此实时显示纠正次数与耗时 |
 | `agent.cancel` | 组会话按组路由：链运行中停整条链并**清空排队**，回包带 `reactionChainStopped`；带 `memberId` 取消排队成员 ⇒ `cancelled: false` + `reactionChainStopped: true`（不谎报 cancelled）；没有链时「该组当前没有成员在运行」 |**`reactions_enabled`、`max_reaction_rounds` 与 `parallel_enabled` 不是 `config.json` 键**：它们是 `sessions` 表的列（组级持久属性），`configuration.md` 里没有它们，也不该有。
 
 ## 已知限制
@@ -441,3 +457,22 @@
 - **外部创建者归属**：由应用外调用者自建的群会在群视图顶部标注「由 `<名称>`（应用外）创建」，方便区分外部 Agent 的群与自己的日常群。
 - **恢复到列表**：点「恢复到列表」或本机 `group.restore {groupId}` 后，群回到主列表且历史完整、可继续对话。恢复**不会**重新授予已被撤销的外部调用者权限，也不受调用者 `maxActiveGroups` 配额限制。
 - **彻底删除**：仍然由用户在本机用 `group.delete` 完成；外部 Agent 没有任何物理删除群的入口。
+
+## 五层提示词与群共享片段（阶段 O1）
+
+群成员的系统提示词由单一事实源按固定顺序拼装，顺序即优先级：
+
+| 层 | 来源 | 说明 |
+| --- | --- | --- |
+| L0 | `{dataRoot}/AGENTS.md` | 全局规则文件；缺失、不可读或非 UTF-8 时记「已跳过」，不影响建群与对话 |
+| L1 | 工作区 `AGENTS.md` / `CLAUDE.md` | 从最近的 Git 仓根逐级向下到群工作目录；每级优先 `AGENTS.md`，同级缺失回退 `CLAUDE.md`。群设置里的「自动加载工作区规则」可整体关闭 |
+| L2 | 群共享片段 | 群设置 / 建群向导里选用的数据库片段，按顺序注入 |
+| L3 | 模板与成员层 | 模板系统提示词或实例快照 → 群公告 → 本次专属说明 → 实例追加说明（保持原有顺序；不可变快照只固化这一层） |
+| L4 | 运行时协议 | 身份自述、当前工作目录、常驻要求等，任何配置都不能覆盖 |
+
+- **窗口比例截断**：L0 + L1 合计超过模型上下文窗口的 10% 时，先加载的保留，触发超限的文件按 UTF-8 字符边界截断，并附「[规则文件已按窗口比例截断，完整内容位于 <路径>，需要时可用 read_file 查看]」，元数据标注「已截断」。文件层预算随模型窗口自动伸缩，没有写死的 token 常数。
+- **Codex / Antigravity（ACP）外部成员**：工作区规则由它们自己的发现机制加载，核心跳过 L1 并记 `external_harness_native_discovery`。对已复用的既有外部线程，L0/L2 的后续改动不会重复插发整段规则文件，要在新建或恢复线程时通过系统提示词生效。
+- **群共享片段（L2）**：`group.create` / `group.update` 的 `sharedFragments`（有序 `{sceneId, id, revision}`）只接受 `kind = fragment` 的素材；同一群不允许重复条目，归档条目或无效修订直接拒绝（`-32602`）；传 `[]` 清空，省略则保留。`group.list` / `group.view` / 建群回执读回 `sharedFragments` 与 `loadWorkspaceInstructions`（默认 `true`）。
+- **已加载规则来源可见**：成员视图（`workspace.show { target: "group", id, memberId }` 或成员页签）默认展示「已加载规则来源（L0–L4）」：自动文件层用虚线气泡并标文件名与「已加载 / 已截断 / 已跳过」，群共享与成员层用实线气泡。`group.view` 的 `promptLayers` 只是摘要（无正文，`path` 只有文件名）；完整正文与主机路径用本机 `prompt.layers.inspect` 查。
+- **群设置里的片段组装**：`workspace.show { target: "groupSettings", id }` 直接呈现群共享片段气泡区与「自动加载工作区规则（AGENTS.md / CLAUDE.md）」开关，保存走 `group.update`；已归档群下这些写控件全部禁用。
+- **缓存命中不受规则改动误伤**：同一轮工具调用内提示词保持冻结；跨轮改动规则文件或群共享片段会归因为 `prompt_layers_changed`，不触发缓存雪崩告警。

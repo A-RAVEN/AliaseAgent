@@ -13,7 +13,7 @@ pub(super) struct Window {
 pub(super) fn is_editor(p: &Value) -> bool {
     matches!(
         p["target"].as_str(),
-        Some("groupTool" | "reference" | "video" | "groupParticipant" | "groupSettings" | "groupChild" | "templateEditor" | "groupCreate" | "groupInvite" | "groupComposer" | "codexAccount" | "commandSettings" | "videoGeneration")
+        Some("groupTool" | "reference" | "video" | "groupParticipant" | "groupSettings" | "groupChild" | "templateEditor" | "groupCreate" | "groupInvite" | "groupComposer" | "codexAccount" | "commandSettings" | "videoGeneration" | "promptLibrary")
     )
 }
 
@@ -203,7 +203,7 @@ fn validate(core: &Core, method: &str, p: &Value) -> Result<(), RpcError> {
             "memoryStyle","videoModel",
         ],
         "groupCreate" => &["ownerName", "commonNotes"],
-        "codexAccount" | "commandSettings" => &[],
+        "codexAccount" | "commandSettings" | "promptLibrary" => &[],
         "groupInvite" => &["name", "template"],
         "groupComposer" => &["message"],
         _ => return Err(invalid()),
@@ -212,11 +212,11 @@ fn validate(core: &Core, method: &str, p: &Value) -> Result<(), RpcError> {
     if focus
         .is_some_and(|f| method != "workspace.show" || !fields.contains(&f.as_str().unwrap_or("")))
         || p.as_object().ok_or_else(invalid)?.len()
-            != 1 + usize::from(!matches!(target, "groupCreate" | "codexAccount" | "commandSettings")) + usize::from(focus.is_some())
+            != 1 + usize::from(!matches!(target, "groupCreate" | "codexAccount" | "commandSettings" | "promptLibrary")) + usize::from(focus.is_some())
     {
         return Err(invalid());
     }
-    if matches!(target, "groupCreate" | "codexAccount" | "commandSettings") {
+    if matches!(target, "groupCreate" | "codexAccount" | "commandSettings" | "promptLibrary") {
         return Ok(());
     }
     let id = p["id"]
@@ -389,7 +389,7 @@ pub(super) async fn editor(core: &Core, method: &str, p: &Value) -> RpcResult {
         let mut peers = core.peers.lock().unwrap();
         let mut windows = peers.iter_mut().filter_map(|(&id, peer)| {
             if (method=="group.draft.attachVideo" || p["target"] == "reference") && peer.device.is_some(){return None;}
-            if peer.device.as_ref().is_some_and(|d| matches!(p["target"].as_str(), Some("codexAccount"|"commandSettings"|"groupParticipant"|"groupChild"|"groupSettings")) || p.get("modelId").is_some() || p["action"]=="close" && p["target"]=="templateEditor" || !core.mobile.valid(d)) {
+            if peer.device.as_ref().is_some_and(|d| matches!(p["target"].as_str(), Some("codexAccount"|"commandSettings"|"groupParticipant"|"groupChild"|"groupSettings"|"promptLibrary")) || p.get("modelId").is_some() || p["action"]=="close" && p["target"]=="templateEditor" || !core.mobile.valid(d)) {
                 return None;
             }
             peer.workspace.as_mut().map(|window| (id, window))
@@ -490,6 +490,22 @@ mod tests {
         from_window(&core,4,"workspace.report",&report).unwrap();
         assert_eq!(query.await.unwrap().unwrap(),report["state"]);
         assert!(summary(&json!({"matched":true,"path":"private"})).is_err());
+        drop(core);
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn prompt_library_target_is_a_ready_editor_goal() {
+        let root = std::env::temp_dir().join(new_id());
+        std::fs::create_dir_all(&root).unwrap();
+        let core = fixture::core(&root);
+        let show = json!({"target":"promptLibrary"});
+        assert!(is_editor(&show));
+        validate(&core, "workspace.show", &show).unwrap();
+        validate(&core, "workspace.inspect", &show).unwrap();
+        // No id, focus or extra field: the library is one global view.
+        assert!(validate(&core, "workspace.show", &json!({"target":"promptLibrary","id":"x"})).is_err());
+        assert!(validate(&core, "workspace.inspect", &json!({"target":"promptLibrary","focus":"name"})).is_err());
         drop(core);
         std::fs::remove_dir_all(root).unwrap();
     }

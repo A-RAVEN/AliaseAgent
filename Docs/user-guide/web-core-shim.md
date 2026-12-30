@@ -212,8 +212,9 @@ web 客户端本身是独立子项目，回退到最少形态就是恢复 `web/s
 | `prompt.save` | `sceneId`、`name`、`kind`、`summary`、`body` | `{item: {id, revision, …}}` |
 | `prompt.archive` | `sceneId`、`id`、`revision` | `{ok: true}` |
 | `prompt.publish` | `sceneId`、`id`、`revision` | `{item: {id, sceneId, revision, …}}` |
-| `prompt.preview` | `promptComposition?`、系统提示词、可选本次说明与工具 | `{rendered, segments, missingCapabilities}` |
-| `prompt.snapshot` | `sessionId` | `{snapshot: {rendered, segments, …} 或 null}` |
+| `prompt.preview` | `promptComposition?`、系统提示词、可选本次说明与工具、仅本机的草稿 `workspace` | `{rendered, segments, layers, promptLayersHash, missingCapabilities}`（五层分解；配对移动端禁传 `workspace` 且不返回主机绝对路径） |
+| `prompt.layers.inspect` | `groupId` 或 `sessionId`，群成员需 `memberId`（单成员群可省） | `{layers: [{layer, source, status, reason?, path?, sha256, tokens, chars, text?, sceneId?, id?, revision?, name?}], promptLayersHash, sessionId, memberId?}`；只读检查已存会话的 L0→L4 来源，不接受草稿 `workspace`（–32602），配对移动端会把 `path` 与截断提示内的路径降为文件名 |
+| `prompt.snapshot` | `sessionId` | `{snapshot: {rendered, segments, …} 或 null}`（只含 L3 不可变快照，不含 L0/L1/L2/L4） |
 | `core.shutdown` | 无 | `{ok: true}` 表示已接受停机请求。壳管理的核心请从托盘退出，直接调用会触发「核心已退出」提示。处理退出问题时还需核实进程、端口和锁已释放 |
 | `debug.stall` | `{seconds}` | 仅在 `core.debug_hooks=true` 时可用，按正整数秒数模拟业务进程无响应，结束后返回 `{ok: true, stalledSeconds}`。仅用于隔离测试 |
 | `session.list` | `{includeArchived?: bool, archivedOnly?: bool}`（可选，同为 `true` 或非布尔返 `-32602`；配对移动端禁用） | `{sessions: [{id,title,agentType,parentSessionId,createdAt,updatedAt,kind,overrides,reactionsEnabled,maxRounds,workspace,archivedAt?,archivedByKind?,archivedById?,createdByCallerId?,createdByCallerName?}], archivedCount}`（只含顶层会话，按最近更新倒序；默认不含已归档项）；「kind」 为 「single」 / 「group」，客户端据此分流到聊天屏或组视图；`reactionsEnabled` 组与单会话都写（客户端只对组使用）；`workspace` 是该会话的工作路径设置值（字符串或 null，null = 未设置、用缺省主目录） |
@@ -229,7 +230,7 @@ web 客户端本身是独立子项目，回退到最少形态就是恢复 `web/s
 | `message.query` | `{sessionId,pageSize,anchor?,cursor?,before?,compact?,presentationFor?,publicOnly?,privateMemberId?,omitActivity?,bytePaging?,version?,offset?}` | `pageSize` 必填正整数。默认从尾部读，`anchor:"head"` 从头读。继续向前查询用 `cursor:nextCursor`，向更早查询用 `before:prevCursor`，二者互斥。响应按 seq 升序，游标按相同可见范围计算。完整参数与[历史分段读取](#历史分段读取)同步。 |
 | `agent.send` | `{sessionId, text, attachments?, clientSendId?, expectImagesSupported?}` | `{sessionId,status,finalText,error,metering}`；有附件时可传预检确认的布尔值。若实例能力已变化，核心在受理前拒绝。 |
 | `send.status` | `{sessionId, clientSendId}` | 查询持久化发送回执，群聊使用群会话 ID。 |
-| `group.task.get` | `{groupId, clientSendId, cursor?, pageSize?}` | 只读查询一次派工。publicMessages 是实际发言，workEvents 分开记录工作动作、当时状态和当前状态。publicOnly=true 只取过程展示字段和发言位置，按 evidenceOrder 合并各类记录。按 nextCursor 继续翻页，pageSize 为 1..100。重试后返回最新任务结论和历次步骤，send.status 保留原回执。 |
+| `group.task.get` | `{groupId, clientSendId, cursor?, pageSize?}` | 只读查询一次派工。publicMessages 是实际发言，workEvents 分开记录工作动作、当时状态和当前状态。publicOnly=true 只取过程展示字段和发言位置，按 evidenceOrder 合并各类记录。按 nextCursor 继续翻页，pageSize 为 1..100。重试后返回最新任务结论和历次步骤，send.status 保留原回执。顶层 `runningSteps` 返回该发送当前活跃的成员步（按 `clientSendId` 过滤，字段同 `group.chain.runningSteps`；配对移动端连接一律 `canSkip: false`）。 |
 | `tool.detail` | `{sessionId,memberId?,toolCallId,messageId?,detailRef,bytePaging?,version?,offset?}` | 按原会话、成员、工具调用和版本读取详情。建议随附 `messageId`。分段续读重新核验归属。 |
 | `context.detail` | `{sessionId, memberId?, capturedAt}` | 按查看范围读取该时间的实际上下文，已被替换的快照返回明确错误。 |
 | `agent.cancel` | `{sessionId, memberId?}` | `{sessionId,cancelled,reason?,memberId?,groupId?,reactionChainStopped?}`。单会话按实例表；**组会话按组路由**：链运行中停整条反应链并回 `reactionChainStopped: true`（带当前成员）；带 `memberId` 且该成员**在链里排队未轮到** ⇒ 停链但 `cancelled:false`（不谎报）；带 `memberId` 且该成员既不在链里也没在运行 ⇒ 「当前没有在运行」，链继续；组内没有成员在运行时说明「该组当前没有成员在运行」（不是"查不到实例"）。 |
@@ -264,11 +265,12 @@ web 客户端本身是独立子项目，回退到最少形态就是恢复 `web/s
 | `group.update` | `{groupId, reactionsEnabled?, maxRounds?}` | `{group}`；改组的运行设置（**至少给一个字段**）。`reactionsEnabled` 必须布尔；`maxRounds` 必须是 1..100 的整数或**显式 null**（恢复默认；字段缺席 = 不改）。缺字段 / 类型不对 / 越界 ⇒ `-32602`（指明字段）；组不存在 ⇒ 带 `groupId` 的可归因错误；反应链运行中 ⇒ 可归因 busy（不排队、值不变） |
 | `group.step.retry` | `{groupId, stepId, attemptId}` | 继续原成员的暂停步骤，返回最新群反应链快照。重复操作使用同一尝试标识。 |
 | `group.step.end` | `{groupId, stepId, attemptId}` | 结束本次纠正并返回最新快照；其他成员的结果保留。 |
-| `group.chain` | `{groupId}` | `{groupId, sessionId, status, triggerSeq, rounds, stopReason, error, steps}`；当前 / 最近一条链的只读状态。`status ∈ {idle, running, completed, cancelled, failed}`（`idle` = 本进程内还没有链，核心重启后回到它）；`stopReason ∈ {all_passed, round_cap, cancelled, failed, no_members}`（运行中为 null）；`error` 为失败真因：`failed` 时非空且含可归因文本，`completed` / `cancelled` / 运行中为 null；`rounds` 只计反应轮；`steps` 是 0..N 条观察数据（**不是第二份消息存储**） |
-| `group.work.list` | `{"groupId": "G"}` | 群工作清单，可附加 clientSendId 限定有结构化记录的工作。删除前的历史通过 group.task.get 查。 |
+| `group.step.skip` | `{groupId, stepId?, memberId?, attemptId?}` | **仅本机**（`device.is_none()`，配对移动端连接拒绝）的高优控制：跳过单个运行中的成员步并立刻返回 `{ok: true, skipped: true, stepId, attemptId, memberId}`，不持锁等待步退出。`stepId` 与 `memberId` 至少传其一（同时传必须指向同一步），可选 `attemptId` 做防过期校验；互相矛盾或指向不同步 ⇒ `-32602`。跳过仅针对目标步。撤销失败且隔离登记成功时，其他并发成员继续。若隔离登记也失败，核心精确终止对应执行的工作并检查旧授权是否已失效。终止成功时仅所属请求报告两项错误，健康成员和其他请求继续。无法持久化安全终止时拒绝旧执行并停止整链。授权清理成功后，该步已认领、尚无 `work_reports` 且没有在途或结果未知审计（`work_audit` 的 `started`/`unknown`）的独占正式工作退回 `state = 'open'` 并使后台作业监听被清理；已发布的公开过程发言与最终回复保留，跳过不改写也不删除公开原件；步骤记 `status = "cancelled"`、`reasonCode = "user_skipped"`（`publicOnly` 白名单放行）。已因自动纠正暂停的步返回引导改用 `group.step.end` 的 `-32602`；跨链重放须精确匹配原 `groupId`、`stepId`、`attemptId` 及跳过记录，返回 `{ok: true, alreadySkipped: true, ...}`；已完成步不被篡改（返回清晰错误）；已归档群被拒绝。绝不设自动硬重试上限 |
+| `group.chain` | `{groupId}` | `{groupId, sessionId, status, triggerSeq, rounds, stopReason, error, runningSteps, steps}`；当前 / 最近一条链的只读状态。`status ∈ {idle, running, completed, cancelled, failed}`（`idle` = 本进程内还没有链，核心重启后回到它）；`stopReason ∈ {all_passed, round_cap, cancelled, failed, no_members, work_failed, member_failed, user_skipped}`（运行中为 null；`user_skipped` = 活跃步均由用户跳过，不误报 `all_passed`）；`error` 为失败真因：`failed` 时非空且含可归因文本，`completed` / `cancelled` / 运行中为 null；`rounds` 只计反应轮；`runningSteps` 是活跃成员步的实时进度数组（`stepId`/`attemptId`/`memberId`/`memberName`/`startedAt`/`elapsedMs`/`correctionsUsed`/`gatewayAttempts`/脱敏 `lastCorrectionReason`/`canSkip`；配对移动端一律 `canSkip: false`）；`steps` 是 0..N 条观察数据（**不是第二份消息存储**） |
+| `group.work.list` | `{"groupId": "G"}` | 群工作清单。未归档时按原工作、成员和执行标识重试撤销，故障持续时返回错误，旧授权仍不可用。登记失败后安全终止的工作标为 `failed`，清理后也不会自动重开。公开回复已落库但确认和撤销均失败时，回执保留两项错误，已发布的原件仍保留。整链因无法安全终止而停止时，核心在结算前逐一撤销或停用受影响的授权。解除故障后无需重启，查询清单即可重试。已取消的自动工作保留原取消原因。隔离成功时正常结束保留正式认领，跳过时有汇报或未决审计的工作也不退回。待清理时归档返回 `busy`，已归档查询只读。可附加 `clientSendId` 限定结果。删除前的历史通过 `group.task.get` 查。 |
 | `group.work.get` | `{"groupId": "G", "id": "W1"}` | 按工作编号查看负责人、认领版本、历次执行与调用记录。 |
 | `group.work.cancel` | `{"groupId": "G", "id": "W1", "requestId": "req1"}` | 应急停止本次执行，保留负责人。重试用原 requestId。 |
-| `group.work.resolve` | `{"groupId": "G", "id": "W1", "requestId": "req2"}` | 核心重启后仅在核对旧操作已停止时解除执行占用，保留任务归属。 |
+| `group.work.resolve` | `{"groupId": "G", "id": "W1", "requestId": "req2"}` | 有待清理记录时返回 `work_cleanup_pending`，先调用 `group.work.list` 清理后重试。核心重启后仅在核对旧操作已停止时解除执行占用，保留任务归属。 |
 | `group.work.policy` | `{"groupId": "G"}` | 省略 exemptions 查询，空数组关闭调查豁免，null 恢复继承。 |
 | `group.work.trust` | `{"groupId": "G", "binding": "mcp:...", "trusted": false}` | 按 policy 返回的精确绑定设置全应用 MCP 豁免，影响所有继承群。 |
 | `group.reading` | `{"groupId": "G", "action": "state\|preview\|enable\|disable\|mode\|get\|generate\|retry", ...}` | 群聊阅读方式与独立摘要管理：`mode` 切 `default`/`all`/`brief`，`enable` 需明确确认发送范围与费用，`get`/`generate`/`retry` 按原发送标识与公开序号读回或重试摘要，不重跑工作。 |
@@ -291,7 +293,8 @@ web 客户端本身是独立子项目，回退到最少形态就是恢复 `web/s
 
 `group.chain` 的 `steps` 每条：`source ∈ {speaker, mention, reaction}`、
 `status ∈ {replied, passed, forced_pass, forced_empty, empty, failed, cancelled}`，另有
-`memberId`/`triggerSeq`/`publicSeq`/`finalText`/`error` —— 它是观察/测试用的结果描述，
+`memberId`/`triggerSeq`/`publicSeq`/`finalText`/`error`（终态 `status = "cancelled"` 且
+`reasonCode = "user_skipped"` 表示该步已由用户跳过，界面渲染为「已由用户跳过」）—— 它是观察/测试用的结果描述，
 **不是第二份消息存储**。状态由**结构化 PASS** 派生：反应轮注入 `group_react
 {pass:boolean, message:string}` 终态工具，`pass=true` → `passed`（被点名 → `forced_pass`），
 `pass=false` 且 `message` 非空 → `replied`，`pass=false` 且空 `message` → `empty`
@@ -344,6 +347,8 @@ web 客户端本身是独立子项目，回退到最少形态就是恢复 `web/s
 - **组服务自己写入**的用户消息也发 `user.message`，但只带 `sessionId` + `groupId`，
   **不带 `memberId`**（这条消息没有成员作者，不伪造身份）；标题变化同理由组服务发 `session.title`；
 - `group.step.changed` 通知同一群的桌面及已配对客户端重新查询 `group.chain`，读回暂停步骤的最新操作状态。
+- `gatewayAttempts` 在内置网关实际派发时增加。等待容量、预检拒绝、参数转换失败、传输创建失败或派发前取消均不计数。外部执行器按成功写入的模型请求计数，恢复连接不计数。
+- `group.step.progress` 在成员步启动、发起新网关请求或触发自动纠正时经控制队列广播，payload 为 `{groupId, clientSendId, stepId, attemptId, memberId, memberName, startedAt, elapsedMs, correctionsUsed, gatewayAttempts, lastCorrectionReason, canSkip}`（**无正文**；`lastCorrectionReason` 只取对齐现行错误文案的公有白名单脱敏值）。配对移动端连接收到 `canSkip: false`（只可观察，不展示点击必被拒的跳过按钮）；桌面端 Web 订阅它实时展示纠正次数/耗时并提供本机「跳过该成员」入口。
 - `group.chain.completed` 在一条链进入终态时发一次，payload 为
   `{status, stopReason, rounds, triggerSeq}`（外层带 `groupId` / `sessionId`）；`steps` **不塞
   进事件**，需要时查 `group.chain`。其余反应链事件仍复用既有类型；
@@ -402,3 +407,15 @@ npm --prefix web test
 核心按在途字节保留队列，独立预留取消、撤权和终态的通道。持续有写入进展的连接可以继续传输。连接真正停滞或达到在用内存保护时，只关闭受影响的连接。恢复后通过消息游标和原发送标识查询回执，勿重复提交已经受理的工作。
 
 新版 WebSocket 客户端用查询参数 `wire=pieces` 接受分段的长响应。核心按 UTF-8 字符边界切分，每段正文至多 16 KiB，中间段以 `~1` 开头，最后一段以 `~0` 开头。按序拼接去掉前缀的正文再解析，整条仍受 48 MiB 传输保护。心跳等待期间收到有效段会重新计时，长时间收不到一段时按断线恢复。短消息和未协商分段的连接沿用完整 JSON。
+
+## 五层提示词（阶段 O1）
+
+系统提示词由单一事实源按 L0 → L1 → L2 → L3 → L4 拼装：L0 为 `{dataRoot}/AGENTS.md`，L1 为从最近 Git 仓根逐级向下到工作区的 `AGENTS.md`（同级缺失回退 `CLAUDE.md`），L2 为群共享片段（`prompt_group_fragments`，群级有序），L3 为模板/成员快照与公告，L4 为不可覆盖的运行时协议。当 L0+L1 合计超过模型上下文窗口的 10% 时按 UTF-8 边界截断并在元数据标「已截断」。
+
+- `prompt.layers.inspect`：只读检查已存会话的 L0–L4，返回 `layers` 与 `promptLayersHash`（本机回正文与绝对路径；配对移动端只给文件名）。
+- `prompt.preview`：五层草稿预览（本机可带草稿 `workspace`；配对移动端禁传且响应无主机路径）。
+- `group.view` / `group.list` / `group.create` / `group.update`：读回 `promptLayers`（**摘要**：无 `text`、`path` 仅文件名）、`promptLayersHash`、`sharedFragments`、`loadWorkspaceInstructions`。
+- `prompt.snapshot` 只冻结 L3；L0/L1/L2/L4 每次装配时现算，不会双份注入。
+- 两个 hash 不可互比：`prompt.preview` 的 L4 是 `skipped/runtime_not_applied_in_preview`，而 `prompt.layers.inspect` 的 L4 是真实运行时协议。
+- 外部执行器（Codex / Antigravity ACP）跳过 L1 并记 `external_harness_native_discovery`；已复用的既有线程不会被重复插发规则文件。
+- `workspace.show` / `workspace.inspect` 新增 `target: "promptLibrary"`（无必填 `id`）。

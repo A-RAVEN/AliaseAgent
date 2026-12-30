@@ -2818,3 +2818,52 @@
 
 - **WHEN** 群成员从空闲态成功认领一项工作（解锁受限工具并返回 `unlockedTools`），或放弃认领回到空闲态，或触发派工混批纠错约束（`dispatch::constrain`），或管理员修改模板/MCP 绑定
 - **THEN** 系统在紧接的下一次请求按新状态更新 `tools` 并记录合法 `prefixChangeReason`，同时每步继续实时核验执行授权与撤权；回到稳定授权态后的连续工具调用恢复逐字节稳定
+
+### S-f295c37f023b36ad.b4b865031efea851 仓根与子目录规则按层级加载且同级回退 CLAUDE.md
+
+**五层系统提示词确定性加载、外部执行器去重与 KV Cache 冻结** · 主规格
+
+- **WHEN** 会话工作区位于 Git 仓子目录 `repo/sub`，`repo/AGENTS.md` 与 `repo/sub/CLAUDE.md` 存在且 `repo/sub/AGENTS.md` 不存在
+- **THEN** 内置网关成员的系统提示词按 L0 → `repo/AGENTS.md` → `repo/sub/CLAUDE.md` → L2 → L3 → L4 顺序组装；若同目录同时存在 `AGENTS.md` 与 `CLAUDE.md`，仅加载 `AGENTS.md`；当 L0、L1、L2 均为空时，组装正文与此前行为逐字节一致。
+
+### S-3edbc90598bcf003.840d914688edd4b7 Codex / Antigravity（ACP）外部执行器默认跳过 L1 工作区规则防重复
+
+**五层系统提示词确定性加载、外部执行器去重与 KV Cache 冻结** · 主规格
+
+- **WHEN** 同一群内包含内置网关成员与 Codex / Antigravity（ACP）外部执行器成员且工作区存在 `AGENTS.md`
+- **THEN** 内置网关成员加载该工作区 `AGENTS.md`，外部执行器成员在 L1 跳过该文件（`group.view` 与 `prompt.layers.inspect` 均标为 `status: "skipped"`、`reason: "external_harness_native_discovery"`）但仍正常接收 L0 全局规则与 L2–L4。
+
+### S-1f964d33b7aa5b97.b8ec3c47ad8e8f1b 单轮工具循环内修改磁盘规则不击穿当前 KV Cache，跨轮变动合法归因
+
+**五层系统提示词确定性加载、外部执行器去重与 KV Cache 冻结** · 主规格
+
+- **WHEN** 成员在同一活跃工作多步工具调用期间工作区 `AGENTS.md` 或群共享片段被修改
+- **THEN** 该轮剩余工具调用继续复用冻结前缀保持 `prefixChanged = false`；下一轮新请求加载更新后内容时 `prefixChanged = true`、`prefixChangeReason = "prompt_layers_changed"` 且 `cacheAnomaly = null`。
+
+### S-97a67606b4d773d7.22a2b55fff5b25ef 超大规则文件按模型窗口比例截断并拒绝符号链接逃逸
+
+**五层系统提示词确定性加载、外部执行器去重与 KV Cache 冻结** · 主规格
+
+- **WHEN** 规则文件超过模型窗口 10% 派生预算，或 `workspace/AGENTS.md` 为指向仓根外文件的符号链接
+- **THEN** 超预算文件按 UTF-8 字符边界截断并附文件路径提示（元数据标 `truncated`），符号链接逃逸文件被拒绝加载（元数据标 `skipped`），会话不中断。
+
+### S-a1b205ca728d7bfb.d07fe947a99460c7 运行中多次自动纠正实时外露脱敏进度
+
+**活跃成员步实时重试进度广播与单成员人工跳过控制** · 主规格
+
+- **WHEN** 某群成员在单步执行中连续两次未按约定交卷并触发自动纠正
+- **THEN** 核心经控制通道实时广播 `group.step.progress` 并在 `group.chain` 与 `group.task.get` 的 `runningSteps` 返回递增的 `correctionsUsed`（1 → 2）、`gatewayAttempts`、`startedAt`、`elapsedMs`、`memberName` 及不含私有提示词或名单的脱敏 `lastCorrectionReason`。
+
+### S-718337bb97c267b1.fcd5168c7e8a5350 并行群中跳过单个卡顿成员不影响其他成员继续完成并释放独占正式工作
+
+**活跃成员步实时重试进度广播与单成员人工跳过控制** · 主规格
+
+- **WHEN** 并发群内成员 A 与成员 B 同时运行且成员 A 已认领一项尚无汇报的正式工作，本机调用 `group.step.skip` 跳过成员 A 的活跃步骤
+- **THEN** 仅成员 A 的活跃步立即终止并记录 `status = "cancelled"`、`reasonCode = "user_skipped"`，其未完独占正式工作退回 `state = 'open'` 可供后续认领且该成员关联的后台作业监听被清理；成员 B 不受干扰继续完成回复，群请求正常收敛。
+
+### S-d03960435799ab5c.4697faf1cedd95f5 跳过群主步、唯一步、暂停步、已完成步或移动端越权调用被正确处理
+
+**活跃成员步实时重试进度广播与单成员人工跳过控制** · 主规格
+
+- **WHEN** 分别在「含 `@成员` 的群主步」「唯一活跃反应步」「已暂停在 `pauses` 的步」「已正常完成的步」或「配对移动端连接」上调用 `group.step.skip`
+- **THEN** 跳过群主步不静默丢弃同请求的 `@成员`；唯一步被跳过时请求以 `stopReason = "user_skipped"` 收敛而非 `all_passed`；已暂停步返回引导改用 `group.step.end` 的明确错误；已完成步不被篡改；重复跳过已跳过步幂等成功；配对移动端收到 `canSkip = false` 且调用 `group.step.skip` 被拒绝。

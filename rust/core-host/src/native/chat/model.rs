@@ -5,6 +5,7 @@ use std::path::Path;
 use std::sync::{Mutex, OnceLock};
 
 pub(super) mod group_prompts;
+pub(crate) mod prompt_layers;
 pub(super) mod recovery;
 pub(super) mod media;
 pub(super) mod projection;
@@ -73,6 +74,9 @@ pub(super) struct Config {
     pub members: Vec<group::Member>,
     pub child: bool,
     pub parallel_max: usize,
+    /// Ordered five-layer prompt metadata (never frozen into prompt_snapshots).
+    pub prompt_layers: Vec<Value>,
+    pub prompt_layers_hash: String,
 }
 
 fn thinking(explicit: Option<&str>, catalog: &Value) -> (String, String) {
@@ -265,7 +269,7 @@ impl Config {
         member: Option<&str>,
         existing: Option<&Connection>,
     ) -> Result<Self, RpcError> {
-        let (template_name, workspace, overrides, snap, common, members, child) = {
+        let (template_name, workspace, overrides, session_overrides, snap, common, members, child, fragments) = {
             let guard;
             let conn = match existing {
                 Some(conn) => conn,
@@ -277,12 +281,18 @@ impl Config {
             if is_group(&conn, sid)? != member.is_some() {
                 return Err(invalid("会话身份不匹配"));
             }
-            let (mut name,workspace,mut overrides,child):(String,Option<String>,Option<String>,bool)=conn.query_row(
+            // Session-level overrides stay separate: a member's own row must
+            // never overwrite the group switch such as loadWorkspaceInstructions.
+            let (mut name,workspace,session_raw,child):(String,Option<String>,Option<String>,bool)=conn.query_row(
                 "SELECT agent_type,workspace,overrides_json,parent_session_id IS NOT NULL FROM sessions WHERE id=?1",[sid],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?)))?;
+            let session_overrides = parse(session_raw);
+            let mut overrides = session_overrides.clone();
             let mut members = vec![];
             if let Some(member) = member {
-                (name,overrides)=conn.query_row("SELECT template_name,overrides_json FROM group_members WHERE id=?1 AND group_session_id=?2 AND removed_at IS NULL",
+                let (member_name, member_raw): (String, Option<String>) = conn.query_row("SELECT template_name,overrides_json FROM group_members WHERE id=?1 AND group_session_id=?2 AND removed_at IS NULL",
                     params![member,sid],|r|Ok((r.get(0)?,r.get(1)?))).optional()?.ok_or_else(||invalid("成员不属于此群"))?;
+                name = member_name;
+                overrides = parse(member_raw);
                 members = group::roster(&conn, sid)?;
             }
             let snapshot=conn.query_row("SELECT snapshot_json FROM prompt_snapshots WHERE session_id=?1 AND recipient_key=?2",
@@ -294,14 +304,17 @@ impl Config {
                     |r| r.get::<_, String>(0),
                 )
                 .optional()?;
+            let fragments = prompt_layers::group_fragment_parts(&conn, sid);
             (
                 name,
                 workspace,
-                parse(overrides),
+                overrides,
+                session_overrides,
                 parse(snapshot),
                 common,
                 members,
                 child,
+                fragments,
             )
         };
         let workspace = match workspace.filter(|s| !s.is_empty()) {
@@ -400,28 +413,44 @@ impl Config {
         if let Some(name) = names.iter().find(|name| !tools::available(name)) {
             return Err(invalid(format!("模板引用的工具尚未注册：{name}")));
         }
-        let mut sections = vec![];
+        // L3 keeps its exact original order; L0–L2 only prepend non-empty
+        // sections, so an instance without rule files or shared fragments
+        // renders byte-for-byte as before.
+        let mut l3: Vec<prompt_layers::Part> = vec![];
+        let push_l3 = |parts: &mut Vec<prompt_layers::Part>, source: &'static str, text: &str| {
+            if !text.trim().is_empty() {
+                parts.push(prompt_layers::Part::loaded(prompt_layers::L3, source, text));
+            }
+        };
         if member.is_some() && snap["segments"].is_array() {
             for segment in snap["segments"].as_array().unwrap() {
-                if !matches!(
-                    segment["source"].as_str(),
-                    Some("common_notes" | "append" | "private_notes")
-                ) {
-                    sections.push(segment["text"].as_str().unwrap_or("").to_owned());
+                let source = segment["source"].as_str().unwrap_or("");
+                // A snapshot may only contribute L3: never re-inject L0/L1/L2/L4.
+                if matches!(source, "common_notes" | "append" | "private_notes")
+                    || prompt_layers::NON_L3.contains(&source)
+                {
+                    continue;
                 }
+                let source = match source {
+                    "role" => "role",
+                    "fragment" => "fragment",
+                    _ => "system_prompt",
+                };
+                push_l3(&mut l3, source, segment["text"].as_str().unwrap_or(""));
             }
         } else {
-            sections.push(
+            push_l3(
+                &mut l3,
+                "system_prompt",
                 snap["rendered"]
                     .as_str()
                     .or(template["system_prompt"].as_str())
-                    .unwrap_or("")
-                    .into(),
+                    .unwrap_or(""),
             );
         }
         if member.is_some() {
-            if let Some(common) = common {
-                sections.push(common)
+            if let Some(common) = &common {
+                push_l3(&mut l3, "common_notes", common);
             }
             for segment in snap["segments"]
                 .as_array()
@@ -429,34 +458,49 @@ impl Config {
                 .flatten()
                 .filter(|s| s["source"] == "private_notes")
             {
-                sections.push(segment["text"].as_str().unwrap_or("").into());
+                push_l3(&mut l3, "private_notes", segment["text"].as_str().unwrap_or(""));
             }
         }
         if (member.is_some() || snap.is_null())
             && let Some(append) = overrides["systemPromptAppend"].as_str()
         {
-            sections.push(append.into())
+            push_l3(&mut l3, "append", append);
         }
+        // L4 runtime protocol: identity, delegation boundary, working directory
+        // and standing requirements stay authoritative over L0–L3.
+        let mut l4: Vec<String> = vec![];
         if let Some(id) = member {
-            group_prompts::member(&mut sections, &members, id)?;
+            group_prompts::member(&mut l4, &members, id)?;
         }
         if child {
-            sections.push("你是一次性子 Agent。完成交付的任务，仅把最终结论回传给父 Agent。".into())
+            l4.push("你是一次性子 Agent。完成交付的任务，仅把最终结论回传给父 Agent。".into())
         }
-        sections.push(format!("当前工作目录：{}", workspace.display()));
+        l4.push(format!("当前工作目录：{}", workspace.display()));
         for line in template["standing_requirements"]
             .as_array()
             .into_iter()
             .flatten()
             .filter_map(Value::as_str)
         {
-            sections.push(line.into())
+            l4.push(line.into())
         }
-        let system = sections
-            .into_iter()
-            .filter(|s| !s.trim().is_empty())
-            .collect::<Vec<String>>()
-            .join("\n\n");
+        let mut parts = prompt_layers::file_parts(&prompt_layers::Scope {
+            data_root: &core.root,
+            workspace: Some(&workspace),
+            external,
+            load_workspace: session_overrides["loadWorkspaceInstructions"]
+                .as_bool()
+                .unwrap_or(true),
+            window,
+        });
+        parts.extend(fragments);
+        parts.extend(l3);
+        parts.extend(
+            l4.into_iter()
+                .map(|text| prompt_layers::Part::loaded(prompt_layers::L4, prompt_layers::RUNTIME, text)),
+        );
+        let layers = prompt_layers::assemble(&parts);
+        let system = layers.sections.join("\n\n");
         Ok(Self {
             percentage_defaults,
             compaction: store::compaction::snapshot(&global, &template_name, &template),
@@ -474,6 +518,8 @@ impl Config {
             members,
             child,
             parallel_max: global["tool"]["parallel_max"].as_u64().unwrap_or(0) as usize,
+            prompt_layers: layers.entries,
+            prompt_layers_hash: layers.hash,
         })
     }
     pub fn surface(&self, turn: &Turn) -> (String, Value) {
@@ -754,17 +800,41 @@ pub(super) fn confirm_response(
     Ok(output)
 }
 
-async fn reserve_gateway(turn: &Turn, gateway: &Gateway) -> Result<crate::gateway::GatewayReservation, RpcError> {
+/// Waits for one gateway slot, then re-validates revocable access.
+///
+/// 审查发现 5：等待容量期间被跳过/取消，或获得名额后授权已过期，都发生在真正发
+/// 请求之前，不得计入 `gatewayAttempts`。
+pub(super) async fn reserve_slot(
+    turn: &Turn,
+    slots: Arc<tokio::sync::Semaphore>,
+) -> Result<tokio::sync::OwnedSemaphorePermit, RpcError> {
     let mut stop = turn.stop.clone();
     turn.check()?;
-    let slot = tokio::select! {
+    let permit = tokio::select! {
         biased;
         _ = stop.changed() => return Err(failed("cancelled")),
-        slot = gateway.reserve() => slot?,
+        permit = slots.acquire_owned() => permit.map_err(|_| failed("gateway is shutting down"))?,
     };
     // A delegation, member or work grant can expire while we await capacity.
     turn.validate(&*db(&turn.core)?)?;
-    Ok(slot)
+    Ok(permit)
+}
+
+async fn reserve_gateway(turn: &Turn, gateway: &Gateway) -> Result<crate::gateway::GatewayReservation, RpcError> {
+    let permit = reserve_slot(turn, gateway.slots()).await?;
+    Ok(gateway.reservation(permit))
+}
+
+fn dispatch_counter(turn: &Turn) -> Option<Box<dyn FnOnce() -> bool + Send>> {
+    turn.running.as_ref()?;
+    let turn = turn.clone();
+    Some(Box::new(move || {
+        if turn.cancelled() {
+            return false;
+        }
+        turn.step_request();
+        true
+    }))
 }
 
 pub(super) const CACHE_MISS_STORM_STOPPED: &str = "cache_miss_storm_stopped";
@@ -903,28 +973,33 @@ pub(super) async fn request(
             fold::verify_summary_route(turn, cfg)?;
         }
         validate_source()?;
-        recall::check_upload(turn,messages)?;
-        let outgoing=media::outgoing_to(turn,cfg,messages).inspect_err(|_|{
-            record.data["stage"]=json!("media_preflight");
-            record.data["videoDeliveries"]=json!(media::attempted(messages));
-        })?;
-        if !outgoing.1.is_empty(){
-            record.media_dispatch(turn,outgoing.1)?;
-        }
-        let origin=history::Origin::turn(turn,&record.id);
-        if sensitive {origin.restrict(&turn.core)?;}
-        origin.put(&*db(&turn.core)?,"dispatch",None,&serde_json::to_vec(&json!({
-            "purpose":record.data["purpose"],"mode":turn.mode(),"triggerSeq":turn.lease["triggerSeq"],
-            "workExecution":turn.work_execution,"model":cfg.model,"tools":definitions,
-            "clientSendId":turn.task(),"retryOf":record.data["retryOf"],
-            "projection":media::snapshot(messages),"budget":record.data["budget"]
-        }))?)?;
+        let (outgoing_messages, origin) = {
+            recall::check_upload(turn, messages)?;
+            let outgoing = media::outgoing_to(turn, cfg, messages).inspect_err(|_| {
+                record.data["stage"] = json!("media_preflight");
+                record.data["videoDeliveries"] = json!(media::attempted(messages));
+            })?;
+            if !outgoing.1.is_empty() {
+                record.media_dispatch(turn, outgoing.1)?;
+            }
+            let dispatch = history::Origin::turn(turn, &record.id);
+            if sensitive {
+                dispatch.restrict(&turn.core)?;
+            }
+            dispatch.put(&*db(&turn.core)?, "dispatch", None, &serde_json::to_vec(&json!({
+                "purpose":record.data["purpose"],"mode":turn.mode(),"triggerSeq":turn.lease["triggerSeq"],
+                "workExecution":turn.work_execution,"model":cfg.model,"tools":definitions,
+                "clientSendId":turn.task(),"retryOf":record.data["retryOf"],
+                "projection":media::snapshot(messages),"budget":record.data["budget"]
+            }))?)?;
+            (outgoing.0, dispatch)
+        };
         let mut stream = slot.start_recorded(GatewayRequest {
             api_key: cfg.provider["api_key"].as_str().unwrap_or_default().into(),
             base_url: cfg.provider["base_url"].as_str().map(str::to_owned),
             model: cfg.model.clone(),
             system_prompt: Some(system.to_string()),
-            messages_json: outgoing.0,
+            messages_json: outgoing_messages,
             max_tokens: record.data["budget"]["requestedMaxTokens"].as_i64(),
             tools_json: Some(definitions.to_string()),
             thinking_mode: Some(if summary {
@@ -938,7 +1013,7 @@ pub(super) async fn request(
                 cfg.effort.clone()
             }),
             user_id: Some(cache_scope_user_id(turn)),
-        },origin.writer(&turn.core))?;
+        },origin.writer(&turn.core), dispatch_counter(turn))?;
         let mut response = Response::default();
         let mut watch = turn.core.health.watch();
         let period = std::time::Duration::from_millis(turn.core.health.heartbeat_ms);
@@ -2136,7 +2211,11 @@ pub(super) async fn execute(
                 }else{
                     "请先用 group_work 处理当前工作"
                 };
-                attempt.correct(&mut corrections,hint)?;
+                let corrected = attempt.correct(&mut corrections,hint);
+                if corrected.is_ok() {
+                    turn.step_correction(hint);
+                }
+                corrected?;
             }
             continue;
         }
@@ -2392,7 +2471,11 @@ pub(super) async fn execute(
             return Err(failed(recovery::BLOCKED));
         }
         if let Some(err) = correction {
-            attempt.correct(&mut corrections,&err)?;
+            let corrected = attempt.correct(&mut corrections,&err);
+            if corrected.is_ok() {
+                turn.step_correction(&err);
+            }
+            corrected?;
         }
     }
 }
@@ -4360,5 +4443,51 @@ mod dispatch_tests {
             }
         }
         assert!(storm_triggered, "storm guard must stop once cumulative uncached > window * 30");
+    }
+
+    /// Rule-file or group-fragment edits are attributed to `prompt_layers_changed`
+    /// and never count as an unexpected prefix mutation; a frozen turn keeps
+    /// `prefixChanged = false`, and a config change still wins the attribution.
+    #[tokio::test]
+    async fn prompt_layer_changes_attribute_to_prompt_layers_without_a_cache_anomaly() {
+        use crate::native::chat::tests::SingleDisplay;
+        let fixture = SingleDisplay::new().await;
+        let core = &fixture.turn.core;
+        let sid = crate::native::chat::tests::tracked_group(core);
+        let turn = crate::native::chat::tests::work_turn(core, &sid, "A");
+        let mut cfg = Config::load(core, &sid, Some("A")).unwrap();
+        let budget = |prefix: &str| {
+            json!({"prefixHash":prefix,"localInputTokens":1000,"messageCount":0,"messageHash":"m","scope":"s"})
+        };
+        let first = usage::Record::begin(&turn, &cfg, "main", &budget("prefix-1"), None).unwrap();
+        assert_eq!(first.data["prefixChangeReason"], "initial");
+        assert_eq!(first.data["promptLayersHash"], cfg.prompt_layers_hash);
+        // Same turn, same frozen prefix: a tool round stays unchanged.
+        let frozen = usage::Record::begin(&turn, &cfg, "tool", &budget("prefix-1"), None).unwrap();
+        assert_eq!(frozen.data["prefixChanged"], false);
+        assert!(frozen.data["prefixChangeReason"].is_null());
+        // A changed rule file between turns changes the layer digest and the
+        // prefix, which is a legitimate change rather than a mutation.
+        cfg.prompt_layers_hash = "changed-layers".into();
+        let next = usage::Record::begin(&turn, &cfg, "main", &budget("prefix-2"), None).unwrap();
+        assert_eq!(next.data["prefixChanged"], true);
+        assert_eq!(next.data["prefixChangeReason"], "prompt_layers_changed");
+        assert_eq!(next.data["promptLayersHash"], "changed-layers");
+        let mut guard = CacheGuard::default();
+        let large = json!({"budget":{"localInputTokens":80_000},"cacheMetrics":{"cacheHitRatio":0.95},"prefixChangeReason":"prompt_layers_changed"});
+        assert!(guard.observe(1_000_000, &large).0.is_none());
+        let mutated = json!({"budget":{"localInputTokens":80_000},"cacheMetrics":{"cacheHitRatio":0.95},"prefixChangeReason":"unexpected_mutation"});
+        let (anomaly, stopped) = CacheGuard::default().observe(1_000_000, &mutated);
+        assert_eq!(anomaly.unwrap()["kind"], "unexpected_prefix_mutation");
+        assert!(!stopped);
+        // A config change still wins the attribution order.
+        cfg.model = "another-model".into();
+        let config = usage::Record::begin(&turn, &cfg, "main", &budget("prefix-3"), None).unwrap();
+        assert_eq!(config.data["prefixChanged"], true);
+        assert_eq!(config.data["prefixChangeReason"], "config_changed");
+        turn.finish();
+        forget(&sid);
+        fixture.turn.finish();
+        forget(&fixture.turn.sid);
     }
 }

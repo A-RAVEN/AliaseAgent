@@ -43,3 +43,17 @@
 
 - **WHEN** 实例创建遇到当前环境缺失的版本或快照写入失败
 - **THEN** 返回可操作错误且无模型请求发出，修正引用或恢复存储后可重新创建。
+
+### S-c03096342ce21bd4.47f505f31d334a65 群挂载共享片段并被全部成员继承且拒绝角色卡或重复条目
+
+**群级共享提示词片段绑定与五层统一预览** · 主规格
+
+- **WHEN** 管理者通过 `group.create` 或 `group.update` 为活跃群绑定两条不同 `item_id` 的有效 `fragment` 修订，群内包含群主与编码员两名成员
+- **THEN** 两名成员的实际系统提示词在 L2 群共享层按绑定顺序包含这两条片段正文且逐字节一致，`group.list` 与 `group.view` 均读回对应 `sharedFragments`；尝试绑定 `kind = 'role'` 角色卡、重复 `item_id`、已归档或不存在修订、或对已归档群修改 `sharedFragments` 均被服务端拒绝。
+
+### S-488175bbd73dc509.37cd821f747a64f6 只读检查各层来源与移动端路径剥离
+
+**群级共享提示词片段绑定与五层统一预览** · 主规格
+
+- **WHEN** 本机调用 `prompt.layers.inspect` 检查已绑定工作区与共享片段的群成员，以及配对移动端调用 `prompt.layers.inspect` / `prompt.preview`
+- **THEN** 本机调用返回有序的 `layers` 清单与 `promptLayersHash`（含 `layer`、`source`、`status`、`path` 或 `(sceneId, id, revision)`、`sha256` 与估算体积）；移动端按已存在会话查询时剥离所有本机绝对路径（仅保留相对路径/文件名），自由传入草稿 `workspace` 路径探测主机磁盘时被拒绝。

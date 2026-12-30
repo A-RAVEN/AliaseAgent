@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { ChevronDown, ChevronRight } from 'lucide-react';
-import type { CoreClient, GroupSendStep } from '../protocol';
+import type { CoreClient, GroupSendStep, RunningStep } from '../protocol';
 import { WorkEvents } from './WorkEvents';
 import { currentJobs, activityStatusText, mergeGroupActivities, mergeWorkEvents, type ProcessRow } from './activity';
 
@@ -34,7 +34,122 @@ const steps: Record<GroupSendStep['status'], string> = {
   cancelled: '已结束', empty: '未回应', failed: '未成功',
 };
 
-export function GroupProcessRow({ row, videoDetail, groupId, client, memberName, reading, reveal, revision, renderMessage, ensureHistory, jumpTo }: {
+/** 耗时向下取整到秒，时钟回拨时钳到 0（不显示负数）。 */
+function elapsedSeconds(startedAt: number, now: number) {
+  return Math.floor(Math.max(0, now - startedAt) / 1000);
+}
+
+/**
+ * 仅在有活跃步骤时每秒推进一次（change `improve-member-retry-visibility-and-skip`
+ * 阶段 O2）。没有活跃步骤或卸载时立即 `clearInterval`，不留常驻定时器。
+ */
+function useSecondTick(active: boolean) {
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    if (!active) return;
+    setNow(Date.now());
+    const timer = setInterval(() => setNow(Date.now()), 1000);
+    return () => clearInterval(timer);
+  }, [active]);
+  return now;
+}
+
+/**
+ * 按步防重入的单步跳过（只发一次 `group.step.skip`；成功后保持禁用直到该步消失）。
+ *
+ * 审查发现 3：状态提升到群视图（`GroupView` 调用本 hook 并传给过程行与兑底条），
+ * 这样跨页两个入口、虚拟列表卸载重挂都共用同一份防重入，不会各发一次。
+ */
+export interface StepSkipControl {
+  skip: (step: RunningStep) => Promise<void>;
+  disabled: (step: RunningStep) => boolean;
+  problemFor: (steps: RunningStep[]) => string;
+}
+
+export function useStepSkip(groupId: string, client: CoreClient, active: RunningStep[]): StepSkipControl {
+  const [requested, setRequested] = useState<string[]>([]);
+  const [pending, setPending] = useState<string[]>([]);
+  const [failed, setFailed] = useState('');
+  const busy = useRef<Set<string>>(new Set());
+  const keyOf = (step: RunningStep) => JSON.stringify([groupId, step.stepId, step.attemptId]);
+  const problemFor = (steps: RunningStep[]) => failed && steps.some(step => keyOf(step) === failed)
+    ? '未能确认跳过，请查看刷新后的步骤状态。' : '';
+  useEffect(() => {
+    if (failed && !problemFor(active)) setFailed('');
+  }, [failed, active, groupId]);
+  const skip = async (step: RunningStep) => {
+    const key = keyOf(step);
+    if (busy.current.has(key)) return;
+    busy.current.add(key);
+    setPending((previous) => (previous.includes(key) ? previous : [...previous, key]));
+    setFailed(previous => previous === key ? '' : previous);
+    try {
+      await client.request('group.step.skip', {
+        groupId, stepId: step.stepId, attemptId: step.attemptId,
+      });
+      setRequested((previous) => (previous.includes(key) ? previous : [...previous, key]));
+    } catch {
+      setFailed(key);
+    } finally {
+      busy.current.delete(key);
+      setPending((previous) => previous.filter((item) => item !== key));
+    }
+  };
+  const disabled = (step: RunningStep) => {
+    const key = keyOf(step);
+    return pending.includes(key) || requested.includes(key);
+  };
+  return { skip, disabled, problemFor };
+}
+
+function progressText(corrections: number, elapsed: number) {
+  return [
+    corrections > 0 ? `自动纠正第 ${corrections} 次` : '',
+    `已耗时 ${elapsed}s`,
+  ].filter(Boolean).join(' · ');
+}
+
+/**
+ * 无 `clientSendId` 或未落在当前分页的活跃成员步（阶段 O2）：保证它们在群聊里
+ * 有可见的状态入口与本机跳过出口，不因缺少过程行而静默丢失进度。
+ */
+export function GroupRunningStepsBar({ steps, groupId, client, memberName, remote, skipControl }: {
+  steps: RunningStep[];
+  groupId: string;
+  client: CoreClient;
+  memberName: (id: string) => string;
+  remote?: boolean;
+  skipControl?: StepSkipControl;
+}) {
+  const now = useSecondTick(steps.length > 0);
+  const local = useStepSkip(groupId, client, steps);
+  const { skip, disabled, problemFor } = skipControl ?? local;
+  const problem = problemFor(steps);
+  if (!steps.length) return null;
+  return <div data-testid="group-running-steps-bar"
+    className="my-2 flex flex-wrap items-center gap-2 rounded-card border border-line bg-surface px-2 py-1 text-xs text-muted">
+    {steps.map((step) => {
+      const name = step.memberName || memberName(step.memberId);
+      const reason = step.lastCorrectionReason?.trim();
+      const extra = [
+        step.correctionsUsed > 0 ? `自动纠正第 ${step.correctionsUsed} 次` : '',
+        step.gatewayAttempts > 0 ? `请求 ${step.gatewayAttempts} 次` : '',
+        reason ?? '',
+      ].filter(Boolean).join(' · ');
+      return <span key={step.stepId} data-running-step={step.stepId} data-running-attempt={step.attemptId} className="flex flex-wrap items-center gap-2">
+        <span>
+          {name} · 正在处理 · 已耗时 {elapsedSeconds(step.startedAt, now)}s{extra ? ` · ${extra}` : ''}
+        </span>
+        {!remote && step.canSkip && <button type="button" disabled={disabled(step)} onClick={() => void skip(step)}
+          title={`跳过 ${name} 的当前步骤，其他成员继续`}
+          className="min-h-8 rounded-card border border-line px-2 text-xs disabled:opacity-50">跳过该成员</button>}
+      </span>;
+    })}
+    {problem && <span role="alert" className="text-danger">{problem}</span>}
+  </div>;
+}
+
+export function GroupProcessRow({ row, videoDetail, groupId, client, memberName, reading, reveal, revision, renderMessage, ensureHistory, jumpTo, runningSteps, remote, skipControl }: {
   row: ProcessRow;
   videoDetail?: ReactNode;
   groupId: string;
@@ -46,6 +161,12 @@ export function GroupProcessRow({ row, videoDetail, groupId, client, memberName,
   jumpTo?: (seq:number) => void;
   renderMessage?: (item:import('./model').GroupTimelineItem, key:string)=>ReactNode;
   revision?: string;
+  /** 该发送当前活跃的成员步（阶段 O2；同一发送可并行多名成员）。 */
+  runningSteps?: RunningStep[];
+  /** 配对移动端视图：只可观察，不渲染跳过按钮。 */
+  remote?: boolean;
+  /** 群视图共享的防重入控制器（审查发现 3）；单独挂载时退回本地状态。 */
+  skipControl?: StepSkipControl;
 }) {
   const [open, setOpen] = useState(reading[row.key] ?? false);
   const [pages, setPages] = useState<ProcessPage[]>([]);
@@ -53,6 +174,11 @@ export function GroupProcessRow({ row, videoDetail, groupId, client, memberName,
   const [incomplete, setIncomplete] = useState(false);
   const send = row.clientSendId;
   const button = useRef<HTMLButtonElement>(null);
+  const active = runningSteps ?? [];
+  const now = useSecondTick(active.length > 0);
+  const local = useStepSkip(groupId, client, active);
+  const { skip, disabled, problemFor } = skipControl ?? local;
+  const problem = problemFor(active);
   useEffect(() => {
     if (!reveal) return;
     const expanded = reveal.expanded ?? true;
@@ -97,6 +223,16 @@ export function GroupProcessRow({ row, videoDetail, groupId, client, memberName,
   const jobs = currentJobs(events);
   const failed = jobs.filter(job => job.state === 'failed');
   const running = calls.find(call => call.status === 'executing');
+  // 主行的成员、进度和跳过目标必须指向同一个活跃尝试（审查发现 1）：
+  // 有成员正在执行工具时只绑定它自己的活跃步；该成员没有活跃步（例如后台
+  // 作业的工具回调）就不借用其他成员的跳过按钮和计数；无执行工具时取首个活跃步。
+  const current = running
+    ? active.find(step => step.memberId === running.memberId)
+    : active[0];
+  const currentName = current ? current.memberName || memberName(current.memberId) : '';
+  const corrections = current?.correctionsUsed ?? 0;
+  const elapsed = current ? elapsedSeconds(current.startedAt, now) : 0;
+  const showProgress = Boolean(current) && (corrections > 0 || elapsed >= 10);
   const entries: { order: number; key: string; node: ReactNode }[] = [];
   const add = (key: string, order: number | undefined, node: ReactNode) =>
     entries.push({ key, order: order ?? Infinity, node });
@@ -128,6 +264,11 @@ export function GroupProcessRow({ row, videoDetail, groupId, client, memberName,
           add(`handoff-${step.attemptId}-${result.openingSeq}-${result.memberId}`, step.evidenceOrder,
             <>{memberName(result.memberId)}{handoffText(result.outcome)}，已交回群主处理「{job.title}」</>);
         }
+        if (step.reasonCode === 'user_skipped') {
+          add('skipped-' + (step.attemptId ?? entries.length), step.evidenceOrder,
+            <>{memberName(step.memberId)} · 已由用户跳过</>);
+          continue;
+        }
         if (step.status === 'failed' && step.reasonCode === 'tool_recovery_blocked') {
           add('blocked-' + (step.attemptId ?? entries.length), step.evidenceOrder,
             <>{memberName(step.memberId)} · 操作多次受阻，未能答复</>);
@@ -147,19 +288,42 @@ export function GroupProcessRow({ row, videoDetail, groupId, client, memberName,
   }
   const Chevron = open ? ChevronDown : ChevronRight;
   return <li data-timeline-key={row.key} data-testid="group-process" aria-busy={open && loading} className="text-xs text-muted">
-    <button ref={button} data-process-send={send} type="button" className="flex min-h-8 items-center gap-1 rounded-card px-2 hover:bg-surface-2"
-      aria-expanded={open} onClick={() => { if (!open && row.firstFolded) ensureHistory?.(row.firstFolded,true); reading[row.key] = !open; setOpen(!open); }}>
-      <Chevron size={14} aria-hidden="true" />
-      {running ? memberName(running.memberId) + ' 正在处理 · ' : ''}
-      {!open && failed.length > 0 && <span className="text-warn">{failed.length === 1 && failed[0].issue === 'file_missing'
-        ? '未找到文件，无法读取。请检查路径。'
-        : failed.length + ' 项工作未完成'} · </span>}
-      {open ? '收起过程' : '查看过程'}
-      {!!row.reminders?.length && <span className="text-accent"> · 成员有提醒（{row.reminders.map(memberName).join('、')}）</span>}
-      {!!row.folded?.length && <span> · {row.folded.length} 条协作消息</span>}
-    </button>
+    <div className="flex flex-wrap items-center gap-2">
+      <button ref={button} data-process-send={send} type="button" className="flex min-h-8 items-center gap-1 rounded-card px-2 hover:bg-surface-2"
+        aria-expanded={open} onClick={() => { if (!open && row.firstFolded) ensureHistory?.(row.firstFolded,true); reading[row.key] = !open; setOpen(!open); }}>
+        <Chevron size={14} aria-hidden="true" />
+        {running ? memberName(running.memberId) + ' 正在处理 · ' : ''}
+        {!running && current ? currentName + ' 正在处理 · ' : ''}
+        {!open && failed.length > 0 && <span className="text-warn">{failed.length === 1 && failed[0].issue === 'file_missing'
+          ? '未找到文件，无法读取。请检查路径。'
+          : failed.length + ' 项工作未完成'} · </span>}
+        {open ? '收起过程' : '查看过程'}
+        {showProgress && <span data-testid="group-process-progress"> · {progressText(corrections, elapsed)}</span>}
+        {!!row.reminders?.length && <span className="text-accent"> · 成员有提醒（{row.reminders.map(memberName).join('、')}）</span>}
+        {!!row.folded?.length && <span> · {row.folded.length} 条协作消息</span>}
+      </button>
+      {!remote && current && current.canSkip && <button type="button" data-testid="group-skip-step" disabled={disabled(current)}
+        title={`跳过 ${currentName} 的当前步骤，其他成员继续`} onClick={() => void skip(current)}
+        className="min-h-8 rounded-card border border-line px-2 hover:bg-surface-2 disabled:opacity-50">跳过该成员</button>}
+    </div>
+    {problem && <p role="alert" className="text-xs text-danger">{problem}</p>}
     {open && <div className="space-y-2 rounded-card border border-line bg-surface p-2 [overflow-wrap:anywhere]">
       {videoDetail}
+      {active.length > 0 && <ul aria-label="运行中的成员步骤" data-testid="group-running-steps" className="space-y-1">
+        {active.map((step) => {
+          const name = step.memberName || memberName(step.memberId);
+          const reason = step.lastCorrectionReason?.trim();
+          return <li key={step.stepId} data-running-step={step.stepId} data-running-attempt={step.attemptId} className="flex flex-wrap items-center gap-2">
+            <span>
+              {name} · 请求 {step.gatewayAttempts} 次 · 纠正 {step.correctionsUsed} 次 · 已耗时 {elapsedSeconds(step.startedAt, now)}s
+              {reason ? ` · ${reason}` : ''}
+            </span>
+            {!remote && step.canSkip && <button type="button" data-testid={`group-skip-step-${step.stepId}`}
+              disabled={disabled(step)} onClick={() => void skip(step)}
+              className="rounded-card border border-line px-2 disabled:opacity-50">跳过该成员</button>}
+          </li>;
+        })}
+      </ul>}
       <ol aria-label="过程记录" className="space-y-1">
         {entries.map(entry => entry.key.startsWith('message:') && renderMessage ? entry.node : <li key={entry.key}>{entry.node}</li>)}
       </ol>

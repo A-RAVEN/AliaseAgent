@@ -126,7 +126,7 @@ pub(super) fn current(c: &Connection, t: &Turn) -> Result<Option<(String, String
         return Ok(None);
     };
     Ok(c.query_row("SELECT a.work,a.execution FROM automatic_work a JOIN group_work w ON w.sid=a.sid AND w.id=a.work AND w.execution=a.execution
-      WHERE a.sid=? AND a.request_id=? AND a.member=? AND w.runner=a.member AND w.state='active' AND a.delivered IS NULL AND a.execution IN (SELECT execution FROM work_grants WHERE live=1 AND same_instance=1)",
+      WHERE a.sid=? AND a.request_id=? AND a.member=? AND w.runner=a.member AND w.state='active' AND a.delivered IS NULL AND a.execution IN (SELECT execution FROM temp.usable_work_grants)",
       params![t.sid,t.lease["requestId"].as_str(),member],|r|Ok((r.get(0)?,r.get(1)?))).optional()?)
 }
 

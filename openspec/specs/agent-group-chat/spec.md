@@ -2403,3 +2403,46 @@ Antigravity SHALL 共享现行群角色、任务、豁免、认领、撤权、�
 - **WHEN** 群成员从空闲态成功认领一项工作（解锁受限工具并返回 `unlockedTools`），或放弃认领回到空闲态，或触发派工混批纠错约束（`dispatch::constrain`），或管理员修改模板/MCP 绑定
 - **THEN** 系统在紧接的下一次请求按新状态更新 `tools` 并记录合法 `prefixChangeReason`，同时每步继续实时核验执行授权与撤权；回到稳定授权态后的连续工具调用恢复逐字节稳定
 
+### Requirement: 五层系统提示词确定性加载、外部执行器去重与 KV Cache 冻结
+
+系统 SHALL 在加载成员会话配置时经单一事实源按固定顺序组装五层系统提示词：L0 全局规则文件（`{dataRoot}/AGENTS.md`）→ L1 工作区项目规则文件（按群/会话级 `loadWorkspaceInstructions` 开关默认开启，从 Git 仓根逐级向下至当前 `workspace`，无 Git 仓时仅查 `workspace`，每级优先 `AGENTS.md`、同级缺失时回退 `CLAUDE.md`）→ L2 群共享数据库片段 → L3 既有模板/成员快照、群公告（`prompt_common_notes`）、私有备注与实例追加（保持既有内部顺序）→ L4 运行时协议（身份、路由、工作目录与常驻要求，不可被 L0–L3 覆盖）。系统 SHALL 校验文件规范路径（含 Windows 扩展路径规范化与组件级前缀比对）不得经符号链接逃逸出数据根或允许仓根，复用 `fold::tokens` 按模型上下文窗口比例（10%）派生 L0+L1 文件层预算（不得使用写死的绝对 token 上限），对 Codex / Antigravity（ACP）外部执行器成员默认跳过 L1 避免与外部执行器原生加载重复，并在同一活跃轮次/工具循环内冻结已加载文本不重读磁盘；跨轮因规则文件或群片段变更导致前缀变化时，`gateway_attempts` 的 `prefixChangeReason` SHALL 归因为 `prompt_layers_changed` 且不得误触发 `CacheGuard` `unexpected_prefix_mutation` 告警；`group.view` 对所有未移除成员（含外部执行器）统一返回只读 `promptLayers` 与 `promptLayersHash`。
+
+#### Scenario: 仓根与子目录规则按层级加载且同级回退 CLAUDE.md
+
+- **WHEN** 会话工作区位于 Git 仓子目录 `repo/sub`，`repo/AGENTS.md` 与 `repo/sub/CLAUDE.md` 存在且 `repo/sub/AGENTS.md` 不存在
+- **THEN** 内置网关成员的系统提示词按 L0 → `repo/AGENTS.md` → `repo/sub/CLAUDE.md` → L2 → L3 → L4 顺序组装；若同目录同时存在 `AGENTS.md` 与 `CLAUDE.md`，仅加载 `AGENTS.md`；当 L0、L1、L2 均为空时，组装正文与此前行为逐字节一致。
+
+#### Scenario: Codex / Antigravity（ACP）外部执行器默认跳过 L1 工作区规则防重复
+
+- **WHEN** 同一群内包含内置网关成员与 Codex / Antigravity（ACP）外部执行器成员且工作区存在 `AGENTS.md`
+- **THEN** 内置网关成员加载该工作区 `AGENTS.md`，外部执行器成员在 L1 跳过该文件（`group.view` 与 `prompt.layers.inspect` 均标为 `status: "skipped"`、`reason: "external_harness_native_discovery"`）但仍正常接收 L0 全局规则与 L2–L4。
+
+#### Scenario: 单轮工具循环内修改磁盘规则不击穿当前 KV Cache，跨轮变动合法归因
+
+- **WHEN** 成员在同一活跃工作多步工具调用期间工作区 `AGENTS.md` 或群共享片段被修改
+- **THEN** 该轮剩余工具调用继续复用冻结前缀保持 `prefixChanged = false`；下一轮新请求加载更新后内容时 `prefixChanged = true`、`prefixChangeReason = "prompt_layers_changed"` 且 `cacheAnomaly = null`。
+
+#### Scenario: 超大规则文件按模型窗口比例截断并拒绝符号链接逃逸
+
+- **WHEN** 规则文件超过模型窗口 10% 派生预算，或 `workspace/AGENTS.md` 为指向仓根外文件的符号链接
+- **THEN** 超预算文件按 UTF-8 字符边界截断并附文件路径提示（元数据标 `truncated`），符号链接逃逸文件被拒绝加载（元数据标 `skipped`），会话不中断。
+
+### Requirement: 活跃成员步实时重试进度广播与单成员人工跳过控制
+
+系统 SHALL 复用单步独立取消通道为每个运行中的群成员步（含内置网关与外部执行器成员）维护实时进度（`startedAt`、`elapsedMs`、`memberName`、`correctionsUsed`、`gatewayAttempts`、对齐 `model.rs` 现行错误文案的公有白名单脱敏 `lastCorrectionReason` 与 `canSkip`），在步启动、发起新请求与触发自动纠正时经控制通道（`terminal_notification`）广播轻量无正文 `group.step.progress` 事件，并在 `group.chain` 与 `group.task.get` 统一以 `runningSteps` 返回（对配对移动端连接统一置 `canSkip = false`）。系统 SHALL 提供仅本机的高优控制 RPC `group.step.skip`（`device.is_none()`，加入 `rpc.rs` `control` 通道与已归档群拦截，不持锁等待步退出），仅取消目标活跃成员步、停止该成员在本请求的后台作业监听、将本步认领且尚无 `work_reports` 或活跃 `work_audit` 的独占正式工作退回 `state = 'open'` 并写入工作事件、记录 `status = "cancelled"` 与 `reasonCode = "user_skipped"`（`publicOnly: true` 白名单放行）且绝不丢弃瞬间已提交的公开消息原件；`group_execution.rs` SHALL 保证并发跳过不影响其他成员、跳过群主步不静默丢弃同请求已点名的 `@` 成员、且唯一步被跳过时以 `stopReason = "user_skipped"` 收敛而非误报 `all_passed`，同时不增设任何自动硬重试上限。
+
+#### Scenario: 运行中多次自动纠正实时外露脱敏进度
+
+- **WHEN** 某群成员在单步执行中连续两次未按约定交卷并触发自动纠正
+- **THEN** 核心经控制通道实时广播 `group.step.progress` 并在 `group.chain` 与 `group.task.get` 的 `runningSteps` 返回递增的 `correctionsUsed`（1 → 2）、`gatewayAttempts`、`startedAt`、`elapsedMs`、`memberName` 及不含私有提示词或名单的脱敏 `lastCorrectionReason`。
+
+#### Scenario: 并行群中跳过单个卡顿成员不影响其他成员继续完成并释放独占正式工作
+
+- **WHEN** 并发群内成员 A 与成员 B 同时运行且成员 A 已认领一项尚无汇报的正式工作，本机调用 `group.step.skip` 跳过成员 A 的活跃步骤
+- **THEN** 仅成员 A 的活跃步立即终止并记录 `status = "cancelled"`、`reasonCode = "user_skipped"`，其未完独占正式工作退回 `state = 'open'` 可供后续认领且该成员关联的后台作业监听被清理；成员 B 不受干扰继续完成回复，群请求正常收敛。
+
+#### Scenario: 跳过群主步、唯一步、暂停步、已完成步或移动端越权调用被正确处理
+
+- **WHEN** 分别在「含 `@成员` 的群主步」「唯一活跃反应步」「已暂停在 `pauses` 的步」「已正常完成的步」或「配对移动端连接」上调用 `group.step.skip`
+- **THEN** 跳过群主步不静默丢弃同请求的 `@成员`；唯一步被跳过时请求以 `stopReason = "user_skipped"` 收敛而非 `all_passed`；已暂停步返回引导改用 `group.step.end` 的明确错误；已完成步不被篡改；重复跳过已跳过步幂等成功；配对移动端收到 `canSkip = false` 且调用 `group.step.skip` 被拒绝。
+

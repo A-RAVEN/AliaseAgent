@@ -332,7 +332,7 @@ pub(in crate::native::chat) fn reject_at(
 
 fn submitted(c: &Connection, turn: &Turn, id: Option<&str>) -> bool {
     c.query_row("SELECT EXISTS(SELECT 1 FROM group_work w JOIN work_audit a ON a.work=w.id AND a.execution=w.execution AND a.member=w.runner
-        JOIN work_proofs p ON p.audit=a.seq WHERE w.sid=?1 AND w.execution IN (SELECT execution FROM work_grants WHERE scope=?2 AND live=1) AND w.runner=?3 AND w.state='active'
+        JOIN work_proofs p ON p.audit=a.seq WHERE w.sid=?1 AND w.execution IN (SELECT execution FROM temp.usable_work_grants WHERE scope=?2) AND w.runner=?3 AND w.state='active'
         AND p.outcome='ok' AND p.artifact IS NOT NULL AND (?4 IS NULL OR p.artifact=?4)
         AND NOT EXISTS(SELECT 1 FROM messages m JOIN json_each(m.attachments) j WHERE m.session_id=w.sid AND m.author=w.runner
         AND m.visibility='public' AND json_extract(j.value,'$.id')=p.artifact))",

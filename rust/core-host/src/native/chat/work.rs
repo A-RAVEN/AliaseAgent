@@ -156,8 +156,9 @@ pub(super) fn report(c: &Connection, t: &Turn, seq: i64) -> Result<bool, RpcErro
 
 fn active(c: &Connection, turn: &Turn, member: &str) -> Result<Option<(String, String)>, RpcError> {
     Ok(c.query_row(
-        "SELECT w.id,w.execution FROM group_work w JOIN work_grants g ON w.execution=g.execution
-         WHERE w.sid=? AND w.runner=? AND w.state='active' AND g.live=1 AND g.same_instance=1 AND g.scope=?
+        "SELECT w.id,w.execution FROM group_work w JOIN temp.usable_work_grants g
+         ON w.execution=g.execution AND g.work=w.id AND g.member=w.runner
+         WHERE w.sid=? AND w.runner=? AND w.state='active' AND g.scope=?
          AND (g.step IS ? OR ?='job-settled')",
         params![turn.sid, member, turn.lease["requestId"].as_str(),turn.lease["stepId"].as_str().unwrap_or(&turn.run_id),turn.lease["source"].as_str()],
         |r| Ok((r.get(0)?, r.get(1)?)),
@@ -573,6 +574,14 @@ fn update(
             state
         }
         "resolve" if a.member.is_none() => {
+            // Do not consume an unknown audit or change stopping -> failed
+            // while the grant still needs its original assignment to recover.
+            if c.query_row(
+                "SELECT EXISTS(SELECT 1 FROM work_cleanup_pending WHERE sid=? AND work=?)",
+                params![sid,id], |r| r.get::<_, bool>(0),
+            )? {
+                return Err(invalid("work_cleanup_pending: 请先调用 group.work.list 恢复工作授权清理，再核销"));
+            }
             if c.execute("UPDATE work_audit SET decision='operator_reconciled' WHERE work=? AND (decision='unknown' OR (decision='started'
                 AND execution IN (SELECT execution FROM work_grants WHERE live=0 AND ended='core_restarted')))",[id])?==0{
                 return Err(invalid("work_not_pending_stop"));
@@ -694,6 +703,18 @@ pub(super) fn rpc(core: &Core, name: &str, p: &Value) -> RpcResult {
     }
     match name {
         "group.work.list" => {
+            let messages = if store::archived_at(&conn, sid)?.is_some() {
+                Vec::new()
+            } else {
+                recover_cleanup(&mut conn, sid)?
+            };
+            if !messages.is_empty() {
+                drop(conn);
+                for (actor, message) in messages {
+                    notify(core, sid, Some(&actor), None, vec![message]);
+                }
+                conn = db(core)?;
+            }
             let mut jobs = list(&conn, sid, None, false)?;
             if let Some(client) = opt(p, "clientSendId")? {
                 let mut q = conn.prepare("SELECT DISTINCT json_extract(m.content,'$.workId')
@@ -795,6 +816,51 @@ pub(super) fn rpc(core: &Core, name: &str, p: &Value) -> RpcResult {
     }
 }
 
+// The same grants must be covered by the fatal stop and by receipt settlement.
+const OUTSTANDING_GRANTS: &str = "live=1 AND scope=? AND work IN (SELECT id FROM group_work WHERE sid=?)
+        AND NOT EXISTS(SELECT 1 FROM temp.work_cleanup_blocked b WHERE b.execution=work_grants.execution
+            AND b.work=work_grants.work AND b.member=work_grants.member AND b.scope=work_grants.scope)
+        AND NOT EXISTS(SELECT 1 FROM work_cleanup_pending p JOIN group_work w ON w.id=p.work
+            WHERE p.execution=work_grants.execution AND p.work=work_grants.work AND p.member=work_grants.member
+              AND w.sid=p.sid AND w.execution=p.execution AND w.runner=p.member AND w.state='stopping')
+        AND NOT EXISTS(SELECT 1 FROM group_work w WHERE w.id=work_grants.work
+            AND w.execution=work_grants.execution AND w.runner=work_grants.member
+            AND w.state='failed' AND w.reason='cleanup_registration_failed')";
+
+// The caller holds the core connection until every interrupted request is
+// fenced. Use separate autocommit statements: a trigger can roll back its
+// entire transaction, including earlier denials or receipt writes.
+pub(super) fn interrupt_request(c: &Connection, sid: &str, scope: &str) -> Result<(), RpcError> {
+    let mut q = c.prepare(&format!(
+        "SELECT execution,work,member FROM work_grants WHERE {OUTSTANDING_GRANTS}"
+    ))?;
+    let grants = q.query_map(params![scope,sid], |r| Ok((
+        r.get::<_,String>(0)?, r.get::<_,String>(1)?, r.get::<_,String>(2)?
+    )))?.collect::<rusqlite::Result<Vec<_>>>()?;
+    let mut errors = Vec::new();
+    for (execution, work, member) in grants {
+        let failure = match c.execute(
+            "UPDATE work_grants SET live=0,ended='failed',ended_at=?
+             WHERE execution=? AND work=? AND member=? AND scope=? AND live=1",
+            params![now_ms(),execution,work,member,scope],
+        ) {
+            Ok(1) => continue,
+            Ok(_) => "work_grant_not_revoked".to_owned(),
+            Err(e) => e.to_string(),
+        };
+        errors.push(failure);
+        // Preserve the formal assignment of a peer interrupted by a fatal
+        // error. It did not itself fail the termination protocol.
+        if let Err(err) = c.execute(
+            "INSERT INTO temp.work_cleanup_blocked(execution,sid,work,member,scope,terminate)
+             VALUES(?,?,?,?,?,0)", params![execution,sid,work,member,scope],
+        ) {
+            errors.push(format!("阻止旧授权失败：{err}"));
+        }
+    }
+    if errors.is_empty() { Ok(()) } else { Err(failed(errors.join("；"))) }
+}
+
 // Settle in the same transaction as the two receipts. Do not release an
 // execution slot while a previously admitted side effect may still be live.
 pub(super) fn close_request(
@@ -803,8 +869,9 @@ pub(super) fn close_request(
     scope: &str,
     reason: &str,
 ) -> Result<(), RpcError> {
-    c.execute("UPDATE work_grants SET live=0,ended=?,ended_at=? WHERE live=1 AND scope=? AND work IN (SELECT id FROM group_work WHERE sid=?)",
-        params![reason,now_ms(),scope,sid])?;
+    c.execute(&format!(
+        "UPDATE work_grants SET live=0,ended=?,ended_at=? WHERE {OUTSTANDING_GRANTS}"
+    ), params![reason,now_ms(),scope,sid])?;
     c.execute(
         "UPDATE group_work SET state='cancelled',reason=? WHERE sid=? AND state='active' AND id IN
         (SELECT work FROM automatic_work WHERE request_id=? AND sid=?)",
@@ -1206,7 +1273,7 @@ fn manage_one(turn: &Turn, call: &Value) -> RpcResult {
 pub(super) fn command_pending(turn: &Turn) -> Result<bool, RpcError> {
     Ok(db(&turn.core)?.query_row("SELECT EXISTS(SELECT 1 FROM work_audit a JOIN group_work w
         ON a.execution=w.execution WHERE a.sid=? AND a.member=? AND a.tool IN ('run_command','generate_video')
-        AND a.decision='started' AND w.state='active' AND w.execution IN (SELECT execution FROM work_grants WHERE live=1 AND scope=?))",
+        AND a.decision='started' AND w.state='active' AND w.execution IN (SELECT execution FROM temp.usable_work_grants WHERE scope=?))",
         params![turn.sid,turn.member(),turn.lease["requestId"].as_str()],|r|r.get(0))?)
 }
 
@@ -1387,6 +1454,7 @@ impl Admission {
         )?;
         tx.execute("UPDATE group_work SET state='failed', updated=?
              WHERE state='stopping' AND execution=(SELECT execution FROM work_audit WHERE seq=?)
+             AND NOT EXISTS(SELECT 1 FROM work_cleanup_pending p WHERE p.execution=group_work.execution)
              AND NOT EXISTS(SELECT 1 FROM work_audit a WHERE a.execution=group_work.execution AND decision='started')",params![now_ms(),self.seq])?;
         tx.commit()?;
         Ok(())
@@ -1394,17 +1462,235 @@ impl Admission {
 }
 
 pub(super) fn abort(turn: &Turn, reason: &str) -> Result<(), RpcError> {
-    let Some(member) = turn.member() else {
-        return Ok(());
-    };
-    let mut c = db(&turn.core)?;
-    let tx = c.transaction()?;
-    if let Some((id, execution)) = active(&tx, turn, member)? {
-        grants::revoke(&tx, &execution, reason)?;
-        tx.execute("UPDATE group_work SET state='cancelled',reason=? WHERE id=? AND EXISTS(SELECT 1 FROM automatic_work WHERE work=?)",params![reason,id,id])?;
-        tx.commit()?;
+    match end_grant(turn, reason)? {
+        Some(deferred) => Err(deferred),
+        None => Ok(()),
     }
+}
+
+/// A failed grant update must leave no usable authorization. Keep the work
+/// in stopping (still exclusive) and retry by execution, never by member alone.
+struct PendingGrant {
+    skipped: bool,
+    work: String,
+    execution: String,
+    member: String,
+    send: Option<String>,
+    step: Option<String>,
+    attempt: Option<String>,
+}
+
+impl PendingGrant {
+    fn release(&self, c: &Connection, sid: &str, reason: &str) -> Result<Option<Value>, RpcError> {
+        let id = &self.work;
+        let exec = &self.execution;
+        grants::revoke(c, exec, reason)?;
+        if c.execute(
+            "UPDATE group_work SET state='cancelled',reason=?,updated=max(updated+1,?)
+             WHERE sid=? AND id=? AND runner=? AND execution=? AND state='active'
+             AND EXISTS(SELECT 1 FROM automatic_work WHERE work=group_work.id)",
+            params![reason, now_ms(), sid, id, self.member, exec],
+        )? != 0 || !self.skipped {
+            return Ok(None);
+        }
+        let changed = c.execute(
+            "UPDATE group_work SET state='open',runner=NULL,execution=NULL,reason=NULL,updated=max(updated+1,?)
+             WHERE sid=? AND id=? AND runner=? AND execution=? AND state='active'
+             AND NOT EXISTS(SELECT 1 FROM work_reports WHERE execution=group_work.execution)
+             AND NOT EXISTS(SELECT 1 FROM work_audit WHERE execution=group_work.execution
+                            AND decision IN ('started','unknown'))",
+            params![now_ms(), sid, id, self.member, exec],
+        )?;
+        if changed == 0 {
+            return Ok(None);
+        }
+        let job = list(c, sid, Some(id), false)?;
+        notice(c, sid, Some(&self.member), self.send.as_deref(), &job, "release",
+            self.step.as_deref(), self.attempt.as_deref()).map(Some)
+    }
+
+    fn quarantine(&self, conn: &mut Connection, sid: &str, reason: &str) -> Result<(), RpcError> {
+        let tx = conn.transaction()?;
+        if tx.execute("INSERT INTO work_cleanup_pending(sid,work,execution,member,client_send_id,step_id,attempt_id,skipped,end_reason)
+            VALUES(?,?,?,?,?,?,?,?,?)", params![sid,self.work,self.execution,self.member,self.send,self.step,self.attempt,self.skipped,reason])? != 1 {
+            return Err(failed("work_cleanup_not_registered"));
+        }
+        if tx.execute("UPDATE group_work SET state='stopping',updated=max(updated+1,?)
+            WHERE sid=? AND id=? AND execution=? AND runner=? AND state='active'",
+            params![now_ms(),sid,self.work,self.execution,self.member])? != 1 {
+            return Err(failed("work_cleanup_assignment_changed"));
+        }
+        tx.commit()?;
+        Ok(())
+    }
+}
+
+pub(super) fn skip_release(turn: &Turn) -> Result<Option<RpcError>, RpcError> {
+    finish_grant(turn, true)
+}
+
+// A failed registration is local only if the exact assignment has a
+// committed terminal marker. A later list can then revoke this grant.
+fn terminate_assignment(conn: &mut Connection, turn: &Turn, grant: &PendingGrant) -> Result<(), RpcError> {
+    let scope = required(&turn.lease, "requestId")?;
+    let tx = conn.transaction()?;
+    if tx.execute("UPDATE group_work SET state='failed',reason='cleanup_registration_failed',
+            updated=max(updated+1,?) WHERE sid=? AND id=? AND runner=? AND execution=?
+            AND state='active' AND EXISTS (
+                SELECT 1 FROM work_grants g WHERE g.execution=group_work.execution
+                AND g.work=group_work.id AND g.member=group_work.runner AND g.scope=? AND g.live=1)",
+        params![now_ms(),turn.sid,grant.work,grant.member,grant.execution,scope])? != 1 {
+        return Err(failed("work_cleanup_no_matching_assignment"));
+    }
+    let marked = tx.query_row("SELECT EXISTS(SELECT 1 FROM group_work WHERE sid=? AND id=?
+        AND runner=? AND execution=? AND state='failed' AND reason='cleanup_registration_failed')",
+        params![turn.sid,grant.work,grant.member,grant.execution], |r| r.get::<_,bool>(0))?;
+    if !marked || active(&tx,turn,&grant.member)?.is_some() {
+        return Err(failed("work_cleanup_termination_unconfirmed"));
+    }
+    tx.commit()?;
     Ok(())
+}
+
+// Ok(None): complete. Ok(Some): a committed quarantine or a committed
+// terminal assignment. Err: unsafe to continue scheduling.
+pub(super) fn finish_grant(turn: &Turn, skipped: bool) -> Result<Option<RpcError>, RpcError> {
+    end_grant(turn, if skipped { "step_skipped" } else { "step_ended" })
+}
+
+pub(super) fn end_grant(turn: &Turn, reason: &str) -> Result<Option<RpcError>, RpcError> {
+    let skipped = reason == "step_skipped";
+    let Some(member) = turn.member() else { return Ok(None) };
+    let sid = turn.sid.as_str();
+    let mut conn = db(&turn.core)?;
+    let tx = conn.transaction()?;
+    let Some((work, execution)) = active(&tx, turn, member)? else { return Ok(None) };
+    let grant = PendingGrant {
+        skipped,
+        work, execution, member: member.to_owned(), send: turn.task().map(str::to_owned),
+        step: turn.lease["stepId"].as_str().map(str::to_owned),
+        attempt: turn.lease["attemptId"].as_str().map(str::to_owned),
+    };
+    let (original, rollback) = match grant.release(&tx, sid, reason) {
+        Ok(message) => match tx.commit() {
+            Ok(()) => {
+                drop(conn);
+                if let Some(message) = message {
+                    notify(&turn.core, sid, Some(member), None, vec![message]);
+                }
+                return Ok(None);
+            }
+            Err(err) => (RpcError::from(err), Ok(())),
+        },
+        Err(err) => {
+            // RAISE(ROLLBACK) already ended the transaction. A second
+            // ROLLBACK would replace the actual error and skip quarantine.
+            let rollback = if tx.is_autocommit() {
+                drop(tx);
+                Ok(())
+            } else {
+                tx.rollback().map_err(RpcError::from)
+            };
+            (err, rollback)
+        }
+    };
+    if let Err(isolation) = rollback.and_then(|_| grant.quarantine(&mut conn, sid, reason)) {
+        let mut error = format!("{}；工作隔离登记失败：{}", original.message, isolation.message);
+        if let Err(stop) = terminate_assignment(&mut conn, turn, &grant) {
+            error.push_str(&format!("；终止工作失败：{}", stop.message));
+            // The scheduler must stop. Deny the execution until the failed
+            // write can be retried, even to another turn holding the old lease.
+            if let Err(block) = conn.execute(
+                "INSERT INTO temp.work_cleanup_blocked(execution,sid,work,member,scope) VALUES(?,?,?,?,?)",
+                params![grant.execution,sid,grant.work,member,turn.lease["requestId"].as_str()],
+            ) {
+                error.push_str(&format!("；阻止旧授权失败：{block}"));
+            }
+            return Err(failed(error));
+        }
+        return Ok(Some(failed(error)));
+    }
+    Ok(Some(original))
+}
+
+fn recover_cleanup(conn: &mut Connection, sid: &str) -> Result<Vec<(String, Value)>, RpcError> {
+    let tx = conn.transaction()?;
+    // Reattempt an emergency stop before revocation. Never touch a new
+    // assignment, even if it belongs to the same member or request.
+    tx.execute("UPDATE group_work SET state='failed',reason='cleanup_registration_failed',
+        updated=max(updated+1,?) WHERE sid=? AND state='active' AND EXISTS (
+            SELECT 1 FROM temp.work_cleanup_blocked b JOIN work_grants g ON g.execution=b.execution
+            WHERE b.terminate=1 AND b.sid=group_work.sid AND b.work=group_work.id AND b.member=group_work.runner
+            AND b.execution=group_work.execution AND b.scope=g.scope AND b.member=g.member AND b.work=g.work)",
+        params![now_ms(),sid])?;
+    // close_request can already have cancelled an automatic job. Revoke
+    // its original grant without rewriting the cancellation or a later claim.
+    // An interrupted peer only needs revocation, not a failed assignment.
+    tx.execute("UPDATE work_grants SET live=0,ended='failed',ended_at=?
+        WHERE live=1 AND EXISTS (
+            SELECT 1 FROM temp.work_cleanup_blocked b JOIN group_work w ON w.id=b.work AND w.sid=b.sid
+            WHERE b.sid=? AND b.execution=work_grants.execution AND b.work=work_grants.work
+            AND b.member=work_grants.member AND b.scope=work_grants.scope
+            AND (b.terminate=0 OR (w.state='cancelled' AND w.execution=b.execution AND w.runner=b.member
+                AND EXISTS(SELECT 1 FROM automatic_work a WHERE a.sid=b.sid AND a.work=b.work
+                    AND a.execution=b.execution AND a.member=b.member AND a.request_id=b.scope))))",
+        params![now_ms(),sid])?;
+    // No pending row exists if registration itself failed. Also repair a
+    // legacy resolve that changed stopping to failed before revocation.
+    tx.execute("UPDATE work_grants SET live=0,ended='cleanup_failed',ended_at=?
+        WHERE live=1 AND EXISTS (
+            SELECT 1 FROM group_work w WHERE w.sid=? AND w.id=work_grants.work
+            AND w.execution=work_grants.execution AND w.runner=work_grants.member
+            AND w.state='failed' AND (w.reason='cleanup_registration_failed' OR EXISTS (
+                SELECT 1 FROM work_cleanup_pending p WHERE p.sid=w.sid AND p.work=w.id
+                AND p.execution=w.execution AND p.member=w.runner)))", params![now_ms(),sid])?;
+    let pending = {
+        let mut q = tx.prepare("SELECT work,execution,member,client_send_id,step_id,attempt_id,skipped,
+            coalesce(end_reason,CASE WHEN skipped THEN 'step_skipped' ELSE 'step_ended' END)
+            FROM work_cleanup_pending WHERE sid=?")?;
+        q.query_map([sid], |row| Ok((PendingGrant {
+            skipped: row.get(6)?,
+            work: row.get(0)?, execution: row.get(1)?, member: row.get(2)?,
+            send: row.get(3)?, step: row.get(4)?, attempt: row.get(5)?,
+        },row.get::<_,String>(7)?)))?.collect::<rusqlite::Result<Vec<_>>>()?
+    };
+    let mut messages = Vec::new();
+    for (grant, reason) in pending {
+        // Restore only inside this transaction. On any failure SQLite rolls
+        // back both the restoration and removal of the pending record.
+        // If the grant write also failed on startup, retain the restart
+        // reason needed to reconcile an interrupted command audit.
+        let restored = tx.execute("UPDATE group_work SET state='active' WHERE sid=? AND id=? AND execution=?
+            AND runner=? AND state='stopping' AND EXISTS (
+                SELECT 1 FROM work_grants g WHERE g.execution=group_work.execution
+                AND g.work=group_work.id AND g.member=group_work.runner)",
+            params![sid,grant.work,grant.execution,grant.member])?;
+        if restored == 1 {
+            tx.execute("UPDATE work_grants SET live=0,ended='core_restarted',ended_at=?
+                WHERE execution=? AND live=1 AND EXISTS (
+                    SELECT 1 FROM group_work w WHERE w.sid=? AND w.id=work_grants.work
+                    AND w.execution=work_grants.execution AND w.reason='core_restarted')",
+                params![now_ms(),grant.execution,sid])?;
+            if let Some(message) = grant.release(&tx, sid, &reason)? {
+                messages.push((grant.member, message));
+            }
+        }
+        // A stale or mismatched record cannot revoke a new assignment.
+        // Never discard the original responsibility while its grant is live.
+        if tx.query_row("SELECT EXISTS(SELECT 1 FROM work_grants WHERE execution=? AND live=1)",
+            [&grant.execution], |r| r.get::<_,bool>(0))? {
+            return Err(failed("work_cleanup_grant_still_live"));
+        }
+        tx.execute("DELETE FROM work_cleanup_pending WHERE sid=? AND execution=?", params![sid,grant.execution])?;
+    }
+    tx.execute("DELETE FROM temp.work_cleanup_blocked WHERE sid=? AND NOT EXISTS (
+        SELECT 1 FROM work_grants g WHERE g.execution=work_cleanup_blocked.execution AND g.live=1)", [sid])?;
+    if tx.query_row("SELECT EXISTS(SELECT 1 FROM temp.work_cleanup_blocked WHERE sid=?)",
+        [sid], |r| r.get::<_,bool>(0))? {
+        return Err(failed("work_cleanup_grant_still_live"));
+    }
+    tx.commit()?;
+    Ok(messages)
 }
 
 pub(super) fn external_action(

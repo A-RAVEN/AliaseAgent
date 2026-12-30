@@ -19,7 +19,9 @@ import {
   type GroupSendResult,
   type GroupSendStepSource,
   type GroupSendStepStatus,
+  type GroupStepSkipResult,
   type GroupSummary,
+  type RunningStep,
   type Session,
   type SessionListResult,
   type WorkspaceTarget,
@@ -363,7 +365,7 @@ describe('断线期间的请求', () => {
 // ---------------------------------------------------------------------------
 
 describe('群聊协议形状', () => {
-  it('群聊方法名在客户端清单里齐备（与核心 rpc.rs 路由的 32 个群聊方法同步）', () => {
+  it('群聊方法名在客户端清单里齐备（与核心 rpc.rs 路由的 33 个群聊方法同步）', () => {
     expect([...GROUP_RPC_METHODS]).toEqual([
       'group.create',
       'group.create.status',
@@ -372,6 +374,7 @@ describe('群聊协议形状', () => {
       'group.task.get',
       'group.step.retry',
       'group.step.end',
+      'group.step.skip',
       'group.list',
       'group.delete',
       'group.archive',
@@ -717,4 +720,74 @@ it('长消息持续分片到达时心跳等待进展，停传后仍能判定失�
     client.close();
     vi.useRealTimers();
   }
+});
+
+describe('五层提示词协议形状（add-layered-prompts-and-card-assembly）', () => {
+  it('GROUP_RPC_METHODS 只留 group.*，不混入 prompt.layers.inspect / prompt.preview', () => {
+    expect(GROUP_RPC_METHODS.every((method) => method.startsWith('group.'))).toBe(true);
+    expect([...GROUP_RPC_METHODS]).not.toContain('prompt.layers.inspect');
+    expect([...GROUP_RPC_METHODS]).not.toContain('prompt.preview');
+  });
+
+  it('group.view / group.list 的摘要字段与新类型一致（无 text、path 仅文件名）', () => {
+    const layer = {
+      layer: 'L1' as const, source: 'workspace_file', status: 'loaded' as const,
+      path: 'AGENTS.md', sha256: 'a'.repeat(64), tokens: 12, chars: 40,
+    };
+    const summary: GroupSummary = {
+      id: 'g-1', title: '群', agentType: 'general', parentSessionId: null,
+      createdAt: 1, updatedAt: 2, kind: 'group', overrides: null,
+      reactionsEnabled: true, maxRounds: null, parallelEnabled: true, workspace: null,
+      ownerMemberId: 'a', members: [], busy: false, runningMemberId: null, runningMemberIds: [],
+      sharedFragments: [{ sceneId: 'dev', id: 'first', revision: 2, name: '先读工件' }],
+      loadWorkspaceInstructions: false,
+    };
+    const result: GroupListResult = { groups: [summary], archivedCount: 0 };
+    expect(result.groups[0].sharedFragments).toEqual([
+      { sceneId: 'dev', id: 'first', revision: 2, name: '先读工件' },
+    ]);
+    expect(result.groups[0].loadWorkspaceInstructions).toBe(false);
+    // 摘要层不带 text（全文走本机 prompt.layers.inspect），path 只有文件名。
+    expect(layer).not.toHaveProperty('text');
+    expect(layer.path.includes('/')).toBe(false);
+  });
+});
+
+describe('成员步实时进度与跳过协议形状（improve-member-retry-visibility-and-skip 阶段 O2）', () => {
+  it('GROUP_RPC_METHODS 登记 group.step.skip，且紧跟 group.step.end', () => {
+    const methods = [...GROUP_RPC_METHODS];
+    expect(methods).toContain('group.step.skip');
+    expect(methods.indexOf('group.step.skip')).toBe(methods.indexOf('group.step.end') + 1);
+  });
+
+  it('RunningStep 只带计数/标识/脱敏原因，不含正文；移动端 canSkip 为 false', () => {
+    const step: RunningStep = {
+      groupId: 'g-1', clientSendId: 'send-1', stepId: 's-1', attemptId: 'a-1',
+      memberId: 'm-1', memberName: '甲', startedAt: 1000, elapsedMs: 2500,
+      correctionsUsed: 2, gatewayAttempts: 3, lastCorrectionReason: '成员未按约定提交本轮回复',
+      canSkip: true,
+    };
+    expect(Object.keys(step)).not.toContain('text');
+    expect(Object.keys(step)).not.toContain('finalText');
+    expect(step.correctionsUsed).toBe(2);
+    const remote: RunningStep = { ...step, canSkip: false };
+    expect(remote.canSkip).toBe(false);
+  });
+
+  it('user_skipped 终态：链 stopReason 与步骤 reasonCode 同步可表达', () => {
+    const chain: GroupChainResult = {
+      groupId: 'g-1', sessionId: 'g-1', status: 'completed', triggerSeq: 1, rounds: 1,
+      stopReason: 'user_skipped',
+      runningSteps: [],
+      steps: [{
+        memberId: 'm-1', source: 'reaction', status: 'cancelled', triggerSeq: 1, publicSeq: null,
+        stepId: 's-1', attemptId: 'a-1', reasonCode: 'user_skipped', correctionsUsed: 2,
+      }],
+    };
+    expect(chain.stopReason).toBe('user_skipped');
+    expect(chain.steps[0].status).toBe('cancelled');
+    expect(chain.steps[0].reasonCode).toBe('user_skipped');
+    const skipped: GroupStepSkipResult = { ok: true, skipped: true, stepId: 's-1', attemptId: 'a-1', memberId: 'm-1' };
+    expect(skipped.ok).toBe(true);
+  });
 });

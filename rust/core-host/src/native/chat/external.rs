@@ -512,7 +512,7 @@ async fn turns(
                 }
                 let response = tokio::select! {biased;
                     _=stop.changed()=>return Err(failed("cancelled")),
-                    msg=server.request("turn/start",params)=>msg?,
+                    msg=server.request_turn(turn,params)=>msg?,
                 };
                 history::event(turn, "external.started", &response)?;
                 let id = required(&response["turn"], "id")?;
@@ -992,6 +992,11 @@ mod tests {
         let sid = tracked_group(&core);
         let mut turn = work_turn(&core, &sid, "A");
         turn.lease["mode"] = json!("reaction");
+        turn.lease["stepId"] = json!("o2-step");
+        turn.lease["attemptId"] = json!("o2-attempt");
+        let live = group::RunningStep::register(&core, &sid, &turn).unwrap().unwrap();
+        turn.running = Some(live.clone());
+        assert_eq!(live.gateway_attempts(), 0);
         let mut cfg = model::Config::load(&core, &sid, Some("A")).unwrap();
         cfg.provider = json!({"kind":"codex"});
         let guard = Guard::register(&turn, &cfg, &json!([]));
@@ -1040,6 +1045,7 @@ mod tests {
                 let msg = &frame["payload"]["message"];
                 assert_eq!(msg["method"], "turn/start");
                 rounds += 1;
+                assert_eq!(live.gateway_attempts(), rounds);
                 let run = frame["run"].clone();
                 for message in [
                     json!({"id":msg["id"],"result":{"turn":{"id":"t1"}}}),
@@ -1072,6 +1078,7 @@ mod tests {
                 sending,
             ]
         );
+        assert_eq!(live.progress(true)["gatewayAttempts"], 5);
         turn.finish();
     }
 

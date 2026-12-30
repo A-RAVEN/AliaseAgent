@@ -49,7 +49,7 @@ export interface GroupSplit {
  * `null` 同时表示「读取失败」与「没有已保存的上下文」，界面无法区分；四态把
  * 错误与空明确分开：`error` 显示可重试提示，`empty` 才显示「没发过言」。
  */
-export type MemberSnapshotState = Pick<GroupViewResult, 'compactionWarning' | 'compactionLastError' | 'recentCompactions'> & (
+export type MemberSnapshotState = Pick<GroupViewResult, 'compactionWarning' | 'compactionLastError' | 'recentCompactions' | 'promptLayers' | 'promptLayersHash'> & (
   | { status: 'loading'; snapshot: null; error: null }
   | { status: 'empty'; snapshot: null; error: null; lastUsage?: GroupViewResult['lastUsage'] }
   | { status: 'ok'; snapshot: SnapshotEventData; error: null }
@@ -73,7 +73,7 @@ export function formatCompactionLastError(
   return `最近压缩失败（${err.purpose?.toUpperCase() ?? 'L1'}）：${primary}${marker}`;
 }
 
-/** `group.view` → 界面四态（+ 外部占位）。 */
+/** `group.view` → 界面四态（+ 外部占位）；五层提示词摘要两个分支都透传。 */
 export function snapshotStateFromView(view: {
   compactionWarning?: string;
   compactionLastError?: GroupViewResult['compactionLastError'];
@@ -82,9 +82,18 @@ export function snapshotStateFromView(view: {
   snapshot: SnapshotEventData | null;
   external?: boolean;
   note?: string;
+  promptLayers?: GroupViewResult['promptLayers'];
+  promptLayersHash?: string;
 }): MemberSnapshotState {
+  // 五层摘要（`promptLayers` + `promptLayersHash`）：外部执行器分支也带，用于
+  // 「已加载规则来源（L0–L4）」只读气泡列表（change `add-layered-prompts-and-card-assembly`）。
+  const prompt = {
+    ...(view.promptLayers && { promptLayers: view.promptLayers }),
+    ...(view.promptLayersHash !== undefined && { promptLayersHash: view.promptLayersHash }),
+  };
   if (view.external === true) {
     return {
+      ...prompt,
       status: 'external',
       snapshot: null,
       error: null,
@@ -92,6 +101,7 @@ export function snapshotStateFromView(view: {
     };
   }
   const summary = {
+    ...prompt,
     ...(view.recentCompactions && { recentCompactions: view.recentCompactions }),
     ...(view.compactionWarning && { compactionWarning: view.compactionWarning }),
     ...(view.compactionLastError && { compactionLastError: view.compactionLastError }),

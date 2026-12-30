@@ -162,6 +162,8 @@ pub(super) fn handle(core: &Core, method: &str, p: &Value) -> RpcResult {
             "reactionsEnabled",
             "parallelEnabled",
             "maxRounds",
+            "sharedFragments",
+            "loadWorkspaceInstructions",
         ]
         .iter()
         .all(|k| p.get(*k).is_none());
@@ -309,7 +311,10 @@ pub(super) fn handle(core: &Core, method: &str, p: &Value) -> RpcResult {
                     .is_some_and(|list| list.iter().any(|v| v == "image"));
             Ok(json!({"templateName":name,"imagesSupported":yes}))
         }
-        "group.update" => update_group(core, &mut db, id, &session, p),
+        "group.update" => {
+            require_active(&db, id)?;
+            update_group(core, &mut db, id, &session, p)
+        }
         "group.view" => {
             let member = text(p, "memberId")?;
             let m = members::get(&db, &cfg, id, member)?;
@@ -429,6 +434,21 @@ pub(super) fn handle(core: &Core, method: &str, p: &Value) -> RpcResult {
                     }
                 }
             }
+            out["sharedFragments"] = shared_fragments(&db, id)?;
+            out["loadWorkspaceInstructions"] =
+                json!(super::prompts::load_workspace_instructions(&db, id)?);
+            if m["removedAt"].is_null() {
+                // Every unremoved member, including the external executor branch,
+                // reports the layers it loads. A load failure never breaks the view.
+                // The view carries metadata only: bodies and host paths belong to
+                // `prompt.layers.inspect` (local) and `prompt.read`.
+                let (mut layers, hash) =
+                    crate::native::chat::prompt_layers_for(core, id, Some(member), &db)
+                        .unwrap_or_else(|_| (Vec::new(), String::new()));
+                crate::native::chat::prompt_layers::summary_layers(&mut layers);
+                out["promptLayers"] = json!(layers);
+                out["promptLayersHash"] = json!(hash);
+            }
             Ok(out)
         }
         "group.member.add" | "group.member.update" | "group.member.remove" => {
@@ -477,6 +497,12 @@ pub(crate) fn archive_ready(
     let idle = chat::idle(id)?;
     // Paused steps live in the group chain; try_lock keeps this path non-blocking.
     chat::archive_idle(id)?;
+    if db.query_row(
+        "SELECT EXISTS(SELECT 1 FROM work_cleanup_pending WHERE sid=?)",
+        [id], |r| r.get::<_, bool>(0),
+    )? {
+        return Err(invalid("busy: 工作授权待清理，请先查询工作清单完成恢复再归档"));
+    }
     check_stopping(db, id)?;
     if db.query_row(
         "SELECT EXISTS(SELECT 1 FROM delegations WHERE (source=?1 OR target=?1)
@@ -617,7 +643,74 @@ pub(crate) fn group_view(db: &Connection, cfg: &Value, id: &str) -> RpcResult {
     let mut row = get(db, id)?;
     row["members"] = members::list(db, cfg, id)?;
     row["commonNotes"] = json!(notes(db, id)?);
+    row["sharedFragments"] = shared_fragments(db, id)?;
+    row["loadWorkspaceInstructions"] = json!(super::prompts::load_workspace_instructions(db, id)?);
     Ok(row)
+}
+
+/// Ordered group-level shared fragments read back with their current names.
+fn shared_fragments(db: &Connection, id: &str) -> RpcResult {
+    let mut query = db.prepare(
+        "SELECT g.scene_id,g.item_id,g.revision,r.content_json FROM prompt_group_fragments g
+         LEFT JOIN prompt_revisions r ON r.item_id=g.item_id AND r.revision=g.revision
+         WHERE g.session_id=?1 ORDER BY g.position",
+    )?;
+    let mut out = Vec::new();
+    for row in query.query_map([id], |r| {
+        Ok((
+            r.get::<_, String>(0)?,
+            r.get::<_, String>(1)?,
+            r.get::<_, i64>(2)?,
+            r.get::<_, Option<String>>(3)?,
+        ))
+    })? {
+        let (scene, item, revision, raw) = row?;
+        let mut value = json!({"sceneId":scene,"id":item,"revision":revision});
+        if let Some(name) = raw
+            .as_deref()
+            .and_then(|s| serde_json::from_str::<Value>(s).ok())
+            .and_then(|c| c["name"].as_str().map(str::to_owned))
+        {
+            value["name"] = json!(name);
+        }
+        out.push(value);
+    }
+    Ok(Value::Array(out))
+}
+
+fn save_shared_fragments(
+    tx: &Connection,
+    id: &str,
+    rows: &[(String, String, i64)],
+) -> Result<(), RpcError> {
+    tx.execute("DELETE FROM prompt_group_fragments WHERE session_id=?", [id])?;
+    for (position, (scene, item, revision)) in rows.iter().enumerate() {
+        tx.execute(
+            "INSERT INTO prompt_group_fragments(session_id,position,scene_id,item_id,revision) VALUES(?,?,?,?,?)",
+            params![id, position as i64, scene, item, revision],
+        )?;
+    }
+    Ok(())
+}
+
+/// The group switch lives in `sessions.overrides_json`, where no member row
+/// can overwrite it; other session overrides are preserved.
+fn set_load_workspace(tx: &Connection, id: &str, value: bool) -> Result<(), RpcError> {
+    let raw: Option<String> = tx
+        .query_row("SELECT overrides_json FROM sessions WHERE id=?", [id], |r| r.get(0))
+        .optional()?
+        .flatten();
+    let mut overrides = raw
+        .as_deref()
+        .and_then(|s| serde_json::from_str::<Value>(s).ok())
+        .filter(Value::is_object)
+        .unwrap_or_else(|| json!({}));
+    overrides["loadWorkspaceInstructions"] = json!(value);
+    tx.execute(
+        "UPDATE sessions SET overrides_json=? WHERE id=?",
+        params![overrides.to_string(), id],
+    )?;
+    Ok(())
 }
 
 fn list(core: &Core, db: &Connection, cfg: &Value, groups: bool, p: &Value) -> RpcResult {
@@ -723,6 +816,9 @@ fn list(core: &Core, db: &Connection, cfg: &Value, groups: bool, p: &Value) -> R
             g["members"] = members::list(db, cfg, &id)?;
             g["runningMemberId"] = json!(runs.first());
             g["runningMemberIds"] = json!(runs);
+            g["sharedFragments"] = shared_fragments(db, &id)?;
+            g["loadWorkspaceInstructions"] =
+                json!(super::prompts::load_workspace_instructions(db, &id)?);
         }
     }
     if !groups {
@@ -822,6 +918,9 @@ fn create(
             let mut row = get(&tx, &id)?;
             row["members"] = members::list(&tx, cfg, &id)?;
             row["commonNotes"] = json!(notes(&tx, &id)?);
+            row["sharedFragments"] = shared_fragments(&tx, &id)?;
+            row["loadWorkspaceInstructions"] =
+                json!(super::prompts::load_workspace_instructions(&tx, &id)?);
             let ids: Vec<String> =
                 serde_json::from_str(&ids).map_err(|_| internal("建群记录无效"))?;
             return Ok(json!({"group":row,"initialMemberIds":ids,"replayed":true}));
@@ -862,6 +961,18 @@ pub(crate) fn create_in(tx: &Connection, cfg: &Value, p: &Value, group: bool) ->
         .filter(|s| !s.is_empty());
     let path = workspace(optional(p, "workspace")?.unwrap_or(""))?;
     let common = optional(p, "commonNotes")?.filter(|s| !s.trim().is_empty());
+    // Group-level shared fragments: `kind='fragment'`, unique item ids and a
+    // canonical scene id, all validated before anything is written.
+    let fragments = if group && !p["sharedFragments"].is_null() {
+        super::prompts::resolve_group_fragments(tx, &p["sharedFragments"])?
+    } else {
+        Vec::new()
+    };
+    let load_workspace = match p.get("loadWorkspaceInstructions") {
+        None | Some(Value::Null) => None,
+        Some(Value::Bool(value)) => Some(*value),
+        Some(_) => return Err(invalid("loadWorkspaceInstructions 必须是布尔值")),
+    };
     let id = new_id();
     let now = now_ms();
     let mut first = if group {
@@ -893,6 +1004,12 @@ pub(crate) fn create_in(tx: &Connection, cfg: &Value, p: &Value, group: bool) ->
         VALUES(?1,?2,?3,'group',?4,?4,?5,?6,?7,?8)",params![id,explicit.unwrap_or(&name),name,now,path,reactions,max,parallel])?;
     if let Some(body) = common {
         save_notes(&tx, &id, body)?;
+    }
+    if !fragments.is_empty() {
+        save_shared_fragments(tx, &id, &fragments)?;
+    }
+    if let Some(value) = load_workspace {
+        set_load_workspace(tx, &id, value)?;
     }
     let member = members::modify_in(&tx, cfg, &get(&tx, &id)?, "group.member.add", &first)?;
     let mut roster = vec![member["member"].clone()];
@@ -931,6 +1048,8 @@ pub(crate) fn create_in(tx: &Connection, cfg: &Value, p: &Value, group: bool) ->
     let mut row = get(tx, &id)?;
     row["members"] = json!(roster);
     row["commonNotes"] = json!(common);
+    row["sharedFragments"] = shared_fragments(tx, &id)?;
+    row["loadWorkspaceInstructions"] = json!(load_workspace.unwrap_or(true));
     if group {
         Ok(json!({"group":row}))
     } else {
@@ -950,6 +1069,8 @@ fn update_group(
         "maxRounds",
         "parallelEnabled",
         "reactionsEnabled",
+        "sharedFragments",
+        "loadWorkspaceInstructions",
     ]
     .iter()
     .any(|k| p.get(*k).is_some());
@@ -993,6 +1114,17 @@ fn update_group(
         tx.execute("UPDATE sessions SET owner_member_id=?,max_reaction_rounds=?,parallel_enabled=?,reactions_enabled=? WHERE id=?",
             params![owner,max,flag("parallelEnabled")?,flag("reactionsEnabled")?,id])?;
     }
+    // An omitted list keeps the current binding; `[]` clears it.
+    if p.get("sharedFragments").is_some() && !p["sharedFragments"].is_null() {
+        let rows = super::prompts::resolve_group_fragments(&tx, &p["sharedFragments"])?;
+        save_shared_fragments(&tx, id, &rows)?;
+    }
+    if p.get("loadWorkspaceInstructions").is_some() && !p["loadWorkspaceInstructions"].is_null() {
+        let value = p["loadWorkspaceInstructions"]
+            .as_bool()
+            .ok_or_else(|| invalid("loadWorkspaceInstructions 必须是布尔值"))?;
+        set_load_workspace(&tx, id, value)?;
+    }
     if let Some(notes) = p.get("commonNotes") {
         save_notes(
             &tx,
@@ -1004,6 +1136,8 @@ fn update_group(
     }
     let mut row = get(&tx, id)?;
     row["commonNotes"] = json!(notes(&tx, id)?);
+    row["sharedFragments"] = shared_fragments(&tx, id)?;
+    row["loadWorkspaceInstructions"] = json!(super::prompts::load_workspace_instructions(&tx, id)?);
     tx.commit()?;
     settings_event(core, id);
     Ok(json!({"group":row}))

@@ -138,13 +138,30 @@ $OutputEncoding = [System.Text.UTF8Encoding]::new($false)
 & .\scripts\aliasagent.cmd --profile dev dev-group status --group $groupId --send-id $clientSendId
 ```
 
-- 纯只读聚合命令（`--group G [--request-id K] [--send-id S]`），零写入、不放宽重启安全边界：依次调用 `group.chain`（链状态/轮数/触发序号/停止原因/运行中成员/步骤计数）、`group.work.list`（全量工单与 `pendingDirectOperations[]`）、仅对含 `operations.started > 0` 或 `operations.unknown > 0` 的工单按需调用 `group.work.get`、可选的 `group.delegation.get`（`--request-id` 先按 `requestId` 查，未命中再以 `{"sourceGroupId":"@caller","clientRequestId":K}` 回退并在客户端按 `groupId` 筛选，设置了 `ALIASAGENT_CALLER` 时优先匹配 `callerId`）与按 `nextCursor` 翻页的 `group.task.get`（`pageSize: 100`，安全上限 20 页，达上限时在 `task.truncated` 标 `true`）。
+- 纯只读聚合命令（`--group G [--request-id K] [--send-id S]`），零写入、不放宽重启安全边界：依次调用 `group.chain`（链状态/轮数/触发序号/停止原因/运行中成员/`runningSteps`/步骤计数）、`group.work.list`（全量工单与 `pendingDirectOperations[]`）、仅对含 `operations.started > 0` 或 `operations.unknown > 0` 的工单按需调用 `group.work.get`、可选的 `group.delegation.get`（`--request-id` 先按 `requestId` 查，未命中再以 `{"sourceGroupId":"@caller","clientRequestId":K}` 回退并在客户端按 `groupId` 筛选，设置了 `ALIASAGENT_CALLER` 时优先匹配 `callerId`）与按 `nextCursor` 翻页的 `group.task.get`（`pageSize: 100`，安全上限 20 页，达上限时在 `task.truncated` 标 `true`）。
+- **顶层 `report.runningSteps`**：直接从 `group.chain.runningSteps` 透出当前活跃成员步（`stepId`/`attemptId`/`memberId`/`memberName`/`correctionsUsed`/`gatewayAttempts`/`startedAt`/`elapsedMs`/脱敏 `lastCorrectionReason`/`canSkip`），无需另查 `group.list` 即可定位卡顿步骤并用返回的 `stepId` 调用 `aliasagent call group.step.skip`。旧核心没有该字段时输出空数组。
 - 返回结构化 JSON：
 
 ```json
 {
   "groupId": "...",
   "chain": {"status": "running", "rounds": 2, "triggerSeq": 9, "stopReason": null, "error": null, "runningMemberIds": ["..."], "stepCount": 3},
+  "runningSteps": [
+    {
+      "groupId": "...",
+      "clientSendId": "...",
+      "stepId": "...",
+      "attemptId": "...",
+      "memberId": "...",
+      "memberName": "编码员",
+      "startedAt": 1700000000000,
+      "elapsedMs": 1500,
+      "correctionsUsed": 2,
+      "gatewayAttempts": 3,
+      "lastCorrectionReason": "成员未按约定提交本轮回复",
+      "canSkip": true
+    }
+  ],
   "works": [
     {
       "id": "W...",
@@ -193,6 +210,15 @@ $OutputEncoding = [System.Text.UTF8Encoding]::new($false)
 
 - **重启阻塞诊断在 `executions[]` 的同一条记录行内判定**（绝不跨行聚合）：`decision=="started" && live==false && endReason=="core_restarted"` → `restartBlocked: true`；`decision=="unknown"`（重启时视频工具转未知）→ `hasUnknownOperation: true`。历史重启已核销（`decision=="operator_reconciled"`）而当前有新执行 `live: true` 在跑时**不会误报** `restartBlocked`。
 - 两者任一为真时附带标准核销模板 `resolveHint`：`params` 严格为 `group.work.resolve` 必填键 `{groupId, id, requestId}`（`requestId` 为本轮新幂等键占位，`executionIds` 仅作只读上下文）。`group.work.resolve` 只解除重启残留占用、保留任务归属，不会自动撤销正式工单。
+
+**跳过运行中的单个成员步**
+
+- 本机从 `report.runningSteps` 的同一项取 `stepId` 和 `attemptId`，连同 `groupId` 传给 `call group.step.skip`。确认后仅取消该步，其他并发成员继续，已发出的公开原件保留。按原三项标识精确重放，即使已有新链也会返回 `alreadySkipped: true`。归档群与配对移动端拒绝此操作。此操作不增加自动重试上限。
+- 结束暂停步前，用 `group.chain.steps` 核对当前 `attemptId`、`reasonCode = "protocol_corrections_exhausted"` 和 `canEnd = true`，然后调用 `group.step.end`。重试产生新 `attemptId`。链的 `stopReason` 无法判定单步权限。`group.task.get.steps` 是历史记录，不含动态 `canEnd`，`publicOnly` 还会过滤暂停原因。
+- 跳过成员的独占工作仅在无汇报且无 `started` 或 `unknown` 审计时退回 `open`。若授权撤销失败且隔离已提交，对应工作进入 `stopping`，旧授权不可用。并发成员仍能提交正常回复并保留正式认领。等其他成员结束后，核对原任务及 `send.status` 的失败回执。
+- 如果隔离登记也失败，核心会尝试只终止原群、原请求中对应成员的那次工作执行。确认终止已落库后，该工作为 `failed`，原回执保留撤销和登记错误，其他成员和请求继续。若无法确认终止，核心会报告终止错误并停止群内调度，在结算前逐一撤销或停用受影响的旧授权。解除故障后，查询未归档群的工作清单即可重试，无需重启。已经取消的自动工作保留原取消原因。
+- 若公开回复已落库但调度确认失败，原件仍保留。核对原件序号及 `send.status` 中的确认和清理错误，避免重复发送。正常认领的正式工作在撤销授权后保留归属，异常结束的自动工作会取消。
+- 排除故障后，在归档前调用 `group.work.list`。核心按原执行标识重试清理，重新核对汇报与审计，保留原失败回执。重启后仍有待清理记录时归档返回 `busy`。已归档群的查询只读，旧版遗留的待清理记录须恢复群后再查询。若 `group.work.resolve` 返回 `work_cleanup_pending`，请先让清单查询成功，再核对原操作确已停止并重试核销。核销会保留 `operator_reconciled` 审计。
 
 ### 读取群内正式工作与公开交付汇总（`dev-group summary`）
 
@@ -278,3 +304,11 @@ $OutputEncoding = [System.Text.UTF8Encoding]::new($false)
 - **实施后复审**：独立后审子 Agent 须核查是否存在无合理依据跳过委派的情形；缺表或无故跳过要在复审结论中明确指出。
 
 **严禁对 `--profile daily` 传 `--auto-start-background`**：日常正式版只允许只读探测复用已运行实例，未运行绝不拉起；后台编码委派改用唯一开发版 `--profile dev`。
+
+## 五层提示词与外部执行器边界（阶段 O1）
+
+- 调用者（`participant create`）建群时仅新增可选布尔 `loadWorkspaceInstructions`（默认 `true`）；严格白名单不变，未知字段仍直接报错（群共享片段 `sharedFragments` 通过本机管理入口 `group.create` / `group.update` 或 `dev-group open --group-fragment` 绑定）。
+- 被调用成员若使用 Codex / Antigravity（ACP）模板，核心跳过 L1 工作区规则并记 `external_harness_native_discovery`：这类执行器用自己的发现机制读 `AGENTS.md`，不会重复收到一份规则文件；L0 全局规则与 L2 群共享片段仍随系统提示词生效。
+- 已复用的既有外部线程不会被重新插发整段规则文件；L0/L2 的改动在新建或恢复线程时生效。
+- 只读核对分层：`prompt.layers.inspect { groupId | sessionId, memberId? }` 返回 L0–L4 的 `source/status/reason/path/sha256/tokens/chars`（正文只在本机返回；配对移动端会把 `path` 与截断提示内的路径降为文件名）。`group.view` 的 `promptLayers` 是同一事实源的摘要，不含正文。
+- `group.view` 的 `promptLayers` 每个未移除成员都带（包含外部执行器占位分支）。

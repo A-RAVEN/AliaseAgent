@@ -450,3 +450,17 @@
 
 - **WHEN** 运行 `aliasagent methods`、查看 `aliasagent methods caller.policy.set` / `group.archive` / `group.restore` 及运行 `offline_discovery_matches_the_frozen_public_contract` 与 `route_contract` 单元测试
 - **THEN** 新管理方法均在离线目录、冻结扩展清单、帮助与核心桌面路由表中双向一致，不破坏既有公共方法契约
+
+### S-d45a7fed1777b381.dc40c4406c2e4389 通过纯 CLI 建群绑定共享片段并直达实窗核查
+
+**纯 CLI 支持分层提示词诊断、群级片段绑定、工作区规则开关与素材库实窗直达** · 主规格
+
+- **WHEN** 外部 Agent 运行 `aliasagent --profile dev dev-group open --group-fragment shared:<id>:1 ...`，并随后调用 `prompt.layers.inspect` 与 `workspace.show {"target":"promptLibrary"}`
+- **THEN** 建群成功绑定该共享片段，`prompt.layers.inspect` 与 `group.view` 均返回对应的 L0–L4 分层元数据与 `promptLayersHash`，桌面实窗直接切换到场景素材库视图。
+
+### S-41959951151aa86a.9946a081fb72637e 通过 `dev-group status` 发现卡顿成员步并经纯 CLI 跳过
+
+**纯 CLI 暴露运行中成员重试进度与 `group.step.skip` 控制方法** · 主规格
+
+- **WHEN** 开发群内某成员运行中持续执行或反复纠正，调用 `aliasagent --profile dev dev-group status` 后使用 `report.runningSteps` 返回的 `stepId` 调用 `aliasagent --profile dev call group.step.skip`
+- **THEN** `dev-group status` 无需额外查 `group.list` 即可直接展示该成员的活跃 `stepId`、`memberName`、`correctionsUsed` 与 `elapsedMs`，`call group.step.skip` 立即跳过该步且不取消整个委托。

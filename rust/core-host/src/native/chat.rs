@@ -37,6 +37,29 @@ pub(super) use model::media::member_info;
 pub(crate) use model::projection::links::rewrite as rewrite_links;
 pub(super) use usage::last_usage;
 pub(in crate::native) use fold::first_marker_kind;
+pub(crate) use model::prompt_layers;
+/// Five-layer prompt metadata for the read-only diagnostics (`group.view`,
+/// `prompt.layers.inspect`). Loading never fails a view: callers decide.
+pub(crate) fn prompt_layers_for(
+    core: &Core,
+    sid: &str,
+    member: Option<&str>,
+    conn: &Connection,
+) -> Result<(Vec<Value>, String), RpcError> {
+    let cfg = model::Config::load_with(core, sid, member, conn)?;
+    Ok((cfg.prompt_layers.clone(), cfg.prompt_layers_hash.clone()))
+}
+/// Draft previews reuse the live window and executor kind when the instance
+/// exists, so truncation and L1 de-duplication match the real assembly.
+pub(crate) fn prompt_scope(
+    core: &Core,
+    sid: &str,
+    member: Option<&str>,
+    conn: &Connection,
+) -> Option<(i64, bool)> {
+    let cfg = model::Config::load_with(core, sid, member, conn).ok()?;
+    Some((cfg.window, cfg.external()))
+}
 pub(crate) fn link_path(raw: &str, workspace: &std::path::Path) -> Option<PathBuf> {
     model::projection::links::image_path(workspace, raw)
 }
@@ -111,6 +134,7 @@ struct Slot {
     previous: Mutex<HashMap<String, usage::forecast::Previous>>,
     single: Mutex<Option<Pending>>,
     prefixes: Mutex<HashMap<String, fold::Prefix>>,
+    running: Mutex<HashMap<String, Arc<group::RunningStep>>>,
     chain: AsyncMutex<group::Chain>,
 }
 impl Slot {
@@ -191,6 +215,44 @@ pub fn running(session: &str) -> Vec<String> {
     let mut ids: Vec<_> = state.active.lock().unwrap().keys().cloned().collect();
     ids.sort();
     ids
+}
+
+/// Live member steps of a group, in start order. The registry lives on the
+/// session slot so readers never wait for the scheduler's async chain lock.
+pub(crate) fn running_steps(session: &str) -> Vec<Arc<group::RunningStep>> {
+    let Some(state) = slots().lock().unwrap().get(session).cloned() else {
+        return vec![];
+    };
+    let mut steps: Vec<_> = state.running.lock().unwrap().values().cloned().collect();
+    steps.sort_by(|a, b| {
+        a.started_at
+            .cmp(&b.started_at)
+            .then_with(|| a.step_id.cmp(&b.step_id))
+    });
+    steps
+}
+pub(crate) fn running_step(session: &str, step_id: &str) -> Option<Arc<group::RunningStep>> {
+    slots()
+        .lock()
+        .unwrap()
+        .get(session)
+        .and_then(|state| state.running.lock().unwrap().get(step_id).cloned())
+}
+pub(crate) fn running_step_values(
+    session: &str,
+    client: Option<&str>,
+    can_skip: bool,
+) -> Vec<Value> {
+    running_steps(session)
+        .into_iter()
+        .filter(|step| client.is_none_or(|id| step.client_send_id.as_deref() == Some(id)))
+        .map(|step| step.progress(can_skip))
+        .collect()
+}
+pub(super) fn unregister_running(session: &str, step_id: &str) {
+    if let Some(state) = slots().lock().unwrap().get(session).cloned() {
+        state.running.lock().unwrap().remove(step_id);
+    }
 }
 
 /// Queue the exclusive lock before cancelling. New admissions stay blocked
@@ -286,6 +348,7 @@ struct Turn {
     read_evidence: Arc<Mutex<work::automatic::ReadEvidence>>,
     speech: Option<Arc<speech::Speech>>,
     delegated_by: Option<Arc<Turn>>,
+    running: Option<Arc<group::RunningStep>>,
 }
 impl Turn {
     fn begin(core: &Core, sid: &str, lease: Value) -> Result<Self, RpcError> {
@@ -339,6 +402,7 @@ impl Turn {
             read_evidence: Default::default(),
             speech: None,
             delegated_by: None,
+            running: None,
         };
         turn.event("agent.streaming", json!({"streaming":true}));
         Ok(turn)
@@ -375,7 +439,32 @@ impl Turn {
             data,
         )
     }
+    fn skipped(&self) -> bool {
+        self.running.as_ref().is_some_and(|step| step.skipped())
+    }
+    /// Body-free live progress for this member step. Only counts, ids, the
+    /// display name and a whitelisted public reason ever leave the core.
+    fn step_progress(&self) {
+        if let Some(step) = &self.running {
+            self.event("group.step.progress", step.progress(true));
+        }
+    }
+    fn step_request(&self) {
+        if let Some(step) = &self.running {
+            step.gateway_attempt();
+            self.step_progress();
+        }
+    }
+    fn step_correction(&self, raw: &str) {
+        if let Some(step) = &self.running {
+            step.correction(raw);
+            self.step_progress();
+        }
+    }
     fn finish(&self) {
+        if let Some(step) = &self.running {
+            unregister_running(&self.sid, &step.step_id);
+        }
         if let Some(speech) = &self.speech {
             speech.handoff();
         }
@@ -707,9 +796,8 @@ pub async fn handle(core: &Core, method: &str, params: &Value) -> Option<RpcResu
         "send.status" => ledger::read_status(core, params),
         name if name.starts_with("group.work.") => work::rpc(core, name, params),
         "group.task.get" => ledger::task(core, params),
-        "group.chain" | "group.send" | "group.step.retry" | "group.step.end" => {
-            group::handle(core, method, params).await
-        }
+        "group.chain" | "group.send" | "group.step.retry" | "group.step.end"
+        | "group.step.skip" => group::handle(core, method, params).await,
         "context.usage.list" => usage::list(core, params),
         "context.detail" => ledger::detail(core, params, true),
         "context.history" => history::read(core,params),

@@ -23,9 +23,9 @@ import { ReferencePreview } from '../components/ReferencePreview';
 import { usePhonePages, useReadingState } from '../layout/phoneNavigation';
 import {AudioReply} from '../components/AudioReply';
 import { ChatMarkdown } from '../components/ChatMarkdown';
-import { AddMemberDialog, AnnouncementEditor, GroupSettingsDialog, MemberToolSubset, projectMemberToolSubset, templateMemberTools } from './GroupEditors';
+import { AddMemberDialog, AnnouncementEditor, GroupAssemblySettings, GroupSettingsDialog, MemberToolSubset, projectMemberToolSubset, templateMemberTools } from './GroupEditors';
 import { ContextSources, KeepMessage, gatewayMember } from './ContextSources';
-import { SavedPrompt } from '../components/PromptLibrary';
+import { PromptLayerSources, SavedPrompt } from '../components/PromptLibrary';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Settings } from 'lucide-react';
 
@@ -35,15 +35,16 @@ import type {
   GroupMemberSummary,
   GroupSummary,
   InstanceOverrides,
+  RunningStep,
 } from '../protocol';
 import type { GroupLane, GroupTimelineItem, MemberSnapshotState } from './model';
 import { memberPrivateSegments, type MemberLiveTool } from './memberPrivate';
 import {History} from "./History";
 import { BriefAnswer, useGroupReading } from './GroupReading';
-import { GroupProcessRow } from './GroupProcessRow';
+import { GroupProcessRow, GroupRunningStepsBar, useStepSkip } from './GroupProcessRow';
 import { VideoProgress, VideoProcessDetail, useVideoProgress } from './videoProgress';
 import { VideoGenerationJobs, GroupVideoHistory } from '../components/VideoGenerationJobs';
-import { currentJobs, groupTimelineRows, type GroupActivity, type WorkRecord } from './activity';
+import { currentJobs, groupTimelineRows, orphanRunningSteps, runningStepsOfSend, type GroupActivity, type WorkRecord } from './activity';
 import { GroupActivityRow } from './GroupActivityRow';
 import { GroupCorrectionNotice } from './GroupCorrectionNotice';
 import { ThinkingCard } from '../components/ThinkingCard';
@@ -169,6 +170,11 @@ export interface GroupViewProps {
   /** 当前 / 最近一条链的只读状态（`group.chain`；断线重连后由 App 重拉）。 */
   chain: GroupChainResult | null;
   /**
+   * 当前群的运行中成员步（change `improve-member-retry-visibility-and-skip` 阶段 O2）：
+   * App 从 `group.step.progress` 实时维护，并在链同步/切群/重连时清理。
+   */
+  runningSteps?: RunningStep[];
+  /**
    * `group.chain.completed` 事件计数。界面只在**事件**到达时提示一次
    * `round_cap` / `forced_pass`（刷新后不再显示，因为历史里没有这些提示）。
    */
@@ -217,6 +223,7 @@ export function GroupView({
   memberPhases = {},
   chain,
   chainCompletedTick,
+  runningSteps = [],
   earlierCursor,
   hasEarlier,
   earlierError,
@@ -309,11 +316,23 @@ export function GroupView({
   const hasVideoHistory = !remote && !!group.hasVideoJobs;
   const progress = useVideoProgress(client,group.id,loadedSends,videoRevision,!!remote || !videoSource,historyOpen);
   const videoSends = JSON.stringify([...progress.bySend.keys()]);
+  // 活跃成员步的发送集合（阶段 O2：无工具调用/纯文本重试时也要挂载过程行）。
+  const runningSendIds = JSON.stringify([...new Set(runningSteps
+    .flatMap(step => step.clientSendId ? [step.clientSendId] : []))]);
   const publicRows = useMemo(() => {
     const withVideo = new Set<string>(JSON.parse(videoSends));
+    for (const sendId of JSON.parse(runningSendIds) as string[]) withVideo.add(sendId);
     return groupTimelineRows(timeline.map(item => item.role === 'user' && item.clientSendId && withVideo.has(item.clientSendId)
       ? {...item,hasProcess:true} : item), activities ?? [], workEvents, all);
-  }, [timeline, activities, workEvents, all, videoSends]);
+  }, [timeline, activities, workEvents, all, videoSends, runningSendIds]);
+  // 审查发现 3：兑底条只接没落在任何实际过程行里的活跃步。过程行不只来自
+  // 用户消息：工具或工作事件会在用户消息不在本页时也挂上同发送的过程行，
+  // 所以必须按现有过程行去重，否则同一步会同时出现两个入口。
+  const processRowSends = new Set(publicRows.flatMap(row =>
+    row.kind === 'process' && row.clientSendId ? [row.clientSendId] : []));
+  const orphanSteps = orphanRunningSteps(runningSteps, processRowSends);
+  // 跳过防重入状态提升到群视图，过程行与兑底条共享同一份（审查发现 3）。
+  const skipControl = useStepSkip(group.id, client, runningSteps);
 
   function openVideoHistory(id:string | undefined, trigger:HTMLElement) {
     setVideoFocus(id ? {id,expanded:true} : undefined);
@@ -346,6 +365,18 @@ export function GroupView({
     group.maxRounds === null ? '' : String(group.maxRounds),
   );
   const [savingRoundCap, setSavingRoundCap] = useState(false);
+  // 群设置里「群共享片段 + 工作区规则」区的未保存改动（折叠打开才挂载子区）。
+  const [assemblyDirty, setAssemblyDirty] = useState(false);
+  useEffect(() => { if (editor !== 'settings') setAssemblyDirty(false); }, [editor]);
+  // 纯 CLI `workspace.show { target: "groupSettings", id }` 直接拉群设置抽屉。
+  useEffect(() => {
+    const destination = editorRequest?.editor;
+    if (!destination || destination.target !== 'groupSettings' || destination.id !== group.id) return;
+    if (destination.action === 'close') closeEditor();
+    else setEditor('settings');
+    editorRequest?.done();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [editorRequest, group.id]);
   const [savingOwner, setSavingOwner] = useState(false);
   // 链活动里的群主路由指示（D7）：跟随当前 `group.chain`（断线重连后由 App 重拉）。
   const ownerRoutingText = routingNotice({
@@ -898,16 +929,21 @@ export function GroupView({
             {members.find(m => m.id === step.memberId)?.name ?? '被点名的成员'} 没有回应，可以再次点名。
           </p>;
         }
-        // Completed replies are already in the conversation.
-        if (step.status !== 'failed' && !step.canRetry && !step.canEnd) return null;
-        if (!step.canRetry && !step.canEnd && step.source !== 'job-settled' && step.stepId && step.clientSendId) {
-          const claims = workEvents?.filter(e => e.clientSendId === step.clientSendId &&
-            e.stepId === step.stepId && e.action === 'claim');
-          if (claims?.length && claims.every(claim => jobs.some(job =>
-            job.workId === claim.workId && job.state === 'done'))) return null;
+        // 已由用户跳过（阶段 O2）：默认聊天视图放行，由 GroupCorrectionNotice 中性展示。
+        if (step.reasonCode === 'user_skipped') {
+          // 不归入“已完成回复”过滤，下面直接交给 GroupCorrectionNotice 展示。
+        } else {
+          // Completed replies are already in the conversation.
+          if (step.status !== 'failed' && !step.canRetry && !step.canEnd) return null;
+          if (!step.canRetry && !step.canEnd && step.source !== 'job-settled' && step.stepId && step.clientSendId) {
+            const claims = workEvents?.filter(e => e.clientSendId === step.clientSendId &&
+              e.stepId === step.stepId && e.action === 'claim');
+            if (claims?.length && claims.every(claim => jobs.some(job =>
+              job.workId === claim.workId && job.state === 'done'))) return null;
+          }
+          if (step.resolution === 'retrying' || (step.stepId && chain?.steps.slice(index + 1).some(next =>
+            next.stepId === step.stepId && next.requestId === step.requestId))) return null;
         }
-        if (step.resolution === 'retrying' || (step.stepId && chain?.steps.slice(index + 1).some(next =>
-          next.stepId === step.stepId && next.requestId === step.requestId))) return null;
       }
       const member = members.find(member => member.id === step.memberId);
       return <GroupCorrectionNotice
@@ -1635,6 +1671,9 @@ export function GroupView({
                     revision={JSON.stringify([chainCompletedTick, chain?.status, chain?.steps.filter(step =>
                       step.clientSendId === row.clientSendId).map(step => [step.attemptId,step.status,step.resolution])])}
                     key={group.id + row.key} row={row} groupId={group.id}
+                    runningSteps={row.clientSendId ? runningStepsOfSend(runningSteps, row.clientSendId) : []}
+                    remote={remote}
+                    skipControl={skipControl}
                     client={client} reading={reading.activities} memberName={id =>
                       members.find(member => member.id === id)?.name ??
                       group.externalParticipants?.find(member => member.id === id)?.name ?? '未知成员'} />;
@@ -1678,6 +1717,10 @@ export function GroupView({
             })()}
             {progress.error && <p className="text-xs text-warn" role="alert">暂时无法核实视频生成状态。
               <button type="button" onClick={progress.refresh}>重新查询</button></p>}
+            <GroupRunningStepsBar steps={orphanSteps} groupId={group.id} client={client} remote={remote}
+              skipControl={skipControl}
+              memberName={id => members.find(member => member.id === id)?.name ??
+                group.externalParticipants?.find(member => member.id === id)?.name ?? '未知成员'} />
             {tab === 'chat' && noticesBySend.get('')}
             {tab === 'chat' && chainError && <p role="alert" data-testid="group-chain-error" className="text-sm text-danger">{chainError}</p>}
           </section>
@@ -2220,6 +2263,13 @@ export function GroupView({
               )}
             </section>
 
+            <section data-testid="member-rule-sources" className="mt-4">
+              <h3 className="mb-2 text-xs font-semibold text-muted">已加载规则来源（L0–L4）</h3>
+              <PromptLayerSources layers={snapshotState?.promptLayers}
+                hint={snapshotState === undefined || snapshotState.status === 'loading'
+                  ? '正在读取规则来源…' : '这个成员还没有规则来源摘要。'} />
+            </section>
+
             <details ref={toolSection} data-tool-group={group.id} data-testid="member-private-section" className="mt-4">
               <summary className="mb-2 cursor-pointer text-xs font-semibold text-muted">私有过程（仅该成员可见）</summary>
               <ul data-testid="member-private-rows" className="space-y-1">
@@ -2291,7 +2341,7 @@ export function GroupView({
 
       {/* 文件夹选择对话框（返工 12.6）：模态、`z-50` 盖住本视图顶栏（z-30）与管理页
           覆盖层（z-40）；确认走 `group.setWorkspace`（传播到所有在册成员）。 */}
-      {editor === 'settings' && <GroupSettingsDialog groupId={group.id} dirty={roundCapDraft!==String(group.maxRounds ?? '')} onClose={closeEditor}>
+      {editor === 'settings' && <GroupSettingsDialog groupId={group.id} dirty={roundCapDraft!==String(group.maxRounds ?? '') || assemblyDirty} onClose={closeEditor}>
           {!remote && (hasVideoHistory || progress.hasJobs || jobsOpen) && <details open={jobsOpen} onToggle={event => {
             setJobsOpen(event.currentTarget.open);
             if (!event.currentTarget.open) setVideoFocus(undefined);
@@ -2367,6 +2417,9 @@ export function GroupView({
               <button type="button" disabled={writesBlocked || chainRunning || savingRoundCap} onClick={() => void saveRoundCap()}>保存轮数</button>
             </details>
         </div>}
+          <GroupAssemblySettings client={client} groupId={group.id}
+            fragments={group.sharedFragments ?? []} loadWorkspace={group.loadWorkspaceInstructions ?? true}
+            disabled={writesBlocked} onDirtyChange={setAssemblyDirty} onSaved={onReload} />
       </GroupSettingsDialog>}
       {editor==='retention' && keepMembers.length>0 && <KeepMessage avatars={memberAvatars} key={group.id+':'+keepId}
         client={client} sessionId={group.id} members={keepMembers} messageId={keepId}

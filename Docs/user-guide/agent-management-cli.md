@@ -222,7 +222,9 @@ $sendId = [guid]::NewGuid().ToString()
 
 `task status` 读取一次。暂时查不到会返回 `unknown`，进程退出 0。`task wait` 默认等待 60 秒，会继续查询尚未落库的回执。任务正常结束时退出 0；全员 pass 时公开交付为空。退出 5 表示到期，可凭原 ID 续查。退出 6 表示任务失败、取消、中断、尚未起跑就被下一次触发取代，或旧回执缺少判断本次任务所需的证据。部分成员失败时，响应保留其他成员的公开交付。退出 2、3、4 分别表示输入、连接或身份、RPC 错误；旧核心缺少新方法时可在错误里看到方法名。
 
-从结果中的 `routingDecisions`、`steps`、`toolSummaries` 和 `publicMessages` 核对实际交付。如果 `nextCursor` 有值，将它作为 `cursor` 与原群 ID、发送 ID 一起传给 `call group.task.get` 读取下一页。成员步骤明确支持重试时，调用 `group.step.retry` 后可用原发送 ID 再次等待。原发送回执可用 `send.status` 查询。
+从结果中的 `routingDecisions`、`steps`、`toolSummaries` 和 `publicMessages` 核对实际交付。如果 `nextCursor` 有值，将它作为 `cursor` 与原群 ID、发送 ID 一起传给 `call group.task.get` 读取下一页。成员步骤明确支持重试时，调用 `group.step.retry` 后可用原发送 ID 再次等待。任务查询的 `runningSteps` 列出当前活跃成员步（`stepId`/`attemptId`/`memberName`/`correctionsUsed`/`gatewayAttempts`/`elapsedMs`/脱敏 `lastCorrectionReason`/`canSkip`）；卡住的单个成员步可用本机 `call group.step.skip {groupId, stepId, attemptId}` 跳过，只取消那一步，其他成员继续，已发布的公开过程发言与最终回复保留，尚无汇报且无在途或结果未知审计（`work_audit` 的 `started`/`unknown`）的独占正式工作退回 `open`。结束暂停步前，从 `group.chain.steps` 核对同一 `attemptId` 的 `reasonCode=protocol_corrections_exhausted` 和 `canEnd=true`，再用 `group.step.end`。配对移动端只能查看。原发送回执可用 `send.status` 查询。
+
+重放跳过请求时保留原 `groupId`、`stepId` 和 `attemptId`。即使新链已经开始，原步骤的跳过记录仍会返回 `alreadySkipped=true`。只传成员标识会定位该成员当前的步骤。若回执报告清理失败，请排除故障，在归档前调用 `group.work.list` 重试。隔离成功时，正常结束的成员保留正式认领。隔离登记也失败时，若能确认原执行已终止，仅该工作失败，其他成员和请求继续。无法确认终止时群内调度停止，结算前逐一撤销或停用受影响的旧授权。无需重启，排除故障后再次查询清单即可重试撤销。已取消的自动工作保留取消原因，失败工作不自动重开。若公开回复已落库但确认失败，先核对原件及回执，避免重复发送。若 `group.work.resolve` 返回 `work_cleanup_pending`，先查清单完成清理，核实原操作已停止后再核销。重复查询不会释放后来认领的工作。归档期间查询只读，旧版遗留记录需恢复群后再处理。
 
 需要改用日常版时显式选择 `--profile daily`。测试核心使用 `--profile test --port <已分配的端口>`。核心未启动时请先打开所选环境。
 
@@ -520,7 +522,7 @@ $env:ALIASAGENT_CALLER = $registration.callerId
 - `list`：按工作区过滤并列出既有开发群。
 - `delegate-wait`：按 `ALIASAGENT_CALLER` 以真实外部作者身份委托并等待交付（默认超时 `60000` 毫秒）；正文用 `--text 内容`、`--text -`（标准输入至 EOF）或 `--text-file 路径`（UTF-8 文件，可带 BOM）三选一且严格互斥。
 - `wait`：`--group G --request-id K` 纯只读续等既有委托，`K` 可传 `clientRequestId` 或服务端 `requestId`（先按 `clientRequestId` 查，仅核心返回 `-32602` +「找不到这条回执」时回退按 `requestId` 重查一次，回填规范双 ID）。
-- `status`：`--group G [--request-id K] [--send-id S]` 纯只读输出群链状态、工单与重启阻塞诊断（`restartBlocked` / `hasUnknownOperation` 与标准 `group.work.resolve` `{groupId, id, requestId}` 模板）。
+- `status`：`--group G [--request-id K] [--send-id S]` 纯只读输出群链状态、顶层 `runningSteps`（活跃成员步的 `stepId`/`memberName`/`correctionsUsed`/`elapsedMs`/脱敏原因与 `canSkip`）、工单与重启阻塞诊断（`restartBlocked` / `hasUnknownOperation` 与标准 `group.work.resolve` `{groupId, id, requestId}` 模板）。
 - `summary`：读取正式工作与公开交付汇总。
 
 ```powershell
@@ -532,6 +534,9 @@ $OutputEncoding = [System.Text.UTF8Encoding]::new($false)
 # 只读查看进度与重启残留阻塞诊断
 & .\scripts\aliasagent.cmd --profile dev dev-group status --group $groupId --request-id $requestId
 & .\scripts\aliasagent.cmd --profile dev dev-group status --group $groupId
+# 从 report.runningSteps 的同一项取两个标识，只跳过本次尝试
+@{groupId=$groupId; stepId='<stepId>'; attemptId='<attemptId>'} | ConvertTo-Json -Compress |
+  & .\scripts\aliasagent.cmd --profile dev call group.step.skip
 ```
 
 - 完整用法、`dev-group status` 输出示例与无人值守协作约定见 [外部编程 Agent 协作流](external-dev-workflow.md)。
@@ -573,4 +578,24 @@ $OutputEncoding = [System.Text.UTF8Encoding]::new($false)
 - `participant create`：从标准输入读 UTF-8 JSON；顶层只接 `clientRequestId title workspace owner members commonNotes reactionsEnabled parallelEnabled maxRounds`，`owner`/`members[]` 只接 `name templateName rolePreset overrides`。需 `clientRequestId` 与 `workspace`；工作区必须位于获准目录内（按路径组件比对），模板必须同时在白名单与当前配置；成员名不得与调用者同名、内部不重名；`rolePreset` 与 `overrides` 只收紧工具集；受 `maxActiveGroups` 配额限制。返回含 `groupId` / `participantId` / `createdByCallerId` / `replayed`（带预设时附 `appliedPresets`）。
 - `participant archive`：从标准输入读 `{groupId}`（**只接受 `groupId`**）；只能归档本人自建且空闲的群，各类拒绝统一为同一条无授权错误（不泄露群是否存在）；幂等返回 `alreadyArchived: true`。
 - 未知动作与非法 JSON 在连接核心之前返回退出码 `2`；`whoami` 与 `templates` 不读标准输入。
+
+## 五层提示词与实窗直达（阶段 O1）
+
+- `dev-group open ... --group-fragment <sceneId>:<itemId>:<revision>`：可重复，为群绑定有序共享片段（三段非空、修订号正整数；素材必须是 `kind = fragment`，同一群不重复）。
+- `dev-group open ... --no-workspace-instructions`：关闭该群的 L1 工作区规则（`AGENTS.md` / `CLAUDE.md`）加载；默认开启，重复传入直接报错。
+- 只读查看分层：
+
+```powershell
+@'
+{"groupId":"<群 ID>","memberId":"<成员 ID>"}
+'@ | & .\scripts\aliasagent.cmd --profile dev call prompt.layers.inspect
+```
+
+  也可传 `sessionId`；单成员群可省 `memberId`。返回 `layers`（L0–L4 的 `source/status/reason/path/sha256/tokens/chars` 与正文）与 `promptLayersHash`；不接受草稿 `workspace`（`-32602`），草稿请用 `prompt.preview`。注意 `prompt.preview` 与 `prompt.layers.inspect` 的 `promptLayersHash` 不可互比（preview 的 L4 是 `skipped/runtime_not_applied_in_preview`）。
+
+- 纯 CLI 实窗直达：
+  - `'{"target":"promptLibrary"}'` 调 `workspace.show` —— 打开场景素材库（卡片网格）；
+  - `'{"target":"groupSettings","id":"<群 ID>"}'` 调 `workspace.show` —— 群设置里的群共享片段气泡区与「自动加载工作区规则」开关；
+  - `'{"target":"group","id":"<群 ID>","memberId":"<成员 ID>"}'` 调 `workspace.show` —— 成员视图的「已加载规则来源（L0–L4）」气泡区。
+- 窗口比例截断：L0+L1 合计超过模型上下文窗口 10% 时按 UTF-8 边界截断并附 `read_file` 路径提示，元数据标「已截断」。
 

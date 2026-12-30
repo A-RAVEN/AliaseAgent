@@ -120,7 +120,17 @@ impl Guard {
     pub fn missed(&self, before: u8) -> bool {
         let mut state = self.binding.submitted.lock().unwrap();
         if state.corrections == before {
-            state.reject()
+            let exhausted = state.reject();
+            drop(state);
+            if !exhausted {
+                let kind = if self.binding.turn.mode() == "owner" {
+                    "missing_group_route"
+                } else {
+                    "missing_group_react"
+                };
+                self.binding.turn.step_correction(kind);
+            }
+            exhausted
         } else {
             state.corrections > 4
         }
@@ -242,6 +252,7 @@ impl Binding {
         let parsed = if pending || closing {
             parsed.and_then(|reply| model::recovery::validate_close(&self.turn, reply))
         } else { parsed };
+        let mut corrected: Option<String> = None;
         let result = match parsed {
             Ok(decision) => {
                 state.decision = Some(decision);
@@ -253,11 +264,16 @@ impl Binding {
                     self.exhausted.notify_one();
                     text("已用完本次自动纠正机会。", true)
                 } else {
+                    corrected = Some(reason.clone());
                     text(&format!("请修正 {expected} 参数。{reason}"), true)
                 }
             }
         };
         state.receipts.insert(key, result.clone());
+        drop(state);
+        if let Some(reason) = corrected {
+            self.turn.step_correction(&reason);
+        }
         result
     }
     async fn call(&self, id: &Value, params: &Value) -> RpcResult {

@@ -295,6 +295,13 @@ export function TemplatesPage({
   }
   useEffect(() => {
     const destination = editorRequest?.editor;
+    // 纯 CLI `workspace.show { target: "promptLibrary" }`：直接打开场景素材库（无必填 id）。
+    if (editorRequest && destination?.target === 'promptLibrary' && !busy && !dirty.current) {
+      setForm(null);
+      openLibrary();
+      editorRequest.done();
+      return;
+    }
     if (editorRequest && destination?.target === 'commandSettings' && !remote && !busy && !dirty.current) {
       setForm(null);
       setShowLibrary(false);

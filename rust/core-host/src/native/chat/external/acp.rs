@@ -506,6 +506,8 @@ impl Client {
         history::event(turn,"external.request",&json!({"method":"session/prompt","params":params}))?;
         self.history=Some(ExchangeHistory::new(turn,sid,self.serial+1,true));
         let id = self.begin("session/prompt",params)?;
+        // 审查发现 5：真正发出 session/prompt 后才计一次外部请求。
+        turn.step_request();
         meter.requests += 1;
         let mut events = acp_events::Stream::default();
         self.pending_permission = None;

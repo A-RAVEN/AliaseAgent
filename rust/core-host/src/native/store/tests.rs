@@ -1451,6 +1451,25 @@ fn v37_reopen_installs_lifecycle_tables_and_immutable_owner_trigger() {
 }
 
 #[test]
+fn v37_reopen_installs_prompt_group_fragments() {
+    let dir = Temp::new();
+    let db = dir.db();
+    db.execute_batch("DROP TABLE prompt_group_fragments;").unwrap();
+    assert_eq!(db.query_row("PRAGMA user_version", [], |r| r.get::<_, i64>(0)).unwrap(), 37);
+    drop(db);
+    // An already-current v37 root receives the additive table on reopen.
+    let db = dir.db();
+    assert!(db.table_exists(None, "prompt_group_fragments").unwrap());
+    db.execute("INSERT INTO sessions(id,created_at,updated_at) VALUES('s1',1,1)", []).unwrap();
+    db.execute("INSERT INTO prompt_group_fragments(session_id,position,scene_id,item_id,revision) VALUES('s1',0,'S','F',1)", []).unwrap();
+    // Primary key (session_id, position) and the session foreign key hold.
+    assert!(db.execute("INSERT INTO prompt_group_fragments(session_id,position,scene_id,item_id,revision) VALUES('s1',0,'S','G',1)", []).is_err());
+    assert!(db.execute("INSERT INTO prompt_group_fragments(session_id,position,scene_id,item_id,revision) VALUES('missing',0,'S','F',1)", []).is_err());
+    db.execute("DELETE FROM sessions WHERE id='s1'", []).unwrap();
+    assert_eq!(db.query_row("SELECT count(*) FROM prompt_group_fragments", [], |r| r.get::<_, i64>(0)).unwrap(), 0);
+}
+
+#[test]
 fn caller_register_grants_nothing_and_policy_set_updates_partially() {
     let dir = Temp::new();
     fs::write(
@@ -1664,4 +1683,382 @@ async fn group_archive_needs_every_idle_condition_and_restore_returns_to_the_lis
     let visible = active["sessions"].as_array().unwrap().iter().find(|s| s["id"] == "g1").unwrap();
     assert!(visible["archivedAt"].is_null());
     assert_eq!(visible["createdByCallerId"], "one");
+}
+
+/// Group-level shared fragments: ordered binding, `kind='fragment'` only, no
+/// duplicate `item_id`, archived groups and archived revisions refused, `[]`
+/// clears and an omitted list keeps the binding. The five-layer diagnostics
+/// then report L0–L4, and the paired device never sees host paths.
+#[tokio::test]
+async fn group_shared_fragments_bind_reject_archive_and_report_layers() {
+    use crate::native::store::{handle as store, prompt_diagnostics};
+    let dir = Temp::new();
+    fs::write(
+        dir.0.join("config.json"),
+        json!({
+            "version":1,
+            "providers":{"P":{"api_key":"test","base_url":"https://example.invalid/v1",
+                "models":[{"id":"m","context_window":128000}]}},
+            "agent_types":{"general":{"provider":"P","model":"m","system_prompt":"fixture",
+                "input_modalities":["text"],"max_context_tokens":8192,"tools":["read_file"]}}
+        })
+        .to_string(),
+    )
+    .unwrap();
+    let workspace = dir.0.join("ws");
+    fs::create_dir_all(&workspace).unwrap();
+    fs::write(workspace.join("AGENTS.md"), "项目规则正文").unwrap();
+    let core = crate::native::fixture::core(&dir.0);
+    let scene;
+    let (frag1, frag2, role);
+    {
+        let db = core.db.lock().unwrap();
+        let rpc = |m: &str, p: &Value| prompts::rpc(&db, m, p).unwrap();
+        scene = rpc("scene.create", &json!({"name":"开发"}))["scene"]["id"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        let save = |kind: &str, name: &str, body: &str| -> Value {
+            rpc(
+                "prompt.save",
+                &json!({"sceneId":scene,"kind":kind,"name":name,"summary":"概","body":body}),
+            )["item"]
+                .clone()
+        };
+        frag1 = save("fragment", "约束", "先读代码再改");
+        frag2 = save("fragment", "风格", "少写注释");
+        role = save("role", "角色卡", "你是审查员");
+    }
+    let binding = json!([
+        {"sceneId":scene,"id":frag1["id"],"revision":1},
+        {"sceneId":scene,"id":frag2["id"],"revision":1}
+    ]);
+    let created = store(
+        &core,
+        "group.create",
+        &json!({"title":"片段群","workspace":workspace.to_string_lossy(),
+            "owner":{"name":"甲","templateName":"general","promptComposition":{"sceneId":scene,"role":{"id":role["id"],"revision":1}}},
+            "commonNotes":"群公告","sharedFragments":binding,
+            "loadWorkspaceInstructions":false}),
+    )
+    .await
+    .unwrap()
+    .unwrap();
+    let gid = created["group"]["id"].as_str().unwrap().to_owned();
+    let member = created["group"]["members"][0]["id"].as_str().unwrap().to_owned();
+    assert_eq!(created["group"]["sharedFragments"].as_array().unwrap().len(), 2);
+    assert_eq!(created["group"]["sharedFragments"][0]["name"], "约束");
+    assert_eq!(created["group"]["sharedFragments"][1]["id"], frag2["id"]);
+    assert_eq!(created["group"]["loadWorkspaceInstructions"], false);
+    // The canonical prompt_items.scene_id is stored, never a caller guess.
+    {
+        let db = core.db.lock().unwrap();
+        let rows: Vec<String> = db
+            .prepare("SELECT scene_id FROM prompt_group_fragments WHERE session_id=? ORDER BY position")
+            .unwrap()
+            .query_map([&gid], |r| r.get(0))
+            .unwrap()
+            .map(|v| v.unwrap())
+            .collect();
+        assert_eq!(rows, vec![scene.clone(), scene.clone()]);
+    }
+    // group.list and group.view read the binding back.
+    let listed = store(&core, "group.list", &json!({})).await.unwrap().unwrap();
+    assert_eq!(listed["groups"][0]["sharedFragments"].as_array().unwrap().len(), 2);
+    assert_eq!(listed["groups"][0]["loadWorkspaceInstructions"], false);
+    let view = store(&core, "group.view", &json!({"groupId":gid,"memberId":member}))
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(view["sharedFragments"].as_array().unwrap().len(), 2);
+    assert_eq!(view["loadWorkspaceInstructions"], false);
+    let layers = view["promptLayers"].as_array().unwrap();
+    assert_eq!(layers[0]["layer"], "L0");
+    assert_eq!(layers[2]["layer"], "L2");
+    // The view carries metadata only: no body text and no host path anywhere,
+    // on a local read just as on a paired device.
+    for layer in layers {
+        assert!(layer.get("text").is_none(), "{layer}");
+        if let Some(path) = layer["path"].as_str() {
+            assert!(!std::path::Path::new(path).is_absolute(), "{layer}");
+        }
+    }
+    assert_eq!(layers.iter().filter(|l| l["source"] == "group_fragment").count(), 2);
+    assert_eq!(layers[2]["id"], frag1["id"]);
+    assert_eq!(layers[2]["name"], "约束");
+    assert_eq!(layers[2]["revision"], 1);
+    assert!(layers[2]["sha256"].as_str().is_some_and(|h| h.len() == 64));
+    assert_eq!(view["promptLayersHash"].as_str().unwrap().len(), 64);
+    // The group switch is respected: no L1 file even though the workspace has one.
+    assert!(!layers.iter().any(|l| l["layer"] == "L1" && l["status"] == "loaded"));
+    // The bodies and host paths stay available where they belong: local inspection.
+    let inspect = prompt_diagnostics(&core, "prompt.layers.inspect", &json!({"groupId":gid,"memberId":member}), None).unwrap();
+    assert_eq!(inspect["promptLayersHash"], view["promptLayersHash"]);
+    let fragments: Vec<&str> = inspect["layers"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|l| l["source"] == "group_fragment")
+        .filter_map(|l| l["text"].as_str())
+        .collect();
+    assert_eq!(fragments, vec!["[群共享片段 · 约束 v1]\n先读代码再改", "[群共享片段 · 风格 v1]\n少写注释"]);
+    // Rejections: role card, duplicate item id, unknown revision, archived item.
+    for bad in [
+        json!([{"sceneId":scene,"id":role["id"],"revision":1}]),
+        json!([
+            {"sceneId":scene,"id":frag1["id"],"revision":1},
+            {"sceneId":scene,"id":frag1["id"],"revision":1}
+        ]),
+        json!([{"sceneId":scene,"id":frag1["id"],"revision":9}]),
+        json!([{"sceneId":scene,"id":"missing","revision":1}]),
+    ] {
+        let error = store(&core, "group.update", &json!({"groupId":gid,"sharedFragments":bad}))
+            .await
+            .unwrap()
+            .unwrap_err();
+        assert_eq!(error.code, -32602, "{bad}");
+    }
+    // An archived revision is refused as well.
+    {
+        let db = core.db.lock().unwrap();
+        prompts::rpc(&db, "prompt.archive", &json!({"sceneId":scene,"id":role["id"],"revision":1})).unwrap();
+        prompts::rpc(&db, "prompt.archive", &json!({"sceneId":scene,"id":frag2["id"],"revision":1})).unwrap();
+    }
+    let archived = store(&core, "group.update", &json!({"groupId":gid,
+            "sharedFragments":[{"sceneId":scene,"id":frag2["id"],"revision":1}]}))
+        .await
+        .unwrap()
+        .unwrap_err();
+    assert_eq!(archived.code, -32602);
+    // Omitted list keeps the binding; [] clears it.
+    let kept = store(&core, "group.update", &json!({"groupId":gid,"commonNotes":"公告"}))
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(kept["group"]["sharedFragments"].as_array().unwrap().len(), 2);
+    let cleared = store(&core, "group.update", &json!({"groupId":gid,"sharedFragments":[]}))
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(cleared["group"]["sharedFragments"].as_array().unwrap().is_empty());
+    // The immutable L3 snapshot never freezes L0/L1/L2/L4.
+    let snapshot: String = core
+        .db
+        .lock()
+        .unwrap()
+        .query_row(
+            "SELECT snapshot_json FROM prompt_snapshots WHERE session_id=? AND recipient_key=?",
+            params![&gid, &member],
+            |r| r.get(0),
+        )
+        .unwrap();
+    let snapshot: Value = serde_json::from_str(&snapshot).unwrap();
+    for segment in snapshot["segments"].as_array().into_iter().flatten() {
+        assert!(!matches!(
+            segment["source"].as_str(),
+            Some("global_file" | "workspace_file" | "group_fragment" | "runtime")
+        ));
+    }
+    assert!(!snapshot["rendered"].as_str().unwrap().contains("项目规则正文"));
+    // A paired device cannot probe a draft workspace and sees no host path.
+    let device = "phone";
+    let free = prompt_diagnostics(&core, "prompt.layers.inspect", &json!({"groupId":gid,"memberId":member,"workspace":workspace.to_string_lossy()}), Some(device)).unwrap_err();
+    assert_eq!(free.code, -32602);
+    let preview_free = prompt_diagnostics(&core, "prompt.preview", &json!({"groupId":gid,"workspace":workspace.to_string_lossy()}), Some(device)).unwrap_err();
+    assert_eq!(preview_free.code, -32602);
+    // Re-enable the workspace rules, then check the remote path redaction.
+    store(&core, "group.update", &json!({"groupId":gid,"loadWorkspaceInstructions":true}))
+        .await
+        .unwrap()
+        .unwrap();
+    let local = prompt_diagnostics(&core, "prompt.layers.inspect", &json!({"groupId":gid,"memberId":member}), None).unwrap();
+    let host_path = local["layers"].as_array().unwrap().iter().find_map(|l| {
+        (l["layer"] == "L1" && l["status"] == "loaded")
+            .then(|| l["path"].as_str().unwrap().to_owned())
+    });
+    let host_path = host_path.expect("local inspection exposes the workspace file");
+    assert!(host_path.ends_with("AGENTS.md") && std::path::Path::new(&host_path).is_absolute());
+    let remote = prompt_diagnostics(&core, "prompt.layers.inspect", &json!({"groupId":gid,"memberId":member}), Some(device)).unwrap();
+    assert_no_host_path(&remote, &dir.0);
+    let remote_layer = remote["layers"].as_array().unwrap().iter().find(|l| l["layer"] == "L1").unwrap();
+    assert_eq!(remote_layer["path"], "AGENTS.md");
+    let remote_cwd = remote["layers"].as_array().unwrap().iter().find(|l| l["text"].as_str().is_some_and(|t| t.starts_with("当前工作目录："))).unwrap();
+    assert_eq!(remote_cwd["text"], "当前工作目录：ws");
+    let preview_remote = prompt_diagnostics(&core, "prompt.preview", &json!({"groupId":gid}), Some(device)).unwrap();
+    assert_no_host_path(&preview_remote, &dir.0);
+    // Archived groups refuse group.update entirely.
+    store(&core, "group.archive", &json!({"groupId":gid})).await.unwrap().unwrap();
+    let blocked = store(&core, "group.update", &json!({"groupId":gid,"commonNotes":"又改"}))
+        .await
+        .unwrap()
+        .unwrap_err();
+    assert_eq!(blocked.code, -32602);
+    assert!(blocked.message.contains("已归档"));
+}
+
+/// Canonical directories differ between platforms (`\\?\C:\…` on Windows).
+fn directory_prefix(root: &std::path::Path) -> String {
+    let text = std::fs::canonicalize(root)
+        .unwrap_or_else(|_| root.to_owned())
+        .to_string_lossy()
+        .into_owned();
+    text.strip_prefix(r"\\?\").unwrap_or(&text).to_owned()
+}
+
+/// Inspect every unescaped string leaf so Windows backslash JSON escaping can
+/// never mask a leaked host path.
+fn assert_no_host_path(value: &Value, root: &std::path::Path) {
+    let needles = [
+        directory_prefix(root).to_lowercase(),
+        root.to_string_lossy().to_lowercase(),
+    ];
+    fn walk(value: &Value, needles: &[String; 2]) {
+        match value {
+            Value::String(text) => {
+                let lower = text.to_lowercase();
+                for needle in needles {
+                    assert!(
+                        !needle.is_empty() && !lower.contains(needle),
+                        "leaked host path `{needle}` in `{text}`"
+                    );
+                }
+            }
+            Value::Array(items) => items.iter().for_each(|item| walk(item, needles)),
+            Value::Object(map) => map.values().for_each(|item| walk(item, needles)),
+            _ => {}
+        }
+    }
+    walk(value, &needles);
+}
+
+/// Draft preview and stored inspection share one scope: a group draft with the
+/// sole member implied uses the real window budget, and `workspace: null`
+/// means "not specified" for both read-only diagnostics.
+#[tokio::test]
+async fn prompt_preview_scope_matches_stored_inspection_and_null_workspace_is_absent() {
+    use crate::native::store::{handle as store, prompt_diagnostics};
+    let dir = Temp::new();
+    fs::write(
+        dir.0.join("config.json"),
+        json!({
+            "version":1,
+            "providers":{"P":{"api_key":"test","base_url":"https://example.invalid/v1",
+                "models":[{"id":"m","context_window":128000}]}},
+            "agent_types":{"general":{"provider":"P","model":"m","system_prompt":"fixture",
+                "input_modalities":["text"],"max_context_tokens":8192,"tools":["read_file"]}}
+        })
+        .to_string(),
+    )
+    .unwrap();
+    let workspace = dir.0.join("ws");
+    fs::create_dir_all(&workspace).unwrap();
+    // Far beyond 10% of either the template or the model window.
+    fs::write(workspace.join("AGENTS.md"), "x".repeat(100_000)).unwrap();
+    let core = crate::native::fixture::core(&dir.0);
+    let created = store(
+        &core,
+        "group.create",
+        &json!({"title":"预览群","workspace":workspace.to_string_lossy(),
+            "owner":{"name":"甲","templateName":"general"}}),
+    )
+    .await
+    .unwrap()
+    .unwrap();
+    let gid = created["group"]["id"].as_str().unwrap().to_owned();
+    let member = created["group"]["members"][0]["id"].as_str().unwrap().to_owned();
+    let l1 = |value: &Value| {
+        value["layers"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|l| l["layer"] == "L1")
+            .unwrap()
+            .clone()
+    };
+    let preview = prompt_diagnostics(&core, "prompt.preview", &json!({"groupId":gid}), None).unwrap();
+    let inspect = prompt_diagnostics(
+        &core,
+        "prompt.layers.inspect",
+        &json!({"groupId":gid,"memberId":member}),
+        None,
+    )
+    .unwrap();
+    let (preview_l1, inspect_l1) = (l1(&preview), l1(&inspect));
+    assert_eq!(preview_l1["status"], "truncated", "{preview_l1}");
+    assert_eq!(preview_l1["reason"], "window_budget_exceeded");
+    assert_eq!(inspect_l1["status"], "truncated", "{inspect_l1}");
+    assert_eq!(preview_l1["tokens"], inspect_l1["tokens"]);
+    assert_eq!(preview_l1["sha256"], inspect_l1["sha256"]);
+    // `workspace: null` is not a draft path request: both diagnostics accept it.
+    let null_preview = prompt_diagnostics(
+        &core,
+        "prompt.preview",
+        &json!({"groupId":gid,"workspace":Value::Null}),
+        None,
+    )
+    .unwrap();
+    assert_eq!(l1(&null_preview)["status"], "truncated");
+    let null_inspect = prompt_diagnostics(
+        &core,
+        "prompt.layers.inspect",
+        &json!({"groupId":gid,"memberId":member,"workspace":Value::Null}),
+        None,
+    )
+    .unwrap();
+    assert_eq!(null_inspect["promptLayersHash"], inspect["promptLayersHash"]);
+    // A paired device also refuses a null workspace only when a path is asked for,
+    // and never sees the host path in either diagnostic.
+    let remote = prompt_diagnostics(
+        &core,
+        "prompt.layers.inspect",
+        &json!({"groupId":gid,"memberId":member,"workspace":Value::Null}),
+        Some("phone"),
+    )
+    .unwrap();
+    assert_eq!(l1(&remote)["path"], "AGENTS.md");
+    assert_no_host_path(&remote, &dir.0);
+}
+
+#[test]
+fn template_delete_never_deadlocks_against_db_then_config_readers() {
+    let dir = Temp::new();
+    fs::write(
+        dir.0.join("config.json"),
+        json!({
+            "version": 1,
+            "providers": {"P": {"api_key": "k", "base_url": "https://example.invalid/v1"}},
+            "agent_types": {
+                "general": {"provider": "P", "model": "m", "tools": ["read_file"]},
+                "disposable": {"provider": "P", "model": "m", "tools": ["read_file"]}
+            }
+        })
+        .to_string(),
+    )
+    .unwrap();
+    let core = std::sync::Arc::new(crate::native::fixture::core(&dir.0));
+    let reader_core = std::sync::Arc::clone(&core);
+    let writer_core = std::sync::Arc::clone(&core);
+    let (done_tx, done_rx) = std::sync::mpsc::channel();
+    let reader = std::thread::spawn(move || {
+        for _ in 0..80 {
+            let _conn = reader_core.db.lock().unwrap();
+            let _ = load_config(&reader_core).unwrap();
+        }
+    });
+    let writer = std::thread::spawn(move || {
+        for _ in 0..40 {
+            let _ = config::handle(&writer_core, "template.delete", &json!({"templateName": "disposable"}));
+            let _ = config::handle(
+                &writer_core,
+                "template.save",
+                &json!({"name": "disposable", "provider": "P", "model": "m", "tools": ["read_file"]}),
+            );
+        }
+        let _ = done_tx.send(());
+    });
+    done_rx
+        .recv_timeout(std::time::Duration::from_secs(10))
+        .expect("template.delete deadlocked against db -> config_guard reader");
+    reader.join().unwrap();
+    writer.join().unwrap();
 }

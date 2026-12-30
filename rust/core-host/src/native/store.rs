@@ -30,6 +30,14 @@ pub use legacy_images::native_image_candidates;
 pub use messages::compact;
 pub use prompts::prompt_tool;
 
+/// Layered prompt diagnostics (`prompt.layers.inspect` / `prompt.preview`).
+/// The paired device boundary is enforced here with the device in hand, so
+/// the local preview keeps its draft workspace while a device never probes host
+/// paths and never receives them.
+pub(crate) fn prompt_diagnostics(core: &Core, method: &str, params: &Value, device: Option<&str>) -> RpcResult {
+    prompts::inspect(core, method, params, device)
+}
+
 fn internal(msg: impl Into<String>) -> RpcError {
     RpcError::new(-32603, msg)
 }

@@ -67,7 +67,17 @@ pub(super) struct OpenArgs {
     pub caller_id: Option<String>,
     pub client_request_id: String,
     pub common_notes: Option<String>,
+    pub group_fragments: Vec<FragmentSpec>,
+    pub load_workspace_instructions: bool,
     pub auto_start_background: bool,
+}
+
+/// One group-level shared database fragment `<sceneId>:<itemId>:<revision>`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) struct FragmentSpec {
+    pub scene_id: String,
+    pub item_id: String,
+    pub revision: i64,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -201,6 +211,32 @@ fn parse_member_spec(raw: &str, flag: &str) -> Result<MemberSpec> {
     })
 }
 
+/// `<sceneId>:<itemId>:<revision>` — three non-empty segments and a positive
+/// integer revision.
+fn parse_fragment_spec(raw: &str, flag: &str) -> Result<FragmentSpec> {
+    const FORMAT: &str = "<sceneId>:<itemId>:<revision>";
+    let parts = raw.split(':').collect::<Vec<_>>();
+    if parts.len() != 3 {
+        return Err(Error::Input(format!("{flag} 需要 {FORMAT} 格式")));
+    }
+    let segments = parts.iter().map(|s| s.trim()).collect::<Vec<_>>();
+    if segments.iter().any(|s| s.is_empty()) {
+        return Err(Error::Input(format!(
+            "{flag} 的 {FORMAT} 各段均不能为空"
+        )));
+    }
+    let revision = segments[2]
+        .parse::<i64>()
+        .ok()
+        .filter(|n| *n > 0)
+        .ok_or_else(|| Error::Input(format!("{flag} 的修订号必须是正整数")))?;
+    Ok(FragmentSpec {
+        scene_id: segments[0].to_owned(),
+        item_id: segments[1].to_owned(),
+        revision,
+    })
+}
+
 pub(super) fn parse_open_args(args: &[String]) -> Result<OpenArgs> {
     let mut title = None;
     let mut workspace = None;
@@ -209,6 +245,8 @@ pub(super) fn parse_open_args(args: &[String]) -> Result<OpenArgs> {
     let mut caller_id = None;
     let mut client_request_id = None;
     let mut common_notes = None;
+    let mut group_fragments = Vec::new();
+    let mut no_workspace_instructions = false;
     let mut auto_start_background = false;
     let mut i = 0;
     while i < args.len() {
@@ -218,6 +256,15 @@ pub(super) fn parse_open_args(args: &[String]) -> Result<OpenArgs> {
                 return Err(Error::Input("重复选项 --auto-start-background".into()));
             }
             auto_start_background = true;
+            i += 1;
+            continue;
+        }
+        // Value-less switches are parsed before the value-taking branch below.
+        if key == "--no-workspace-instructions" {
+            if no_workspace_instructions {
+                return Err(Error::Input("重复选项 --no-workspace-instructions".into()));
+            }
+            no_workspace_instructions = true;
             i += 1;
             continue;
         }
@@ -259,6 +306,10 @@ pub(super) fn parse_open_args(args: &[String]) -> Result<OpenArgs> {
                     return Err(Error::Input("重复选项 --common-notes".into()));
                 }
             }
+            "--group-fragment" => group_fragments.push(parse_fragment_spec(
+                val,
+                "--group-fragment",
+            )?),
             _ => return Err(Error::Input(format!("未知选项：{key}"))),
         }
         i += 2;
@@ -272,6 +323,8 @@ pub(super) fn parse_open_args(args: &[String]) -> Result<OpenArgs> {
         caller_id: caller_id.or_else(|| env::var("ALIASAGENT_CALLER").ok().filter(|s| !s.trim().is_empty())),
         client_request_id: client_request_id.unwrap_or_else(|| Uuid::new_v4().to_string()),
         common_notes,
+        group_fragments,
+        load_workspace_instructions: !no_workspace_instructions,
         auto_start_background,
     })
 }
@@ -1041,6 +1094,16 @@ pub(super) fn build_create_params_with_presets(args: &OpenArgs, applied: &[Appli
     if let Some(notes) = &args.common_notes {
         params["commonNotes"] = json!(notes);
     }
+    if !args.group_fragments.is_empty() {
+        params["sharedFragments"] = json!(args
+            .group_fragments
+            .iter()
+            .map(|f| json!({"sceneId": f.scene_id, "id": f.item_id, "revision": f.revision}))
+            .collect::<Vec<_>>());
+    }
+    if !args.load_workspace_instructions {
+        params["loadWorkspaceInstructions"] = json!(false);
+    }
     if !args.members.is_empty() {
         params["members"] = json!(
             args.members
@@ -1602,6 +1665,11 @@ pub(super) fn build_status_report(input: &StatusReportInput<'_>) -> Value {
         work_rows.push(row);
     }
 
+    let running_steps = input
+        .chain
+        .get("runningSteps")
+        .cloned()
+        .unwrap_or_else(|| json!([]));
     let chain = json!({
         "status": input.chain["status"],
         "rounds": input.chain["rounds"],
@@ -1631,6 +1699,7 @@ pub(super) fn build_status_report(input: &StatusReportInput<'_>) -> Value {
     let mut report = json!({
         "groupId": input.group,
         "chain": chain,
+        "runningSteps": running_steps,
         "works": work_rows,
         "pendingDirectOperations": input
             .work_list

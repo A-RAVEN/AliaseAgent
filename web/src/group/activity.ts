@@ -1,5 +1,6 @@
 import type { WorkEvent } from './WorkEvents';
 import type { GroupTimelineItem } from './model';
+import type { RunningStep } from '../protocol';
 
 export const activityStatusText = {
   executing: '执行中',
@@ -58,6 +59,111 @@ export interface ActivityRow {
   key: string;
   memberId: string;
   calls: GroupActivity[];
+}
+
+/**
+ * 运行中成员步的解析（change `improve-member-retry-visibility-and-skip` 阶段 O2）。
+ * 只接受无正文的计数、标识与公有脱敏原因；字段不全的记录直接丢弃（不伪造进度）。
+ */
+export function readRunningStep(value: unknown): RunningStep | null {
+  if (!value || typeof value !== 'object') return null;
+  const raw = value as Partial<RunningStep>;
+  if (typeof raw.stepId !== 'string' || raw.stepId.length === 0) return null;
+  if (typeof raw.memberId !== 'string' || raw.memberId.length === 0) return null;
+  if (typeof raw.startedAt !== 'number' || !Number.isFinite(raw.startedAt)) return null;
+  const count = (item: unknown) =>
+    typeof item === 'number' && Number.isSafeInteger(item) && item >= 0 ? item : 0;
+  return {
+    groupId: typeof raw.groupId === 'string' ? raw.groupId : undefined,
+    clientSendId: typeof raw.clientSendId === 'string' ? raw.clientSendId : null,
+    stepId: raw.stepId,
+    attemptId: typeof raw.attemptId === 'string' ? raw.attemptId : '',
+    memberId: raw.memberId,
+    memberName: typeof raw.memberName === 'string' && raw.memberName ? raw.memberName : raw.memberId,
+    startedAt: raw.startedAt,
+    ...(typeof raw.elapsedMs === 'number' && Number.isFinite(raw.elapsedMs)
+      ? { elapsedMs: Math.max(0, raw.elapsedMs) } : {}),
+    correctionsUsed: count(raw.correctionsUsed),
+    gatewayAttempts: count(raw.gatewayAttempts),
+    lastCorrectionReason: typeof raw.lastCorrectionReason === 'string' ? raw.lastCorrectionReason : null,
+    canSkip: raw.canSkip === true,
+  };
+}
+
+/**
+ * 同一个 `stepId` 的单调合并（change `improve-member-retry-visibility-and-skip` 审查 发现 2）：
+ *   - 重试会用同一个 `stepId` 开新 `attemptId`：新尝试的 `startedAt` 更新，旧尝试的迟到事件
+ *     不得把新尝试打回去（旧尝试由调用方在合并前按 `stepId:attemptId` 失效集过滤，
+ *     时间戳相同也能分辨先后，见 `App.tsx` 的 `runningRetired`）；
+ *   - 同一次尝试内：计数取最大值、`startedAt` 取最小、原因以计数更高的那次观测为准，
+ *     旧事件里的非空原因不得覆盖新原因。
+ */
+function mergeRunningRecord(prior: RunningStep, step: RunningStep): RunningStep {
+  if (prior.attemptId !== step.attemptId) {
+    return step.startedAt >= prior.startedAt ? step : prior;
+  }
+  const incomingWins = step.correctionsUsed > prior.correctionsUsed
+    || (step.correctionsUsed === prior.correctionsUsed && step.gatewayAttempts > prior.gatewayAttempts);
+  const primary = incomingWins ? step : prior;
+  const secondary = incomingWins ? prior : step;
+  return {
+    ...prior,
+    ...step,
+    startedAt: Math.min(prior.startedAt, step.startedAt),
+    correctionsUsed: Math.max(prior.correctionsUsed, step.correctionsUsed),
+    gatewayAttempts: Math.max(prior.gatewayAttempts, step.gatewayAttempts),
+    lastCorrectionReason: primary.lastCorrectionReason ?? secondary.lastCorrectionReason ?? null,
+    canSkip: primary.canSkip,
+    clientSendId: step.clientSendId ?? prior.clientSendId ?? null,
+    memberName: step.memberName || prior.memberName,
+  };
+}
+
+/** 按 `stepId` 合并实时进度：乱序/旧尝试事件不会让计数、原因或开始时间倒退。 */
+export function mergeRunningSteps(previous: RunningStep[], incoming: readonly unknown[] = []): RunningStep[] {
+  const next = new Map(previous.map((step) => [step.stepId, step]));
+  for (const value of incoming) {
+    const step = readRunningStep(value);
+    if (!step) continue;
+    const prior = next.get(step.stepId);
+    next.set(step.stepId, prior ? mergeRunningRecord(prior, step) : step);
+  }
+  return [...next.values()];
+}
+
+/**
+ * 请求期间确有进展的步（fresh）不因快照缺项而结束。混合快照只提供增量。
+ * 同尝试取单调合并结果，跨尝试按开始时间比较，时间相同且本地有进展时保留本地。
+ */
+export function reconcileRunningSteps(
+  snapshot: readonly unknown[] | undefined,
+  local: readonly RunningStep[],
+  fresh: ReadonlySet<string>,
+  partial = false,
+): RunningStep[] {
+  const protectedSteps = new Map(local.filter(step => fresh.has(step.stepId)).map(step => [step.stepId, step]));
+  const incoming = (snapshot ?? []).map(readRunningStep).filter((step): step is RunningStep => {
+    if (!step) return false;
+    const current = protectedSteps.get(step.stepId);
+    return !current || step.attemptId === current.attemptId || step.startedAt > current.startedAt;
+  });
+  const merged = mergeRunningSteps([...local], incoming);
+  if (partial) return merged;
+  const inSnapshot = new Set(incoming.map((step) => step.stepId));
+  return merged.filter((step) => fresh.has(step.stepId) || inSnapshot.has(step.stepId));
+}
+
+/** 某个 `clientSendId` 的全部活跃成员步（同一发送可能并行多名成员）。 */
+export function runningStepsOfSend(steps: readonly RunningStep[], clientSendId: string): RunningStep[] {
+  return steps.filter((step) => step.clientSendId === clientSendId);
+}
+
+/** 未落在当前分页且没有对应过程行的活跃步（用可见兑底状态条展示）。 */
+export function orphanRunningSteps(
+  steps: readonly RunningStep[],
+  showInProcessRow: ReadonlySet<string>,
+): RunningStep[] {
+  return steps.filter((step) => !step.clientSendId || !showInProcessRow.has(step.clientSendId));
 }
 
 export type WorkRecord = WorkEvent & {

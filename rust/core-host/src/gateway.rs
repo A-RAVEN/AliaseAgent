@@ -92,11 +92,11 @@ pub struct GatewayReservation {
 pub(crate) type BodyWriter = Box<dyn Fn(&str,&[u8])->bool + Send + Sync>;
 
 impl GatewayReservation {
-    pub(crate) fn start_recorded(self, request: GatewayRequest, writer:BodyWriter) -> io::Result<GatewayCall> {
+    pub(crate) fn start_recorded(self, request: GatewayRequest, writer:BodyWriter, on_send: Option<Box<dyn FnOnce() -> bool + Send>>) -> io::Result<GatewayCall> {
         if self.gateway.native.bind_writer.is_none() || self.gateway.native.observe.is_none() {
             return Err(io::Error::other("网关库不支持保存对话原件，未发送请求，请更新配套工具库"));
         }
-        self.gateway.start_inner(request,true,Some(self.slot),Some(writer))
+        self.gateway.start_inner(request,true,Some(self.slot),Some(writer),on_send)
     }
     #[cfg(test)]
     pub fn start_with_upload(
@@ -104,7 +104,7 @@ impl GatewayReservation {
         request: GatewayRequest,
         observe: bool,
     ) -> io::Result<GatewayCall> {
-        self.gateway.start_inner(request, observe, Some(self.slot),None)
+        self.gateway.start_inner(request, observe, Some(self.slot),None,None)
     }
 }
 
@@ -119,6 +119,19 @@ impl Gateway {
     #[cfg(all(test, windows))]
     pub(crate) async fn hold_all_slots(&self) -> OwnedSemaphorePermit {
         Arc::clone(&self.slots).acquire_many_owned(MAX_ACTIVE as u32).await.unwrap()
+    }
+
+    /// Admission gate shared with the test-only slot helper.
+    pub(crate) fn slots(&self) -> Arc<Semaphore> {
+        Arc::clone(&self.slots)
+    }
+
+    /// Wraps an already-admitted permit back into a reservation.
+    pub(crate) fn reservation(&self, slot: OwnedSemaphorePermit) -> GatewayReservation {
+        GatewayReservation {
+            gateway: self.clone(),
+            slot,
+        }
     }
 
     pub fn start(&self, request: GatewayRequest) -> io::Result<GatewayCall> {
@@ -144,7 +157,7 @@ impl Gateway {
         request: GatewayRequest,
         observe: bool,
     ) -> io::Result<GatewayCall> {
-        self.start_inner(request, observe, None,None)
+        self.start_inner(request, observe, None,None,None)
     }
 
     fn start_inner(
@@ -153,6 +166,7 @@ impl Gateway {
         observe: bool,
         reserved: Option<OwnedSemaphorePermit>,
         writer: Option<BodyWriter>,
+        on_send: Option<Box<dyn FnOnce() -> bool + Send>>,
     ) -> io::Result<GatewayCall> {
         let runtime = tokio::runtime::Handle::try_current()
             .map_err(|_| io::Error::other("gateway requires an active Tokio runtime"))?;
@@ -198,6 +212,13 @@ impl Gateway {
                     native,
                     terminal: Mutex::new(None),
                 };
+                // Count only when conversion and transport setup have succeeded.
+                if *state.queue.cancelled.borrow() || state.queue.send.is_closed()
+                    || on_send.is_some_and(|dispatch| !dispatch())
+                {
+                    let _ = done.send(GatewayEvent::failure("cancelled"));
+                    return;
+                }
                 // This call returns only after the last native callback has exited.
                 state.native.send(&request, &state, observe);
                 let outcome = state

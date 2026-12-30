@@ -75,6 +75,7 @@ struct Request {
     started: u64,
     success: u64,
     failures: u64,
+    user_skipped: u64,
     capped: bool,
     stopped: bool,
     speaker_pending: bool,
@@ -103,6 +104,7 @@ impl Request {
             started: 0,
             success: 0,
             failures: 0,
+            user_skipped: 0,
             capped: false,
             stopped: false,
             speaker_pending: admission.speaker_id.is_some(),
@@ -272,6 +274,13 @@ impl Request {
     fn status(&self) -> (&'static str, &'static str) {
         if self.stopped {
             ("cancelled", "cancelled")
+        } else if self.started > 0
+            && self.success == 0
+            && self.failures == 0
+            && self.user_skipped > 0
+        {
+            // Every running step of this request was skipped by the user.
+            ("completed", "user_skipped")
         } else if matches!(self.routing, Routing::Failed) {
             ("completed", "no_members")
         } else if self.serial_failed || (self.failures > 0 && self.success == 0) {
@@ -749,6 +758,10 @@ impl Group {
         {
             return Err("invalid_group_result");
         }
+        let user_skipped = params["userSkipped"].as_bool().unwrap_or(false);
+        if user_skipped && status != "cancelled" {
+            return Err("invalid_group_result");
+        }
         let retryable = params["retryable"].as_bool().unwrap_or(false);
         if retryable && !failed {
             return Err("invalid_group_result");
@@ -817,13 +830,28 @@ impl Group {
             if retryable && request.ordinal == self.ordinal {
                 self.waiters.insert(lease.step.clone(), lease.clone());
             }
-        } else if status != "cancelled" {
+        } else if status == "cancelled" {
+            // A skipped step neither fails nor succeeds; other parallel
+            // members keep running and the request only settles as skipped
+            // when nothing else was produced.
+            if user_skipped {
+                request.user_skipped += 1;
+            }
+        } else {
             request.success += 1;
         }
         request.record_response(&lease, status, &params["rejectedClaims"]);
         if lease.candidate.mode == "owner" {
-            request.routing = if failed || status == "cancelled" {
+            request.routing = if failed {
                 Routing::Failed
+            } else if status == "cancelled" {
+                if user_skipped {
+                    // Keep the request alive for explicitly mentioned members;
+                    // the owner step is finished and never re-runs.
+                    Routing::Ready(Some(Vec::new()))
+                } else {
+                    Routing::Failed
+                }
             } else {
                 let mut seen = HashSet::new();
                 let member = &lease.candidate.member;
@@ -1200,3 +1228,15 @@ pub async fn run(data: Value, mut commands: ExecInput, sink: ExecSink) -> Result
 #[cfg(test)]
 #[path = "group_execution_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+pub(crate) fn test_group_host(sid: String, epoch: String) -> impl FnMut(&Value) -> Value {
+    let mut group = Group::new(sid, epoch);
+    move |p: &Value| {
+        let id = &p["id"];
+        match group.handle(p["method"].as_str().unwrap(), p["params"].clone()) {
+            Ok(v) => json!({"kind":"groupReply","id":id,"result":v}),
+            Err(e) => json!({"kind":"groupReply","id":id,"error":e}),
+        }
+    }
+}

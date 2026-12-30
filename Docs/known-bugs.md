@@ -2,7 +2,7 @@
 
 > **禁止另行采集对话数据。** 通过现有 CLI 直接核对原群相关成员的真实上下文和已有记录。禁止另设监听、轮询抓取、导出正文、复制数据库或另存快照。截图只核对界面，不能只凭前端消息判定对话过程。历史材料保留原结论及限制，不作为新的取证指令。
 >
-> **2026-12-28 清理说明**：已逐项核对当前源码，移除已修复且归档/落地验证的历史条目（含 `model_gateway` HTTP 400 `http_status_ok` 守卫、`TempDir` / `skill_tool` 宽字符路径、`Rate guard` `[live]` tag、`subprocess` 起进程失败诊断、`spill` `next_offset`/`nearest_valid_offset`、空输出省略 0 字节 spill、群聊 Markdown 表格与换行、`improve-chat-tool-experience` 11 项、混合群换群主、Kimi 代理摘要 HTTP 400、`grep_file --sort path` 确定性排序、`AddMemberDialog` 连续添加成员竞态、命令类工具卡后端归属与执行目录标注、外部 `thread/resume` 失败重建恢复点与近期公开片段补喂、Web 用户错误归口与 `group_route` 协议术语清理等）。以下仅保留**当前源码中仍未解决或待复核**的缺陷与已知限制。
+> **2026-12-28 清理说明**：已逐项核对当前源码，移除已修复且归档/落地验证的历史条目（含 `model_gateway` HTTP 400 `http_status_ok` 守卫、`TempDir` / `skill_tool` 宽字符路径、`Rate guard` `[live]` tag、`subprocess` 起进程失败诊断、`spill` `next_offset`/`nearest_valid_offset`、空输出省略 0 字节 spill、群聊 Markdown 表格与换行、`improve-chat-tool-experience` 11 项、混合群换群主、Kimi 代理摘要 HTTP 400、`grep_file --sort path` 确定性排序、`AddMemberDialog` 连续添加成员竞态、命令类工具卡后端归属与执行目录标注、外部 `thread/resume` 失败重建恢复点与近期公开片段补喂、Web 用户错误归口与 `group_route` 协议术语清理、阶段 O2 `improve-member-retry-visibility-and-skip` 的成员交卷/重试循环实时进度与本机人工跳过出口等）。以下仅保留**当前源码中仍未解决或待复核**的缺陷与已知限制。
 
 ---
 
@@ -31,6 +31,3 @@
 
 ### 模板编辑器对 Codex/Antigravity 与空 Provider 缺内联指引【已落地】
 - **说明**：change `improve-external-turn-progress-and-template-guidance` 已在 `web/src/components/TemplatesPage.tsx` 补齐无 Provider 列表提示（`templates-no-providers-hint`，仅干净加载后为空时显示，加载中/失败不误闪）及表单「执行方式」栏无外部执行器指引（`template-external-provider-hint`，存在已配置或本地探测的 Codex/Antigravity 时自动隐藏）；已通过 Vitest 5 态单测及唯一开发版真实 GUI 截图核验。
-
-### 交卷/提醒循环可见性与人工跳过出口
-- **说明**：当成员因系统性故障反复无法正常交卷时，界面缺少当前重试次数/耗时展示与「跳过该成员」出口（注意任何熔断设计须尊重既有不设硬重试上限裁定，需用户拍板）。

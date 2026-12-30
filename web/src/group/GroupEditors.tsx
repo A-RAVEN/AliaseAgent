@@ -1,10 +1,10 @@
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { userErrorMessage } from '../chat/userError';
-import type { CoreClient, GroupSummary, InstanceOverrides, TemplateListResult, TemplateSummary } from '../protocol';
+import type { CoreClient, GroupSummary, InstanceOverrides, SharedFragmentRef, TemplateListResult, TemplateSummary } from '../protocol';
 import { TemplatesPage } from '../components/TemplatesPage';
 import { permissionSummary, suggestName } from '../components/memberChoice';
 import { RpcNotSentError } from '../protocol';
-import { InstancePromptFields, type InstancePromptDraft } from '../components/PromptLibrary';
+import { GroupSharedFragmentsEditor, InstancePromptFields, type InstancePromptDraft } from '../components/PromptLibrary';
 
 const field = 'block w-full rounded-card border border-line bg-bg px-2 py-2';
 const secondary = 'rounded-card border border-line px-3 py-2';
@@ -134,6 +134,65 @@ export function GroupSettingsDialog({ groupId, dirty, onClose, children }: { gro
       <button type="button" data-testid="group-settings-close" className={secondary} onClick={onClose}>关闭</button>
     </div>
   </dialog>;
+}
+
+/**
+ * 群设置里的「群共享片段」气泡组装区与「自动加载工作区规则」开关。
+ *
+ * 写入走 `group.update` 的 `sharedFragments`（省略保留 / `[]` 清空）与
+ * `loadWorkspaceInstructions`；已归档群全部控件 `disabled`，本地草稿变化上报 dirty。
+ */
+export function GroupAssemblySettings({ client, groupId, fragments: initial, loadWorkspace, disabled, onDirtyChange, onSaved }: {
+  client: CoreClient;
+  groupId: string;
+  fragments: SharedFragmentRef[];
+  loadWorkspace: boolean;
+  disabled?: boolean;
+  onDirtyChange?: (dirty: boolean) => void;
+  onSaved?: () => Promise<unknown> | void;
+}) {
+  const [fragments, setFragments] = useState<SharedFragmentRef[]>(initial);
+  const [workspace, setWorkspace] = useState(loadWorkspace);
+  const [baseline, setBaseline] = useState({ fragments: initial, workspace: loadWorkspace });
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const dirty = JSON.stringify(fragments) !== JSON.stringify(baseline.fragments) || workspace !== baseline.workspace;
+  // 上游传的是 setState（引用稳定），加上依赖不会循环；同值上报由 React 自己去重。
+  useEffect(() => { onDirtyChange?.(dirty); }, [dirty, onDirtyChange]);
+  const save = async () => {
+    if (disabled || busy || !dirty) return;
+    setBusy(true);
+    setError('');
+    try {
+      await client.request('group.update', {
+        groupId,
+        sharedFragments: fragments.map(({ sceneId, id, revision }) => ({ sceneId, id, revision })),
+        loadWorkspaceInstructions: workspace,
+      });
+      setBaseline({ fragments, workspace });
+      await onSaved?.();
+    } catch (failure) {
+      setError(userErrorMessage(failure));
+    } finally {
+      setBusy(false);
+    }
+  };
+  return <section className="mt-3 space-y-2 rounded-panel border border-line bg-surface p-3" data-testid="group-assembly-settings">
+    <h3 className="text-sm font-semibold">群共享片段与工作区规则</h3>
+    <label className="flex flex-wrap items-center gap-2 text-xs text-muted">
+      <input type="checkbox" data-testid="group-workspace-rules" checked={workspace}
+        disabled={disabled || busy} onChange={(e) => setWorkspace(e.target.checked)} />
+      自动加载工作区规则（AGENTS.md / CLAUDE.md）
+    </label>
+    <p className="text-xs text-muted">按 L0 全局规则 → L1 工作区规则 → L2 群共享片段 → L3 模板与公告 → L4 运行时协议注入；外部执行器（Codex/Antigravity）由自己的发现机制加载工作区规则，不重复写入。</p>
+    <GroupSharedFragmentsEditor client={client} value={fragments} onChange={setFragments} disabled={disabled || busy} />
+    {error && <p role="alert" className="text-danger">{error}</p>}
+    <div className="flex flex-wrap items-center gap-2">
+      <button type="button" data-testid="group-assembly-save" className={secondary}
+        disabled={disabled || busy || !dirty} onClick={() => void save()}>保存片段与规则</button>
+      {dirty && <span className="text-xs text-warn">有未保存的改动</span>}
+    </div>
+  </section>;
 }
 
 export function AnnouncementEditor({ value, onSave, onClose }: {

@@ -652,6 +652,16 @@ impl Server {
     }
     pub async fn request(&mut self, method: &str, params: Value) -> RpcResult {
         let id = self.send(method, params)?;
+        self.await_response(method, id).await
+    }
+
+    pub(super) async fn request_turn(&mut self, turn: &Turn, params: Value) -> RpcResult {
+        let id = self.send("turn/start", params)?;
+        turn.step_request();
+        self.await_response("turn/start", id).await
+    }
+
+    async fn await_response(&mut self, method: &str, id: u64) -> RpcResult {
         timeout(self.startup, async {
             let mut bytes: usize = self.buffered.iter().map(|msg| msg.to_string().len()).sum();
             loop {
@@ -768,6 +778,27 @@ impl Server {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn failed_turn_write_does_not_count() {
+        use crate::native::chat::tests::{Scratch, tracked_group, work_turn};
+        let root = Scratch::new();
+        let (core, _rx) = crate::native::fixture::with_pipe(&root.0);
+        let sid = tracked_group(&core);
+        let mut turn = work_turn(&core, &sid, "B");
+        turn.lease["stepId"] = json!("o2-write");
+        turn.lease["attemptId"] = json!("o2-attempt");
+        let live = group::RunningStep::register(&core, &sid, &turn).unwrap().unwrap();
+        turn.running = Some(live.clone());
+        let mut server = Server::protocol_test(&core);
+        server.run.cancel();
+        let err = server.request_turn(&turn, json!({})).await.unwrap_err();
+        assert!(err.message.contains("Execution ended"), "{}", err.message);
+        assert_eq!(live.gateway_attempts(), 0);
+        turn.finish();
+        forget(&sid);
+    }
+
     #[tokio::test(start_paused=true)]
     async fn codex_directory_first_page_only_falls_back_for_missing_method() {
         let fixture = crate::native::chat::tests::SingleDisplay::new().await;

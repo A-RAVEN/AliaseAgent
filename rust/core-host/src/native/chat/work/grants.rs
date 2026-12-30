@@ -40,7 +40,8 @@ pub(super) fn revoke(c: &Connection, exec: &str, reason: &str) -> Result<(), Rpc
 pub(super) fn owns(c: &Connection, id: &str, member: &str) -> Result<bool, RpcError> {
     Ok(c.query_row(
         "SELECT EXISTS(SELECT 1 FROM group_work w JOIN work_grants g ON w.execution=g.execution
-        WHERE w.id=? AND w.runner=? AND w.state='active' AND g.same_instance=1)",
+        WHERE w.id=? AND w.runner=? AND w.state='active' AND g.same_instance=1
+        AND NOT EXISTS(SELECT 1 FROM temp.work_cleanup_blocked b WHERE b.execution=g.execution))",
         params![id, member],
         |r| r.get(0),
     )?)

@@ -129,7 +129,7 @@ pub(super) fn incoming(core: &Core, mut frame: Value) {
                     if device.as_ref().is_none_or(|d| core.mobile.valid(d))
                         && core.peers.lock().unwrap().contains_key(&id)
                     {
-                        let control=matches!(method, "agent.cancel"|"core.ping"|"core.shutdown"|"group.work.cancel"|"group.step.end");
+                        let control=matches!(method, "agent.cancel"|"core.ping"|"core.shutdown"|"group.work.cancel"|"group.step.end"|"group.step.skip");
                         core.reply(id, key, &body.to_string(),control).await;
                     }
                 }
@@ -194,6 +194,7 @@ pub(super) fn check_mobile(core: &Core, device: &str, method: &str, params: &Val
             | "message.query"
             | "profile.save"
             | "prompt.archive"
+            | "prompt.layers.inspect"
             | "prompt.preview"
             | "prompt.publish"
             | "prompt.read"
@@ -279,6 +280,11 @@ pub(super) fn check_mobile(core: &Core, device: &str, method: &str, params: &Val
             };
             if let Some(p) = value.as_str().filter(|s| !s.is_empty()) {
                 resources::allow_attachment(core, device, p)?;
+            }
+        }
+"prompt.layers.inspect" | "prompt.preview" => {
+            if params["workspace"].is_string() {
+                return Err(RpcError::invalid("配对设备不能按主机目录探测规则文件"));
             }
         }
         _ => {}
@@ -524,6 +530,11 @@ pub(super) async fn route(core: &Core, id: u64, device: Option<&str>, method: &s
         }
         "mcp.status" | "browser.screenshot" => tools::status(core, method, p).await,
         "context.detail" => chat::context_detail(core, p, device.is_none()),
+        // Layered prompt diagnostics stay explicitly routed so the paired
+        // device boundary is enforced with the device in hand.
+        "prompt.layers.inspect" | "prompt.preview" => {
+            store::prompt_diagnostics(core, method, p, device)
+        }
         _ => {
             if let Some(result) = store::handle(core, method, p).await {
                 return result;
@@ -586,6 +597,14 @@ fn strip_internal(value: &mut Value) {
         Value::Object(map) => {
             map.remove("createdByCallerId");
             map.remove("archivedById");
+            // A paired device can read live progress but never skip a step.
+            if let Some(Value::Array(items)) = map.get_mut("runningSteps") {
+                for item in items {
+                    if let Some(entry) = item.as_object_mut() {
+                        entry.insert("canSkip".into(), json!(false));
+                    }
+                }
+            }
             for child in map.values_mut() {
                 strip_internal(child);
             }
@@ -660,10 +679,12 @@ mod cross_access {
                 "archivedById": "caller-secret", "archivedByKind": "caller", "archivedAt": 7
             },
             "members": [{"id":"m","createdByCallerId":"caller-secret","archivedById":"caller-secret"}],
+            "runningSteps": [{"stepId":"s","memberId":"m","canSkip":true}],
             "groups": [{"id":"g2","createdByCallerId":"caller-secret"}]
         });
         strip_internal(&mut data);
         assert!(!data.to_string().contains("caller-secret"));
+        assert_eq!(data["runningSteps"][0]["canSkip"], false);
         // The readable display name and the archive state stay visible.
         assert_eq!(data["group"]["createdByCallerName"], "Codex");
         assert_eq!(data["group"]["archivedByKind"], "caller");
@@ -749,6 +770,7 @@ mod cross_access {
             "caller.policy.set",
             "context.usage.list",
             "group.external.send",
+            "group.step.skip",
             "mcp.register",
             "mcp.unregister",
         ] {

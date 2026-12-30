@@ -5,7 +5,7 @@ import { RpcNotSentError } from '../protocol';
 import { permissionSummary, requestId, suggestName } from './memberChoice';
 import { TemplatesPage } from './TemplatesPage';
 import { MemberToolSubset, projectMemberToolSubset } from '../group/GroupEditors';
-import type { CoreClient, PromptComposition, PromptRef, TemplateSummary } from '../protocol';
+import type { CoreClient, PromptComposition, PromptLayerEntry, PromptRef, SharedFragmentRef, TemplateSummary } from '../protocol';
 interface Scene { id: string; name: string }
 interface Summary extends PromptRef {
   kind: 'role' | 'fragment';
@@ -22,6 +22,9 @@ interface Item extends Summary {
 interface Preview {
   rendered: string;
   segments: { source: string; text: string; id?: string; name?: string; revision?: number }[];
+  /** 五层分解（`prompt.preview` 新版才有；`prompt.snapshot` 仍只回 L3 段）。 */
+  layers?: PromptLayerEntry[];
+  promptLayersHash?: string;
   missingCapabilities?: string[];
 }
 export interface InstancePromptDraft {
@@ -36,6 +39,39 @@ const button = 'rounded-card border border-line px-2 py-1 text-xs hover:bg-surfa
 const field = 'min-w-0 w-full rounded-card border border-line bg-bg px-2 py-1 text-sm';
 const errorText = (error: unknown) => error instanceof Error ? error.message : String(error);
 const refOf = ({ id, revision }: PromptRef): PromptRef => ({ id, revision });
+/** 只读标签胶囊（一律 `<span>`：手机宽 44px 触控规则不挤气泡）。 */
+const pill = 'rounded-full border px-2 text-xs';
+const pillRole = pill + ' border-accent text-accent';
+const pillNeutral = pill + ' border-line text-muted';
+/** 气泡框色调：角色卡强调实线、数据库片段实线底纹、自动文件规则层虚线。 */
+const bubbleTone = {
+  role: 'rounded-panel border border-accent bg-surface p-3',
+  fragment: 'rounded-panel border border-line bg-surface-2 p-3',
+  file: 'rounded-panel border border-dashed border-line bg-surface p-3',
+} as const;
+/*** 可复用的圆角气泡框（角色卡 / 数据库片段 / 自动文件规则层）。 */
+export function PromptBubbleCard({ tone, index, title, badges, path, summary, actions, children }: {
+  tone: keyof typeof bubbleTone;
+  index?: string;
+  title: React.ReactNode;
+  badges?: React.ReactNode;
+  path?: string;
+  summary?: string;
+  actions?: React.ReactNode;
+  children?: React.ReactNode;
+}) {
+  return <section className={bubbleTone[tone]} data-prompt-bubble={tone}>
+    <div className="flex flex-wrap items-center gap-2">
+      {index && <span className={pillNeutral}>{index}</span>}
+      <div className="min-w-0 flex-1 font-semibold wrap-anywhere">{title}</div>
+      {badges}
+    </div>
+    {path && <p className="mt-1 text-xs text-muted wrap-anywhere">{path}</p>}
+    {summary && <p className="mt-1 text-xs text-muted wrap-anywhere">{summary}</p>}
+    {children}
+    {actions && <div className="mt-2 flex flex-wrap items-center gap-2">{actions}</div>}
+  </section>;
+}
 
 function useResults<T>(load: () => Promise<T>, deps: React.DependencyList) {
   const [result, setResult] = useState<T>();
@@ -53,15 +89,17 @@ function useResults<T>(load: () => Promise<T>, deps: React.DependencyList) {
   return { result, error };
 }
 
-function useScenes(client: CoreClient, refresh = 0) {
-  return useResults(
-    () => client.request<{ scenes: Scene[] }>('scene.list').then(({ scenes }) => scenes),
-    [client, refresh],
+function useScenes(client: CoreClient, refresh = 0, enabled = true) {
+  return useResults<Scene[] | undefined>(
+    () => enabled ? client.request<{ scenes: Scene[] }>('scene.list').then(({ scenes }) => scenes) : Promise.resolve(undefined),
+    [client, refresh, enabled],
   );
 }
 
-function Search({ client, sceneId, refresh = 0, onPick, onTags }: {
+function Search({ client, sceneId, refresh = 0, onPick, onTags, kinds }: {
   client: CoreClient; sceneId: string; refresh?: number; onPick: (item: Summary) => void; onTags?: (tags:string[])=>void;
+  /** 限定可选类型（群共享片段只允许 `fragment`；不传 = 角色卡与片段都可选）。 */
+  kinds?: Array<'role' | 'fragment'>;
 }) {
   const [query, setQuery] = useState('');
   const { result, error } = useResults(
@@ -71,16 +109,26 @@ function Search({ client, sceneId, refresh = 0, onPick, onTags }: {
   useEffect(() => {
     if (result && !query) onTags?.([...new Set(result.items.flatMap(item => item.tags))]);
   }, [result,query,onTags]);
-  return <div className="space-y-1">
+  const items = result?.items?.filter((item) => !kinds || kinds.includes(item.kind));
+  return <div className="space-y-2">
     <label>搜索名称、摘要或标签<input className={field} value={query} onChange={(e) => setQuery(e.target.value)} /></label>
     {error && <p role="alert">{error}</p>}
-    {result?.items.length === 0 && <p className="text-muted">没有匹配素材</p>}
-    {result?.items.map((item) => <div key={item.id} className="flex items-center justify-between gap-2 rounded-card border border-line p-2">
-      <span className="min-w-0 wrap-anywhere">{item.name} · {item.kind === 'role' ? '角色卡' : '片段'} · v{item.revision}
-        <small className="block text-muted">{[item.summary, ...item.tags].filter(Boolean).join(' · ')}</small>
-      </span>
-      <button type="button" className={button + ' shrink-0'} onClick={() => onPick(item)}>查看</button>
-    </div>)}
+    {items?.length === 0 && <p className="text-muted">没有匹配素材</p>}
+    {items && items.length > 0 && <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+      {items.map((item) => <article key={item.id}
+        className="flex min-w-0 flex-col gap-2 rounded-panel border border-line bg-surface p-3 hover:bg-surface-2">
+        <div className="flex flex-wrap items-center gap-2">
+          <span className={item.kind === 'role' ? pillRole : pillNeutral}>{item.kind === 'role' ? '角色卡' : '片段'}</span>
+          <strong className="min-w-0 flex-1 wrap-anywhere">{item.name}</strong>
+          <span className={pillNeutral}>v{item.revision}</span>
+        </div>
+        {item.summary && <p className="text-xs text-muted wrap-anywhere">{item.summary}</p>}
+        {item.tags.length > 0 && <div className="flex flex-wrap gap-1">
+          {item.tags.map((tag) => <span key={tag} className={pillNeutral}>{tag}</span>)}
+        </div>}
+        <button type="button" className={button + ' self-start'} onClick={() => onPick(item)}>查看</button>
+      </article>)}
+    </div>}
   </div>;
 }
 
@@ -115,7 +163,15 @@ export function PromptLibrary({ client, onClose }: { client: CoreClient; onClose
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   const { result: scenes, error: scenesError } = useScenes(client, refresh);
+  const initializedScene = useRef(false);
+  useEffect(() => {
+    if (initializedScene.current || !scenes) return;
+    initializedScene.current = true;
+    const defaultScene = scenes.find((scene) => scene.id !== shared)?.id ?? shared;
+    setSceneId(defaultScene);
+  }, [scenes]);
   const selectScene = (id: string) => {
+    initializedScene.current = true;
     setSceneId(id);
     setDraft(undefined);
     setSelected(undefined);
@@ -132,7 +188,8 @@ export function PromptLibrary({ client, onClose }: { client: CoreClient; onClose
       setBusy(false);
     }
   };
-  return <section aria-label="场景素材库" className="h-full space-y-3 overflow-y-auto bg-bg p-4 text-sm">
+  return <section aria-label="场景素材库" className="h-full space-y-3 overflow-y-auto bg-bg p-4 text-sm"
+    data-workspace-editor="promptLibrary">
     <header className="flex justify-between"><h2 className="text-xl font-semibold">场景素材库</h2>
       <button type="button" className={button} onClick={phoneEditing ? () => setDraft(undefined) : onClose}>关闭</button></header>
     {(error || scenesError) && <p role="alert">{error || scenesError}</p>}
@@ -264,16 +321,18 @@ export function CompositionEditor({ client, value, onChange }: {
       {scenes?.filter((scene) => scene.id !== shared).map((scene) => <option key={scene.id} value={scene.id}>{scene.name}</option>)}
     </select></label>
     {value && <>
-      {value.role && <div className="flex items-center justify-between gap-2">
-        <ReferenceLabel client={client} sceneId={sceneId} reference={value.role} />
-        <button type="button" className={button} onClick={() => onChange({ ...value, role: undefined })}>移除角色卡</button>
-      </div>}
-      <ol className="space-y-1">
-        {fragments.map((entry, index) => <li key={entry.id} className="flex flex-wrap items-center gap-1">
-          <ReferenceLabel client={client} sceneId={sceneId} reference={entry} />
-          <button type="button" className={button} disabled={index === 0} onClick={() => changeOrder(index, -1)}>上移</button>
-          <button type="button" className={button} disabled={index + 1 === fragments.length} onClick={() => changeOrder(index, 1)}>下移</button>
-          <button type="button" className={button} onClick={() => onChange({ ...value, fragments: fragments.filter((_, i) => i !== index) })}>移除片段</button>
+      {value.role && <PromptBubbleCard tone="role"
+        title={<ReferenceLabel client={client} sceneId={sceneId} reference={value.role} />}
+        actions={<button type="button" className={button} onClick={() => onChange({ ...value, role: undefined })}>移除角色卡</button>} />}
+      <ol className="space-y-2">
+        {fragments.map((entry, index) => <li key={entry.id}>
+          <PromptBubbleCard tone="fragment" index={`#${index + 1}`}
+            title={<ReferenceLabel client={client} sceneId={sceneId} reference={entry} />}
+            actions={<>
+              <button type="button" className={button} disabled={index === 0} onClick={() => changeOrder(index, -1)}>上移</button>
+              <button type="button" className={button} disabled={index + 1 === fragments.length} onClick={() => changeOrder(index, 1)}>下移</button>
+              <button type="button" className={button} onClick={() => onChange({ ...value, fragments: fragments.filter((_, i) => i !== index) })}>移除片段</button>
+            </>} />
         </li>)}
       </ol>
       <label><input type="checkbox" checked={browseShared} onChange={(e) => {
@@ -306,6 +365,72 @@ export function CompositionEditor({ client, value, onChange }: {
   </div>;
 }
 
+/**
+ * 群级共享片段组装区（L2）：只允许 `kind='fragment'` 的素材，顺序即注入顺序。
+ * 省略 = 保留、空数组 = 清空，由调用方决定是否发送。
+ */
+export function GroupSharedFragmentsEditor({ client, value, onChange, disabled, readOnly, addLabel = '选用群共享片段' }: {
+  client: CoreClient; value: SharedFragmentRef[]; onChange: (value: SharedFragmentRef[]) => void;
+  disabled?: boolean; readOnly?: boolean; addLabel?: string;
+}) {
+  const [catalog, setCatalog] = useState(shared);
+  const [picking, setPicking] = useState(false);
+  const { result: scenes, error } = useScenes(client, 0, picking);
+  const [selected, setSelected] = useState<PromptRef>();
+  const [revisionInput, setRevisionInput] = useState('');
+  const changeOrder = (index: number, offset: number) => {
+    const next = [...value];
+    [next[index], next[index + offset]] = [next[index + offset], next[index]];
+    onChange(next);
+  };
+  return <div className="space-y-2">
+    {error && <p role="alert">{error}</p>}
+    <ol className="space-y-2">
+      {value.map((entry, index) => <li key={entry.id}>
+        <PromptBubbleCard tone="fragment" index={`#${index + 1}`}
+          title={<ReferenceLabel client={client} sceneId={entry.sceneId} reference={entry} />}
+          actions={!readOnly && <>
+            <button type="button" className={button} disabled={disabled || index === 0} onClick={() => changeOrder(index, -1)}>上移</button>
+            <button type="button" className={button} disabled={disabled || index + 1 === value.length} onClick={() => changeOrder(index, 1)}>下移</button>
+            <button type="button" className={button} disabled={disabled} onClick={() => onChange(value.filter((item) => item.id !== entry.id))}>移除片段</button>
+          </>} />
+      </li>)}
+    </ol>
+    {value.length === 0 && <p className="text-xs text-muted">还没有群共享片段：选用后按顺序注入 L1 工作区规则之后、L3 模板与公告之前。</p>}
+    {!readOnly && <>
+      <button type="button" className={button} data-testid="group-fragment-add" disabled={disabled}
+        onClick={() => setPicking(!picking)}>{picking ? '收起片段选择' : '添加片段'}</button>
+      {picking && <>
+        <label>片段来源<select className={field} value={catalog} disabled={disabled} onChange={(e) => {
+          setCatalog(e.target.value);
+          setSelected(undefined);
+        }}>
+          <option value={shared}>共享库</option>
+          {scenes?.filter((scene) => scene.id !== shared).map((scene) => <option key={scene.id} value={scene.id}>{scene.name}</option>)}
+        </select></label>
+        <Search key={catalog} client={client} sceneId={catalog} kinds={['fragment']} onPick={(item) => {
+          setSelected(refOf(item));
+          setRevisionInput(String(item.revision));
+        }} />
+        {selected && <>
+          <label>修订版本<input className={field} type="number" min={1} value={revisionInput} onChange={(e) => setRevisionInput(e.target.value)} /></label>
+          <button type="button" className={button} disabled={disabled || !Number.isInteger(Number(revisionInput)) || Number(revisionInput) < 1}
+            onClick={() => setSelected({ ...selected, revision: Number(revisionInput) })}>读取版本</button>
+          <ReadItem client={client} sceneId={catalog} reference={selected}>{(item) => <>
+            <ItemBody item={item} />
+            <button type="button" className={button} disabled={disabled} onClick={() => {
+              const reference = refOf(item);
+              onChange(value.some((entry) => entry.id === item.id)
+                ? value.map((entry) => entry.id === item.id ? { sceneId: entry.sceneId, ...reference, name: item.name } : entry)
+                : [...value, { sceneId: catalog, ...reference, name: item.name }]);
+            }}>{addLabel}</button>
+          </>}</ReadItem>
+        </>}
+      </>}
+    </>}
+  </div>;
+}
+
 function ReferenceLabel({ client, sceneId, reference }: { client: CoreClient; sceneId: string; reference: PromptRef }) {
   const { result } = useResults(async () => {
     try {
@@ -328,13 +453,69 @@ const sourceLabels: Record<string, string> = {
   append: '实例追加说明',
 };
 
+const layerLabels: Record<string, string> = {
+  L0: 'L0 全局规则',
+  L1: 'L1 项目规则',
+  L2: 'L2 群共享片段',
+  L3: 'L3 模板与说明',
+  L4: 'L4 运行时协议',
+};
+const statusLabels: Record<string, string> = { loaded: '已加载', truncated: '已截断', skipped: '已跳过' };
+const statusTone: Record<string, string> = {
+  loaded: pill + ' border-ok text-ok',
+  truncated: pill + ' border-warn text-warn',
+  skipped: pillNeutral,
+};
+
+/** L0→L4 串行气泡流：自动文件层虚线气泡带路径与状态徽章，数据库片段用实线气泡。 */
+function LayerBubbles({ layers, showText = true }: { layers: PromptLayerEntry[]; showText?: boolean }) {
+  let ordinal = 0;
+  return <ol className="space-y-2">
+    {layers.map((layer, index) => {
+      const file = layer.layer === 'L0' || layer.layer === 'L1';
+      const badge = file ? layer.layer : layer.layer === 'L2' ? `#${++ordinal}` : layer.layer;
+      const title = [layerLabels[layer.layer] ?? layer.layer, layer.name ?? layer.id,
+        layer.revision ? 'v' + layer.revision : ''].filter(Boolean).join(' · ');
+      const reason = layer.reason ? '原因：' + layer.reason : '';
+      const digest = showText ? '' : layer.sha256.slice(0, 12) + '…';
+      return <li key={layer.layer + index}>
+        <PromptBubbleCard tone={file ? 'file' : 'fragment'} index={badge} title={title}
+          badges={<span className={statusTone[layer.status] ?? pillNeutral}>{statusLabels[layer.status] ?? layer.status}</span>}
+          path={layer.path}
+          summary={[reason, digest, `${layer.tokens} tokens`, `${layer.chars} 字符`].filter(Boolean).join(' · ')}>
+          {showText && layer.text ? <pre className="mt-2 whitespace-pre-wrap break-words">{layer.text}</pre> : null}
+        </PromptBubbleCard>
+      </li>;
+    })}
+  </ol>;
+}
+
+/**
+ * 只读的「已加载规则来源（L0–L4）」气泡列表（成员视图 / 群设置复用）。
+ *
+ * 只吃 `group.view` 的摘要元数据（无 `text`、`path` 仅文件名），正文去本机
+ * `prompt.layers.inspect` 看（change `add-layered-prompts-and-card-assembly` D4）。
+ */
+export function PromptLayerSources({ layers, hint }: { layers?: PromptLayerEntry[]; hint?: string }) {
+  if (!layers?.length) return <p className="text-xs text-muted" data-testid="prompt-layers-empty">
+    {hint ?? '这个成员还没有可读的规则来源。'}
+  </p>;
+  return <div data-testid="prompt-layer-sources">
+    <LayerBubbles layers={layers} showText={false} />
+  </div>;
+}
+
 function PreviewBody({ preview }: { preview: Preview }) {
   return <div className="space-y-2">
     {preview.missingCapabilities?.length ? <p role="status" className="text-warn">缺少能力 · {preview.missingCapabilities.join('、')}</p> : null}
-    <ol>{preview.segments.map((segment, index) => <li key={index} className="rounded-card border border-line p-2">
-      <strong>{sourceLabels[segment.source] ?? segment.source}{segment.name || segment.id ? ' · ' + (segment.name ?? segment.id) : ''}{segment.revision ? ' · v' + segment.revision : ''}</strong>
-      <pre className="whitespace-pre-wrap break-words">{segment.text}</pre>
-    </li>)}</ol>
+    {preview.layers?.length
+      ? <LayerBubbles layers={preview.layers} />
+      : <ol className="space-y-2">{preview.segments.map((segment, index) => <li key={index}>
+        <PromptBubbleCard tone="fragment" index={`#${index + 1}`}
+          title={<>{sourceLabels[segment.source] ?? segment.source}{segment.name || segment.id ? ' · ' + (segment.name ?? segment.id) : ''}{segment.revision ? ' · v' + segment.revision : ''}</>}>
+          <pre className="mt-2 whitespace-pre-wrap break-words">{segment.text}</pre>
+        </PromptBubbleCard>
+      </li>)}</ol>}
     <details><summary>完整组装正文</summary><pre className="whitespace-pre-wrap break-words">{preview.rendered}</pre></details>
   </div>;
 }
@@ -411,7 +592,10 @@ interface PersonDraft {
 
 // A lost response may outlive the form. Keep the exact request in the
 // current window, isolated by verified root. Never persist notes to disk.
-const unfinished = new Map<string, { people: PersonDraft[]; notes: string; params: Record<string, unknown> }>();
+const unfinished = new Map<string, {
+  people: PersonDraft[]; notes: string; params: Record<string, unknown>;
+  fragments?: SharedFragmentRef[]; workspaceRules?: boolean;
+}>();
 
 export function ConfiguredCreation({ client, templates, canSubmit = true, requiresUpdate, scope, onClose, onCreate, onTemplatesChanged, editorRequest }: {
   editorRequest?: EditorRequest;
@@ -433,6 +617,10 @@ export function ConfiguredCreation({ client, templates, canSubmit = true, requir
   const [people, setPeople] = useState<PersonDraft[]>(saved?.people ?? initial);
   const [owner, ...others] = people;
   const [commonNotes, setNotes] = useState(saved?.notes ?? '');
+  const [fragments, setFragments] = useState<SharedFragmentRef[]>(saved?.fragments ?? []);
+  const [workspaceRules, setWorkspaceRules] = useState(saved?.workspaceRules ?? true);
+  // 首屏克制：新增项默认在折叠区，展开后才挂载子编辑器（不提前发 scene.list）。
+  const [extrasOpen, setExtrasOpen] = useState(false);
   const baseline = useRef(people);
   useEffect(() => {
     if (editorRequest?.editor.target !== 'groupCreate') return;
@@ -473,9 +661,11 @@ export function ConfiguredCreation({ client, templates, canSubmit = true, requir
     setBusy(true);
     setError('');
     const params = pending ?? {clientRequestId:requestId(), owner:payload(owner),
-      ...(commonNotes && {commonNotes}), ...(others.length && {members:others.map(payload)})};
+      ...(commonNotes && {commonNotes}), ...(others.length && {members:others.map(payload)}),
+      ...(fragments.length > 0 && {sharedFragments: fragments.map(({sceneId, id, revision}) => ({sceneId, id, revision}))}),
+      ...(!workspaceRules && {loadWorkspaceInstructions: false})};
     try {
-      if (scope) unfinished.set(scope, {people, notes: commonNotes, params});
+      if (scope) unfinished.set(scope, {people, notes: commonNotes, params, fragments, workspaceRules});
       const lookup = !!pending && !confirmedAbsent;
       setConfirmedAbsent(false);
       if (await (lookup ? onCreate('group',params,true) : onCreate('group',params))) {
@@ -517,7 +707,7 @@ export function ConfiguredCreation({ client, templates, canSubmit = true, requir
     onClick={e => { lastFocus.current = e.currentTarget; setEditing(key); }}>新增模板</button>;
   return <section aria-label="新建群聊" className="flex h-full min-h-0 flex-col bg-bg text-sm"
     data-workspace-editor={!editing ? 'groupCreate' : undefined} data-members={people.length}
-    data-dirty={!!commonNotes || JSON.stringify(people) !== JSON.stringify(baseline.current)}
+    data-dirty={!!commonNotes || fragments.length > 0 || !workspaceRules || JSON.stringify(people) !== JSON.stringify(baseline.current)}
     data-pending={busy || !!pending}>
     {editing && <TemplatesPage client={client} onCreated={done} onChanged={() => onTemplatesChanged?.()} onClose={() => done()} />}
     <fieldset hidden={!!editing} disabled={busy || !!pending} className="min-h-0 flex-1 space-y-4 overflow-y-auto p-4">
@@ -558,6 +748,17 @@ export function ConfiguredCreation({ client, templates, canSubmit = true, requir
         {templates.length > 0 && newTemplate('add')}
       </div>
       <p className="text-xs text-muted">全体成员共享群公告和群工作目录。专属说明只交给指定成员。</p>
+      <details className="rounded-panel border border-line bg-surface p-3" onToggle={(e) => setExtrasOpen(e.currentTarget.open)}>
+        <summary className="cursor-pointer">群共享片段与工作区规则 · {fragments.length} 条片段 · 工作区规则{workspaceRules ? '开' : '关'}</summary>
+        <div className="mt-2 space-y-2">
+          <label className="flex flex-wrap items-center gap-2">
+            <input type="checkbox" checked={workspaceRules} onChange={(e) => setWorkspaceRules(e.target.checked)} />
+            自动加载工作区规则（AGENTS.md / CLAUDE.md）
+          </label>
+          <p className="text-xs text-muted">规则文件按 L0 全局 → L1 工作区 → L2 群共享片段 → L3 模板与公告 → L4 运行时协议的顺序注入；外部执行器（Codex/Antigravity）会用它们自己的发现机制而不重复写入。</p>
+          {extrasOpen && <GroupSharedFragmentsEditor client={client} value={fragments} onChange={setFragments} />}
+        </div>
+      </details>
       {invalid && <p className="text-warn">请为第 {people.indexOf(invalid)+1} 位选择有效模板和不重复的显示名。
         {!available(invalid.templateName) && <button type="button" className={button} onClick={onTemplatesChanged}>刷新模板</button>}
       </p>}

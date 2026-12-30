@@ -316,6 +316,7 @@ impl Record {
         };
         let constrained =
             work::dispatch::pending(turn) || turn.dispatch.lock().unwrap().publish_disabled;
+        let prompt_layers_hash = cfg.prompt_layers_hash.clone();
         let (prefix_changed, prefix_change_reason): (bool, Option<&'static str>) =
             if main && !computed_prefix.is_empty() {
                 let prev_map = turn.state.previous.lock().unwrap();
@@ -324,6 +325,11 @@ impl Record {
                     Some(prev) if prev.prefix_hash.is_empty() => (false, Some("initial")),
                     Some(prev) if prev.prefix_hash == computed_prefix => (false, None),
                     Some(prev) if prev.config_hash != config_hash => (true, Some("config_changed")),
+                    // Rule files and group fragments change between turns by
+                    // design: this is not an unexpected prefix mutation.
+                    Some(prev) if prev.prompt_layers_hash != prompt_layers_hash => {
+                        (true, Some("prompt_layers_changed"))
+                    }
                     Some(prev) if prev.auth_key != auth_key => {
                         (true, Some("auth_state_transition"))
                     }
@@ -340,6 +346,7 @@ impl Record {
           "startedAt":now_ms(),"model":cfg.model,"provider":cfg.template["provider"],
           "protocol":"messages","version":1,"window":cfg.window,"budget":budget,
           "configHash":config_hash,
+          "promptLayersHash":prompt_layers_hash,
           "prefixHash": if computed_prefix.is_empty() { Value::Null } else { json!(computed_prefix) },
           "prefixChanged": prefix_changed,
           "prefixChangeReason": prefix_change_reason,
@@ -366,6 +373,7 @@ impl Record {
                     hash: budget["messageHash"].as_str().unwrap_or_default().into(),
                     prefix_hash: computed_prefix,
                     config_hash,
+                    prompt_layers_hash,
                     auth_key,
                     constrained,
                 },

@@ -60,7 +60,7 @@ import { UserAvatarBlock } from './components/UserAvatarBlock';
 import type { AvatarData } from './components/Avatar';
 import { GroupView, type GroupComposerDraft } from './group/GroupView';
 import { mergeMemberToolEvent, removePersistedMemberTools, type MemberLiveTool } from './group/memberPrivate';
-import { currentJobs, mergeGroupActivities, mergeWorkEvents, type GroupActivity, type WorkRecord } from './group/activity';
+import { currentJobs, mergeGroupActivities, mergeRunningSteps, mergeWorkEvents, readRunningStep, reconcileRunningSteps, type GroupActivity, type WorkRecord } from './group/activity';
 import { RefreshLane, SnapshotQueue, invalidateRunning } from './group/refresh';
 import {
   splitGroupMessages,
@@ -87,6 +87,7 @@ import {
   type GroupSummary,
   type GroupViewResult,
   type Message,
+  type RunningStep,
 
   type SessionListResult,
   type SessionResult,
@@ -379,6 +380,10 @@ export default function App() {
   // 当前 / 最近一条链（change `group-reactive-mode` R.4）：`group.chain` 重拉 + 事件驱动。
   // 它让「发送态」在 `started` 后立即解除，同时仍能显示「链在跑」并启用取消。
   const [groupChain, setGroupChain] = useState<GroupChainResult | null>(null);
+  // 当前群的运行中成员步（change `improve-member-retry-visibility-and-skip` 阶段 O2）：
+  // `group.step.progress` 实时维护；切群/重连/终态/`group.step.changed` 时清理，
+  // 具体值以 `group.chain.runningSteps` 为准。
+  const [groupRunningSteps, setGroupRunningSteps] = useState<RunningStep[]>([]);
   // `group.chain.completed` 事件计数：只在事件到达时给一次性提示（刷新不显示）。
   const [groupChainCompletedTick, setGroupChainCompletedTick] = useState(0);
   const currentSessionIdRef = useRef<string | null>(null);
@@ -395,6 +400,40 @@ export default function App() {
   const snapshotQueue = useRef<SnapshotQueue | null>(null);
   const roster = useRef<GroupSummary | null>(null);
   const chainLoaded = useRef(false);
+  // 只为新尝试和实际计数增长递增，重复事件或计时刷新不能阻止快照移除旧步。
+  const runningCounter = useRef(0);
+  // 真正存活的活跃步：同步维护（state 只用于渲染），所有 ref 写入都在 React updater 外，
+  // 不存在 updater 多次执行或延迟提交导致的竞态。
+  const runningActive = useRef<RunningStep[]>([]);
+  // 已结束或被新尝试替换的步键（`stepId:attemptId`，仅当前群作用域）：迟到进度与旧快照里
+  // 的这些步不得复活，也不得覆盖同 stepId 的新尝试；只在切群/重连等完整重置时清空。
+  const runningRetired = useRef<Set<string>>(new Set());
+  const runningSeen = useRef<Map<string, number>>(new Map());
+  // 完整重置代次：重置前发出的 `group.chain` 回包作废。
+  const runningEpoch = useRef(0);
+  // 链快照请求序号：后发起的 `group.chain` 请求覆盖先前的，迟到旧回包不覆盖新状态。
+  const chainRequest = useRef(0);
+  const runningKey = useCallback((step: RunningStep) => step.stepId + ':' + step.attemptId, []);
+  const commitRunningSteps = useCallback((next: RunningStep[]) => {
+    const keep = new Set(next.map(runningKey));
+    for (const step of runningActive.current) {
+      const key = runningKey(step);
+      if (!keep.has(key)) {
+        runningRetired.current.add(key);
+        runningSeen.current.delete(key);
+      }
+    }
+    runningActive.current = next;
+    setGroupRunningSteps(next);
+  }, [runningKey]);
+  // 仅在切群/重连/重置组视图时调用；单步结束与链终态都不是完整重置。
+  const clearRunningSteps = useCallback(() => {
+    runningEpoch.current += 1;
+    runningActive.current = [];
+    runningRetired.current.clear();
+    runningSeen.current.clear();
+    setGroupRunningSteps([]);
+  }, []);
   const [runningUnknown, setRunningUnknown] = useState(false);
   const resetGroupReads = useCallback(() => {
     loadGenerationRef.current++;
@@ -406,10 +445,11 @@ export default function App() {
     setGroupSnapshots({});
     setGroupSummary(invalidateRunning);
     setGroupChain(null);
+    clearRunningSteps();
     setGroupStreamingMembers([]);
     setGroupMemberPhases({});
     setRunningUnknown(true);
-  }, []);
+  }, [clearRunningSteps]);
   const requestedAttachments = useRef<Set<string>>(new Set());
   // 单聊发送与停止（change `improve-chat-tool-experience` 4.1）：
   //   - 在途发送按会话各一份；回执按提交快照与会话核对，跨会话不串；
@@ -804,16 +844,41 @@ export default function App() {
           setGroupFirstPageReady(true);
           // 链状态（R.4 / D10）：重连后本地 `sending` 已丢，靠 `group.chain` 恢复
           // 「链在跑」与取消按钮；核心重启后它是 `idle`（既定语义）。
+          const requestEpoch = runningEpoch.current;
           try {
+            const chainRequestSeq = runningCounter.current;
+            const chainRequestId = chainRequest.current + 1;
+            chainRequest.current = chainRequestId;
             const chain = await client.request<GroupChainResult>('group.chain', {
               groupId: sessionId,
             });
             if (!isCurrent()) return false;
-            setGroupChain(chain);
+            // 重置（切群/重连）前发出的请求，或被后发起的链请求取代的旧回包，一律作废。
+            if (requestEpoch !== runningEpoch.current || chainRequestId !== chainRequest.current) {
+              return false;
+            }
+            const chainRunning = chain.status === 'running' || chain.status === 'queued';
+            if (chain.groupId && chain.groupId !== sessionId) return false;
+            const rawSteps = chainRunning ? (chain.runningSteps ?? []) : [];
+            const incoming = rawSteps.filter((step) =>
+              (!step.groupId || step.groupId === sessionId) && !runningRetired.current.has(runningKey(step)));
+            // A mixed snapshot supplies positive updates only. Its omissions
+            // cannot establish that a newer local step has ended.
+            const partial = incoming.length !== rawSteps.length;
+            if (partial && incoming.length === 0) return false;
+            const local = runningActive.current;
+            // 请求期间推进的步受缺项保护，仍需合并快照里的有效增量。
+            const fresh = new Set(local
+              .filter((step) => (runningSeen.current.get(runningKey(step)) ?? 0) > chainRequestSeq)
+              .map((step) => step.stepId));
+            const next = reconcileRunningSteps(incoming, local, fresh, partial);
+            if (!partial) setGroupChain({ ...chain, runningSteps: next });
+            commitRunningSteps(next);
             chainLoaded.current = true;
           } catch (error) {
-            if (!isCurrent()) return false;
+            if (!isCurrent() || requestEpoch !== runningEpoch.current) return false;
             setGroupChain(null);
+            // 链查询失败不抹掉本地已经收到的实时进度（否则并行的其他成员会凭空消失）。
             chainLoaded.current = false;
             setError('未能刷新群协作状态：' + errorText(error));
           }
@@ -825,7 +890,7 @@ export default function App() {
           setRunningUnknown(true);
           setError(`加载组视图失败：${errorText(groupError)}`);
           // R.4 / R.8：重载失败（以及首屏失败）都清链与流式状态，防止旧链让取消按钮
-          // 误启用、成员卡片显示假的「正在反应…」。
+          // 误启用、成员卡片显示假的「正在反应…」。实时进度不因一次加载失败而抹掉。
           setGroupChain(null);
           setGroupStreamingMembers([]);
           setGroupMemberPhases({});
@@ -907,6 +972,7 @@ export default function App() {
       setGroupStreamingMembers([]);
       setGroupMemberPhases({});
       setGroupChain(null);
+      clearRunningSteps();
       setGroupSummary(null);
       setGroupLiveTools({});
       setWorkEvents([]);
@@ -1238,8 +1304,43 @@ export default function App() {
         }
         return;
       }
+      if (event.type === 'group.step.progress') {
+        // 活跃成员步的实时进度（阶段 O2）：无正文，只更新当前群的 runningSteps。
+        const step = readRunningStep(event.data);
+        if (step) {
+          const currentGroup = currentSessionIdRef.current;
+          const groupKey = step.groupId ?? event.groupId ?? currentGroup ?? '';
+          // 只接受当前会话的群；切群后另一个群的迟到进度直接丢弃。
+          if (!currentGroup || groupKey !== currentGroup) return;
+          const key = runningKey(step);
+          // 已结束（终态/快照确认）或被新尝试替换的步：迟到进度不复活、不覆盖新步。
+          if (runningRetired.current.has(key)) return;
+          const next = mergeRunningSteps(runningActive.current, [step]);
+          const merged = next.find((item) => runningKey(item) === key);
+          if (!merged) {
+            // 同一 stepId 的旧尝试（startedAt 更早）输给了当前尝试：记入失效集，
+            // 后续迟到事件一律丢弃（不依赖时间戳判断重复）。
+            runningRetired.current.add(key);
+            return;
+          }
+          const prior = runningActive.current.find((item) => runningKey(item) === key);
+          if (!prior || merged.correctionsUsed > prior.correctionsUsed
+            || merged.gatewayAttempts > prior.gatewayAttempts) {
+            runningCounter.current += 1;
+            runningSeen.current.set(key, runningCounter.current);
+          }
+          commitRunningSteps(next);
+        }
+        return;
+      }
       if (event.type === 'group.chain.completed') {
         setGroupMemberPhases({});
+        const terminalGroup = event.groupId ?? currentSessionIdRef.current ?? '';
+        // 终态：当前活跃步全部进入失效集（审查 7385 发现 1）：迟到进度与旧 running
+        // 快照不能使它们复活，但撤销记录必须保留，所以这里不用 clearRunningSteps。
+        if (terminalGroup && terminalGroup === currentSessionIdRef.current) {
+          commitRunningSteps([]);
+        }
         // 链进入终态：重拉组数据 + `group.chain`（steps 在后者里），并让组视图给
         // 一次性提示（`round_cap` / `forced_pass`）。refresh 之后再 bump tick，
         // 保证提示读到的 `chain` 是本次终态（change `group-reactive-mode` R.4）。
@@ -1262,6 +1363,9 @@ export default function App() {
         event.type === 'assistant.message' ||
         event.type === 'turn.completed'
       ) {
+        // `group.step.changed` 只表示某一步进出终态（或暂停重试），并不代表所有
+        // 并发成员结束（审查发现 2）：不清空本地进度，由重拉的 `group.chain` 快照
+        // 按尝试协调，只移除已确认结束的步。
         void loadGroup(event.groupId, { preserveLoadedContent: true });
       }
       return;
@@ -1341,6 +1445,7 @@ export default function App() {
       if (current?.kind === 'group') {
         setGroupStreamingMembers([]);
         setGroupMemberPhases({});
+        clearRunningSteps();
         await loadGroup(sessionId, { preserveLoadedContent: true });
         return;
       }
@@ -1574,6 +1679,8 @@ export default function App() {
       } else if (destination.target === 'templateEditor' || destination.target === 'commandSettings') {
         if (panel !== 'templates') openPanel('templates');
         else setPreviewTemplate(undefined);
+      } else if (destination.target === 'promptLibrary') {
+        if (panel !== 'templates') openPanel('templates');
       } else if (destination.target === 'videoGeneration') {
         if (!destination.groupId) {
           if (panel !== 'providers') openPanel('providers');
@@ -1630,7 +1737,7 @@ export default function App() {
         return;
       }
       if (destination.target === 'mobileAccess' || destination.target === 'compactionTemplate' ||
-          destination.target === 'commandSettings' || destination.target === 'codexAccount' || destination.target === 'groupCreate' || destination.target === 'templateEditor' || destination.target === 'videoGeneration') {
+          destination.target === 'commandSettings' || destination.target === 'codexAccount' || destination.target === 'groupCreate' || destination.target === 'templateEditor' || destination.target === 'videoGeneration' || destination.target === 'promptLibrary') {
         showWorkspace(destination);
         return;
       }
@@ -2223,6 +2330,7 @@ export default function App() {
             memberPhases={groupMemberPhases}
             chain={groupChain}
             chainCompletedTick={groupChainCompletedTick}
+            runningSteps={groupRunningSteps}
             error={error}
             onReload={() => loadGroup(groupSummary.id, { preserveLoadedContent: true })}
             onRestore={() => void handleRestoreGroup(groupSummary.id)}

@@ -161,6 +161,7 @@ function renderGroup(options: {
   activities?: GroupActivity[];
   workEvents?: GroupViewProps['workEvents'];
   chain?: GroupViewProps['chain'];
+  runningSteps?: GroupViewProps['runningSteps'];
   hasEarlier?: boolean;
   earlierCursor?:number;
   onLoadEarlier?: () => void;
@@ -198,6 +199,7 @@ function renderGroup(options: {
       streamingMembers={[]}
       chain={options.chain ?? null}
       chainCompletedTick={0}
+      runningSteps={options.runningSteps}
       earlierCursor={options.earlierCursor}
       hasEarlier={options.hasEarlier ?? false}
       loadingEarlier={false}
@@ -2302,4 +2304,200 @@ it('已归档群展示归档横幅与恢复按钮并禁用发送及写入口，�
   expect((screen.getByTestId('member-save-b') as HTMLButtonElement).disabled).toBe(true);
   fireEvent.click(screen.getByTestId('group-restore'));
   expect(onRestore).toHaveBeenCalledTimes(1);
+});
+
+it('成员视图直出已加载规则来源（L0–L4）气泡，归档群的群共享片段与工作区规则控件禁用', async () => {
+  const members = [member('a', '甲'), member('b', '乙')];
+  const layers = [
+    { layer: 'L0' as const, source: 'global_file', status: 'skipped' as const, reason: 'not_found', path: 'AGENTS.md', sha256: 'a'.repeat(64), tokens: 0, chars: 0 },
+    { layer: 'L1' as const, source: 'workspace_file', status: 'loaded' as const, path: 'AGENTS.md', sha256: 'b'.repeat(64), tokens: 12, chars: 40 },
+    { layer: 'L2' as const, source: 'group_fragment', status: 'loaded' as const, sceneId: 'dev', id: 'f1', revision: 2, name: '先读工件', sha256: 'c'.repeat(64), tokens: 8, chars: 30 },
+  ];
+  const state: MemberSnapshotState = {
+    status: 'empty', snapshot: null, error: null, promptLayers: layers, promptLayersHash: 'h'.repeat(64),
+  };
+  const { update } = renderGroup({ members, snapshots: { a: state } });
+  fireEvent.click(screen.getByTestId('group-tab-members'));
+  const sources = await screen.findByTestId('prompt-layer-sources');
+  // 自动文件层用虚线气泡，数据库片段用实线气泡并带序号。
+  expect(sources.querySelectorAll('[data-prompt-bubble="file"]')).toHaveLength(2);
+  expect(sources.querySelectorAll('[data-prompt-bubble="fragment"]')).toHaveLength(1);
+  expect(sources.textContent).toContain('L1 项目规则');
+  expect(sources.textContent).toContain('已跳过');
+  expect(sources.textContent).toContain('已加载');
+  expect(sources.textContent).toContain('#1');
+  expect(sources.textContent).toContain('先读工件');
+  // 摘要里没有正文：气泡里不得出现正文字段。
+  expect(sources.querySelectorAll('pre')).toHaveLength(0);
+  update({
+    group: {
+      ...groupOf(members), archivedAt: 100, archivedByKind: 'caller' as const, archivedById: 'caller-1',
+      sharedFragments: [{ sceneId: 'dev', id: 'f1', revision: 2, name: '先读工件' }], loadWorkspaceInstructions: true,
+    },
+  });
+  fireEvent.click(screen.getByTestId('group-tab-chat'));
+  fireEvent.click(screen.getByTestId('group-settings'));
+  const panel = screen.getByTestId('group-assembly-settings');
+  expect(panel.textContent).toContain('群共享片段与工作区规则');
+  expect(panel.textContent).toContain('#1');
+  expect((screen.getByTestId('group-workspace-rules') as HTMLInputElement).disabled).toBe(true);
+  expect((screen.getByTestId('group-assembly-save') as HTMLButtonElement).disabled).toBe(true);
+  expect((within(panel).getByText('移除片段') as HTMLButtonElement).disabled).toBe(true);
+});
+
+it('无工具调用的活跃步也合成过程行，本机可跳过、移动端隐藏按钮', async () => {
+  const members = [member('a', '甲')];
+  const request = vi.fn(async (method: string) => method === 'group.task.get'
+    ? { groupId: 'g-1', clientSendId: 'send-1', nextCursor: null, workEvents: [], toolSummaries: [], steps: [], publicMessages: [], routingDecisions: [] }
+    : { ok: true, skipped: true, stepId: 's-1', attemptId: 'a-1', memberId: 'a' });
+  const runningSteps = [{
+    groupId: 'g-1', clientSendId: 'send-1', stepId: 's-1', attemptId: 'a-1', memberId: 'a', memberName: '甲',
+    startedAt: Date.now() - 12_000, correctionsUsed: 2, gatewayAttempts: 3,
+    lastCorrectionReason: '成员未按约定提交本轮回复', canSkip: true,
+  }];
+  const { update } = renderGroup({
+    members,
+    client: { request } as unknown as CoreClient,
+    timeline: [{ seq: 1, role: 'user', author: null, authorName: null, content: '请核对', clientSendId: 'send-1' }],
+    runningSteps,
+  });
+  const process = screen.getByTestId('group-process');
+  expect(process.textContent).toContain('自动纠正第 2 次');
+  const skip = screen.getByTestId('group-skip-step');
+  fireEvent.click(skip);
+  await waitFor(() => expect(request).toHaveBeenCalledWith('group.step.skip', { groupId: 'g-1', stepId: 's-1', attemptId: 'a-1' }));
+  // 配对移动端：连按揭端口也不渲染死按钮。
+  update({ remote: true });
+  expect(screen.queryByTestId('group-skip-step')).toBeNull();
+});
+
+it('无 clientSendId 或未落当前分页的活跃步有兑底状态条', () => {
+  const members = [member('a', '甲')];
+  renderGroup({
+    members,
+    timeline: [{ seq: 1, role: 'user', author: null, authorName: null, content: '请核对', clientSendId: 'send-loaded' }],
+    runningSteps: [
+      { groupId: 'g-1', clientSendId: null, stepId: 's-anon', attemptId: 'a-anon', memberId: 'a', memberName: '甲',
+        startedAt: Date.now() - 3000, correctionsUsed: 1, gatewayAttempts: 2, lastCorrectionReason: null, canSkip: true },
+      { groupId: 'g-1', clientSendId: 'send-old', stepId: 's-old', attemptId: 'a-old', memberId: 'a', memberName: '甲',
+        startedAt: Date.now() - 2000, correctionsUsed: 0, gatewayAttempts: 1, lastCorrectionReason: null, canSkip: true },
+    ],
+  });
+  const bar = screen.getByTestId('group-running-steps-bar');
+  expect(bar.textContent).toContain('甲 · 正在处理');
+  expect(bar.querySelectorAll('[data-running-step]')).toHaveLength(2);
+  expect(bar.textContent).toContain('自动纠正第 1 次');
+});
+
+it('默认聊城放行 user_skipped 并中性显示「已由用户跳过」，不渲染故障框', () => {
+  const members = [member('a', '甲'), member('b', '乙')];
+  renderGroup({
+    members,
+    timeline: [{ seq: 1, role: 'user', author: null, authorName: null, content: '请核对', clientSendId: 'send-1' }],
+    chain: {
+      groupId: 'g-1', sessionId: 'g-1', status: 'completed', triggerSeq: 1, rounds: 1,
+      stopReason: 'user_skipped', runningSteps: [
+        { groupId: 'g-1', clientSendId: 'send-1', stepId: 's-1', attemptId: 'a-1', memberId: 'a', memberName: '甲',
+          startedAt: Date.now() - 1000, correctionsUsed: 2, gatewayAttempts: 3, lastCorrectionReason: null, canSkip: false },
+      ],
+      steps: [{
+        memberId: 'a', source: 'reaction', status: 'cancelled', triggerSeq: 1, publicSeq: null,
+        clientSendId: 'send-1', stepId: 's-1', attemptId: 'a-1', reasonCode: 'user_skipped', correctionsUsed: 2,
+      }],
+    },
+  });
+  expect(screen.getByText(/已由用户跳过/)).toBeTruthy();
+  expect(screen.queryByTestId('group-chain-error')).toBeNull();
+  expect(screen.queryByText(/自动纠正已暂停/)).toBeNull();
+  expect(screen.queryByRole('button', { name: '重试此步骤' })).toBeNull();
+});
+
+it('跨页同一步共享防重入：过程行卸载后兑底条接管且仍禁用，全程只发一次跳过', async () => {
+  const members = [member('a', '甲')];
+  let release: (() => void) | undefined;
+  const request = vi.fn(async (method: string) => {
+    if (method === 'group.step.skip') {
+      await new Promise<void>((resolve) => { release = resolve; });
+      return { ok: true, skipped: true, stepId: 's-x', attemptId: 'a-x', memberId: 'a' };
+    }
+    if (method === 'group.task.get') {
+      return { groupId: 'g-1', clientSendId: 'send-x', nextCursor: null, workEvents: [], toolSummaries: [], steps: [], publicMessages: [], routingDecisions: [] };
+    }
+    return {};
+  });
+  const running = [{
+    groupId: 'g-1', clientSendId: 'send-x', stepId: 's-x', attemptId: 'a-x', memberId: 'a', memberName: '甲',
+    startedAt: Date.now(), correctionsUsed: 1, gatewayAttempts: 1, lastCorrectionReason: null, canSkip: true,
+  }];
+  const { update } = renderGroup({
+    members,
+    client: { request } as unknown as CoreClient,
+    timeline: [{ seq: 1, role: 'user', author: null, authorName: null, content: '请核对', clientSendId: 'send-x' }],
+    runningSteps: running,
+  });
+  expect(screen.getByTestId('group-process')).toBeTruthy();
+  expect(screen.queryByTestId('group-running-steps-bar')).toBeNull();
+  await act(async () => { fireEvent.click(screen.getByTestId('group-skip-step')); });
+  expect(request.mock.calls.filter(call => call[0] === 'group.step.skip')).toHaveLength(1);
+  // 用户消息离开当前页：过程行卸载、兑底条接管，但共享的防重入保持禁用。
+  update({ timeline: [] });
+  expect(screen.queryByTestId('group-process')).toBeNull();
+  const bar = await screen.findByTestId('group-running-steps-bar');
+  const barSkip = within(bar).getByRole('button', { name: '跳过该成员' }) as HTMLButtonElement;
+  expect(barSkip.disabled).toBe(true);
+  fireEvent.click(barSkip);
+  expect(request.mock.calls.filter(call => call[0] === 'group.step.skip')).toHaveLength(1);
+  await act(async () => { release?.(); });
+});
+
+it('用户消息不在本页但工具事件已建过程行时，活跃步只出现在过程行（不重复兑底条）', () => {
+  const members = [member('a', '甲')];
+  renderGroup({
+    members,
+    activities: [{ id: 'call-1', clientSendId: 'send-x', memberId: 'a', runId: 'r', toolName: 'read_file', afterSeq: 1, order: 1, status: 'executing' }],
+    runningSteps: [{
+      groupId: 'g-1', clientSendId: 'send-x', stepId: 's-x', attemptId: 'a-x', memberId: 'a', memberName: '甲',
+      startedAt: Date.now(), correctionsUsed: 1, gatewayAttempts: 1, lastCorrectionReason: null, canSkip: true,
+    }],
+  });
+  expect(screen.getByTestId('group-process')).toBeTruthy();
+  expect(screen.queryByTestId('group-running-steps-bar')).toBeNull();
+  expect(screen.getAllByRole('button', { name: '跳过该成员' })).toHaveLength(1);
+});
+
+it('跳过失败只在对应尝试提示一次，跨入口重试后与终态时清除', async () => {
+  const step = {
+    groupId: 'g-1', clientSendId: 'current', stepId: 's', attemptId: 'a1', memberId: 'a', memberName: '甲',
+    startedAt: Date.now(), correctionsUsed: 1, gatewayAttempts: 1, lastCorrectionReason: null, canSkip: true,
+  };
+  let calls = 0;
+  const request = vi.fn(async (method: string) => {
+    if (method === 'videoGeneration.list') return { jobs: [] };
+    if (method === 'group.step.skip' && ++calls !== 2) throw new Error('拒绝');
+    return {};
+  });
+  const history = ['past-1', 'past-2'].map((id, index) => ({
+    seq: index + 1, role: 'user' as const, author: null, authorName: null, content: id, clientSendId: id, hasProcess: true,
+  }));
+  const timeline = [...history, { ...history[0], seq: 3, clientSendId: 'current' }];
+  const { update } = renderGroup({
+    timeline, members: [member('a', '甲')], runningSteps: [step],
+    client: { request } as unknown as CoreClient,
+  });
+  expect(screen.getAllByTestId('group-process')).toHaveLength(3);
+  await act(async () => { fireEvent.click(screen.getByTestId('group-skip-step')); });
+  expect(screen.getAllByRole('alert')).toHaveLength(1);
+  expect(screen.getByRole('alert').textContent).toContain('未能确认跳过');
+  update({ timeline: history });
+  const bar = screen.getByTestId('group-running-steps-bar');
+  expect(within(bar).getByRole('alert')).toBe(screen.getByRole('alert'));
+  await act(async () => { fireEvent.click(within(bar).getByRole('button', { name: '跳过该成员' })); });
+  expect(calls).toBe(2);
+  expect(screen.queryByRole('alert')).toBeNull();
+  update({ timeline, runningSteps: [{ ...step, attemptId: 'a2' }] });
+  await act(async () => { fireEvent.click(screen.getByTestId('group-skip-step')); });
+  expect(screen.getAllByRole('alert')).toHaveLength(1);
+  update({ runningSteps: [] });
+  expect(screen.queryByRole('alert')).toBeNull();
+  expect(screen.getAllByTestId('group-process')).toHaveLength(3);
 });

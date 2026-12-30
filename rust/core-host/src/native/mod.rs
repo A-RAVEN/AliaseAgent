@@ -109,6 +109,7 @@ fn terminal_notification(method: &str, params: &Value) -> bool {
                 | "turn.failed"
                 | "turn.cancelled"
                 | "group.chain.completed"
+                | "group.step.progress"
                 | "command.settled"
                 | "session.activity"
         )
@@ -220,10 +221,26 @@ impl Core {
         let is_activity_notice = method == "agent.event"
             && params["type"] == "session.activity"
             && params["data"]["completionNotice"].is_object();
+        // Local peers may skip a running step; a paired mobile connection
+        // never receives an actionable skip capability.
+        let is_step_progress =
+            method == "agent.event" && params["type"] == "group.step.progress";
         let peers = self.peers.lock().unwrap();
         let desktop_params;
         let mobile_params;
-        let (desktop_view, mobile_view) = if is_activity_notice {
+        let (desktop_view, mobile_view) = if is_step_progress {
+            let mut d = params.clone();
+            if let Some(data) = d["data"].as_object_mut() {
+                data.insert("canSkip".into(), json!(true));
+            }
+            let mut m = params.clone();
+            if let Some(data) = m["data"].as_object_mut() {
+                data.insert("canSkip".into(), json!(false));
+            }
+            desktop_params = d;
+            mobile_params = m;
+            (&desktop_params, &mobile_params)
+        } else if is_activity_notice {
             let notice_group = params["data"]["completionNotice"]["groupId"]
                 .as_str()
                 .or_else(|| params["sessionId"].as_str());
@@ -273,7 +290,7 @@ impl Core {
                     continue;
                 }
             }
-            let text = if is_mobile && is_activity_notice {
+            let text = if is_mobile && (is_activity_notice || is_step_progress) {
                 if peer.compact {
                     mobile_compact
                         .get_or_insert_with(|| {
@@ -728,6 +745,7 @@ mod tests {
             "turn.failed",
             "turn.cancelled",
             "group.chain.completed",
+            "group.step.progress",
             "command.settled",
         ] {
             assert!(terminal_notification("agent.event", &json!({"type": kind})));
@@ -746,6 +764,43 @@ mod tests {
             "workspace.show",
             &json!({"target":"group"})
         ));
+    }
+
+    #[test]
+    fn step_progress_never_offers_skip_to_a_paired_mobile_peer() {
+        let root = std::env::temp_dir().join(format!("aliasagent-progress-{}", new_id()));
+        fs::create_dir_all(&root).unwrap();
+        let (core, mut frames) = fixture::with_pipe(&root);
+        for id in [7, 8] {
+            rpc::incoming(&core, json!({"id": id, "kind": "open"}));
+        }
+        let phone = core.mobile.grant_test_session(&root);
+        core.peers.lock().unwrap().get_mut(&8).unwrap().device = Some(phone);
+        let data = json!({"groupId":"g","stepId":"s","attemptId":"a","memberId":"B",
+            "memberName":"乙","correctionsUsed":1,"gatewayAttempts":2,"canSkip":true});
+        core.notify(
+            "agent.event",
+            json!({"sessionId":"g","groupId":"g","memberId":"B","type":"group.step.progress","data":data}),
+        );
+        let mut desktop = None;
+        let mut mobile = None;
+        while let Ok(raw) = frames.try_recv() {
+            let frame: Value = serde_json::from_slice(&raw).unwrap();
+            let message: Value = serde_json::from_str(frame["text"].as_str().unwrap()).unwrap();
+            if frame["id"] == 7 {
+                desktop = Some(message);
+            } else if frame["id"] == 8 {
+                mobile = Some(message);
+            }
+        }
+        let desktop = desktop.expect("local peer receives progress");
+        let mobile = mobile.expect("paired mobile receives progress without skip");
+        assert_eq!(desktop["params"]["type"], "group.step.progress");
+        assert_eq!(desktop["params"]["data"]["canSkip"], true);
+        assert_eq!(mobile["params"]["data"]["canSkip"], false);
+        assert_eq!(mobile["params"]["data"]["correctionsUsed"], 1);
+        drop(core);
+        fs::remove_dir_all(root).unwrap();
     }
 
     #[test]

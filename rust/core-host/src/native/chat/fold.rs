@@ -86,7 +86,7 @@ fn plan(method: &str, args: &Value) -> RpcResult {
 fn units(s: &str) -> usize {
     s.encode_utf16().count()
 }
-fn tokens(s: &str) -> i64 {
+pub(in crate::native) fn tokens(s: &str) -> i64 {
     units(s).div_ceil(4).max(1) as i64
 }
 fn raw_cost(row: &Value) -> i64 {

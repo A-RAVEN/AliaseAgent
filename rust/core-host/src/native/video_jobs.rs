@@ -882,12 +882,12 @@ fn execution_valid(
     member: &str,
     execution: &Value,
 ) -> Result<bool, RpcError> {
-    Ok(db.query_row("SELECT EXISTS(SELECT 1 FROM group_work WHERE sid=? AND runner=? AND execution=? AND state='active' AND execution IN (SELECT execution FROM work_grants WHERE live=1 AND same_instance=1))",
+    Ok(db.query_row("SELECT EXISTS(SELECT 1 FROM group_work WHERE sid=? AND runner=? AND execution=? AND state='active' AND execution IN (SELECT execution FROM temp.usable_work_grants))",
         params![sid,member,execution.as_str()],|r|r.get(0))?)
 }
 pub(in crate::native) fn shareable(db: &Connection, id: &str, sid: &str, member: &str) -> bool {
     db.query_row("SELECT EXISTS(SELECT 1 FROM videos v JOIN video_jobs j ON j.video=v.id AND j.sid=v.session_id AND j.member=v.author AND j.status='ready'
-                  JOIN group_work w ON w.sid=j.sid AND w.runner=j.member AND w.execution=json_extract(j.target,'$.execution') AND (w.state IN ('submitted','done') OR (w.state='active' AND w.execution IN (SELECT execution FROM work_grants WHERE live=1 AND same_instance=1)))
+                  JOIN group_work w ON w.sid=j.sid AND w.runner=j.member AND w.execution=json_extract(j.target,'$.execution') AND (w.state IN ('submitted','done') OR (w.state='active' AND w.execution IN (SELECT execution FROM temp.usable_work_grants)))
                   WHERE v.id=? AND v.session_id=? AND v.author=?)",params![id,sid,member],|r|r.get(0)).unwrap_or(false)
 }
 

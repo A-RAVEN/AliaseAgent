@@ -10,6 +10,7 @@ const fields = {
   groupTool: [],
   groupComposer: ['message'],
   videoGeneration: [],
+  promptLibrary: [],
 } as const;
 
 export type EditorTarget = {
@@ -21,7 +22,7 @@ export type EditorTarget = {
     (K extends 'groupChild' ? {templateName?:string;sourceMemberId?:string} : unknown) &
     (K extends 'groupComposer' ? { clientSendId?: string; display?: 'all'|'default'|'brief'; expanded?: boolean; messageSeq?: number } : unknown) &
     (K extends 'videoGeneration' ? { groupId?: string; jobId?: string } : unknown) &
-    (K extends 'groupCreate' | 'codexAccount' | 'commandSettings' | 'videoGeneration' ? { id?: never } : { id: string })
+    (K extends 'groupCreate' | 'codexAccount' | 'commandSettings' | 'videoGeneration' | 'promptLibrary' ? { id?: never } : { id: string })
 }[keyof typeof fields];
 
 export function isEditor(value: unknown): value is EditorTarget {
@@ -30,7 +31,7 @@ export function isEditor(value: unknown): value is EditorTarget {
   if (typeof p.target !== 'string' || !Object.hasOwn(fields, p.target)) return false;
   const allowed: readonly string[] = fields[p.target as keyof typeof fields];
   if ('focus' in p && (typeof p.focus !== 'string' || !allowed.includes(p.focus))) return false;
-  if (p.target === 'groupCreate' || p.target === 'codexAccount' || p.target === 'commandSettings' || p.target === 'videoGeneration' ? 'id' in p : typeof p.id !== 'string' || !p.id.trim()) return false;
+  if (p.target === 'groupCreate' || p.target === 'codexAccount' || p.target === 'commandSettings' || p.target === 'videoGeneration' || p.target === 'promptLibrary' ? 'id' in p : typeof p.id !== 'string' || !p.id.trim()) return false;
   if (p.target === 'videoGeneration') {
     if (Object.keys(p).some(key => !['target','groupId','jobId'].includes(key))) return false;
     if ('groupId' in p && (typeof p.groupId !== 'string' || !p.groupId.trim())) return false;
@@ -180,6 +181,8 @@ export function inspectEditor(editor: EditorTarget) {
   if (editor.target==='groupSettings') return {matched:true,dirty:root.dataset.dirty==='true'};
   if (editor.target === 'commandSettings') return {matched: true, graceMs: Number(root.dataset.graceMs)};
   if (editor.target === 'codexAccount') return {matched: true};
+  // 场景素材库是全局只读目标（无 id）：根节点挂了 data-workspace-editor="promptLibrary" 就算命中。
+  if (editor.target === 'promptLibrary') return {matched: true};
   const active = document.activeElement;
   const focused = active instanceof HTMLElement && root.contains(active) ? active.dataset.workspaceField : null;
   const viewport = window.visualViewport;

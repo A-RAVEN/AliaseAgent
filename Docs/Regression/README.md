@@ -6,15 +6,68 @@
 
 | 表 | 编号 | 内容 |
 | --- | --- | --- |
-| [核心与协作](core.md) | CORE-C01 起 | 运行环境、配置、CLI、网关、群、派工、外部、压缩、存储和恢复 |
+| [核心与协作](core.md) | CORE-C01 起 | 运行环境、配置、CLI、网关、群、派工、外部、压缩、存储和恢复；阶段 O1 新增 CORE-O1-01–03；阶段 O2 新增 CORE-O2-01–04、10–30 |
 | [工具与媒体](tools.md) | TOOLS-TO-01 等 | 工具、每种动作、动态 MCP、浏览器、搜索、作业、媒体与产物 |
-| [界面与平台](ui.md) | UI-L01 等 | 桌面、Web、客户端、管理、移动、部署、恢复和诊断 |
+| [界面与平台](ui.md) | UI-L01 等 | 桌面、Web、客户端、管理、移动、部署、恢复和诊断；阶段 O1 新增 UI-O1-01–03；阶段 O2 新增 UI-O2-01–02、08–09 |
 | [规格场景](specs.md) | S-场景标识.判据版本 | 按能力逐条查操作及判据，含主规格和未归档增量。相同场景合并，变体逐条核对 |
 | [历史来源](history.md) | HISTORY-H001 起 | 已知旧用例、真实验收、历史缺陷及被替代版本。每项对应当前用例或列明差异，不把历史研究当产品功能 |
 
 编号由表名与行号标识组合，如 CORE-C01 和 UI-C01 是不同用例。行内并列动作、平台、角色、子命令、输入变体及每个实际动态工具均要独立判定。同一真实操作可覆盖多条断言，分别记录，禁止以一条代替整类。仅在新一轮全量重测中重新执行已测操作，续测只补未测和受修复影响的分支。
 
 升级后需要逐笔核对历史时，按[核心表](core.md)中的 `context.history` 入口查原件。一次性旧会话清理入口已退役，全测期间禁止删除或清理任何真实聊天记录。
+
+## 阶段 O1（五层提示词与卡片/气泡框）新增用例
+
+本次变更（`add-layered-prompts-and-card-assembly`）在操作表新增 6 条稳定编号，并在 `specs.md` 自动生成对应场景条目（运行 `python scripts/sync_regression_cases.py` 同步）：
+
+| 编号 | 表 | 覆盖 |
+| --- | --- | --- |
+| CORE-O1-01 | [core.md](core.md) | 群共享片段绑定（`dev-group open --group-fragment` / `group.create.update`）、开关 `--no-workspace-instructions`/`loadWorkspaceInstructions` 与各类拒斥 |
+| CORE-O1-02 | [core.md](core.md) | `prompt.layers.inspect` 的 L0–L4 来源、草稿 `workspace` 拒绝与配对移动端路径剥离 |
+| CORE-O1-03 | [core.md](core.md) | 单轮冻结 `prefixChanged=false` + 跨轮 `prompt_layers_changed` 与 `cacheAnomaly=null`（防假绿） |
+| UI-O1-01 | [ui.md](ui.md) | `workspace.show { target: promptLibrary }` 实窗卡片网格与 `workspace.inspect` 命中 |
+| UI-O1-02 | [ui.md](ui.md) | 群设置里的共享片段气泡区与工作区规则开关（归档只读禁用） |
+| UI-O1-03 | [ui.md](ui.md) | 成员视图默认可见的「已加载规则来源（L0–L4）」气泡区 |
+
+注意事项：`prompt.preview` 与 `prompt.layers.inspect` 的 `promptLayersHash` 不可互比（preview 的 L4 是 `skipped/runtime_not_applied_in_preview`）；`group.view` 的 `promptLayers` 只是摘要（无正文、`path` 仅文件名），核对正文用本机 `prompt.layers.inspect`。
+
+## 阶段 O2（成员重试可见性与运行中跳过）新增用例
+
+阶段 O2 的操作表共 29 条（核心 25 条、界面 4 条），规格场景由 `python scripts/sync_regression_cases.py` 单独同步。
+
+| 编号 | 表 | 覆盖 |
+| --- | --- | --- |
+| CORE-O2-01 | [core.md](core.md) | `group.step.progress` 控制通道与 `group.chain`/`group.task.get` 的 `runningSteps`（递增 `correctionsUsed`、`gatewayAttempts`、`elapsedMs`、公有白名单脱敏 `lastCorrectionReason`，配对移动端 `canSkip=false`） |
+| CORE-O2-02 | [core.md](core.md) | 本机高优 `group.step.skip`：并发跳过 A 不影响 B 完成、尚无汇报且无在途或结果未知审计的独占正式工作退回 `'open'`、`job_stops` 清理、保留瞬间已提交公开原件 |
+| CORE-O2-03 | [core.md](core.md) | 跳过边界与拒斥：跳过群主步不丢同请求 `@mention`、唯一步收敛 `stopReason = "user_skipped"`（不误报 `all_passed`）、已暂停步引导 `group.step.end`、已完成步不篡改、重复跳过幂等、归档群/配对移动端拒斥，且不设硬重试上限 |
+| CORE-O2-04 | [core.md](core.md) | `dev-group status` 顶层 `report.runningSteps` 与纯 CLI `aliasagent call group.step.skip` 精准跳过单个卡顿成员步（不取消整个委托） |
+| CORE-O2-10 | [core.md](core.md) | 公开过程发言在跳过后保留，拒绝无效 submit 动作 |
+| CORE-O2-11 | [core.md](core.md) | 双授权撤销的 ABORT 与 ROLLBACK、并发回复确认、三处结算一致与审计保护 |
+| CORE-O2-12 | [core.md](core.md) | 取消容量等待时请求计数为零 |
+| CORE-O2-13 | [core.md](core.md) | 审计结果未知时工作保持 active |
+| CORE-O2-14 | [core.md](core.md) | 最终回复已发布后拒绝跳过，原件不变 |
+| CORE-O2-15 | [core.md](core.md) | 先跳过再完成时不发布最终回复 |
+| CORE-O2-16 | [core.md](core.md) | 发布确认失败时原件唯一且链报告失败 |
+| CORE-O2-17 | [core.md](core.md) | 内置网关实际派发两次与进度计数一致（需显式运行 DLL 测试） |
+| CORE-O2-18 | [core.md](core.md) | 外部线程恢复后每次 turn/start 写入计一次 |
+| CORE-O2-19 | [core.md](core.md) | 外部请求写入失败不计数 |
+| CORE-O2-20 | [core.md](core.md) | ACP 重连不计数，session/prompt 仅计一次 |
+| CORE-O2-21 | [core.md](core.md) | 预检和 NUL 转换拒绝，回环零收包、零计数（需显式运行 DLL 测试） |
+| CORE-O2-22 | [core.md](core.md) | 暂停及重试前后对比链快照、任务历史及公开字段 |
+| CORE-O2-23 | [core.md](core.md) | 新链中精确重放旧跳过请求及越权拒绝 |
+| CORE-O2-24 | [core.md](core.md) | 重启时精确隔离、旧记录迁移、正常结束与跳过的恢复差异 |
+| CORE-O2-25 | [core.md](core.md) | 重启后待清理拦截归档、已归档工作清单只读 |
+| CORE-O2-26 | [core.md](core.md) | 撤销和隔离登记双重失败时的单步终止、跨请求隔离与整链停止条件 |
+| CORE-O2-27 | [core.md](core.md) | 未知审计先核销与先恢复、重复调用及后续认领 |
+| CORE-O2-28 | [core.md](core.md) | 回复落库后确认及授权撤销同时失败的结算和恢复 |
+| CORE-O2-29 | [core.md](core.md) | 停链时全表撤销失败，逐执行停用及回执结算 |
+| CORE-O2-30 | [core.md](core.md) | 已取消自动工作的原授权恢复、再认领及归档 |
+| UI-O2-01 | [ui.md](ui.md) | 群聊过程行实时进度与本机「跳过该成员」（无工具调用也挂载、非嵌套兄弟按钮防重入、移动端隐藏、空闲/卸载清计时器） |
+| UI-O2-02 | [ui.md](ui.md) | 默认聊天视图与 `GroupCorrectionNotice` 的「已由用户跳过」终态（带 `correctionsUsed` 不误报故障）与无 `clientSendId`/跨页活跃步兜底状态条 |
+| UI-O2-08 | [ui.md](ui.md) | 延迟回包与混合快照的计数合并、精确跳过、等时重试、终态和切群重连 |
+| UI-O2-09 | [ui.md](ui.md) | 跳过失败只在对应尝试提示一次，跨入口可重试，终态清除 |
+
+注意事项：`group.step.skip` 仅本机（配对移动端 `-32601`）；已因自动纠正暂停的步必须用 `group.step.end`；跳过后已提交的公开消息原件保留，删/改原件属于越界。脱敏口径以核心公有白名单为准，界面与文档不得展示私有名单或提示词。
 
 ## 执行顺序
 

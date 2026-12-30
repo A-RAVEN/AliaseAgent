@@ -669,3 +669,80 @@ describe('TemplatesPage 无 Provider 与无外部执行器内联指引', () => {
     expect(screen.queryByTestId('template-external-provider-hint')).toBeNull();
   });
 });
+
+describe('模板页内的气泡拼装与分层预览（阶段 O1）', () => {
+  it('模板编辑器内的场景组合渲染气泡、分层预览按 L0→L4，场景素材库可被 inspect 命中且不误命中模板编辑器', async () => {
+    const promptComposition = {
+      sceneId: 'dev',
+      role: { id: 'role', revision: 1 },
+      fragments: [{ id: 'frag-a', revision: 1 }, { id: 'frag-b', revision: 2 }],
+    };
+    const { client } = fakeClient({
+      providers: ['gateway'],
+      templates: [{ name: '实现者', provider: 'gateway', system_prompt: '保留自由文本', tools: ['read_file'], promptComposition }],
+    });
+    const inner = client.request;
+    client.request = async <T,>(method: string, params?: Record<string, unknown>) => {
+      if (method === 'scene.list') return { scenes: [{ id: 'dev', name: '开发' }] } as T;
+      if (method === 'prompt.search') return { items: [] } as T;
+      if (method === 'prompt.read') {
+        const id = String(params?.id ?? '');
+        const name = id === 'role' ? '审查员' : id === 'frag-a' ? '先读工件' : '提交记录';
+        return { item: { id, revision: Number(params?.revision ?? 1), kind: id === 'role' ? 'role' : 'fragment',
+          name, summary: '', tags: [], body: name + '正文' } } as T;
+      }
+      if (method === 'prompt.preview') {
+        return {
+          rendered: '完整组装正文',
+          segments: [],
+          promptLayersHash: 'h'.repeat(64),
+          layers: [
+            { layer: 'L0', source: 'global_file', status: 'skipped', reason: 'not_found', path: 'AGENTS.md',
+              sha256: 'a'.repeat(64), tokens: 0, chars: 0 },
+            { layer: 'L1', source: 'workspace_file', status: 'loaded', path: 'AGENTS.md',
+              sha256: 'b'.repeat(64), tokens: 12, chars: 40, text: '[项目规则 · AGENTS.md]\n规则正文' },
+            { layer: 'L2', source: 'group_fragment', status: 'truncated', reason: 'window_budget_exceeded',
+              sceneId: 'dev', id: 'frag-a', revision: 1, name: '先读工件',
+              sha256: 'c'.repeat(64), tokens: 8, chars: 30, text: '[群共享片段 · 先读工件 v1]\n片段正文' },
+          ],
+        } as T;
+      }
+      return inner<T>(method, params);
+    };
+    render(<TemplatesPage client={client} onClose={vi.fn()} onChanged={vi.fn()} />);
+    fireEvent.click((await screen.findAllByTestId('template-edit'))[0]);
+    // 模板编辑器内打开场景组合：角色卡一条强调气泡 + 两条带序号片段气泡。
+    fireEvent.click(screen.getByRole('button', { name: '场景组合' }));
+    await waitFor(() => expect(document.querySelectorAll('[data-prompt-bubble="role"]')).toHaveLength(1));
+    const bubbles = () => [...document.querySelectorAll<HTMLElement>('[data-prompt-bubble="fragment"]')];
+    expect(bubbles()).toHaveLength(2);
+    expect(bubbles()[0].textContent).toContain('#1');
+    expect(bubbles()[1].textContent).toContain('#2');
+    const bubbleButton = (node: HTMLElement, label: string) =>
+      [...node.querySelectorAll('button')].find((button) => button.textContent === label)!;
+    fireEvent.click(bubbleButton(bubbles()[1], '上移'));
+    await waitFor(() => expect(bubbles()[0].textContent).toContain('提交记录'));
+    fireEvent.click(bubbleButton(bubbles()[1], '移除片段'));
+    await waitFor(() => expect(bubbles()).toHaveLength(1));
+    // 分层预览：L0→L4 串行气泡，自动文件层虚线 + 状态徽章，数据库片段实线带序号。
+    fireEvent.click(screen.getByRole('button', { name: '预览提示词' }));
+    await screen.findByText(/L1 项目规则/);
+    const files = [...document.querySelectorAll<HTMLElement>('[data-prompt-bubble="file"]')];
+    expect(files).toHaveLength(2);
+    const previewRoot = files[0].closest('ol')!.parentElement!;
+    const fragments = previewRoot.querySelectorAll('[data-prompt-bubble="fragment"]');
+    expect(files[0].textContent).toContain('已跳过');
+    expect(files[1].className).toContain('border-dashed');
+    expect(files[1].textContent).toContain('已加载');
+    expect(fragments).toHaveLength(1);
+    expect(fragments[0].textContent).toContain('#1');
+    expect(fragments[0].textContent).toContain('已截断');
+    expect(fragments[0].textContent).toContain('先读工件');
+    // 回到列表后点「场景素材库」：promptLibrary 命中，模板编辑器不误命中。
+    vi.spyOn(window, 'confirm').mockReturnValue(true);
+    fireEvent.click(screen.getByTestId('template-form-cancel'));
+    fireEvent.click(await screen.findByRole('button', { name: '场景素材库' }));
+    await waitFor(() => expect(inspectEditor({ target: 'promptLibrary' })).toMatchObject({ matched: true }));
+    expect(inspectEditor({ target: 'templateEditor', id: '实现者' })).toMatchObject({ matched: false });
+  });
+});

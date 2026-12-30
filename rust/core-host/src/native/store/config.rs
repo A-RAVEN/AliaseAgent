@@ -122,25 +122,41 @@ fn checked_config(mut cfg: Value, path: &Path) -> Result<(Value,Option<Value>), 
     Ok((cfg, migration))
 }
 
-// Serialize with every other settings writer. Keep the raw JSON tree separate
-// from the runtime defaults and legacy migrations used to validate it.
-pub(in crate::native) fn edit_mcp(
-    core: &Core, name: &str, server: Option<Value>,
-    permit: impl FnOnce(&Connection) -> Result<(), RpcError>,
-) -> Result<Option<String>, RpcError> {
-    // Templates can hold config while reading the DB. Projection can hold DB
-    // while reading config. Never block for one mutex while owning the other.
-    let (mut active, conn) = loop {
-        let current = core.config_guard.lock().map_err(|_| internal("配置锁不可用"))?;
+fn lock_config_and_db(
+    core: &Core,
+) -> Result<
+    (
+        std::sync::MutexGuard<'_, Option<Value>>,
+        std::sync::MutexGuard<'_, Connection>,
+    ),
+    RpcError,
+> {
+    // Templates can hold config while reading the DB. Projection/view paths
+    // can hold DB while reading config. Never block for one mutex while owning
+    // the other, or concurrent template.delete + chat turns AB-BA deadlock.
+    loop {
+        let current = core
+            .config_guard
+            .lock()
+            .map_err(|_| internal("配置锁不可用"))?;
         match core.db.try_lock() {
-            Ok(conn) => break (current,conn),
+            Ok(conn) => return Ok((current, conn)),
             Err(std::sync::TryLockError::Poisoned(_)) => return Err(internal("数据库不可用")),
             Err(std::sync::TryLockError::WouldBlock) => {
                 drop(current);
                 drop(core.db.lock().map_err(|_| internal("数据库不可用"))?);
             }
         }
-    };
+    }
+}
+
+// Serialize with every other settings writer. Keep the raw JSON tree separate
+// from the runtime defaults and legacy migrations used to validate it.
+pub(in crate::native) fn edit_mcp(
+    core: &Core, name: &str, server: Option<Value>,
+    permit: impl FnOnce(&Connection) -> Result<(), RpcError>,
+) -> Result<Option<String>, RpcError> {
+    let (mut active, conn) = lock_config_and_db(core)?;
     let mut raw: Value = match fs::read(&core.config) {
         Ok(bytes) => serde_json::from_slice(bytes.strip_prefix(&[0xef,0xbb,0xbf]).unwrap_or(&bytes))
             .map_err(|_| invalid("配置文件不是有效 JSON"))?,
@@ -341,9 +357,9 @@ fn profile(cfg: &Value) -> Value {
     json!({"avatarPath":avatar,"userId":id,"identitySeed":id.unwrap_or("local-user")})
 }
 
-pub(super) fn avatar(core: &Core, path: &str) -> Result<String, RpcError> {
+pub(super) fn avatar(root: &Path, path: &str) -> Result<String, RpcError> {
     let path = Path::new(path);
-    let root = core.root.join("attachments");
+    let root = root.join("attachments");
     if !path.is_absolute()
         || !path.is_file()
         || !path
@@ -414,10 +430,21 @@ pub(super) fn handle(core: &Core, method: &str, p: &Value) -> RpcResult {
     change(core, method, p, false)
 }
 pub(super) fn change(core: &Core, method: &str, p: &Value, mobile: bool) -> RpcResult {
-    let mut active = core
-        .config_guard
-        .lock()
-        .map_err(|_| internal("配置锁不可用"))?;
+    let needs_db = matches!(
+        method,
+        "template.delete" | "template.save" | "template.patch" | "template.derive"
+    );
+    let (mut active, conn) = if needs_db {
+        let (a, c) = lock_config_and_db(core)?;
+        (a, Some(c))
+    } else {
+        (
+            core.config_guard
+                .lock()
+                .map_err(|_| internal("配置锁不可用"))?,
+            None,
+        )
+    };
     let mut cfg = read_live(&core.config, &mut active)?;
     let out = match method {
         "config.get" => return Ok(redacted(core, &cfg)),
@@ -448,7 +475,7 @@ pub(super) fn change(core: &Core, method: &str, p: &Value, mobile: bool) -> RpcR
                 next["user_id"] = json!(id);
             }
             if !path.is_empty() {
-                next["avatar_path"] = json!(avatar(core, path)?);
+                next["avatar_path"] = json!(avatar(&core.root, path)?);
             }
             if next == json!({}) {
                 cfg.as_object_mut().unwrap().remove("profile");
@@ -497,8 +524,9 @@ pub(super) fn change(core: &Core, method: &str, p: &Value, mobile: bool) -> RpcR
         }
         "compactionStyle.save" | "compactionStyle.delete" => compaction_styles::modify(&mut cfg,method,p)?,
         "template.list" => return templates::list(core, &cfg, p),
-        _ => templates::modify(core, &mut cfg, method, p)?,
+        _ => templates::modify(&core.root, conn.as_deref().unwrap(), &mut cfg, method, p)?,
     };
+    drop(conn);
     write(&core.config, &cfg)?;
     *active = Some(cfg.clone());
     if method != "profile.save" {

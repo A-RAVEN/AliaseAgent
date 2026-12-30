@@ -205,6 +205,16 @@ web 端不再只能聊天：左侧会话栏能新建 / 改名 / 删除；单成�
 | `browser.screenshot` | `{sessionId, groupId?, memberId?, quality?, maxWidth?}` | `{ok, image, mime, width, height, byteLength, url, title}`；浏览器**按需截图**（change `browser-headless-panel`）：按 context 句柄路由（群成员 = `groupId::memberId`，单聊 = `sessionId`），**不隐式开浏览器会话**（无存活会话 ⇒ `-32603` + `no_session`）；本版**没有独立管理界面**，这一行只为完整性；参数、配置与失败语义见 [无头核心](web-core-shim.md#rpc-方法) 与 [浏览器工具](tools-browser.md) |
 | `debug.stall` | `{seconds}` | `{ok, stalledSeconds}`。仅隔离测试时启用 `core.debug_hooks=true`，用于按正整数秒数模拟 Rust 业务进程无响应。详见 [配置](configuration.md) |
 
+## 提示词卡片网格与气泡框组装（阶段 O1）
+
+- **场景素材库卡片网格**：`workspace.show { "target": "promptLibrary" }` 直接打开素材库并默认选中首个可用场景。搜索结果按响应式卡片网格展示（窄屏一列、宽屏两列），每张卡带类型胶囊（「角色卡」用强调色、「片段」用中性色）、名称、`vN` 版本胶囊、用途摘要与标签胶囊，并保留「查看」。只读标签胶囊均为文本节点（不是按钮），窄屏下不占 44px 触控区。
+- **气泡框拼装**：模板组合、群共享片段与分层预览把每个条目渲染为独立气泡：角色卡用强调色实线气泡；数据库片段用实线序号气泡（`#1`、`#2`…），点标题展开正文，右侧提供紧凑的「上移 / 下移 / 移除」；自动加载的文件规则层用虚线气泡并标出文件名与「已加载 / 已截断 / 已跳过」徽章。
+- **分层预览**：模板与实例预览按 L0→L4 串行展示气泡，并保留可折叠的「完整组装正文」。已保存快照（`prompt.snapshot`）只包含 L3，仍按 L3 段展示。
+- **建群向导**：「群共享片段与工作区规则」默认在折叠区（首屏克制），展开后才加载场景列表；改动计入未保存状态并随 `group.create` 提交（`sharedFragments` / `loadWorkspaceInstructions`）。
+- **群设置**：`workspace.show { "target": "groupSettings", "id": "<群 ID>" }` 打开后直接可见「群共享片段」气泡区与「自动加载工作区规则（AGENTS.md / CLAUDE.md）」开关，点「保存片段与规则」走 `group.update`；已归档群下这些写控件全部禁用。
+- **成员视图**：`workspace.show { "target": "group", "id": "<群 ID>", "memberId": "<成员 ID>" }` 打开成员页签后默认展示「已加载规则来源（L0–L4）」只读气泡（虚线文件层 + 实线群共享/成员层），内容来自 `group.view` 的 `promptLayers` 摘要（无正文、`path` 仅为文件名）。
+- **样式约束**：所有新界面只用设计 tokens（禁裸色值、禁 Tailwind 任意值、间距只取 4/8/12/16/24/32/48/64px 档位），由 `web/src/tokens.test.ts` 守卫。
+
 ## 测试
 
 > **禁止另行采集对话数据。** 通过现有 CLI 直接核对原群相关成员的真实上下文和已有记录。禁止另设监听、轮询抓取、导出正文、复制数据库或另存快照。截图只核对界面，不能只凭前端消息判定对话过程。

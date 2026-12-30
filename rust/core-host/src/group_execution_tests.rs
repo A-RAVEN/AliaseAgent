@@ -1178,3 +1178,114 @@ fn dispatch_invites_follow_each_opening_and_merge_normal_reactions() {
         }
     }
 }
+
+fn skipped(group: &mut Group, lease: &Value, skip: bool) -> Result<Value, &'static str> {
+    group.complete(json!({"lease":lease,"status":"cancelled","userSkipped":skip}))
+}
+
+#[test]
+fn user_skipped_parallel_member_leaves_the_other_member_running() {
+    let mut g = group();
+    admit(&mut g, "send", Some(10), Some("owner"), &[], true, true, 8);
+    let owner = leases(&g.next())[0].clone();
+    g.complete(json!({"lease":owner,"status":"passed","routeIds":["reader","reviewer"]}))
+        .unwrap();
+    let wave = g.next();
+    assert_eq!(leases(&wave).len(), 2);
+    let reader = leases(&wave)
+        .iter()
+        .find(|l| l["memberId"] == "reader")
+        .unwrap()
+        .clone();
+    let reviewer = leases(&wave)
+        .iter()
+        .find(|l| l["memberId"] == "reviewer")
+        .unwrap()
+        .clone();
+    skipped(&mut g, &reader, true).unwrap();
+    let still = g.next();
+    assert!(leases(&still).is_empty());
+    assert_eq!(still["idle"], false);
+    assert!(still["settled"].as_array().unwrap().is_empty());
+    publish(&mut g, &reviewer, 20);
+    g.complete(json!({"lease":reviewer,"status":"replied"}))
+        .unwrap();
+    // The public reply opens the next wave for the owner; it passes and settles.
+    let follow = g.next();
+    let owner_again = leases(&follow)[0].clone();
+    assert_eq!(owner_again["memberId"], "owner");
+    g.complete(json!({"lease":owner_again,"status":"passed","routeIds":[]}))
+        .unwrap();
+    let end = g.next();
+    assert_eq!(end["idle"], true);
+    assert_eq!(end["settled"][0]["status"], "completed");
+    assert_eq!(end["settled"][0]["reason"], "all_passed");
+}
+
+#[test]
+fn user_skipped_owner_preserves_mentions_and_skips_the_owner_step() {
+    let mut g = group();
+    admit(
+        &mut g,
+        "send",
+        Some(10),
+        Some("owner"),
+        &["reader"],
+        false,
+        true,
+        8,
+    );
+    let owner = leases(&g.next())[0].clone();
+    assert_eq!(owner["memberId"], "owner");
+    skipped(&mut g, &owner, true).unwrap();
+    let next = g.next();
+    let mention = leases(&next)[0].clone();
+    assert_eq!(mention["memberId"], "reader");
+    assert_eq!(mention["source"], "mention");
+    g.complete(json!({"lease":mention,"status":"passed"}))
+        .unwrap();
+    let end = g.next();
+    assert_eq!(end["idle"], true);
+    assert_eq!(end["settled"][0]["reason"], "all_passed");
+}
+
+#[test]
+fn user_skipped_single_step_converges_with_user_skipped_reason() {
+    // Owner-only request: skipping the owner must not report no_members or all_passed.
+    let mut g = group();
+    admit(&mut g, "owner-only", Some(10), Some("owner"), &[], true, true, 8);
+    let owner = leases(&g.next())[0].clone();
+    skipped(&mut g, &owner, true).unwrap();
+    let end = g.next();
+    assert_eq!(end["idle"], true);
+    assert_eq!(end["settled"][0]["status"], "completed");
+    assert_eq!(end["settled"][0]["reason"], "user_skipped");
+
+    // Sole reaction step: skipping it converges as user_skipped, not all_passed.
+    let mut g = group();
+    admit(&mut g, "sole", Some(10), Some("owner"), &["reader"], false, false, 8);
+    let reader = leases(&g.next())[0].clone();
+    assert_eq!(reader["memberId"], "reader");
+    skipped(&mut g, &reader, true).unwrap();
+    let end = g.next();
+    assert_eq!(end["idle"], true);
+    assert_eq!(end["settled"][0]["status"], "completed");
+    assert_eq!(end["settled"][0]["reason"], "user_skipped");
+}
+
+#[test]
+fn user_skipped_flag_requires_cancelled_status() {
+    let mut g = group();
+    admit(&mut g, "send", Some(10), Some("owner"), &[], true, true, 8);
+    let owner = leases(&g.next())[0].clone();
+    assert_eq!(
+        g.complete(json!({"lease":owner,"status":"passed","userSkipped":true})),
+        Err("invalid_group_result")
+    );
+    // An ordinary cancellation still settles as before.
+    g.complete(json!({"lease":owner,"status":"cancelled"}))
+        .unwrap();
+    let end = g.next();
+    assert_eq!(end["idle"], true);
+    assert_ne!(end["settled"][0]["reason"], "user_skipped");
+}

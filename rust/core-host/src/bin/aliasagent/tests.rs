@@ -61,6 +61,16 @@ fn group_create_does_not_silently_downgrade_on_legacy_core() {
 #[test]
 fn offline_discovery_matches_the_frozen_public_contract() {
     let catalog = methods();
+    let skip = catalog
+        .iter()
+        .find(|m| m["method"] == "group.step.skip")
+        .expect("group.step.skip must be registered");
+    assert_eq!(skip["required"], json!(["groupId"]));
+    for key in ["groupId", "stepId", "memberId", "attemptId"] {
+        assert!(skip["parameters"].get(key).is_some(), "missing {key}");
+    }
+    assert_eq!(skip["paramsExample"].as_object().unwrap().len(), 3);
+    assert_eq!(skip["resultExample"]["skipped"], true);
     // Independent v1 wire contract frozen before retiring the previous runtime.
     let mut expected = include_str!("../../../tests/fixtures/public_methods_v1.txt")
         .lines()
@@ -290,6 +300,47 @@ fn dev_group_parsing_composition_and_defaults() {
         Err(Error::Input(_))
     ));
     assert!(usage().contains("dev-group open"));
+}
+
+#[test]
+fn dev_group_open_group_fragments_and_workspace_switch() {
+    let open = dev_group::parse_open_args(&args(
+        "--title 片段群 --owner 群主:general --group-fragment shared:F1:1 --group-fragment dev:F2:3 --no-workspace-instructions",
+    ))
+    .unwrap();
+    assert_eq!(open.group_fragments.len(), 2);
+    assert_eq!(open.group_fragments[0].scene_id, "shared");
+    assert_eq!(open.group_fragments[0].item_id, "F1");
+    assert_eq!(open.group_fragments[1].revision, 3);
+    assert!(!open.load_workspace_instructions);
+    let params = dev_group::build_create_params(&open);
+    assert_eq!(
+        params["sharedFragments"],
+        json!([
+            {"sceneId":"shared","id":"F1","revision":1},
+            {"sceneId":"dev","id":"F2","revision":3}
+        ])
+    );
+    assert_eq!(params["loadWorkspaceInstructions"], false);
+    // Defaults keep the old payload shape untouched.
+    let plain = dev_group::parse_open_args(&args("--title 群 --owner 群主:general")).unwrap();
+    assert!(plain.group_fragments.is_empty() && plain.load_workspace_instructions);
+    let defaults = dev_group::build_create_params(&plain);
+    assert!(defaults.get("sharedFragments").is_none());
+    assert!(defaults.get("loadWorkspaceInstructions").is_none());
+    for bad in [
+        "--title 群 --owner 群主:general --group-fragment a:b",
+        "--title 群 --owner 群主:general --group-fragment a:b:c:d",
+        "--title 群 --owner 群主:general --group-fragment :b:1",
+        "--title 群 --owner 群主:general --group-fragment a:b:0",
+        "--title 群 --owner 群主:general --group-fragment a:b:x",
+        "--title 群 --owner 群主:general --no-workspace-instructions --no-workspace-instructions",
+    ] {
+        assert!(
+            matches!(dev_group::parse_open_args(&args(bad)), Err(Error::Input(_))),
+            "{bad}"
+        );
+    }
 }
 
 fn input_error(err: Error) -> String {
@@ -1007,6 +1058,12 @@ fn dev_group_status_report_diagnostics_and_resolve_hint() {
     let chain = json!({
         "groupId": "g1", "status": "running", "rounds": 2, "triggerSeq": 9,
         "stopReason": null, "error": null, "runningMemberIds": ["m-coder"],
+        "runningSteps": [{
+            "stepId": "S-live", "attemptId": "A-live", "memberId": "m-coder",
+            "memberName": "编码员", "correctionsUsed": 2, "gatewayAttempts": 3,
+            "startedAt": 1000, "elapsedMs": 1500,
+            "lastCorrectionReason": "成员未按约定提交本轮回复", "canSkip": true
+        }],
         "steps": [{"memberId":"m-coder"},{"memberId":"m-reviewer"}]
     });
     let work_list = json!({
@@ -1061,6 +1118,30 @@ fn dev_group_status_report_diagnostics_and_resolve_hint() {
     assert_eq!(report["chain"]["triggerSeq"], 9);
     assert_eq!(report["chain"]["stepCount"], 2);
     assert_eq!(report["chain"]["runningMemberIds"][0], "m-coder");
+    assert_eq!(report["runningSteps"][0]["stepId"], "S-live");
+    assert_eq!(report["runningSteps"][0]["attemptId"], "A-live");
+    assert_eq!(report["runningSteps"][0]["memberId"], "m-coder");
+    assert_eq!(report["runningSteps"][0]["memberName"], "编码员");
+    assert_eq!(report["runningSteps"][0]["correctionsUsed"], 2);
+    assert_eq!(report["runningSteps"][0]["gatewayAttempts"], 3);
+    assert_eq!(report["runningSteps"][0]["startedAt"], 1000);
+    assert_eq!(report["runningSteps"][0]["elapsedMs"], 1500);
+    assert_eq!(
+        report["runningSteps"][0]["lastCorrectionReason"],
+        "成员未按约定提交本轮回复"
+    );
+    // A chain from an older core without runningSteps still reports an empty list.
+    let legacy_chain = json!({"status":"idle","rounds":0,"triggerSeq":0,"steps":[]});
+    let legacy = dev_group::build_status_report(&dev_group::StatusReportInput {
+        group: "g1",
+        chain: &legacy_chain,
+        work_list: &json!({"work":[]}),
+        work_details: &[],
+        requested_request_id: None,
+        delegation: None,
+        task: None,
+    });
+    assert_eq!(legacy["runningSteps"], json!([]));
     assert_eq!(report["pendingDirectOperations"], json!(["W-direct"]));
     assert_eq!(report["requestedRequestId"], "ck-1");
     assert_eq!(report["delegation"]["clientSendId"], "send-1");
@@ -1487,6 +1568,8 @@ fn usage_documents_only_the_pure_cli_surface() {
         "--auto-start-background",
         "participant whoami",
         "participant read | post | delegate | receipt | events",
+        "runningSteps",
+        "group.step.skip",
     ] {
         assert!(text.contains(kept), "usage() 缺少「{kept}」");
     }

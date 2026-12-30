@@ -81,7 +81,7 @@ pub fn shareable(db: &Connection, id: &str, sid: &str, member: &str) -> bool {
         "SELECT EXISTS(SELECT 1 FROM audio_outputs o JOIN videos v USING(id)
         JOIN group_work w ON w.execution=o.execution AND w.sid=o.sid AND w.runner=v.author
         WHERE v.id=? AND o.sid=? AND v.session_id=o.sid AND v.author=? AND v.message_id IS NULL
-        AND o.sha=v.sha AND o.bytes=length(v.media) AND (w.state IN ('submitted','done') OR (w.state='active' AND w.execution IN (SELECT execution FROM work_grants WHERE live=1 AND same_instance=1))))",
+        AND o.sha=v.sha AND o.bytes=length(v.media) AND (w.state IN ('submitted','done') OR (w.state='active' AND w.execution IN (SELECT execution FROM temp.usable_work_grants))))",
         params![id, sid, member],
         |r| r.get(0),
     )
@@ -222,7 +222,7 @@ pub fn export(
     let mut db = core.db.lock().unwrap();
     let tx = db.transaction()?;
     let (sid, member, exec) = if let Some(a) = author {
-        if !tx.query_row("SELECT EXISTS(SELECT 1 FROM group_work WHERE sid=? AND runner=? AND execution=? AND state='active' AND execution IN (SELECT execution FROM work_grants WHERE live=1 AND same_instance=1))",params![a.sid,a.member,a.execution],|row|row.get::<_,bool>(0))?{return Err(denied())}
+        if !tx.query_row("SELECT EXISTS(SELECT 1 FROM group_work WHERE sid=? AND runner=? AND execution=? AND state='active' AND execution IN (SELECT execution FROM temp.usable_work_grants))",params![a.sid,a.member,a.execution],|row|row.get::<_,bool>(0))?{return Err(denied())}
         (a.sid.to_owned(), Some(a.member), a.execution)
     } else {
         let group: Option<String> = tx.query_row(

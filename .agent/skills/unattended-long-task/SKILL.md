@@ -40,7 +40,16 @@ metadata:
   --caller-id $env:ALIASAGENT_CALLER
 ```
 
-角色预设 `dev-owner` / `dev-coder` / `dev-reviewer` 取自 `template.list` 的 `rolePresets`；配套使用**已获准网关模型**，不用本地小模型。
+角色预设 `dev-owner` / `dev-coder` / `dev-reviewer` 取自 `template.list` 的 `rolePresets`；配套使用**已获准网关模型或已登录 Codex 模板**，不用本地小模型。
+
+#### 推荐成员构成与调用者策略
+
+- **调用者身份清晰**：统一使用独立的 `Antigravity` 外部调用者（`caller.register`），不要借用与群成员模型重名的历史调用者（如 `Codex`）。
+- **混合分层配员（`codex.auth.status = signedIn` 时优先）**：
+  - `开发群主`（`dev-owner`）与 `代码审查员`（`dev-reviewer`）：优先使用高推理强度 Codex 模板（如 `Codex·Astra-6.3-High`），负责需求拆解、质量门禁与只读代码审查；
+  - `开发编码员`（`dev-coder`）：常规 Web UI、文档、回归同步与普通单测优先使用高性价比网关模板（如 `general`）；
+  - `核心编码员`（`dev-coder`，按需选配）：涉及核心 Rust 并发/状态机/锁、复杂异步测试夹具，或普通编码员在同一审查项连续返工时，改由/增派强模型模板（如 `Codex·Astra-6.3-High`）直接承担核心攻坚与深坑修复，避免强群主反复拆步骤带弱编码员耗费数十轮。
+- **派工前置提示**：凡涉及 Rust 编译/测试的委派正文，直接附带项目内固定工具链路径（`CARGO_HOME=E:\Projects\AliasAgent\build\rust-toolchain\cargo`、`RUSTUP_HOME=E:\Projects\AliasAgent\build\rust-toolchain\rustup`），避免群内编码员耗时全盘扫描 `cargo.exe`。
 
 ### 3. 派工并等待
 

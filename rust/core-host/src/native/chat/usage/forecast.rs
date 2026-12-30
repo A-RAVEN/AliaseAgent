@@ -12,6 +12,7 @@ pub(in crate::native::chat) struct Previous {
     pub hash: String,
     pub prefix_hash: String,
     pub config_hash: String,
+    pub prompt_layers_hash: String,
     pub auth_key: String,
     pub constrained: bool,
 }
@@ -167,6 +168,7 @@ mod tests {
             hash: signature(&m),
             prefix_hash: String::new(),
             config_hash: String::new(),
+            prompt_layers_hash: String::new(),
             auth_key: String::new(),
             constrained: false,
         };

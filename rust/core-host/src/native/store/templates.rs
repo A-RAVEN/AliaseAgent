@@ -389,8 +389,7 @@ pub(super) fn list(_core: &Core, cfg: &Value, p: &Value) -> RpcResult {
     Ok(out)
 }
 
-fn check_unused(core: &Core, name: &str) -> Result<(), RpcError> {
-    let db = core.db.lock().map_err(|_| internal("数据库锁不可用"))?;
+fn check_unused(db: &Connection, name: &str) -> Result<(), RpcError> {
     let refs: String = db.query_row(
         "SELECT coalesce(group_concat(title||'（'||id||'）','、'),'') FROM sessions
          WHERE agent_type=?1 OR id IN (SELECT group_session_id FROM group_members WHERE template_name=?1 AND removed_at IS NULL)",
@@ -401,7 +400,7 @@ fn check_unused(core: &Core, name: &str) -> Result<(), RpcError> {
     Ok(())
 }
 
-pub(super) fn modify(core: &Core, cfg: &mut Value, method: &str, p: &Value) -> RpcResult {
+pub(super) fn modify(root: &Path, db: &Connection, cfg: &mut Value, method: &str, p: &Value) -> RpcResult {
     let types = &cfg["agent_types"];
     if method == "template.delete" {
         let name = text(p, "templateName")?;
@@ -413,7 +412,7 @@ pub(super) fn modify(core: &Core, cfg: &mut Value, method: &str, p: &Value) -> R
         if !users.is_empty() {
             return Err(invalid(format!("整理模板 {name} 被 {} 引用，不能删除", users.join("、"))));
         }
-        check_unused(core, name)?;
+        check_unused(db, name)?;
         cfg["agent_types"].as_object_mut().unwrap().remove(name);
         return Ok(json!({"templateName":name,"deleted":true}));
     }
@@ -428,7 +427,7 @@ pub(super) fn modify(core: &Core, cfg: &mut Value, method: &str, p: &Value) -> R
         if old == "general" || types.get(name).is_some() || compaction::users(cfg, old).is_empty() {
             return Err(invalid("只允许将未被会话使用的整理模板改为新名称"));
         }
-        check_unused(core, old)?;
+        check_unused(db, old)?;
     }
     if created && types.get(name).is_some() {
         return Err(invalid(format!("模板 {name} 已存在")));
@@ -574,7 +573,7 @@ pub(super) fn modify(core: &Core, cfg: &mut Value, method: &str, p: &Value) -> R
     }
     if let Some(avatar) = optional(&draft, "avatarPath")? {
         if !avatar.trim().is_empty() {
-            t["avatar_path"] = json!(config::avatar(core, avatar.trim())?);
+            t["avatar_path"] = json!(config::avatar(root, avatar.trim())?);
         }
     } else if !source["avatar_path"].is_null() {
         t["avatar_path"] = source["avatar_path"].clone();
@@ -598,8 +597,7 @@ pub(super) fn modify(core: &Core, cfg: &mut Value, method: &str, p: &Value) -> R
         .get("promptComposition")
         .unwrap_or(&source["prompt_composition"]);
     if !composition.is_null() {
-        let db = core.db.lock().map_err(|_| internal("数据库锁不可用"))?;
-        prompts::resolve(&db, composition)?;
+        prompts::resolve(db, composition)?;
         t["prompt_composition"] = composition.clone();
     }
     compaction::bind(cfg, name, &mut t, source, &draft)?;

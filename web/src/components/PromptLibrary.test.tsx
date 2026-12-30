@@ -4,7 +4,7 @@ import { useState } from 'react';
 import { inspectEditor, canShowEditor } from '../workspaceEditor';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { CoreClient, PromptComposition } from '../protocol';
-import { PromptLibrary, CompositionEditor, ConfiguredCreation, InstancePromptFields, SavedPrompt } from './PromptLibrary';
+import { PromptLibrary, PromptPreview, CompositionEditor, ConfiguredCreation, InstancePromptFields, SavedPrompt } from './PromptLibrary';
 
 afterEach(cleanup);
 
@@ -270,5 +270,110 @@ describe('场景提示词管理', () => {
       ['prompt.snapshot', { sessionId: 'group', memberId: 'owner' }],
       ['prompt.snapshot', { sessionId: 'group', memberId: 'player' }],
     ]);
+  });
+
+  it('素材库以响应式卡片网格展示角色卡与片段，并保留查看按钮', async () => {
+    const request = vi.fn(async (method: string) => {
+      if (method === 'template.list') return { tools: [] };
+      if (method === 'scene.list') return { scenes: [{ id: 'dev', name: '开发' }] };
+      if (method === 'prompt.search') return { items: [
+        { ...first, kind: 'role', name: '审查员', summary: '把关变更', tags: ['审查', '交付'] },
+        second,
+      ] };
+      return { item: first };
+    });
+    render(<PromptLibrary client={{ request } as unknown as CoreClient} onClose={vi.fn()} />);
+    fireEvent.change(await screen.findByRole('combobox', { name: '场景' }), { target: { value: 'dev' } });
+    const cards = await screen.findAllByRole('article');
+    expect(cards).toHaveLength(2);
+    expect(cards[0].className).toContain('rounded-panel');
+    expect(cards[0].className).toContain('p-3');
+    expect(cards[0].className).toContain('hover:bg-surface-2');
+    // 只读标签胶囊一律 <span>，不做成按钮（手机宽 44px 触控规则会挤压）。
+    expect(within(cards[0]).getByText('角色卡').tagName).toBe('SPAN');
+    expect(within(cards[0]).getByText('v2').tagName).toBe('SPAN');
+    expect(within(cards[0]).getByText('审查').tagName).toBe('SPAN');
+    expect(within(cards[1]).getByText('片段').tagName).toBe('SPAN');
+    expect(within(cards[1]).getByRole('button', { name: '查看' })).toBeTruthy();
+  });
+
+  it('组合区用序号气泡框拼装片段，可调序与移除', async () => {
+    const { client } = mockClient();
+    function Editor() {
+      const [value, setValue] = useState<PromptComposition | null>({ sceneId: 'dev', fragments: [
+        { id: first.id, revision: 2 }, { id: second.id, revision: 1 }] });
+      return <><CompositionEditor client={client} value={value} onChange={setValue} />
+        <output data-testid="draft">{JSON.stringify(value)}</output></>;
+    }
+    const { container } = render(<Editor />);
+    await screen.findByRole('option', { name: '开发' });
+    const bubbles = container.querySelectorAll('[data-prompt-bubble="fragment"]');
+    expect(bubbles).toHaveLength(2);
+    expect(bubbles[0].textContent).toContain('#1');
+    expect(bubbles[1].textContent).toContain('#2');
+    fireEvent.click(within(screen.getAllByRole('listitem')[1] as HTMLElement).getByText('上移'));
+    expect(JSON.parse(screen.getByTestId('draft').textContent!)).toEqual({
+      sceneId: 'dev', fragments: [{ id: second.id, revision: 1 }, { id: first.id, revision: 2 }],
+    });
+    fireEvent.click(within(screen.getAllByRole('listitem')[0] as HTMLElement).getByText('移除片段'));
+    expect(JSON.parse(screen.getByTestId('draft').textContent!)).toEqual({
+      sceneId: 'dev', fragments: [{ id: first.id, revision: 2 }],
+    });
+  });
+
+  it('分层预览按 L0→L4 串行气泡流渲染，文件层虚线带状态徽章', async () => {
+    const request = vi.fn(async (method: string) => {
+      if (method === 'prompt.preview') return {
+        rendered: '完整正文',
+        segments: [],
+        promptLayersHash: 'h'.repeat(64),
+        layers: [
+          { layer: 'L0', source: 'global_file', status: 'skipped', reason: 'not_found', path: 'AGENTS.md', sha256: 'a'.repeat(64), tokens: 0, chars: 0 },
+          { layer: 'L1', source: 'workspace_file', status: 'loaded', path: 'AGENTS.md', sha256: 'b'.repeat(64), tokens: 12, chars: 40, text: '[项目规则 · AGENTS.md]\n规则正文' },
+          { layer: 'L2', source: 'group_fragment', status: 'truncated', reason: 'window_budget_exceeded', sceneId: 'dev', id: 'first', revision: 2, name: '先读工件', sha256: 'c'.repeat(64), tokens: 8, chars: 30, text: '[群共享片段 · 先读工件 v2]\n片段正文' },
+        ],
+      };
+      return {};
+    });
+    render(<PromptPreview client={{ request } as unknown as CoreClient} draft={{ systemPrompt: '模板' }} />);
+    fireEvent.click(screen.getByRole('button', { name: '预览提示词' }));
+    await screen.findByText(/L1 项目规则/);
+    const files = document.querySelectorAll('[data-prompt-bubble="file"]');
+    const fragments = document.querySelectorAll('[data-prompt-bubble="fragment"]');
+    expect(files).toHaveLength(2);
+    expect(files[1].className).toContain('border-dashed');
+    expect(files[1].textContent).toContain('已加载');
+    expect(files[0].textContent).toContain('已跳过');
+    expect(fragments).toHaveLength(1);
+    expect(fragments[0].textContent).toContain('#1');
+    expect(fragments[0].textContent).toContain('已截断');
+    expect(screen.getByText('完整组装正文')).toBeTruthy();
+  });
+
+  it('建群向导的群共享片段与工作区规则默认在折叠区，并计入未保存状态', async () => {
+    const { client, request } = mockClient();
+    const create = vi.fn(async () => true);
+    render(<ConfiguredCreation client={client} templates={[template]} onCreate={create} onClose={vi.fn()} />);
+    const details = screen.getByText(/群共享片段与工作区规则/).closest('details') as HTMLDetailsElement;
+    expect(details.open).toBe(false);
+    // 折叠时不提前发 scene.list / prompt.search。
+    expect(request.mock.calls.some(([method]) => method === 'scene.list')).toBe(false);
+    const ruleToggle = screen.getByLabelText('自动加载工作区规则（AGENTS.md / CLAUDE.md）') as HTMLInputElement;
+    fireEvent.click(ruleToggle);
+    expect(ruleToggle.checked).toBe(false);
+    expect(document.querySelector('[data-workspace-editor="groupCreate"]')?.getAttribute('data-dirty')).toBe('true');
+    fireEvent.click(screen.getByRole('button', { name: '和 general 开聊' }));
+    await waitFor(() => expect(create).toHaveBeenCalledWith('group', expect.objectContaining({
+      loadWorkspaceInstructions: false,
+    })));
+  });
+
+  it('素材库根节点可被 workspace.inspect 命中（无必填 id）', async () => {
+    const { client } = mockClient();
+    render(<PromptLibrary client={client} onClose={vi.fn()} />);
+    await screen.findByText('开发');
+    expect(inspectEditor({ target: 'promptLibrary' })).toMatchObject({ matched: true });
+    // 素材库在前台时，模板编辑器不会被误判为命中。
+    expect(inspectEditor({ target: 'templateEditor', id: 'general' })).toMatchObject({ matched: false });
   });
 });

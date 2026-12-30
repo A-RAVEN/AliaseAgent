@@ -416,6 +416,7 @@ pub(in crate::native) const WORK_PROJECTION: &str = "
             WHEN 'unconfirmed' THEN '交付尚未确认'
             WHEN 'cancelled' THEN '已取消'
             WHEN 'step_failed' THEN '执行中断'
+            WHEN 'step_skipped' THEN '成员当前步已由用户跳过'
             ELSE json_extract(m.content,'$.summary') END)
  FROM messages m LEFT JOIN group_work w
    ON w.sid=m.session_id AND w.id=json_extract(m.content,'$.workId')
@@ -654,7 +655,11 @@ fn task_metering(conn: &Connection, sid: &str, client: &str) -> RpcResult {
 }
 
 pub(super) fn task(core: &Core, p: &Value) -> RpcResult {
-    task_at(&*db(core)?, p)
+    let mut out = task_at(&*db(core)?, p)?;
+    let sid = required(p, "groupId")?;
+    let client = required(p, "clientSendId")?;
+    out["runningSteps"] = json!(running_step_values(sid, Some(client), true));
+    Ok(out)
 }
 
 fn task_at(conn: &Connection, p: &Value) -> RpcResult {
@@ -720,7 +725,7 @@ fn task_at(conn: &Connection, p: &Value) -> RpcResult {
             "steps"|"routingDecisions"=>{
                 let mut detail = serde_json::from_str::<Value>(&r.get::<_,String>(3)?)?;
                 if p["publicOnly"] == true && let Some(fields) = detail.as_object_mut() {
-                    fields.retain(|key,value| (key == "reasonCode" && (*value == model::recovery::BLOCKED || *value == model::CACHE_MISS_STORM_STOPPED))
+                    fields.retain(|key,value| (key == "reasonCode" && (*value == model::recovery::BLOCKED || *value == model::CACHE_MISS_STORM_STOPPED || *value == "user_skipped"))
                         || (key == "hadToolError" && *value == true)
                         || (key=="dispatchIssue" && matches!(value.as_str(),Some("mixed"|"member"|"goal"|"invalid"|"unknown")))
                         || matches!(key.as_str(),"memberId"|"stepId"|"attemptId"|"status"|
@@ -877,6 +882,54 @@ mod tests {
         assert!(public.get("receipt").is_none());
         assert_eq!(public["steps"][0]["reasonCode"], model::CACHE_MISS_STORM_STOPPED);
         assert!(public["steps"][0].get("error").is_none());
+    }
+
+    #[test]
+    fn stage_o2_public_only_keeps_user_skipped_reason_code() {
+        let conn = Connection::open_in_memory().unwrap();
+        conn.execute_batch(
+            "
+            CREATE TABLE work_events(sid,actor,turn_key,action,result);
+            CREATE TABLE send_receipts(session_id TEXT, client_send_id TEXT, kind TEXT, user_seq INTEGER, status TEXT, result_json TEXT);
+            CREATE TABLE group_tasks(group_id TEXT, client_send_id TEXT, status TEXT, stop_reason TEXT);
+            CREATE TABLE group_task_evidence(id INTEGER PRIMARY KEY AUTOINCREMENT,group_id TEXT,client_send_id TEXT,kind TEXT,ref TEXT,detail TEXT,UNIQUE(group_id,client_send_id,kind,ref));
+            CREATE TABLE messages(id TEXT,seq INTEGER,session_id TEXT,role TEXT,visibility TEXT,author TEXT,content TEXT,attachments TEXT);
+            INSERT INTO send_receipts VALUES ('g','skip-1','group',1,'accepted',NULL);
+            INSERT INTO group_tasks VALUES ('g','skip-1','completed','user_skipped');
+            ",
+        )
+        .unwrap();
+        evidence(
+            &conn,
+            "g",
+            Some("skip-1"),
+            "steps",
+            Some("attempt"),
+            Some(&json!({
+                "attemptId": "attempt",
+                "memberId": "B",
+                "status": "cancelled",
+                "reasonCode": "user_skipped",
+                "correctionsUsed": 2,
+                "error": null,
+                "finalText": "private body"
+            })),
+        )
+        .unwrap();
+        let local = task_at(&conn, &json!({"groupId": "g", "clientSendId": "skip-1"})).unwrap();
+        assert_eq!(local["stopReason"], "user_skipped");
+        assert_eq!(local["steps"][0]["reasonCode"], "user_skipped");
+        let public = task_at(
+            &conn,
+            &json!({"groupId": "g", "clientSendId": "skip-1", "publicOnly": true}),
+        )
+        .unwrap();
+        assert_eq!(public["steps"][0]["reasonCode"], "user_skipped");
+        assert_eq!(public["steps"][0]["status"], "cancelled");
+        assert_eq!(public["steps"][0]["correctionsUsed"], 2);
+        assert!(public["steps"][0].get("error").is_none());
+        assert!(public["steps"][0].get("finalText").is_none());
+        assert!(!public.to_string().contains("private body"));
     }
 }
 

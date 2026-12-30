@@ -293,6 +293,54 @@ export interface PromptComposition {
   fragments: PromptRef[];
 }
 
+/**
+ * 单一事实源五层组装后的单层元数据（change `add-layered-prompts-and-card-assembly` D1）。
+ *
+ * `L0` 全局规则文件、`L1` 工作区项目文件、`L2` 群共享数据库片段、`L3` 模板/成员快照与
+ * 公告、`L4` 运行时协议。`text` 只在 `prompt.layers.inspect` / `prompt.preview` 中存在；
+ * `group.view` 的摘要不带它，`path` 在摘要与配对设备下只给文件名。
+ */
+export interface PromptLayerEntry {
+  layer: 'L0' | 'L1' | 'L2' | 'L3' | 'L4';
+  source: string;
+  status: 'loaded' | 'truncated' | 'skipped';
+  reason?: string;
+  path?: string;
+  sha256: string;
+  tokens: number;
+  chars: number;
+  text?: string;
+  sceneId?: string;
+  id?: string;
+  revision?: number;
+  name?: string;
+}
+
+/** 群级共享片段引用（`group.create` / `group.update` 入参；读回时带当前 `name`）。 */
+export interface SharedFragmentRef {
+  sceneId: string;
+  id: string;
+  revision: number;
+  name?: string;
+}
+
+/** 群级提示词组装相关字段（`group.create` / `group.update` / `group.list` / `group.view` 读回）。 */
+export interface GroupPromptLayersFields {
+  sharedFragments?: SharedFragmentRef[];
+  loadWorkspaceInstructions?: boolean;
+  promptLayers?: PromptLayerEntry[];
+  promptLayersHash?: string;
+}
+
+/** `prompt.layers.inspect` / `prompt.preview` 的结果（五层分解 + 确定性 hash）。 */
+export interface PromptLayersResult {
+  layers: PromptLayerEntry[];
+  promptLayersHash: string;
+  sessionId?: string;
+  memberId?: string;
+  rendered?: string;
+}
+
 export interface TemplateSummary {
   toolOverrides?: Record<string,boolean>;
   toolStates?: Record<string,{enabled:boolean;source:string;available:boolean;reason:string;defaultEnabled:boolean}>;
@@ -1044,7 +1092,7 @@ export interface GroupDelegation {
   sourceClientSendId?: string | null; clientSendId?: string;
   previousRequestId: string | null; triggerSeq: number; status: string; reason?: string | null;
 }
-export interface GroupSummary extends Session {
+export interface GroupSummary extends Session, GroupPromptLayersFields {
   hasVideoJobs?: boolean;
   availableCallers?: {callerId:string;name:string}[];
   commonNotes?: string | null;
@@ -1096,9 +1144,9 @@ export interface GroupRestoreResult {
   alreadyActive: boolean;
 }
 
-/** `group.create` 的结果形状。 */
+/** `group.create` 的结果形状（含群级片段绑定与工作区规则开关读回）。 */
 export interface GroupCreateResult {
-  group: Session;
+  group: Session & GroupPromptLayersFields;
 }
 
 /** 反应链 step 的来源（封闭枚举，与核心 `kReactionStepSources` 一致）。 */
@@ -1114,7 +1162,47 @@ export type GroupSendStepStatus =
   | 'failed'
   | 'cancelled';
 
-/** 反应链的一步（`group.chain` 的 `steps` 项；只是观察，不是第二套消息存储）。 */
+/**
+ * 运行中成员步的实时进度（change `improve-member-retry-visibility-and-skip` 阶段 O2）。
+ *
+ * 来源：`group.step.progress` 通知的 `data`、`group.chain.runningSteps` 与
+ * `group.task.get.runningSteps`。字段恒为无正文的计数、标识与公有脱敏原因；配对移动端
+ * 连接统一收到 `canSkip: false`（不渲染点击必被拒的按钮）。
+ */
+export interface RunningStep {
+  groupId?: string;
+  clientSendId?: string | null;
+  stepId: string;
+  attemptId: string;
+  memberId: string;
+  memberName: string;
+  /** 步开始时核心时钟的毫秒时间戳（耗时以它为准，防时钟回拨）。 */
+  startedAt: number;
+  elapsedMs?: number;
+  correctionsUsed: number;
+  gatewayAttempts: number;
+  /** 公有白名单脱敏后的纠正原因，永不含私有提示词或名单。 */
+  lastCorrectionReason?: string | null;
+  /** 本机可跳过；配对移动端恒为 false。 */
+  canSkip: boolean;
+}
+
+/** `group.step.skip` 的结果（仅本机控制；重复跳过幂等）。 */
+export interface GroupStepSkipResult {
+  ok: true;
+  skipped?: true;
+  alreadySkipped?: true;
+  stepId: string;
+  attemptId: string;
+  memberId: string;
+}
+
+/**
+ * 反应链的一步（`group.chain` 的 `steps` 项；只是观察，不是第二套消息存储）。
+ *
+ * 终态语义：`status = "cancelled"` 且 `reasonCode = "user_skipped"` 表示该步已由用户
+ * 通过 `group.step.skip` 跳过（界面渲染为「已由用户跳过」，不是失败或纠正暂停）。
+ */
 export interface GroupSendStep {
   requestId?: string;
   clientSendId?: string | null;
@@ -1192,7 +1280,11 @@ export interface GroupChainResult {
   triggerSeq: number | null;
   /** 只计反应轮。 */
   rounds: number;
-  /** 运行中为 null；终态 ∈ {all_passed, round_cap, cancelled, failed, no_members, work_failed, member_failed}。 */
+  /**
+   * 运行中为 null；终态 ∈ {all_passed, round_cap, cancelled, failed, no_members, work_failed,
+   * member_failed, user_skipped}。`user_skipped` = 唯一/全部活跃步均由用户跳过
+   * （change `improve-member-retry-visibility-and-skip`）。
+   */
   stopReason: string | null;
   /**
    * 失败真因（change `group-chat-layout` R.15）：`failed` 时非空且含可归因文本；
@@ -1205,6 +1297,12 @@ export interface GroupChainResult {
    */
   runningMemberIds?: string[];
   /**
+   * 当前在途成员步的实时进度（change `improve-member-retry-visibility-and-skip`：
+   * `startedAt`/`elapsedMs`/`memberName`/`correctionsUsed`/`gatewayAttempts`/脱敏
+   * `lastCorrectionReason`/`canSkip`）。旧核心没有该键 ⇒ `undefined`（按「无活跃步」处理）。
+   */
+  runningSteps?: RunningStep[];
+  /**
    * 本次链的群主路由决策（change `group-smart-routing` D7；additive 字段）。
    *
    * 无路由时为 `[]`；老核心没有该键 ⇒ `undefined`（界面按"没有路由记录"处理，不假装
@@ -1215,7 +1313,7 @@ export interface GroupChainResult {
 }
 
 /** `group.view` 的结果形状：没有已保存的上下文时 `snapshot` 为 null。 */
-export interface GroupViewResult {
+export interface GroupViewResult extends GroupPromptLayersFields {
   compactionWarning?: string;
   compactionLastError?: {
     attemptId?: string;
@@ -1250,7 +1348,7 @@ export interface GroupCancelResult {
   memberId?: string | null;
 }
 
-/** 群聊 RPC 方法名（与核心 `rpc.rs` 路由的 32 个群聊方法一一对应）。 */
+/** 群聊 RPC 方法名（与核心 `rpc.rs` 路由的 33 个群聊方法一一对应）。 */
 export const GROUP_RPC_METHODS = [
   'group.create',
   'group.create.status',
@@ -1259,6 +1357,7 @@ export const GROUP_RPC_METHODS = [
   'group.task.get',
   'group.step.retry',
   'group.step.end',
+  'group.step.skip',
   'group.list',
   'group.delete',
   'group.archive',

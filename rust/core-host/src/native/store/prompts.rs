@@ -1,4 +1,6 @@
 use super::*;
+use crate::native::chat::prompt_layers;
+use std::path::PathBuf;
 
 fn problem(reason: &str, message: impl Into<String>) -> RpcError {
     invalid(message).with_data(json!({"reason":reason}))
@@ -205,7 +207,15 @@ pub(super) fn rpc(db: &Connection, method: &str, p: &Value) -> RpcResult {
             };
             return Ok(json!({"snapshot":snapshot(db,id,recipient)?}));
         }
-        "prompt.preview" => return preview(db, p),
+        // The five layers need the data root and the paired-device flag, so a
+        // bare `prompts::rpc` call cannot produce a faithful preview. Refuse
+        // loudly instead of returning an L3-only shape that would silently
+        // diverge from the single source of truth.
+        "prompt.preview" => {
+            return Err(invalid(
+                "prompt.preview 需要核心上下文，请走 store::handle 或 prompt_diagnostics",
+            ));
+        }
         _ => {}
     }
     let scene = text(p, "sceneId")?;
@@ -242,6 +252,11 @@ pub(super) fn rpc(db: &Connection, method: &str, p: &Value) -> RpcResult {
 }
 
 pub(super) fn handle(core: &Core, method: &str, p: &Value) -> RpcResult {
+    // The five-layer preview needs the data root and the paired-device flag, so
+    // it never runs through the bare database handler.
+    if method == "prompt.preview" {
+        return inspect(core, method, p, None);
+    }
     let mut db = core.db.lock().map_err(|_| internal("数据库锁不可用"))?;
     let tx = db.transaction()?;
     let value = rpc(&tx, method, p).map_err(|e| {
@@ -347,15 +362,83 @@ fn group_notes(
     Ok(notes)
 }
 
-fn preview(db: &Connection, p: &Value) -> RpcResult {
+/// Ordered group-level shared fragments: `kind = 'fragment'` only, one entry
+/// per `item_id`, readable unarchived revisions and the canonical
+/// `prompt_items.scene_id` written back.
+pub(super) fn resolve_group_fragments(
+    db: &Connection,
+    value: &Value,
+) -> Result<Vec<(String, String, i64)>, RpcError> {
+    let list = value
+        .as_array()
+        .ok_or_else(|| invalid("sharedFragments 必须为数组"))?;
+    let mut seen = std::collections::HashSet::new();
+    let mut rows = Vec::with_capacity(list.len());
+    for (index, entry) in list.iter().enumerate() {
+        if !entry
+            .as_object()
+            .is_some_and(|m| m.keys().all(|k| matches!(k.as_str(), "sceneId" | "id" | "revision")))
+        {
+            return Err(invalid(format!(
+                "sharedFragments[{index}] 只接受 sceneId、id 和 revision。"
+            )));
+        }
+        let scene = text(entry, "sceneId")?;
+        let id = text(entry, "id")?;
+        let version = rev(&entry["revision"])?;
+        if !seen.insert(id.to_owned()) {
+            return Err(invalid(format!("同一素材只能选入一次：{id}")));
+        }
+        let item = read_item(db, id, Some(version), scene, true).map_err(|e| {
+            if e.data
+                .as_ref()
+                .is_some_and(|v| v["reason"] == "unavailable")
+            {
+                problem(
+                    "unavailable",
+                    format!("素材 {id} 的修订 {version} 不可用，请重新选择本环境中的版本。"),
+                )
+            } else {
+                e
+            }
+        })?;
+        if item["kind"] != "fragment" {
+            return Err(invalid(format!(
+                "素材 {id} 不是提示词片段，群共享片段只能选集片段。"
+            )));
+        }
+        if item["archived"] == true {
+            return Err(problem(
+                "unavailable",
+                format!("素材 {id} 已归档，不能作为群共享片段。"),
+            ));
+        }
+        let canonical = item["sceneId"].as_str().unwrap_or(scene).to_owned();
+        rows.push((canonical, id.to_owned(), version));
+    }
+    Ok(rows)
+}
+
+/// The draft L3 composition shared by the immutable snapshot and the preview.
+struct Draft {
+    scene: Value,
+    composition: Value,
+    segments: Vec<Value>,
+    missing: Vec<String>,
+    id: Option<String>,
+    group: Option<String>,
+    member: Option<String>,
+}
+
+fn draft(db: &Connection, p: &Value) -> Result<Draft, RpcError> {
     let c = &p["promptComposition"];
     let items = if c.is_null() { vec![] } else { resolve(db, c)? };
-    let group = optional(p, "groupId")?;
-    let id = group.or(optional(p, "sessionId")?);
-    let member = optional(p, "memberId")?;
-    if let Some(member) = member {
+    let group = optional(p, "groupId")?.map(str::to_owned);
+    let id = group.clone().or(optional(p, "sessionId")?.map(str::to_owned));
+    let member = optional(p, "memberId")?.map(str::to_owned);
+    if let Some(member) = &member {
         if !db.query_row("SELECT EXISTS(SELECT 1 FROM group_members WHERE id=? AND group_session_id=? AND removed_at IS NULL)",params![member,id],|r|r.get::<_,bool>(0))?{return Err(unavailable());}
-    } else if let Some(id) = id {
+    } else if let Some(id) = &id {
         if !db.query_row(
             "SELECT EXISTS(SELECT 1 FROM sessions WHERE id=?)",
             [id],
@@ -365,13 +448,13 @@ fn preview(db: &Connection, p: &Value) -> RpcResult {
         }
     }
     let supplied = optional(p, "commonNotes")?;
-    let common = match (group, id) {
+    let common = match (&group, &id) {
         (Some(g), _) => group_notes(db, g, supplied)?,
         (_, Some(id)) if p.get("commonNotes").is_none() => sessions::notes(db, id)?,
         _ => supplied.map(str::to_owned),
     };
-    let private = if let Some(id) = id.filter(|_| p.get("privateNotes").is_none()) {
-        let saved = snapshot(db, id, member.unwrap_or(""))?;
+    let private = if let Some(id) = id.as_deref().filter(|_| p.get("privateNotes").is_none()) {
+        let saved = snapshot(db, id, member.as_deref().unwrap_or(""))?;
         saved["segments"]
             .as_array()
             .into_iter()
@@ -427,20 +510,214 @@ fn preview(db: &Connection, p: &Value) -> RpcResult {
         "append",
         optional(p, "systemPromptAppend")?.unwrap_or(""),
     );
-    let rendered = segments
+    Ok(Draft {
+        scene: c["sceneId"].clone(),
+        composition: c.clone(),
+        segments,
+        missing,
+        id,
+        group,
+        member,
+    })
+}
+
+fn draft_json(draft: &Draft, rendered: String) -> Value {
+    let mut out = json!({"sceneId":draft.scene,"promptComposition":draft.composition,"rendered":rendered,
+        "segments":draft.segments,"missingCapabilities":draft.missing});
+    if let Some(id) = &draft.id {
+        out["sessionId"] = json!(id);
+    }
+    if let Some(member) = &draft.member {
+        out["memberId"] = json!(member);
+    }
+    out
+}
+
+fn draft_parts(draft: &Draft) -> Vec<prompt_layers::Part> {
+    draft
+        .segments
+        .iter()
+        .map(|segment| {
+            let source = match segment["source"].as_str().unwrap_or_default() {
+                "role" => "role",
+                "fragment" => "fragment",
+                "common_notes" => "common_notes",
+                "private_notes" => "private_notes",
+                "append" => "append",
+                _ => "system_prompt",
+            };
+            let mut part = prompt_layers::Part::loaded(
+                prompt_layers::L3,
+                source,
+                segment["text"].as_str().unwrap_or_default(),
+            );
+            if matches!(source, "role" | "fragment") {
+                part.scene = Some((
+                    field(segment, "sceneId").to_owned(),
+                    field(segment, "id").to_owned(),
+                    segment["revision"].as_i64().unwrap_or(0),
+                    field(segment, "name").to_owned(),
+                ));
+            }
+            part
+        })
+        .collect()
+}
+
+/// L3 only: exactly what `prompts::bind` freezes into `prompt_snapshots`.
+/// Never contains L0/L1/L2 or the runtime protocol.
+fn l3_snapshot(db: &Connection, p: &Value) -> RpcResult {
+    let draft = draft(db, p)?;
+    let rendered = draft
+        .segments
         .iter()
         .map(|v| field(v, "text"))
         .collect::<Vec<_>>()
         .join("\n\n");
-    let mut out = json!({"sceneId":c["sceneId"],"promptComposition":c,"rendered":rendered,
-        "segments":segments,"missingCapabilities":missing});
-    if let Some(id) = id {
-        out["sessionId"] = json!(id);
+    Ok(draft_json(&draft, rendered))
+}
+
+/// `group.loadWorkspaceInstructions` lives on the session row so a member's own
+/// `overrides_json` can never overwrite it.
+pub(super) fn load_workspace_instructions(db: &Connection, id: &str) -> Result<bool, RpcError> {
+    let raw: Option<String> = db
+        .query_row("SELECT overrides_json FROM sessions WHERE id=?", [id], |r| r.get(0))
+        .optional()?
+        .flatten();
+    Ok(raw
+        .and_then(|s| serde_json::from_str::<Value>(&s).ok())
+        .and_then(|v| v["loadWorkspaceInstructions"].as_bool())
+        .unwrap_or(true))
+}
+
+/// Five-layer draft preview through the single source of truth. A paired
+/// device may only inspect stored instances and never receives host paths.
+fn preview(core: &Core, db: &Connection, p: &Value, device: Option<&str>) -> RpcResult {
+    let draft = draft(db, p)?;
+    if device.is_some() && p["workspace"].as_str().is_some() {
+        return Err(invalid("配对设备不能按主机目录预览规则文件"));
     }
-    if let Some(member) = member {
+    let session = draft.id.as_deref().or(draft.group.as_deref());
+    let workspace = match optional(p, "workspace")? {
+        Some(raw) => {
+            let path = PathBuf::from(raw.trim());
+            path.is_absolute().then_some(path)
+        }
+        None => session
+            .and_then(|id| {
+                db.query_row("SELECT workspace FROM sessions WHERE id=?", [id], |r| {
+                    r.get::<_, Option<String>>(0)
+                })
+                .optional()
+                .ok()
+                .flatten()
+                .flatten()
+            })
+            .map(PathBuf::from),
+    };
+    // A group draft without `memberId` still has a unique member in a
+    // single-member group; use it so the preview shares the real assembly's
+    // window budget and external-executor decision.
+    let member = match draft.member.as_deref() {
+        Some(member) => Some(member.to_owned()),
+        None => session.and_then(|id| sessions::sole_member(db, id).ok()),
+    };
+    let (window, external) = session
+        .and_then(|id| crate::native::chat::prompt_scope(core, id, member.as_deref(), db))
+        .unwrap_or((0, false));
+    let load_workspace = match session {
+        Some(id) => load_workspace_instructions(db, id)?,
+        None => true,
+    };
+    let mut parts = prompt_layers::file_parts(&prompt_layers::Scope {
+        data_root: &core.root,
+        workspace: workspace.as_deref(),
+        external,
+        load_workspace,
+        window,
+    });
+    if let Some(id) = session {
+        parts.extend(prompt_layers::group_fragment_parts(db, id));
+    }
+    parts.extend(draft_parts(&draft));
+    parts.push(prompt_layers::Part::skipped(
+        prompt_layers::L4,
+        prompt_layers::RUNTIME,
+        "runtime_not_applied_in_preview",
+    ));
+    let layers = prompt_layers::assemble(&parts);
+    let mut entries = layers.entries;
+    let rendered = if device.is_some() {
+        prompt_layers::redact_layers(&mut entries);
+        entries
+            .iter()
+            .filter_map(|entry| entry["text"].as_str())
+            .filter(|text| !text.trim().is_empty())
+            .collect::<Vec<_>>()
+            .join("\n\n")
+    } else {
+        layers.sections.join("\n\n")
+    };
+    let mut out = draft_json(&draft, rendered);
+    out["layers"] = json!(entries);
+    out["promptLayersHash"] = json!(layers.hash);
+    Ok(out)
+}
+
+/// Read-only five-layer diagnostics of a stored instance.
+fn layers(core: &Core, db: &Connection, p: &Value, device: Option<&str>) -> RpcResult {
+    if p["workspace"].as_str().is_some() {
+        return Err(invalid(
+            "prompt.layers.inspect 只检查已保存的会话，请用 prompt.preview 预览草稿。",
+        ));
+    }
+    let group = optional(p, "groupId")?.map(str::to_owned);
+    let id = group
+        .clone()
+        .or(optional(p, "sessionId")?.map(str::to_owned))
+        .ok_or_else(|| invalid("请指定 groupId 或 sessionId"))?;
+    let is_group = db
+        .query_row("SELECT kind='group' FROM sessions WHERE id=?", [&id], |r| {
+            r.get::<_, bool>(0)
+        })
+        .optional()?
+        .ok_or_else(unavailable)?;
+    let member = optional(p, "memberId")?.map(str::to_owned);
+    if let Some(member) = &member
+        && !db.query_row(
+            "SELECT EXISTS(SELECT 1 FROM group_members WHERE id=? AND group_session_id=? AND removed_at IS NULL)",
+            params![member, id],
+            |r| r.get::<_, bool>(0),
+        )?
+    {
+        return Err(unavailable());
+    }
+    let member = match member {
+        Some(member) => Some(member),
+        None if is_group => Some(sessions::sole_member(db, &id)?),
+        None => None,
+    };
+    let (mut entries, hash) =
+        crate::native::chat::prompt_layers_for(core, &id, member.as_deref(), db)?;
+    if device.is_some() {
+        prompt_layers::redact_layers(&mut entries);
+    }
+    let mut out = json!({"layers":entries,"promptLayersHash":hash});
+    out["sessionId"] = json!(id);
+    if let Some(member) = &member {
         out["memberId"] = json!(member);
     }
     Ok(out)
+}
+
+/// One entry point for both read-only prompt diagnostics.
+pub(super) fn inspect(core: &Core, method: &str, p: &Value, device: Option<&str>) -> RpcResult {
+    let db = core.db.lock().map_err(|_| internal("数据库锁不可用"))?;
+    match method {
+        "prompt.preview" => preview(core, &db, p, device),
+        "prompt.layers.inspect" => layers(core, &db, p, device),
+        _ => Err(invalid("未知提示词诊断方法")),
+    }
 }
 
 // Bound in the same transaction as its recipient. Later library edits do not
@@ -467,7 +744,7 @@ pub(super) fn bind(
     if composition.is_null() && common.is_none() && private.is_none() {
         return Ok(());
     }
-    let snapshot = preview(
+    let snapshot = l3_snapshot(
         db,
         &json!({"sessionId":id,"memberId":member,"promptComposition":composition,"commonNotes":common,
         "privateNotes":private,"systemPrompt":t["system_prompt"],"systemPromptAppend":o["systemPromptAppend"],

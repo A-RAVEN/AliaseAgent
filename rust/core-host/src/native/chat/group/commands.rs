@@ -653,6 +653,8 @@ mod tests {
                 members: vec![],
                 child: true,
                 parallel_max: 1,
+                prompt_layers: vec![],
+                prompt_layers_hash: String::new(),
             };
             store::handle(&core, "command.setGrace", &json!({"graceMs":10}))
                 .await

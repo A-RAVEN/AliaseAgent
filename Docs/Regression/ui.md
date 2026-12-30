@@ -386,3 +386,20 @@ ToolTurnGroup、ToolCard、ThinkingCard、ReferencePreview、ReferenceHtmlPrevie
 - 本页可直接按 ID 排程。上述每一行的合法入口、操作、终态和限制均是独立核对项。与工具、核心清单交叉时，可引用同一次操作定位，分别核对真实调用和可见终态，不能只认方法返回成功。
 - 功能改动同时更新对应 ID、前提和判据，新增入口新增编号。已替换的行为保留编号及替代关系，旧版限定路径标明适用版本。原始历史定义仅作溯源，不从历史任务恢复隔离核心、脚本代答、人工鼠标、导出或清理行为。
 - 入口依据还包括 [桌面指南](../user-guide/desktop-shell.md)、[Web 管理](../user-guide/web-management.md)、[手机连接](../user-guide/mobile-web.md)、[Android 客户端](../user-guide/android-client.md)、[界面定位目标](../../web/src/workspaceEditor.ts)、[CLI 语法](../../rust/core-host/src/bin/aliasagent/usage.txt) 和 [主界面路由](../../web/src/App.tsx)。原指南与现行规格冲突时将差异交主审，不能自行降低要求。
+
+## 阶段 O1：卡片网格与气泡框
+
+| 编号 | 前提 | 入口与动作 | 成功终态 | 失败判据 | 原件定位 |
+| --- | --- | --- | --- | --- | --- |
+| UI-O1-01 | dev 版已启动，场景内至少有 1 张角色卡与 1 条片段 | `workspace.show {"target":"promptLibrary"}` | 实窗打开场景素材库，搜索结果按响应式卡片网格展示（类型胶囊/名称/`vN`/摘要/标签胶囊 + 「查看」）；`workspace.inspect` 回 `matched: true` | 卡片重叠、裸色或任意值样式、标签胶囊做成按钮、`matched: false` | 实窗截屏 + `workspace.report` |
+| UI-O1-02 | 已存在带共享片段与工作区规则的群 | `workspace.show {"target":"groupSettings","id":"<gid>"}`；再对已归档群重复一次 | 抽屉内直接可见「群共享片段」气泡区（`#1`/`#2` 可调序/移除）与「自动加载工作区规则」开关；归档后两者均 `disabled` | 归档群下仍可写；保存不走 `group.update` 或省略/清空语义不对 | 实窗截屏 + `group.view` 读回 `sharedFragments`/`loadWorkspaceInstructions` |
+| UI-O1-03 | 已存在群与成员，成员至少一次请求 | `workspace.show {"target":"group","id":"<gid>"}` 后点成员页签 | 默认可见「已加载规则来源（L0–L4）」：自动文件层虚线气泡 + 状态徽章，群共享/成员层实线气泡（序号、`vN`、name）；摘要无正文 | 徽章缺失、出现正文、错层或气泡不可见 | 实窗截屏 + `group.view.promptLayers` |
+
+## 阶段 O2：运行中进度与本机跳过
+
+| 编号 | 前提 | 入口与动作 | 成功终态 | 失败判据 | 原件定位 |
+| --- | --- | --- | --- | --- | --- |
+| UI-O2-01 | 唯一开发版打开含运行中成员步的群（并发群同时两名成员在跑）；再在配对移动端打开同一群 | 观察原问题的「查看过程」主行；点「跳过该成员」；再分别在无工具调用的纯文本重试（`correctionsUsed = 2`、耗时 ≥ 10s）与配对移动端重复一次 | 无工具调用时过程行也挂载，主行实时显示「自动纠正第 2 次 · 已耗时 Xs」；展开/收起与「跳过该成员」是外层容器的兄弟按钮（无嵌套 `<button>`）；点击后仅发一次 `group.step.skip` 且按钮防重入禁用；展开详情按并发成员逐行列出请求数、纠正数、耗时、脱敏原因与各自跳过入口；无 `clientSendId`/跨页活跃步有可见兑底状态条；配对移动端不渲染跳过按钮；空闲/卸载后不再留定时器 | 无工具调用时不挂载过程行；按钮嵌套 `<button>`；重复点击发多次 RPC；移动端出现按钮或 `canSkip = false` 仍可点；常驻定时器；样式违反 `tokens.test.ts`（裸色/任意值/非法间距） | 同根实窗截屏 + `workspace.report`/`workspace.inspect` + Web Vitest（`GroupProcessRow`/`GroupView`/`tokens`） |
+| UI-O2-02 | 唯一开发版内一个成员步被本机 `group.step.skip` 跳过（该步带 `correctionsUsed > 0`） | 在默认聊天视图与成员视图查看终态；再刷新页面/重进群 | 过程行与默认聊天视图均清楚显示「<成员名> · 已由用户跳过」；不弹故障框或模态框，不显示「自动纠正已暂停」或重试/结束按钮，不暴露内部协议码 | 默认聊天视图仍被过滤掉而看不到；带 `correctionsUsed` 时误报故障/纠正暂停；弹窗阻断；显示 `user_skipped` 等内部代号 | 同根实窗截屏 + `group.chain`/`group.task.get` 终态 + Web Vitest（`GroupCorrectionNotice`/`GroupView`） |
+| UI-O2-08 | B/B1 活跃，延迟 `group.chain` 回包 | 请求中重复 B1 或增加 B1 计数，再回更晚的 B2，反向先送 B2 再回 B1。普通和混合快照均按本地纠正次数、请求中事件、快照顺序送入 2→1→3、2→3→4、2→3→1，测试空快照、失败回包、等时重试、终态及切群重连 | 展开只见 B/B2，跳过载荷精确命中群、B 和 B2。三组纠正数分别为 3、4、3，请求数分别为 4、5、4。混合快照接收有效增量，空快照只保护请求期间真正推进的步。错误提示可见，重复迟到不复活旧步 | 旧尝试遮挡新尝试、计数停滞或倒退、误删或跨群残留、跳过目标错误 | `web/src/App.runningSteps.test.tsx` 的延迟回包、混合与空快照、切群重连和等时重试用例 |
+| UI-O2-09 | 两条历史过程行和一条可跳过的活跃行 | 拒绝跳过请求，切换到跨页状态条重试，再让新尝试失败并结束 | 仅失败尝试显示一个提示，重试可用，历史行无提示，终态清除 | 重复 alert、跨尝试残留或重试仍禁用 | `web/src/group/GroupView.test.tsx` 的「跳过失败只在对应尝试提示一次」 |

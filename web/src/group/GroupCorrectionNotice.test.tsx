@@ -43,6 +43,26 @@ it('操作失败时也不展示 RPC 原始错误', async () => {
   expect(view.textContent).not.toContain('PRIVATE_VALUE');
 });
 
+it('已由用户跳过即使带 correctionsUsed 也中性展示，不误报故障或纠正暂停', () => {
+  const step: GroupSendStep = {
+    memberId: 'm', source: 'reaction', status: 'cancelled', triggerSeq: 1, publicSeq: null,
+    stepId: 's', attemptId: 'a', reasonCode: 'user_skipped', correctionsUsed: 2, error: null,
+  };
+  const view = render(<GroupCorrectionNotice step={step} groupId="g" offline={false}
+    member={{ id: 'm', name: '甲', template: 'general', removedAt: null, overrides: null, effective: { tools: [] } }}
+    client={{ request: vi.fn() } as unknown as CoreClient} refresh={() => {}} />);
+  const region = screen.getByRole('region', { name: '成员交卷状态' });
+  expect(region.textContent).toBe('甲 · 已由用户跳过');
+  expect(region.textContent).not.toContain('自动纠正已暂停');
+  expect(region.textContent).not.toContain('纠正 2 次');
+  expect(region.textContent).not.toContain('user_skipped');
+  expect(screen.queryByRole('button', { name: '重试此步骤' })).toBeNull();
+  expect(screen.queryByRole('button', { name: '结束此步骤' })).toBeNull();
+  expect(region.querySelector('details')).toBeNull();
+  expect(region.getAttribute('data-step-status')).toBe('cancelled');
+  expect(view.container.querySelector('.group-step-action')).toBeNull();
+});
+
 it('keeps gateway categories in member diagnostics only', () => {
   const step: GroupSendStep = { memberId:'m', source:'job-settled', status:'failed', triggerSeq:1,
     publicSeq:null, error:'HTTP 400 — media: 请核对媒体格式和模型输入能力' };

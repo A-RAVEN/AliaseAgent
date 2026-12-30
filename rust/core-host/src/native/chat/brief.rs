@@ -421,7 +421,7 @@ impl Job<'_> {
                 format!("{request_id}:retry")
             };
             let origin = history::Origin::brief(self.sid, &self.r, &attempt_id);
-            let mut stream = slot.start_recorded(req, origin.writer(self.core))?;
+            let mut stream = slot.start_recorded(req, origin.writer(self.core), None)?;
             let mut out = String::new();
             let mut tool = false;
             let mut done_error = String::new();

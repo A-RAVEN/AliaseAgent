@@ -34,6 +34,7 @@ CREATE TABLE IF NOT EXISTS history_events (
   UNIQUE(session_id,owner,attempt_id,ordinal)
 );
 CREATE INDEX IF NOT EXISTS history_attempt ON history_events(session_id,owner,attempt_id,seq);
+CREATE INDEX IF NOT EXISTS history_skipped_step ON history_events(session_id,step) WHERE kind='step.skipped';
 CREATE INDEX IF NOT EXISTS history_session ON history_events(session_id,owner,kind,seq);
 CREATE TABLE IF NOT EXISTS history_heads (
   sid TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE, owner TEXT NOT NULL, attempt TEXT NOT NULL,

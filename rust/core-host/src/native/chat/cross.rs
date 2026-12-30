@@ -11,7 +11,7 @@ pub(super) fn live(c: &Connection, t: &Turn) -> Result<(), RpcError> {
     if let Some(id)=t.lease["requestId"].as_str()
         && c.query_row("SELECT EXISTS(SELECT 1 FROM delegations d JOIN external_participants e ON e.id=d.participant
            WHERE d.id=? AND d.target=? AND (d.status NOT IN ('accepted','running') OR e.revoked IS NOT NULL
-           OR (d.source<>'@caller' AND NOT EXISTS(SELECT 1 FROM group_work w WHERE w.sid=d.source AND w.execution=d.execution AND w.state='active' AND w.execution IN (SELECT execution FROM work_grants WHERE live=1 AND same_instance=1)))))",
+           OR (d.source<>'@caller' AND NOT EXISTS(SELECT 1 FROM group_work w WHERE w.sid=d.source AND w.execution=d.execution AND w.state='active' AND w.execution IN (SELECT execution FROM temp.usable_work_grants)))))",
            params![id,t.sid],|r|r.get::<_,bool>(0))? {
           return Err(invalid("delegation_expired"))
     }
@@ -26,7 +26,7 @@ fn authority(c: &Connection, t: &Turn) -> Result<(), RpcError> {
             WHERE sid=?
             AND runner=?
             AND execution=?
-            AND state='active' AND execution IN (SELECT execution FROM work_grants WHERE live=1 AND same_instance=1 AND scope=?))",
+            AND state='active' AND execution IN (SELECT execution FROM temp.usable_work_grants WHERE scope=?))",
             params![t.sid, t.member(), t.work_execution,t.lease["requestId"].as_str()],
             |r| r.get::<_, bool>(0),
         )?
@@ -369,7 +369,7 @@ pub(super) fn supervise(core: Core, sid: String, id: String) {
             FROM group_work w
             WHERE w.sid=d.source
             AND w.execution=d.execution
-            AND w.state='active' AND w.execution IN (SELECT execution FROM work_grants WHERE live=1 AND same_instance=1)))
+            AND w.state='active' AND w.execution IN (SELECT execution FROM temp.usable_work_grants)))
             FROM delegations d
             JOIN external_participants e ON e.id=d.participant
             WHERE d.id=?

@@ -73,7 +73,7 @@ async fn acp_reconnect_before_delivery_rotates_bridge_and_prompts_once() {
         .find(|m| m.id == "B")
         .unwrap()
         .revision;
-    let turn = Turn::begin(
+    let mut turn = Turn::begin(
         &core,
         &sid,
         json!({
@@ -81,6 +81,11 @@ async fn acp_reconnect_before_delivery_rotates_bridge_and_prompts_once() {
         }),
     )
     .unwrap();
+    turn.lease["stepId"] = json!("o2-acp-step");
+    turn.lease["attemptId"] = json!("o2-acp-attempt");
+    let live = group::RunningStep::register(&core, &sid, &turn).unwrap().unwrap();
+    turn.running = Some(live.clone());
+    assert_eq!(live.gateway_attempts(), 0);
     let mut cfg = model::Config::load(&core, &sid, Some("B")).unwrap();
     cfg.provider = json!({"kind":"antigravity","command":env!("CARGO")});
     cfg.model.clear();
@@ -99,6 +104,7 @@ async fn acp_reconnect_before_delivery_rotates_bridge_and_prompts_once() {
             super::super::setup(&turn, &cfg, &json!([]), "role", &delivery)
                 .await
                 .unwrap();
+        assert_eq!(live.gateway_attempts(), 0);
         assert!(!opened.fresh);
         assert!(!opened.recovered);
         assert_eq!(opened.id, "prior");
@@ -179,6 +185,7 @@ async fn acp_reconnect_before_delivery_rotates_bridge_and_prompts_once() {
                     }
                     Some("session/prompt") => {
                         prompts += 1;
+                        assert_eq!(live.gateway_attempts(), 1);
                         assert_eq!(starts, 2);
                         assert_eq!(msg["params"]["prompt"][1]["text"], "once");
                         for (i, call) in [
@@ -213,6 +220,8 @@ async fn acp_reconnect_before_delivery_rotates_bridge_and_prompts_once() {
     })
     .await
     .unwrap();
+    assert_eq!(live.gateway_attempts(), 1);
+    assert_eq!(live.progress(true)["gatewayAttempts"], 1);
     assert!(core.runs.lock().unwrap().by_id.is_empty());
     turn.finish();
     fixture.turn.finish();

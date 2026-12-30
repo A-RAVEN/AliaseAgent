@@ -213,7 +213,7 @@ fn granted(c: &Connection, id: &str, right: &str) -> Result<Value, RpcError> {
     Ok(policy)
 }
 const MEMBER_KEYS: &str = "name templateName rolePreset overrides";
-const CREATE_KEYS: &str = "clientRequestId title workspace owner members commonNotes reactionsEnabled parallelEnabled maxRounds";
+const CREATE_KEYS: &str = "clientRequestId title workspace owner members commonNotes reactionsEnabled parallelEnabled maxRounds loadWorkspaceInstructions";
 /// `participant templates`: narrow discovery inside the caller's allowlist.
 fn caller_templates(core: &Core, id: &str, input: &Value) -> RpcResult {
     only(input, "")?;
@@ -388,6 +388,11 @@ fn created_receipt(
     if !row["commonNotes"].is_null() {
         out["commonNotes"] = row["commonNotes"].clone();
     }
+    // Echo the stored group switch so the caller can read back what it asked for.
+    // `row` comes from `group_view`, which always reports it.
+    if row.get("loadWorkspaceInstructions").is_some() {
+        out["loadWorkspaceInstructions"] = row["loadWorkspaceInstructions"].clone();
+    }
     if !applied.is_null() {
         out["appliedPresets"] = applied;
     }
@@ -516,6 +521,7 @@ fn caller_create(core: &Core, id: &str, input: &Value) -> RpcResult {
         "reactionsEnabled",
         "parallelEnabled",
         "maxRounds",
+        "loadWorkspaceInstructions",
     ] {
         if !input[field].is_null() {
             payload[field] = input[field].clone();

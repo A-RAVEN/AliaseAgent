@@ -111,6 +111,22 @@ fn initialize(db: &mut Connection, version: i64) -> rusqlite::Result<()> {
     // Already-current profiles skip SCHEMA. Install the automatic work ledger
     // additively in the same initialization transaction as tool deliveries.
     tx.execute_batch("
+-- Last-resort denial when even the assignment cannot be written.
+-- This connection serves the whole core. Reopening always requires normal
+-- startup revocation for these executions, with no pending-row exemption.
+CREATE TEMP TABLE IF NOT EXISTS work_cleanup_blocked (
+  execution TEXT PRIMARY KEY, sid TEXT NOT NULL, work TEXT NOT NULL,
+  member TEXT NOT NULL, scope TEXT NOT NULL, terminate INTEGER NOT NULL DEFAULT 1
+);
+CREATE TEMP VIEW IF NOT EXISTS usable_work_grants AS
+  SELECT g.execution,g.work,g.member,g.scope,g.step FROM main.work_grants g
+  WHERE g.live=1 AND g.same_instance=1
+    AND NOT EXISTS (SELECT 1 FROM work_cleanup_blocked b WHERE b.execution=g.execution);
+CREATE TABLE IF NOT EXISTS work_cleanup_pending (
+  sid TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+  execution TEXT PRIMARY KEY REFERENCES work_grants(execution) ON DELETE CASCADE,
+  work TEXT NOT NULL, member TEXT NOT NULL, client_send_id TEXT, step_id TEXT, attempt_id TEXT
+);
 CREATE TABLE IF NOT EXISTS automatic_work (
   sid TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
   request_id TEXT NOT NULL, member TEXT NOT NULL, work TEXT NOT NULL,
@@ -122,6 +138,21 @@ CREATE TABLE IF NOT EXISTS automatic_artifacts (
   attachment TEXT NOT NULL, PRIMARY KEY(execution,attachment)
 );
 ")?;
+    // Older pending records came exclusively from user skips. A normal
+    // completion must never reopen an unreported formal assignment.
+    if !tx.query_row(
+        "SELECT EXISTS(SELECT 1 FROM pragma_table_info('work_cleanup_pending') WHERE name='skipped')",
+        [], |r| r.get::<_, bool>(0),
+    )? {
+        tx.execute_batch("ALTER TABLE work_cleanup_pending ADD COLUMN skipped
+            INTEGER NOT NULL DEFAULT 1 CHECK(skipped IN (0,1))")?;
+    }
+    if !tx.query_row(
+        "SELECT EXISTS(SELECT 1 FROM pragma_table_info('work_cleanup_pending') WHERE name='end_reason')",
+        [], |r| r.get::<_, bool>(0),
+    )? {
+        tx.execute_batch("ALTER TABLE work_cleanup_pending ADD COLUMN end_reason TEXT")?;
+    }
     tx.execute_batch("CREATE TABLE IF NOT EXISTS audio_versions(
       owner TEXT NOT NULL, anchor TEXT NOT NULL, version TEXT NOT NULL, info TEXT NOT NULL,
       wav BLOB NOT NULL, PRIMARY KEY(owner,anchor,version))")?;
@@ -164,6 +195,17 @@ CREATE TABLE IF NOT EXISTS session_archives (
   archived_by_kind TEXT NOT NULL CHECK(archived_by_kind IN ('user', 'caller')),
   archived_by_id TEXT
 );")?;
+    // Group-level shared prompt fragments, ordered by position. Additive only:
+    // already-current v37 roots receive the same table on reopen.
+    tx.execute_batch("
+CREATE TABLE IF NOT EXISTS prompt_group_fragments (
+  session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+  position INTEGER NOT NULL,
+  scene_id TEXT NOT NULL,
+  item_id TEXT NOT NULL,
+  revision INTEGER NOT NULL,
+  PRIMARY KEY (session_id, position)
+);")?;
     crate::native::video_jobs::ensure_schema(&tx)?;
     tx.execute(
         "UPDATE gateway_attempts SET status='interrupted' WHERE status='pending'",
@@ -185,10 +227,24 @@ CREATE TABLE IF NOT EXISTS session_archives (
           UPDATE group_work SET state='failed' WHERE state='stopping' AND NOT EXISTS
             (SELECT 1 FROM work_audit a WHERE a.execution=group_work.execution AND decision='started');")?;
     }
+    // A pending revocation can be retried after startup only while its exact
+    // assignment is quarantined. All other revocations must succeed here.
+    let revoke = "UPDATE work_grants SET live=0,ended='core_restarted'
+        WHERE (live=1 OR EXISTS (SELECT 1 FROM work_audit a
+              WHERE a.execution=work_grants.execution AND a.decision='started'))
+          AND ?1 = EXISTS (
+              SELECT 1 FROM work_cleanup_pending p JOIN group_work w ON w.id=p.work
+              WHERE p.execution=work_grants.execution AND p.work=work_grants.work
+                AND p.member=work_grants.member AND w.sid=p.sid AND w.runner=p.member
+                AND w.execution=p.execution AND w.state='stopping')";
+    tx.execute(revoke, [false])?;
+    if let Err(err) = tx.execute(revoke, [true]) {
+        if tx.is_autocommit() {
+            return Err(err);
+        }
+        eprintln!("[store] grant remains quarantined until group.work.list: {err}");
+    }
     tx.execute_batch("
-        UPDATE work_grants SET live=0,ended='core_restarted' WHERE live=1;
-        UPDATE work_grants SET ended='core_restarted' WHERE EXISTS
-          (SELECT 1 FROM work_audit a WHERE a.execution=work_grants.execution AND decision='started');
         UPDATE group_work SET reason='core_restarted' WHERE state='stopping';
         UPDATE group_work SET state='cancelled',reason='interrupted'
           WHERE state IN ('active','submitted') AND EXISTS (SELECT 1 FROM automatic_work a WHERE a.work=group_work.id);")?;
