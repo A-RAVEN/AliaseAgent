@@ -14,6 +14,7 @@ const READERS: [&str; 6] = [
     "grep_file",
     "get_current_time",
 ];
+const CLOSE_ROLE_DENIED: &str = "work_role_denied: 仅群主可执行 complete/withdraw，请直接用 group_react 汇报结果，由群主核实结单。";
 const ACTIONS: [&str; 8] = [
     "publish", "claim", "propose", "approve", "reject", "complete", "withdraw", "release",
 ];
@@ -299,7 +300,11 @@ fn transition_for(
                     | "withdraw"
             )
         {
-            return Err(invalid("work_role_denied"));
+            return Err(invalid(if matches!(action, "complete" | "withdraw") {
+                CLOSE_ROLE_DENIED
+            } else {
+                "work_role_denied"
+            }));
         }
         if let Some(member) = a.member
             && action != "delete"
@@ -557,7 +562,8 @@ fn update(
                 "rejected"
             }
         }
-        "complete" | "withdraw" if manager && matches!(state, "open" | "active") => {
+        "complete" | "withdraw" if !manager => return Err(invalid(CLOSE_ROLE_DENIED)),
+        "complete" | "withdraw" if matches!(state, "open" | "active") => {
             if let Some(exec) = old["executionId"].as_str() {
                 grants::revoke(c, exec, action)?;
             }
@@ -648,7 +654,7 @@ pub(super) fn cancellation(
     sid: &str,
     actor: Option<&str>,
     input: &Value,
-) -> Result<Option<watch::Sender<bool>>, RpcError> {
+) -> Result<Option<ActiveTurn>, RpcError> {
     if !matches!(
         input["action"].as_str(),
         Some("cancel" | "withdraw" | "complete" | "release")
@@ -671,7 +677,7 @@ pub(super) fn cancellation(
                 .unwrap()
                 .get(&m)
                 .filter(|active| scope.is_none() || active.request == scope)
-                .map(|active| active.stop.clone())
+                .cloned()
         }))
 }
 
@@ -679,11 +685,11 @@ pub(super) fn notify(
     core: &Core,
     sid: &str,
     actor: Option<&str>,
-    stop: Option<watch::Sender<bool>>,
+    stop: Option<ActiveTurn>,
     messages: Vec<Value>,
 ) {
-    if let Some(tx) = stop {
-        let _ = tx.send(true);
+    if let Some(turn) = stop {
+        turn.cancel(core);
     }
     for row in messages {
         let public_seq = (row["visibility"] == "public").then(|| row["seq"].as_i64()).flatten();
@@ -1003,6 +1009,61 @@ pub(super) fn configure(
         "tasks":{"type":"array","minItems":1,"items":{"type":"object","properties":{"title":{"type":"string","minLength":1}},"required":["title"],"additionalProperties":false}},
         "message":{"type":"string","description":"仅认领可附言"},"title":{"type":"string"},"id":{"type":"string"}},"required":["action"],"additionalProperties":false}}));
     Ok(())
+}
+
+#[cfg(test)]
+mod closing_tests {
+    use super::*;
+    use crate::native::chat::tests::{Scratch, publish_input, tracked_group, work_call, work_turn};
+
+    #[tokio::test]
+    async fn only_owner_closes_work_and_other_actions_keep_their_errors() {
+        let scratch = Scratch::new();
+        let core = crate::native::fixture::core(&scratch.0);
+        let sid = tracked_group(&core);
+        let owner = work_turn(&core, &sid, "A");
+        let member = work_turn(&core, &sid, "B");
+        let description = |turn: &Turn| {
+            let cfg = model::Config::load(&core, &sid, turn.member()).unwrap();
+            let mut defs = json!([{"name":"group_work","input_schema":{"properties":{}}}]);
+            surface(&mut turn.clone(), &cfg, &mut String::new(), &mut defs).unwrap();
+            defs[0]["description"].as_str().unwrap().to_owned()
+        };
+        let descriptions = [description(&owner), description(&member)];
+        for text in &descriptions {
+            assert!(text.contains("complete/withdraw 仅群主可操作"));
+            assert!(text.contains("group_react") && text.contains("群主核实"));
+        }
+        let publish = publish_input("review");
+        let job = work_call(&owner, "publish", publish.clone()).unwrap()[0]["id"].clone();
+        for (turn, input, expected) in [
+            (&member, publish.clone(), "work_role_denied"),
+            (&owner, json!({"action":"propose","title":"new"}), "work_role_denied"),
+            (&member, json!({"action":"submit","id":job}), "work_action_denied"),
+        ] {
+            assert_eq!(work_call(turn, "denied", input).unwrap_err().message, expected);
+        }
+        for state in ["open", "active"] {
+            if state == "active" {
+                work_call(&member, "claim", json!({"action":"claim","id":job})).unwrap();
+            }
+            for action in ["complete", "withdraw"] {
+                let input = json!({"action":action,"id":job});
+                let err = work_call(&member, action, input).unwrap_err();
+                assert_eq!(err.message, "work_role_denied: 仅群主可执行 complete/withdraw，请直接用 group_react 汇报结果，由群主核实结单。");
+                assert_eq!(list(&db(&core).unwrap(), &sid, job.as_str(), false).unwrap()["state"], state);
+            }
+        }
+        assert_eq!(descriptions, [description(&owner), description(&member)]);
+        let done = json!({"action":"complete","id":job});
+        work_call(&owner, "refresh", json!({"action":"list"})).unwrap();
+        work_call(&owner, "close", done.clone()).unwrap();
+        db(&core).unwrap().execute("UPDATE sessions SET owner_member_id='B' WHERE id=?", [&sid]).unwrap();
+        assert_eq!(work_call(&owner, "close", done).unwrap_err().message, CLOSE_ROLE_DENIED);
+        assert_eq!(work_call(&owner, "publish", publish).unwrap_err().message, "work_role_denied");
+        owner.finish();
+        member.finish();
+    }
 }
 
 pub(super) fn manage(turn: &Turn, call: &Value) -> RpcResult {

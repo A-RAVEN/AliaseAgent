@@ -396,6 +396,123 @@ async fn mcp_http_claim_relist_call_release_and_disconnect_over_worker_pipe() {
     crate::native::chat::forget(&turn.sid);
 }
 
+fn live_member(core: &Core, sid: &str) -> Turn {
+    let mut turn = work_turn(core, sid, "B");
+    turn.lease["mode"] = json!("reaction");
+    turn.lease["stepId"] = json!("live-member");
+    turn.lease["attemptId"] = json!("attempt-live");
+    turn.running = group::RunningStep::register(core, sid, &turn).unwrap();
+    turn
+}
+
+#[tokio::test]
+async fn bridge_counts_only_dispatched_tools_and_guides_after_submission() {
+    let scratch = Scratch::new();
+    let (core, _frames) = fixture::with_pipe(&scratch.0);
+    let owner = setup(&core);
+    let job = publish(&owner);
+    let turn = live_member(&core, &owner.sid);
+    let guard = register(&turn);
+    let binding = &guard.binding;
+    let step = turn.running.as_ref().unwrap();
+    let offered = binding.offered(&mut turn.clone()).unwrap();
+    for (name, input) in [
+        ("group_work", Value::Null),
+        ("get_current_time", json!([])),
+        ("run_command", json!({"command":"private"})),
+        ("read/private", json!({})),
+    ] {
+        let call = json!({"name":name,"input":input});
+        let denied = binding.invoke(turn.clone(), &offered, &call).await.unwrap();
+        assert_eq!(denied["isError"], true, "{denied}");
+        assert_eq!(step.progress(true)["progressSeq"], 0);
+    }
+    let claim = json!({"name":"group_work","arguments":{"action":"claim","id":job}});
+    let result = binding.call(&json!(1), &claim).await.unwrap();
+    assert_eq!(result["isError"], false, "{result}");
+    assert_eq!(binding.call(&json!(1), &claim).await.unwrap(), result);
+    assert_eq!(step.progress(true)["toolCallsCompleted"], 1);
+    let ordinary = json!({"name":"get_current_time","arguments":{}});
+    let result = binding.call(&json!(2), &ordinary).await.unwrap();
+    assert_eq!(result["isError"], false, "{result}");
+    let submit = json!({"name":"group_react","arguments":{"message":"已检查","pass":false}});
+    let result = binding.call(&json!(3), &submit).await.unwrap();
+    assert_eq!(result["isError"], false, "{result}");
+    let release = json!({"name":"group_work","arguments":{"action":"release","id":job}});
+    let late = binding.call(&json!(4), &release).await.unwrap();
+    assert_eq!(late["content"][0]["text"], "本轮已提交，无需再调用其他工具；如需后续操作请等待下一轮。");
+    let retry = json!({"name":"group_work","input":release["arguments"]});
+    assert_eq!(binding.invoke(turn.clone(), &offered, &retry).await.unwrap(), late);
+    assert!(work::snapshot(&turn).unwrap().is_some());
+    let end = step.progress(true);
+    assert_eq!(end["progressSeq"], 4);
+    assert_eq!(end["toolCallsCompleted"], 2);
+    assert!(end["activeTool"].is_null());
+    turn.finish();
+    owner.finish();
+}
+
+#[tokio::test]
+async fn cancelled_bridge_clears_inflight_tool_and_rejects_both_dispatch_paths() {
+    let scratch = Scratch::new();
+    let (core, mut frames) = fixture::with_pipe(&scratch.0);
+    crate::native::rpc::incoming(&core, json!({"id":7,"kind":"open"}));
+    let owner = setup(&core);
+    let mut turn = live_member(&core, &owner.sid);
+    // This fixture has no exempt tools. Acquire a real grant before testing cancellation.
+    work_call(&turn, "take", json!({"action":"claim","id":publish(&owner)})).unwrap();
+    let guard = register(&turn);
+    let binding = &guard.binding;
+    let offered = binding.offered(&mut turn).unwrap();
+    assert!(offered.as_array().unwrap().iter().any(|tool| tool["name"] == "get_current_time"));
+    let step = turn.running.as_ref().unwrap();
+    let call = json!({"id":"time","name":"get_current_time","input":{}});
+    let pending = binding.invoke(turn.clone(), &offered, &call);
+    tokio::pin!(pending);
+    // The admitted task cannot run until this current-thread test yields.
+    tokio::select! {
+        biased;
+        _ = &mut pending => panic!("expected a pending tool"),
+        _ = std::future::ready(()) => {}
+    }
+    assert_eq!(step.progress(true)["activeTool"], "get_current_time");
+    while frames.try_recv().is_ok() {}
+    let skipped = group::handle(&core, "group.step.skip",
+        &json!({"groupId":owner.sid,"stepId":"live-member","attemptId":"attempt-live"})).await.unwrap();
+    assert_eq!(skipped["skipped"], true);
+    // The pinned invocation has not been polled again. Both public surfaces
+    // must already show the cancellation without waiting for its guard.
+    let snapshot = running_step_values(&owner.sid, None, true);
+    assert_eq!(snapshot[0]["activeTool"], Value::Null);
+    assert_eq!(snapshot[0]["progressSeq"], 2);
+    assert_eq!(snapshot[0]["toolCallsCompleted"], 0);
+    let mut updates = Vec::new();
+    while let Ok(raw) = frames.try_recv() {
+        let frame: Value = serde_json::from_slice(&raw).unwrap();
+        if let Some(text) = frame["text"].as_str() {
+            let msg: Value = serde_json::from_str(text).unwrap();
+            if msg["params"]["type"] == "group.step.progress" {
+                updates.push(msg["params"]["data"].clone());
+            }
+        }
+    }
+    assert_eq!(updates.len(), 1);
+    assert_eq!(updates[0]["progressSeq"], 2);
+    assert!(updates[0]["activeTool"].is_null());
+    assert_eq!(updates[0]["toolCallsCompleted"], 0);
+    let _ = pending.await;
+    for request in [&call, &json!({"name":"group_work","input":{"action":"list"}})] {
+        let denied = binding.invoke(turn.clone(), &offered, request).await.unwrap();
+        assert_eq!(denied["content"][0]["text"], "本轮已结束或已提交。");
+    }
+    let end = step.progress(true);
+    assert_eq!(end["progressSeq"], 2);
+    assert_eq!(end["toolCallsCompleted"], 0);
+    assert!(end["activeTool"].is_null());
+    turn.finish();
+    owner.finish();
+}
+
 #[tokio::test]
 async fn ordinary_directed_member_receives_claim_notification() {
     let scratch = Scratch::new();
@@ -420,6 +537,15 @@ async fn ordinary_directed_member_receives_claim_notification() {
         .await
         .unwrap();
     assert!(has(&tools, "run_command"));
+    let work = tools["tools"].as_array().unwrap().iter()
+        .find(|item| item["name"] == "group_work").unwrap();
+    let description = work["description"].as_str().unwrap();
+    assert!(description.contains("普通轮直接回复"));
+    assert!(description.contains("反应轮用 group_react"));
+    let refused = guard.binding.call(&json!(5),
+        &json!({"name":"group_react","arguments":{"pass":false,"message":"结果"}})).await.unwrap();
+    assert_eq!(refused["content"][0]["text"], "普通轮不接受群聊提交。");
+    assert!(guard.decision().is_none());
     db(&core)
         .unwrap()
         .execute(
@@ -592,7 +718,9 @@ async fn claim_allows_write_and_command_without_relisting() {
     core.sidecar = std::env::var_os("ALIASAGENT_TEST_COMMAND_DLL")
         .unwrap()
         .into();
-    let turn = setup(&core);
+    let mut turn = setup(&core);
+    turn.lease["attemptId"] = json!("command-attempt");
+    turn.running = group::RunningStep::register(&core, &turn.sid, &turn).unwrap();
     let job = publish(&turn);
     let guard = register(&turn);
     let initial = guard
@@ -624,6 +752,16 @@ async fn claim_allows_write_and_command_without_relisting() {
         }
     }
     assert_eq!(std::fs::read_to_string(path).unwrap(), "same-turn-write");
+    let step = turn.running.as_ref().unwrap();
+    assert_eq!(step.progress(true)["toolCallsCompleted"], 3);
+    let failed = guard.binding.call(&json!(4),
+        &json!({"name":"run_command","arguments":{"command":"exit 7"}})).await.unwrap();
+    let body = failed["content"][0]["text"].as_str().unwrap();
+    assert!(body.contains("exit code: 7") || body.contains("\"exit_code\":7"), "{failed}");
+    let progress = step.progress(true);
+    assert_eq!(progress["toolCallsCompleted"], 4);
+    assert_eq!(progress["progressSeq"], 8);
+    assert!(progress["activeTool"].is_null());
     drop(guard);
     turn.finish();
     crate::native::tools::contexts::stop(&core).await.unwrap();

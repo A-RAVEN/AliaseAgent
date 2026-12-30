@@ -985,6 +985,16 @@ pub(super) fn record(c: &Connection, d: &Value, seq: i64) -> Result<Vec<Value>, 
         }
         c.execute("INSERT INTO delegations(id,source,member,client_key,fingerprint,operation,target,participant,target_send,trigger_seq,previous,status,created)
     VALUES(?,'@caller',?,?,?,'send',?,?,?,?,?,'accepted',?)",params![req,id,s("clientRequestId"),s("fingerprint"),s("groupId"),s("participantId"),s("clientSendId"),seq,s("previousRequestId"),now_ms()])?;
+        // Replace the trigger's ordinary caller label only for this new delegation.
+        c.execute(
+            "INSERT INTO history_labels(message, label, at_upgrade)
+             SELECT m.id, '应用外委托方（已获本群委托权限） '||e.name||' ['||e.id||']', 0
+             FROM messages m JOIN external_participants e ON e.target=m.session_id AND e.id=m.author
+             WHERE m.session_id=?1 AND m.seq=?2 AND e.id=?3
+               AND e.source='@caller' AND e.can_delegate=1 AND e.revoked IS NULL
+             ON CONFLICT(message) DO UPDATE SET label=excluded.label, at_upgrade=excluded.at_upgrade",
+            params![s("groupId"), seq, s("participantId")],
+        )?;
     }
     if let Some(recipient) = opt(d, "notifyParticipantId")? {
         if recipient==required(&a,"id")? || !c.query_row("SELECT EXISTS(SELECT 1 FROM external_participants WHERE id=? AND target=? AND revoked IS NULL AND can_read)",params![recipient,s("groupId")],|r|r.get::<_,bool>(0))?{return Err(invalid("请选择本群可接收通知的其他参与者"))}

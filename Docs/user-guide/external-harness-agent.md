@@ -145,9 +145,18 @@ Codex 不弹出人工审批窗口。每次启动或恢复会话，AliasAgent 只
 - `pass: false` + 非空 `message` ⇒ 公开 `message`。
 - `pass: false` + 空 `message` ⇒ 记 `empty` / `forced_empty`，不写公开行。
 - 交卷纪律与内置成员一致：非法调用会收到一行错误结果（可修正后重试）；turn 结束还没交卷，会追加一个输入恰为「请以 group_react 收尾。」的提醒 turn，**没有次数上限**，也不会因此记失败。
+- 本轮已合法交卷（`group_react` 或群主轮的 `group_route`）后再调其他工具，桥会直接返回「本轮已提交，无需再调用其他工具；如需后续操作请等待下一轮。」，不会修改工单或其他状态。
 - **群主合并轮**用 `group_route`（三字段 `{pass, message, members}`），不是 `group_react`；
   按轮类型校验：反应轮只收 `group_react`、群主轮只收 `group_route`，交错调用会收到一行
   `isError` 点名本轮该用哪个。详见上面「外部成员当群主」。
+
+## 实时阶段与工具进度
+
+外部成员干活期间，群聊「查看过程」、`group.chain.runningSteps`、`group.task.get.runningSteps` 与 `dev-group status` 会实时显示阶段与工具进度，均为无正文公共元数据：
+
+- 瞬态阶段（`starting`「正在启动外部执行器…」、`thread`「正在建立外部会话…」、`sending`「正在等待外部模型回复…」，以及 thread 丢失重建首轮的 `recovered`）在发 `external.phase` 的同时写入该步的阶段（`phase`/`phaseLabel`），重建首轮的 `recovered` 不会被首轮的 `sending` 覆写。
+- 实际执行的 MCP 工具（如 `group_work`、`run_command`）在通过全部鉴权与参数校验之后才开始显示为 `activeTool`，结束时清空并递增 `toolCallsCompleted`；未授权的前置拒调不闪现工具名也不计数，取消或异常中断立即清除工具名且不虚增计数。交卷工具 `group_react`/`group_route` 不计入工具次数。工具名只允许安全字符集，含路径、空格、控制字符或过长时折为通用文案，绝不外露参数、路径或正文。
+- 同时，投递给外部成员的公开消息作者标注（包括正常增量投递与 thread 丢失后的重建恢复）都优先读取 `history_labels`，逐条按原消息区分两类标签：来自正式委托的消息显示「应用外委托方（已获本群委托权限） <name> [<participantId>]」，来自普通外部发言的消息显示「应用外参与者（非用户授权） <name> [<participantId>]」，与内置成员看到的完全一致。
 
 ## 失败时看到什么
 

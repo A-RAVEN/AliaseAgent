@@ -22,6 +22,35 @@ export interface GroupActivity {
   status: keyof typeof activityStatusText;
 }
 
+/**
+ * 工具名白名单（与核心 `public_tool_name()` 同源）：只允许安全标识字符，
+ * 不含路径分隔符、空格、引号、控制字符或参数。
+ */
+const PUBLIC_TOOL_NAME = /^[a-zA-Z_][a-zA-Z0-9_.:-]{0,95}$/;
+
+/**
+ * 阶段 → 公开文案的完整白名单：与核心 `external.rs`（`starting`/`thread`/`sending`/`recovered`）
+ * 与 `group.rs`（`tool`）逐字一致。除这五条外不接受任何字符串，防止把自由文本当成阶段外露。
+ */
+const RUNNING_PHASE_LABELS: Record<string, string> = {
+  starting: '正在启动外部执行器…',
+  thread: '正在建立外部会话…',
+  sending: '正在等待外部模型回复…',
+  recovered: '原外部会话已失效，已新建会话并补喂近期可见记录',
+  tool: '正在执行工具',
+};
+
+/** 阶段白名单：核心只发这五个无正文阶段值。 */
+function publicPhase(value: unknown): string | null {
+  return typeof value === 'string' && Object.hasOwn(RUNNING_PHASE_LABELS, value) ? value : null;
+}
+
+/** 阶段文案：必须与已知阶段成对一致，否则置 null（宁可不显示，也不显示非白名单文本）。 */
+function publicPhaseLabel(phase: string | null, value: unknown): string | null {
+  if (!phase || typeof value !== 'string') return null;
+  return RUNNING_PHASE_LABELS[phase] === value ? value : null;
+}
+
 export function readGroupActivity(value: unknown): GroupActivity | null {
   if (!value || typeof value !== 'object') return null;
   const { id, memberId, runId, toolName, afterSeq, order, status } = value as Partial<GroupActivity>;
@@ -35,7 +64,7 @@ export function readGroupActivity(value: unknown): GroupActivity | null {
       ? { evidenceOrder: (value as GroupActivity).evidenceOrder } : {}),
     ...(typeof (value as GroupActivity).clientSendId === 'string'
       ? { clientSendId: (value as GroupActivity).clientSendId } : {}),
-    toolName: typeof toolName === 'string' && /^[a-zA-Z_][a-zA-Z0-9_.:-]{0,95}$/.test(toolName)
+    toolName: typeof toolName === 'string' && PUBLIC_TOOL_NAME.test(toolName)
       ? toolName : '工具调用',
   };
 }
@@ -73,6 +102,12 @@ export function readRunningStep(value: unknown): RunningStep | null {
   if (typeof raw.startedAt !== 'number' || !Number.isFinite(raw.startedAt)) return null;
   const count = (item: unknown) =>
     typeof item === 'number' && Number.isSafeInteger(item) && item >= 0 ? item : 0;
+  // 阶段与工具进度（阶段 Q1）：可选字段，先校验再使用，绝不相信任意字符串。
+  const progressSeq = typeof raw.progressSeq === 'number' && Number.isSafeInteger(raw.progressSeq)
+    && raw.progressSeq >= 0 ? raw.progressSeq : undefined;
+  const lastActivityAt = typeof raw.lastActivityAt === 'number' && Number.isSafeInteger(raw.lastActivityAt)
+    && raw.lastActivityAt >= 0 ? raw.lastActivityAt : undefined;
+  const phase = publicPhase(raw.phase);
   return {
     groupId: typeof raw.groupId === 'string' ? raw.groupId : undefined,
     clientSendId: typeof raw.clientSendId === 'string' ? raw.clientSendId : null,
@@ -87,7 +122,55 @@ export function readRunningStep(value: unknown): RunningStep | null {
     gatewayAttempts: count(raw.gatewayAttempts),
     lastCorrectionReason: typeof raw.lastCorrectionReason === 'string' ? raw.lastCorrectionReason : null,
     canSkip: raw.canSkip === true,
+    ...(progressSeq === undefined ? {} : { progressSeq }),
+    phase,
+    phaseLabel: publicPhaseLabel(phase, raw.phaseLabel),
+    activeTool: typeof raw.activeTool === 'string' && PUBLIC_TOOL_NAME.test(raw.activeTool)
+      ? raw.activeTool : null,
+    toolCallsCompleted: count(raw.toolCallsCompleted),
+    ...(lastActivityAt === undefined ? {} : { lastActivityAt }),
   };
+}
+
+/** 计数类字段取双方最大值；只有一方带该字段时保留那一方（老核心缺字段）。 */
+function maxCount(prior: number | undefined, next: number | undefined) {
+  if (prior === undefined) return next;
+  if (next === undefined) return prior;
+  return Math.max(prior, next);
+}
+
+/**
+ * 同一次尝试内两份进度快照的权威先后判定（阶段 Q1）。
+ *   - 双方都带 `progressSeq`：以严格递增的序号为权威，同序号以先到的为准；
+ *   - 任一方缺省（老核心或历史夹具）：回退比较
+ *     `(correctionsUsed, toolCallsCompleted, gatewayAttempts, lastActivityAt)`，严格大于才算推进。
+ */
+function runningProgressWins(step: RunningStep, prior: RunningStep): boolean {
+  if (step.progressSeq !== undefined && prior.progressSeq !== undefined) {
+    return step.progressSeq > prior.progressSeq;
+  }
+  const a = [step.correctionsUsed, step.toolCallsCompleted ?? 0, step.gatewayAttempts, step.lastActivityAt ?? 0];
+  const b = [prior.correctionsUsed, prior.toolCallsCompleted ?? 0, prior.gatewayAttempts, prior.lastActivityAt ?? 0];
+  for (let i = 0; i < a.length; i += 1) {
+    if (a[i] !== b[i]) return a[i] > b[i];
+  }
+  return false;
+}
+
+/**
+ * 该进度事件是否真的推进了进度（`App.tsx` 的 `runningSeen` 判定）。
+ * 外部执行器整轮 `gatewayAttempts` 停在 1 时，靠序号/工具计数/活动时间/阶段变化推进，
+ * 让并发群里其他成员的旧快照不能误删这个仍在跑的步。
+ */
+export function runningProgressAdvanced(prior: RunningStep, next: RunningStep): boolean {
+  return next.correctionsUsed > prior.correctionsUsed
+    || next.gatewayAttempts > prior.gatewayAttempts
+    || (next.toolCallsCompleted ?? 0) > (prior.toolCallsCompleted ?? 0)
+    || (next.progressSeq ?? 0) > (prior.progressSeq ?? 0)
+    || (next.lastActivityAt ?? 0) > (prior.lastActivityAt ?? 0)
+    || (next.phase ?? null) !== (prior.phase ?? null)
+    || (next.phaseLabel ?? null) !== (prior.phaseLabel ?? null)
+    || (next.activeTool ?? null) !== (prior.activeTool ?? null);
 }
 
 /**
@@ -95,27 +178,40 @@ export function readRunningStep(value: unknown): RunningStep | null {
  *   - 重试会用同一个 `stepId` 开新 `attemptId`：新尝试的 `startedAt` 更新，旧尝试的迟到事件
  *     不得把新尝试打回去（旧尝试由调用方在合并前按 `stepId:attemptId` 失效集过滤，
  *     时间戳相同也能分辨先后，见 `App.tsx` 的 `runningRetired`）；
- *   - 同一次尝试内：计数取最大值、`startedAt` 取最小、原因以计数更高的那次观测为准，
- *     旧事件里的非空原因不得覆盖新原因。
+ *   - 同一次尝试内（change `streamline-delegated-work-and-live-tool-progress` 阶段 Q1）：
+ *     双方都带 `progressSeq` 时以序号为权威序，缺省回退计数元组；计数取最大值、
+ *     `startedAt` 取最小，阶段/活跃工具/原因以胜出方为准，迟到旧事件绝不覆写新状态。
  */
 function mergeRunningRecord(prior: RunningStep, step: RunningStep): RunningStep {
   if (prior.attemptId !== step.attemptId) {
     return step.startedAt >= prior.startedAt ? step : prior;
   }
-  const incomingWins = step.correctionsUsed > prior.correctionsUsed
-    || (step.correctionsUsed === prior.correctionsUsed && step.gatewayAttempts > prior.gatewayAttempts);
-  const primary = incomingWins ? step : prior;
-  const secondary = incomingWins ? prior : step;
+  const primary = runningProgressWins(step, prior) ? step : prior;
+  const secondary = primary === step ? prior : step;
+  const progressSeq = maxCount(prior.progressSeq, step.progressSeq);
+  const lastActivityAt = maxCount(prior.lastActivityAt, step.lastActivityAt);
+  const elapsedMs = primary.elapsedMs ?? secondary.elapsedMs;
+  // 动态字段全部显式取自胜出方：禁止 `{ ...prior, ...step }` 把迟到的旧事件字段透传回来。
+  // `lastCorrectionReason` 也只取胜出方：胜出快照已清空（null）时不得被旧记录的旧原因补回。
   return {
-    ...prior,
-    ...step,
+    groupId: primary.groupId ?? secondary.groupId,
+    clientSendId: primary.clientSendId ?? secondary.clientSendId ?? null,
+    stepId: primary.stepId,
+    attemptId: primary.attemptId,
+    memberId: primary.memberId,
+    memberName: primary.memberName || secondary.memberName || primary.memberId,
     startedAt: Math.min(prior.startedAt, step.startedAt),
+    ...(elapsedMs === undefined ? {} : { elapsedMs }),
     correctionsUsed: Math.max(prior.correctionsUsed, step.correctionsUsed),
     gatewayAttempts: Math.max(prior.gatewayAttempts, step.gatewayAttempts),
-    lastCorrectionReason: primary.lastCorrectionReason ?? secondary.lastCorrectionReason ?? null,
+    lastCorrectionReason: primary.lastCorrectionReason ?? null,
     canSkip: primary.canSkip,
-    clientSendId: step.clientSendId ?? prior.clientSendId ?? null,
-    memberName: step.memberName || prior.memberName,
+    ...(progressSeq === undefined ? {} : { progressSeq }),
+    phase: primary.phase ?? null,
+    phaseLabel: primary.phaseLabel ?? null,
+    activeTool: primary.activeTool ?? null,
+    toolCallsCompleted: maxCount(prior.toolCallsCompleted, step.toolCallsCompleted) ?? 0,
+    ...(lastActivityAt === undefined ? {} : { lastActivityAt }),
   };
 }
 

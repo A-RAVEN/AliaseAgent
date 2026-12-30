@@ -95,7 +95,7 @@ impl Delivery {
             .or(last);
         // Project only the text and public image identifiers. Never read a
         // different member's private thought, tool input, or tool output.
-        let mut stmt=conn.prepare("SELECT m.seq,m.content,coalesce(g.name,CASE WHEN e.source='@caller' THEN '应用外参与者（非用户授权） '||e.name||' ['||e.id||']' ELSE '外部参与者 '||e.name END,m.author),m.attachments
+        let mut stmt=conn.prepare("SELECT m.seq,m.content,coalesce((SELECT label FROM history_labels WHERE message=m.id),g.name,CASE WHEN e.source='@caller' THEN '应用外参与者（非用户授权） '||e.name||' ['||e.id||']' ELSE '外部参与者 '||e.name END,m.author),m.attachments
             FROM messages m LEFT JOIN group_members g ON g.group_session_id=m.session_id AND g.id=m.author
             LEFT JOIN external_participants e ON e.target=m.session_id AND e.id=m.author
             WHERE m.session_id=?1 AND m.visibility='public' AND m.seq IS NOT NULL AND (?2 IS NULL OR m.seq<=?2)
@@ -328,6 +328,41 @@ mod tests {
         );
         assert_eq!(format_public("消息", None, &links), "消息");
         assert!(format_public("",None,&json!([{"id":"vid_1"}])).contains("video_id=vid_1"));
+    }
+
+    #[tokio::test]
+    async fn authorized_delegate_and_post_match_in_history_increment_and_recovery() {
+        use crate::native::chat::tests::{Scratch, tracked_group, work_turn};
+        let scratch = Scratch::new();
+        let core = crate::native::fixture::core(&scratch.0);
+        let sid = tracked_group(&core);
+        {
+            let c = db(&core).unwrap();
+            c.execute("INSERT INTO independent_callers VALUES('caller','甲',1,NULL)", []).unwrap();
+            c.execute("INSERT INTO external_participants(id,target,source,member,name,can_read,can_send,can_delegate,after_seq)
+                       VALUES('ext',?1,'@caller','caller','甲',1,1,1,0)", [&sid]).unwrap();
+        }
+        for action in ["delegate", "post"] {
+            let input = json!({"groupId":sid,"participantId":"ext","clientRequestId":action,"text":action});
+            let (d, _) = independent::prepare(&db(&core).unwrap(), "caller", action, &input).unwrap();
+            ledger::accept(&core, &sid, Some(action), &[], false, None, ledger::Target::External(None, &d)).unwrap();
+        }
+        let turn = work_turn(&core, &sid, "A");
+        let cfg = model::Config::load(&core, &sid, turn.member()).unwrap();
+        let live = Delivery::load(&turn, &cfg, &model::Attempt::default()).unwrap();
+        let c = db(&core).unwrap();
+        let history = model::projection::history_at(&c, &sid, turn.member(), None).unwrap();
+        let recovered = recovery_bootstrap(&c, &turn, None).unwrap();
+        for line in [
+            "应用外委托方（已获本群委托权限） 甲 [ext] 说：delegate",
+            "应用外参与者（非用户授权） 甲 [ext] 说：post",
+        ] {
+            assert!(history.iter().any(|row| row["content"] == line), "{history:?}");
+            assert!(live.increment.lines().any(|row| row == line), "{}", live.increment);
+            assert!(recovered.lines().any(|row| row == line), "{recovered}");
+        }
+        drop(c);
+        turn.finish();
     }
 
     #[tokio::test]

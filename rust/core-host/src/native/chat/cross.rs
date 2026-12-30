@@ -355,7 +355,9 @@ pub(super) fn decide(t: &Turn, p: &Value) -> Result<Vec<Value>, RpcError> {
     let stop=work::cancellation(&tx,required(p,"groupId")?,d["participantId"].as_str(),p)?;
     let msgs = work::external_action(&tx, &d, p)?;
     tx.commit()?;
-    if !msgs.is_empty() && let Some(sender)=stop {let _=sender.send(true);}
+    if !msgs.is_empty() && let Some(turn) = stop {
+        turn.cancel(&t.core);
+    }
     Ok(msgs)
 }
 pub(super) fn supervise(core: Core, sid: String, id: String) {

@@ -659,3 +659,10 @@
 
 - **WHEN** 客户端调用 `template.list`（含 `includeLocalCodex: true` 或 `includeLocalAntigravity: true`）或在模板页新建选择 Codex/Antigravity 执行方式的模板
 - **THEN** 对应 `executionTargets[].recommendedTools` 包含当前运行时可用的 `read_file`、`write_file`、`edit_file`、`run_command` 等基础编码工具，且模板工具说明准确提示群聊桥接关系；用户取消勾选某工具后保存仍以用户选择为准
+
+### S-50d79f8b4b8f7cd1.fe36035fc75ed736 外部成员实时阶段与工具调用同步反映在 `runningSteps` 且交卷后重复调用给出明确引导
+
+**外部成员投递尊重 `history_labels` 且阶段/工具进度同步至活跃步骤** · 主规格
+
+- **WHEN** 外部 Codex 成员起跑并依次经历 `starting`/`thread`/`sending`（或 `recovered`）阶段、通过 MCP 桥执行 `group_work(claim)` 与 `run_command`，随后先调用 `group_react` 合法交卷再尝试调用 `group_work`
+- **THEN** `runningSteps` 与 `group.step.progress` 实时反映阶段、`activeTool` 与递增的 `toolCallsCompleted`（不含任何工具参数或私有正文；重建首轮 `recovered` 不被 `"sending"` 覆写），工具结束即清空 `activeTool`；交卷后的重复 `group_work` 调用返回包含 `本轮已提交` 与明确收尾引导的错误文本且不修改工单状态

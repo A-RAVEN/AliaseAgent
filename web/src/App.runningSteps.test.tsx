@@ -582,6 +582,57 @@ it('审查复现 3：同一 step 同一 startedAt 的旧尝试迟到事件与旧
   expect(app.skipRequests()[0].params).toEqual({ groupId: gid, stepId: 's-x', attemptId: 'att-2' });
 });
 
+it('外部成员整轮 gatewayAttempts=1 时，工具进度推进保护在途步不被旧/空快照误删（阶段 Q1）', async () => {
+  const gid = 'g-tool-progress';
+  const app = await openRaceGroup(gid);
+  const base = Date.now() - 5000;
+  // Codex 整轮只有一次 turn/start：gatewayAttempts 恒为 1，只靠序号与工具计数推进。
+  const codex = (extra: Record<string, unknown>) => ({
+    sessionId: gid, groupId: gid, memberId: 'm-b', type: 'group.step.progress',
+    data: {
+      groupId: gid, clientSendId: 'send-1', stepId: 's-b', attemptId: 'a-b',
+      memberId: 'm-b', memberName: '乙', startedAt: base, elapsedMs: 1000,
+      correctionsUsed: 0, gatewayAttempts: 1, lastCorrectionReason: null, canSkip: true,
+      ...extra,
+    },
+  });
+  await act(async () => {
+    app.notify('agent.event', codex({ progressSeq: 1, phase: 'tool', phaseLabel: '正在执行工具',
+      activeTool: 'run_command', toolCallsCompleted: 0, lastActivityAt: base + 100 }));
+  });
+  await openProcessRow();
+  expect(screen.getByTestId('group-running-steps').textContent).toContain('正在执行 run_command');
+
+  // 并发快照（空）在请求期间到达：期间工具完成一次，步必须保留。
+  app.setDefer(true);
+  await act(async () => { app.notify('agent.event', app.event('group.step.changed')); });
+  await waitFor(() => expect(app.queued.length).toBeGreaterThan(0));
+  await act(async () => {
+    app.notify('agent.event', codex({ progressSeq: 2, phase: 'tool', phaseLabel: '正在执行工具',
+      activeTool: 'read_file', toolCallsCompleted: 1, lastActivityAt: base + 200 }));
+  });
+  app.setChain({ groupId: gid, sessionId: gid, status: 'running', steps: [], runningSteps: [] });
+  await app.flushChain();
+  app.setDefer(false);
+  expect(activeStepKeys()).toEqual(['s-b/a-b']);
+  expect(screen.getByTestId('group-running-steps').textContent).toContain('正在执行 read_file');
+  expect(screen.getByTestId('group-running-steps').textContent).toContain('已完成 1 次工具');
+
+  // 工具结束回显基底阶段后，迟到的旧工具事件不得把已清空的 activeTool 盖回去。
+  await act(async () => {
+    app.notify('agent.event', codex({ progressSeq: 3, phase: 'sending', phaseLabel: '正在等待外部模型回复…',
+      activeTool: null, toolCallsCompleted: 2, lastActivityAt: base + 300 }));
+    app.notify('agent.event', codex({ progressSeq: 2, phase: 'tool', phaseLabel: '正在执行工具',
+      activeTool: 'run_command', toolCallsCompleted: 1, lastActivityAt: base + 200 }));
+  });
+  await act(async () => { await Promise.resolve(); });
+  const text = screen.getByTestId('group-running-steps').textContent ?? '';
+  expect(text).toContain('正在等待外部模型回复…');
+  expect(text).not.toContain('正在执行 run_command');
+  expect(text).toContain('已完成 2 次工具');
+  expect(screen.getByTestId('group-process').textContent).toContain('乙 正在等待外部模型回复…');
+});
+
 it.each([
   { scenario: '重复 B1 不遮挡快照中的 B2', event: 'B1', count: 0, snapshot: 'B2' },
   { scenario: 'B1 计数增加后仍接收更晚的 B2', event: 'B1', count: 1, snapshot: 'B2' },

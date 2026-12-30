@@ -165,6 +165,52 @@ async fn history_isolation_mentions_and_replay() {
     assert!(invoke(&core, "a", "whoami", &json!({})).await.is_err());
 }
 #[tokio::test]
+async fn delegation_label_survives_revocation_and_never_applies_to_posts() {
+    let tmp = Scratch::new();
+    let core = fixture::core(&tmp.0);
+    let sid = tracked_group(&core);
+    db(&core).unwrap().execute(
+        "INSERT INTO independent_callers VALUES('a','one',1,NULL),('b','two',1,NULL)", [],
+    ).unwrap();
+    let a = grant(&core, &sid, "a", true).await;
+    let b = store::handle(&core, "group.participant.grant",
+        &json!({"groupId":sid,"callerId":"b","read":true,"send":true,"delegate":false}))
+        .await.unwrap().unwrap()["participantId"].clone();
+    let request = |id: &Value, key: &str| {
+        json!({"groupId":sid,"participantId":id,"clientRequestId":key,"text":key})
+    };
+    let (d, _) = prepare(&db(&core).unwrap(), "a", "delegate", &request(&a, "go")).unwrap();
+    ledger::accept(&core, &sid, Some("go"), &[], false, None, ledger::Target::External(None, &d)).unwrap();
+    for caller in ["a", "b"] {
+        invoke(&core, caller, "post", &json!({"groupId":sid,"text":caller,"clientRequestId":"post"}))
+            .await.unwrap();
+    }
+    let labels = || {
+        let c = db(&core).unwrap();
+        c.prepare("SELECT h.label,h.at_upgrade FROM messages m JOIN history_labels h ON h.message=m.id
+                   WHERE m.session_id=?1 AND m.author IN (?2,?3) ORDER BY m.seq")
+            .unwrap().query_map(params![sid,a.as_str(),b.as_str()], |row| {
+                Ok((row.get::<_, String>(0)?, row.get::<_, i64>(1)?))
+            }).unwrap().collect::<Result<Vec<_>, _>>().unwrap()
+    };
+    let expected = vec![
+        (format!("应用外委托方（已获本群委托权限） one [{}]", a.as_str().unwrap()), 0),
+        (format!("应用外参与者（非用户授权） one [{}]", a.as_str().unwrap()), 0),
+        (format!("应用外参与者（非用户授权） two [{}]", b.as_str().unwrap()), 0),
+    ];
+    assert_eq!(labels(), expected);
+    assert!(prepare(&db(&core).unwrap(), "b", "delegate", &request(&b, "no")).is_err());
+    let next = request(&a, "next");
+    let (pending, _) = prepare(&db(&core).unwrap(), "a", "delegate", &next).unwrap();
+    store::handle(&core, "group.participant.revoke", &json!({"groupId":sid,"participantId":a}))
+        .await.unwrap().unwrap();
+    assert!(prepare(&db(&core).unwrap(), "a", "delegate", &next).is_err());
+    assert!(ledger::accept(&core, &sid, Some("next"), &[], false, None,
+        ledger::Target::External(None, &pending)).is_err());
+    assert_eq!(labels(), expected);
+}
+
+#[tokio::test]
 async fn delegation_lifetime_and_followup() {
     let tmp = Scratch::new();
     let core = fixture::core(&tmp.0);

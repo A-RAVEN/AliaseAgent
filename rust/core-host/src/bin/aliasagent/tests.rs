@@ -1074,6 +1074,8 @@ fn dev_group_status_report_diagnostics_and_resolve_hint() {
             "stepId": "S-live", "attemptId": "A-live", "memberId": "m-coder",
             "memberName": "编码员", "correctionsUsed": 2, "gatewayAttempts": 3,
             "startedAt": 1000, "elapsedMs": 1500,
+            "progressSeq": 11, "phase": "tool", "phaseLabel": "正在执行工具",
+            "activeTool": "run_command", "toolCallsCompleted": 2, "lastActivityAt": 2400,
             "lastCorrectionReason": "成员未按约定提交本轮回复", "canSkip": true
         }],
         "steps": [{"memberId":"m-coder"},{"memberId":"m-reviewer"}]
@@ -1142,6 +1144,18 @@ fn dev_group_status_report_diagnostics_and_resolve_hint() {
         report["runningSteps"][0]["lastCorrectionReason"],
         "成员未按约定提交本轮回复"
     );
+    assert_eq!(report["runningSteps"], chain["runningSteps"]);
+    let old_step = json!({"stepId":"S-old","attemptId":"A-old","gatewayAttempts":1});
+    let old = dev_group::build_status_report(&dev_group::StatusReportInput {
+        group: "g1",
+        chain: &json!({"status":"running","runningSteps":[old_step]}),
+        work_list: &json!({"work":[]}),
+        work_details: &[],
+        requested_request_id: None,
+        delegation: None,
+        task: None,
+    });
+    assert_eq!(old["runningSteps"], json!([old_step]));
     // A chain from an older core without runningSteps still reports an empty list.
     let legacy_chain = json!({"status":"idle","rounds":0,"triggerSeq":0,"steps":[]});
     let legacy = dev_group::build_status_report(&dev_group::StatusReportInput {

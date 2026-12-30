@@ -1723,6 +1723,18 @@ async fn dispatch(turn: &Turn, cfg: &Config, call: &Value) -> RpcResult {
     }
 }
 
+// Keep the existing error code and message. The structured marker survives
+// nested committed() calls without classifying errors by their display text.
+fn interrupted_tool_error(message: impl Into<String>) -> RpcError {
+    failed(message).with_data(json!({"toolInterrupted":true}))
+}
+
+pub(super) fn tool_interrupted(outcome: &RpcResult) -> bool {
+    outcome.as_ref().is_err_and(|err| {
+        err.data.as_ref().is_some_and(|data| data["toolInterrupted"] == true)
+    })
+}
+
 /// A write that already acquired its commit right must outlive a dropped
 /// HTTP/MCP waiter. The final cancellation check precedes the first poll of
 /// the write. After that point the actual result determines the tool status.
@@ -1735,7 +1747,7 @@ where
         .effects
         .clone()
         .try_read_owned()
-        .map_err(|_| failed("工具已停止接收请求"))?;
+        .map_err(|_| interrupted_tool_error("工具已停止接收请求"))?;
     let task = turn.clone();
     tokio::spawn(async move {
         let _permission = permission;
@@ -1743,7 +1755,7 @@ where
         start(task).await
     })
     .await
-    .map_err(|e| failed(format!("工具任务中断：{e}")))?
+    .map_err(|e| interrupted_tool_error(format!("工具任务中断：{e}")))?
 }
 
 const READ_ONLY: [&str; 10] = [
@@ -2070,7 +2082,9 @@ fn query_results(turn:&Turn,calls:&[Value])->Result<Vec<Value>,RpcError>{
     let list=usize::from(calls[0]["name"]!="group_work");
     let read=1-list;
     record_dispatch(turn,&calls[list])?;
+    let guard = turn.begin_step_tool("group_work");
     let first=work::manage(turn,&calls[list]);
+    guard.finish(&first);
     let ok=first.is_ok();
     let mut saved=vec![Value::Null;2];
     saved[list]=deliver(turn,calls[list].clone(),first)?;
@@ -2079,7 +2093,10 @@ fn query_results(turn:&Turn,calls:&[Value])->Result<Vec<Value>,RpcError>{
     let next=match ready {
         Ok(()) => {
             record_dispatch(turn,&calls[read])?;
-            speech::call(turn,&calls[read])
+            let guard = turn.begin_step_tool("group_read");
+            let result = speech::call(turn,&calls[read]);
+            guard.finish(&result);
+            result
         }
         Err(error) => {
             history::event(turn,"tool.refused",&json!({"id":calls[read]["id"],
@@ -2484,6 +2501,7 @@ pub(super) async fn execute(
             }
             let is_control = structured && call["name"] == ctl;
             record_dispatch(turn,&call)?;
+            let guard = (!is_control).then(|| turn.begin_step_tool(call["name"].as_str().unwrap_or_default()));
             let output = if turn.speech.is_some()
                 && matches!(call["name"].as_str(), Some("group_send" | "group_read"))
             {
@@ -2604,6 +2622,9 @@ pub(super) async fn execute(
                     result
                 }
             };
+            if let Some(guard) = guard {
+                guard.finish(&output);
+            }
             saved.push(deliver(turn, call, output)?);
             // 本步已成功写盘/起后台命令，或已释放/完成/撤回工单：不再轻拉回。
             if saved.last().is_some_and(mutating_or_release) {
@@ -2682,7 +2703,9 @@ async fn run_parallel_readonly(
 ) -> Result<(), RpcError> {
     let outputs = futures_util::future::join_all(calls.iter().map(|call| async {
         record_dispatch(turn, call)?;
+        let guard = turn.begin_step_tool(required(call, "name")?);
         let result = tool(turn, cfg, call).await;
+        guard.finish(&result);
         let value = match &result {
             Ok(r) => r.clone(),
             Err(e) => json!({"ok":false,"error":e.message}),
@@ -4220,6 +4243,9 @@ mod dispatch_tests {
         let sid=tracked_group(&core);
         let mut t=work_turn(&core,&sid,"A");
         t.lease["mode"]=json!("owner");
+        t.lease["stepId"] = json!("query");
+        t.lease["attemptId"] = json!("pair");
+        t.running = group::RunningStep::register(&core, &sid, &t).unwrap();
         let cfg=Config::load(&core,&sid,Some("A")).unwrap();
         let solo=&cfg.members[..1];
         let call = json!({"name":"group_route","input":{"message":"这是结果"}});
@@ -4250,6 +4276,10 @@ mod dispatch_tests {
             if reverse {pair.reverse()}
             assert!(refused_catalog(&t,&cfg,&Attempt::default(),&defs,&mut pair).unwrap().is_none());
             let results=query_results(&t,&pair).unwrap();
+            let progress = t.running.as_ref().unwrap().progress(true);
+            assert_eq!(progress["toolCallsCompleted"], if reverse { 4 } else { 2 });
+            assert_eq!(progress["progressSeq"], if reverse { 8 } else { 4 });
+            assert!(progress["activeTool"].is_null());
             assert_eq!(results.len(),2);
             let page=history::read(&core,&json!({"sessionId":sid,"memberId":"A","limit":100})).unwrap();
             assert_eq!(page["unresolved"],0);
@@ -4277,11 +4307,45 @@ mod dispatch_tests {
     }
 
     #[tokio::test]
+    async fn interrupted_committed_task_clears_tool_without_counting_business_failure_twice() {
+        let scratch = Scratch::new();
+        let core = crate::native::fixture::core(&scratch.0);
+        let sid = tracked_group(&core);
+        let mut turn = work_turn(&core, &sid, "A");
+        turn.lease["stepId"] = json!("interrupted");
+        turn.lease["attemptId"] = json!("attempt");
+        turn.running = group::RunningStep::register(&core, &sid, &turn).unwrap();
+        let step = turn.running.as_ref().unwrap();
+        let guard = turn.begin_step_tool("read_file");
+        let interrupted = committed(&turn, |task| async move {
+            committed(&task, |_| async { panic!("injected tool interruption") }).await
+        }).await;
+        assert!(tool_interrupted(&interrupted));
+        assert!(!turn.cancelled());
+        guard.finish(&interrupted);
+        let progress = step.progress(true);
+        assert!(progress["activeTool"].is_null());
+        assert_eq!(progress["progressSeq"], 2);
+        assert_eq!(progress["toolCallsCompleted"], 0);
+
+        // A business error with identical wording cannot forge the internal marker.
+        let message = interrupted.unwrap_err().message;
+        let guard = turn.begin_step_tool("read_file");
+        let returned = committed(&turn, |_| async move { Err(failed(message)) }).await;
+        guard.finish(&returned);
+        assert_eq!(step.progress(true)["toolCallsCompleted"], 1);
+        turn.finish();
+    }
+
+    #[tokio::test]
     async fn parallel_readonly_batch_partial_failure_leaves_zero_unresolved_for_siblings() {
         let root = Scratch::new();
         let core = crate::native::fixture::core(&root.0);
         let sid = tracked_group(&core);
-        let turn = work_turn(&core, &sid, "A");
+        let mut turn = work_turn(&core, &sid, "A");
+        turn.lease["stepId"] = json!("parallel");
+        turn.lease["attemptId"] = json!("batch");
+        turn.running = group::RunningStep::register(&core, &sid, &turn).unwrap();
         let cfg = Config::load(&core, &sid, Some("A")).unwrap();
         let mut calls = [
             json!({"id":"par-fail-1","name":"get_current_time","toolName":"get_current_time","input":{},"runId":turn.run_id}),
@@ -4296,6 +4360,10 @@ mod dispatch_tests {
         let mut saved = vec![];
         let err = run_parallel_readonly(&turn, &cfg, &mut calls, &mut saved).await.unwrap_err();
         assert!(err.message.contains("simulated first sibling failure"));
+        let progress = turn.running.as_ref().unwrap().progress(true);
+        assert_eq!(progress["progressSeq"], 4);
+        assert_eq!(progress["toolCallsCompleted"], 2);
+        assert!(progress["activeTool"].is_null());
         db(&core).unwrap().execute_batch("DROP TRIGGER fail_first_output;").unwrap();
         assert_eq!(saved.len(), 1);
         assert_eq!(saved[0]["id"], "par-ok-2");

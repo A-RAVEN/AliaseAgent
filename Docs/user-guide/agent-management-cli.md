@@ -288,7 +288,7 @@ $sendId = [guid]::NewGuid().ToString()
 
 `task status` 读取一次。暂时查不到会返回 `unknown`，进程退出 0。`task wait` 默认等待 60 秒，会继续查询尚未落库的回执。任务正常结束时退出 0；全员 pass 时公开交付为空。退出 5 表示到期，可凭原 ID 续查。退出 6 表示任务失败、取消、中断、尚未起跑就被下一次触发取代，或旧回执缺少判断本次任务所需的证据。部分成员失败时，响应保留其他成员的公开交付。退出 2、3、4 分别表示输入、连接或身份、RPC 错误；旧核心缺少新方法时可在错误里看到方法名。
 
-从结果中的 `routingDecisions`、`steps`、`toolSummaries` 和 `publicMessages` 核对实际交付。如果 `nextCursor` 有值，将它作为 `cursor` 与原群 ID、发送 ID 一起传给 `call group.task.get` 读取下一页。成员步骤明确支持重试时，调用 `group.step.retry` 后可用原发送 ID 再次等待。任务查询的 `runningSteps` 列出当前活跃成员步（`stepId`/`attemptId`/`memberName`/`correctionsUsed`/`gatewayAttempts`/`elapsedMs`/脱敏 `lastCorrectionReason`/`canSkip`）；卡住的单个成员步可用本机 `call group.step.skip {groupId, stepId, attemptId}` 跳过，只取消那一步，其他成员继续，已发布的公开过程发言与最终回复保留，尚无汇报且无在途或结果未知审计（`work_audit` 的 `started`/`unknown`）的独占正式工作退回 `open`。结束暂停步前，从 `group.chain.steps` 核对同一 `attemptId` 的 `reasonCode=protocol_corrections_exhausted` 和 `canEnd=true`，再用 `group.step.end`。配对移动端只能查看。原发送回执可用 `send.status` 查询。
+从结果中的 `routingDecisions`、`steps`、`toolSummaries` 和 `publicMessages` 核对实际交付。如果 `nextCursor` 有值，将它作为 `cursor` 与原群 ID、发送 ID 一起传给 `call group.task.get` 读取下一页。成员步骤明确支持重试时，调用 `group.step.retry` 后可用原发送 ID 再次等待。任务查询的 `runningSteps` 列出当前活跃成员步（`stepId`/`attemptId`/`memberName`/`correctionsUsed`/`gatewayAttempts`/`elapsedMs`/脱敏 `lastCorrectionReason`/`canSkip`），并带无正文的阶段与工具进度（`progressSeq` 单调递增序号、`phase`/`phaseLabel`、`activeTool`、`toolCallsCompleted`、`lastActivityAt`；老核心不返回这六项）；卡住的单个成员步可用本机 `call group.step.skip {groupId, stepId, attemptId}` 跳过，只取消那一步，其他成员继续，已发布的公开过程发言与最终回复保留，尚无汇报且无在途或结果未知审计（`work_audit` 的 `started`/`unknown`）的独占正式工作退回 `open`。结束暂停步前，从 `group.chain.steps` 核对同一 `attemptId` 的 `reasonCode=protocol_corrections_exhausted` 和 `canEnd=true`，再用 `group.step.end`。配对移动端只能查看。原发送回执可用 `send.status` 查询。
 
 重放跳过请求时保留原 `groupId`、`stepId` 和 `attemptId`。即使新链已经开始，原步骤的跳过记录仍会返回 `alreadySkipped=true`。只传成员标识会定位该成员当前的步骤。若回执报告清理失败，请排除故障，在归档前调用 `group.work.list` 重试。隔离成功时，正常结束的成员保留正式认领。隔离登记也失败时，若能确认原执行已终止，仅该工作失败，其他成员和请求继续。无法确认终止时群内调度停止，结算前逐一撤销或停用受影响的旧授权。无需重启，排除故障后再次查询清单即可重试撤销。已取消的自动工作保留取消原因，失败工作不自动重开。若公开回复已落库但确认失败，先核对原件及回执，避免重复发送。若 `group.work.resolve` 返回 `work_cleanup_pending`，先查清单完成清理，核实原操作已停止后再核销。重复查询不会释放后来认领的工作。归档期间查询只读，旧版遗留记录需恢复群后再处理。
 
@@ -580,6 +580,8 @@ $env:ALIASAGENT_CALLER = $registration.callerId
 
 同名群按 whoami 的结果用 groupId 替代 group。read 只读公开文字，可传 afterSeq 翻页、requestId 限定本人的请求。post 用 canNotify 中的 participantId 作为 notifyParticipantId 点名，不请求本群回复。delegate 需要发言和委托权限。新委托回执中的 `deadline` 为 `null`，没有固定执行时限。历史回执保留原值。退出事件等待不会取消工作。断线重试用原键和相同参数，只取原回执。追问使用新键及 previousRequestId。显式 `participant receipt` 支持传 `clientRequestId` 或服务端 `requestId`（至少提供其一；同时提供两者时须指向同一条回执），并始终限定在当前未撤销的参与 ID 范围内；在调用者拥有 `can_read` 权限时附带只读公开 `delivery.{publicSeqs, works}` 摘要（严守 `historyAfterSeq` 且不含私有工具正文）。返回的 `clientRequestId` 为表内真实键值，不随入参回显。events 返回引用，不含正文，读取后保存 cursor，下次原样传回，按 Ctrl+C 停止等待。旧游标重放仍返回原事件 ID。
 
+**模型上下文里的作者标注**：已获本群 `delegate` 权限的未撤销调用者发起正式 `participant delegate` 时，这条消息在写入的同一事务里就把不可变作者标注写成「应用外委托方（已获本群委托权限） <name> [<participantId>]」，内置模型投影、外部执行器实时投递与 thread 重建恢复三路一致，群主可据此直接在本群权限内派工。普通 `participant post` 与未获委托权限的调用者保持一致，仍严标为「应用外参与者（非用户授权） <name> [<participantId>]」，不作用户授权。撤销或改名都不会改写已落库的历史标注；撤权后新委托会被拒绝，改名本身不撤权（后续新消息按当时授权与名称标注）。外部调用者始终以外部身份出现，从不冒充本机用户。
+
 ### 外部编程 Agent 组合命令（`dev-group`）
 
 `dev-group` 共 **6 个子命令**：`open`、`list`、`delegate-wait`、`wait`、`status`、`summary`（均为本机管理 CLI 的客户端组合命令，不新增核心 RPC）：
@@ -588,7 +590,7 @@ $env:ALIASAGENT_CALLER = $registration.callerId
 - `list`：按工作区过滤并列出既有开发群。
 - `delegate-wait`：按 `ALIASAGENT_CALLER` 以真实外部作者身份委托并等待交付（默认超时 `60000` 毫秒）；正文用 `--text 内容`、`--text -`（标准输入至 EOF）或 `--text-file 路径`（UTF-8 文件，可带 BOM）三选一且严格互斥。
 - `wait`：`--group G --request-id K` 纯只读续等既有委托，`K` 可传 `clientRequestId` 或服务端 `requestId`（先按 `clientRequestId` 查，仅核心返回 `-32602` +「找不到这条回执」时回退按 `requestId` 重查一次，回填规范双 ID）。
-- `status`：`--group G [--request-id K] [--send-id S]` 纯只读输出群链状态、顶层 `runningSteps`（活跃成员步的 `stepId`/`memberName`/`correctionsUsed`/`elapsedMs`/脱敏原因与 `canSkip`）、工单与重启阻塞诊断（`restartBlocked` / `hasUnknownOperation` 与标准 `group.work.resolve` `{groupId, id, requestId}` 模板）。
+- `status`：`--group G [--request-id K] [--send-id S]` 纯只读输出群链状态、顶层 `runningSteps`（活跃成员步的 `stepId`/`memberName`/`correctionsUsed`/`elapsedMs`/脱敏原因与 `canSkip`，以及 `progressSeq`/`phase`/`phaseLabel`/`activeTool`/`toolCallsCompleted`/`lastActivityAt`）、工单与重启阻塞诊断（`restartBlocked` / `hasUnknownOperation` 与标准 `group.work.resolve` `{groupId, id, requestId}` 模板）。
 - `summary`：读取正式工作与公开交付汇总。
 
 ```powershell

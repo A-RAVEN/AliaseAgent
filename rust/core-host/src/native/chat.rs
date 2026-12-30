@@ -113,9 +113,20 @@ fn event(core: &Core, sid: &str, group: bool, member: Option<&str>, kind: &str, 
     core.notify("agent.event", envelope);
 }
 
+#[derive(Clone)]
 struct ActiveTurn {
     request: Option<String>,
     stop: watch::Sender<bool>,
+    step: std::sync::Weak<group::RunningStep>,
+}
+impl ActiveTurn {
+    fn cancel(&self, core: &Core) {
+        if let Some(step) = self.step.upgrade() {
+            step.cancel(core);
+        } else {
+            self.stop.send_replace(true);
+        }
+    }
 }
 impl std::ops::Deref for ActiveTurn {
     type Target = watch::Sender<bool>;
@@ -138,6 +149,16 @@ struct Slot {
     chain: AsyncMutex<group::Chain>,
 }
 impl Slot {
+    fn cancel_active(&self, core: &Core, member: Option<&str>) {
+        // Capture the actual turns. Never hold the registry lock while broadcasting.
+        let turns: Vec<_> = self.active.lock().unwrap().iter()
+            .filter(|(id, _)| member.is_none_or(|target| target == id.as_str()))
+            .map(|(_, active)| active.clone())
+            .collect();
+        for turn in turns {
+            turn.cancel(core);
+        }
+    }
     fn enter(&self) -> Result<OwnedRwLockReadGuard<()>, RpcError> {
         self.writes
             .clone()
@@ -268,9 +289,7 @@ pub async fn drain(core: &Core, id: &str) -> Result<OwnedRwLockWriteGuard<()>, R
     if is_group(&*db(core)?, id)? {
         group::cancel(core, id, None).await?;
     }
-    for active in state.active.lock().unwrap().values() {
-        let _ = active.send(true);
-    }
+    state.cancel_active(core, None);
     for list in [&state.idle_folds, &state.started_folds] {
         for sender in list.lock().unwrap().values() {
             let _ = sender.send(true);
@@ -350,6 +369,33 @@ struct Turn {
     delegated_by: Option<Arc<Turn>>,
     running: Option<Arc<group::RunningStep>>,
 }
+struct StepToolGuard<'a> {
+    turn: &'a Turn,
+    id: Option<u64>,
+    completed: bool,
+}
+
+impl StepToolGuard<'_> {
+    fn complete(mut self) {
+        self.completed = true;
+    }
+    fn finish(self, outcome: &RpcResult) {
+        // A returned business error (including a nonzero exit code) is a
+        // completed call. A failed task join did not return a tool result.
+        if !model::tool_interrupted(outcome) {
+            self.complete();
+        }
+    }
+}
+
+impl Drop for StepToolGuard<'_> {
+    fn drop(&mut self) {
+        if let (Some(step), Some(id)) = (&self.turn.running, self.id) {
+            step.tool_end(&self.turn.core, id, self.completed && !self.turn.cancelled());
+        }
+    }
+}
+
 impl Turn {
     fn begin(core: &Core, sid: &str, lease: Value) -> Result<Self, RpcError> {
         let state = slot(sid);
@@ -367,6 +413,7 @@ impl Turn {
             active.insert(key, ActiveTurn {
                 request: lease["requestId"].as_str().map(str::to_owned),
                 stop: tx,
+                step: Default::default(),
             });
             active.len()
         };
@@ -442,8 +489,16 @@ impl Turn {
     fn skipped(&self) -> bool {
         self.running.as_ref().is_some_and(|step| step.skipped())
     }
-    /// Body-free live progress for this member step. Only counts, ids, the
-    /// display name and a whitelisted public reason ever leave the core.
+    fn step_phase(&self, phase: &'static str, label: &'static str) {
+        if let Some(step) = &self.running {
+            step.set_phase(&self.core, phase, label);
+        }
+    }
+    fn begin_step_tool(&self, name: &str) -> StepToolGuard<'_> {
+        let id = self.running.as_ref().and_then(|step| step.tool_start(&self.core, name));
+        StepToolGuard { turn: self, id, completed: false }
+    }
+    /// Only public metadata leaves the core, never tool inputs or results.
     fn step_progress(&self) {
         if let Some(step) = &self.running {
             self.event("group.step.progress", step.progress(true));
@@ -451,14 +506,12 @@ impl Turn {
     }
     fn step_request(&self) {
         if let Some(step) = &self.running {
-            step.gateway_attempt();
-            self.step_progress();
+            step.gateway_attempt(&self.core);
         }
     }
     fn step_correction(&self, raw: &str) {
         if let Some(step) = &self.running {
-            step.correction(raw);
-            self.step_progress();
+            step.correction(&self.core, raw);
         }
     }
     fn finish(&self) {

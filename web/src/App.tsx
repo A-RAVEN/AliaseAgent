@@ -60,7 +60,7 @@ import { UserAvatarBlock } from './components/UserAvatarBlock';
 import type { AvatarData } from './components/Avatar';
 import { GroupView, type GroupComposerDraft } from './group/GroupView';
 import { mergeMemberToolEvent, removePersistedMemberTools, type MemberLiveTool } from './group/memberPrivate';
-import { currentJobs, mergeGroupActivities, mergeRunningSteps, mergeWorkEvents, readRunningStep, reconcileRunningSteps, type GroupActivity, type WorkRecord } from './group/activity';
+import { currentJobs, mergeGroupActivities, mergeRunningSteps, mergeWorkEvents, readRunningStep, reconcileRunningSteps, runningProgressAdvanced, type GroupActivity, type WorkRecord } from './group/activity';
 import { RefreshLane, SnapshotQueue, invalidateRunning } from './group/refresh';
 import {
   splitGroupMessages,
@@ -1324,8 +1324,10 @@ export default function App() {
             return;
           }
           const prior = runningActive.current.find((item) => runningKey(item) === key);
-          if (!prior || merged.correctionsUsed > prior.correctionsUsed
-            || merged.gatewayAttempts > prior.gatewayAttempts) {
+          // 推进判定（阶段 Q1）：除纠正/新请求计数外，序号、工具计数、活动时间与阶段变化
+          // 都算推进。Codex 整轮 `gatewayAttempts` 停在 1 时，并发群里其他成员触发的
+          // 旧/空 `group.chain` 快照不能误删这个在途外部步。
+          if (!prior || runningProgressAdvanced(prior, merged)) {
             runningCounter.current += 1;
             runningSeen.current.set(key, runningCounter.current);
           }

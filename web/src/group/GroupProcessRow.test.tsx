@@ -4,7 +4,7 @@ import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, expect, it, vi } from 'vitest';
 import type { CoreClient, RunningStep } from '../protocol';
 import type { ProcessRow } from './activity';
-import { mergeRunningSteps, orphanRunningSteps, readRunningStep, reconcileRunningSteps, runningStepsOfSend } from './activity';
+import { mergeRunningSteps, orphanRunningSteps, readRunningStep, reconcileRunningSteps, runningProgressAdvanced, runningStepsOfSend } from './activity';
 import { GroupProcessRow, GroupRunningStepsBar } from './GroupProcessRow';
 
 afterEach(() => {
@@ -236,6 +236,191 @@ it('主行与展开详情的跳过入口指向同一步', async () => {
   expect(screen.getByTestId('group-skip-step').getAttribute('title')).toContain('乙');
   await act(async () => { fireEvent.click(detail); await Promise.resolve(); await Promise.resolve(); });
   expect(request).toHaveBeenCalledWith('group.step.skip', { groupId: 'g-1', stepId: 's-b', attemptId: 'a-b' });
+});
+
+it('readRunningStep 校验并脱敏阶段与工具进度字段（阶段 Q1）', () => {
+  const full = readRunningStep({
+    groupId: 'g-1', clientSendId: 'send-1', stepId: 's-1', attemptId: 'a-1',
+    memberId: 'm-1', memberName: '甲', startedAt: 1000, correctionsUsed: 0, gatewayAttempts: 1,
+    canSkip: true, progressSeq: 7, phase: 'tool', phaseLabel: '正在执行工具',
+    activeTool: 'run_command', toolCallsCompleted: 3, lastActivityAt: 1500,
+  });
+  expect(full?.progressSeq).toBe(7);
+  expect(full?.phase).toBe('tool');
+  expect(full?.phaseLabel).toBe('正在执行工具');
+  expect(full?.activeTool).toBe('run_command');
+  expect(full?.toolCallsCompleted).toBe(3);
+  expect(full?.lastActivityAt).toBe(1500);
+
+  // 路径、参数、控制字符、越界值一律不信任：非法工具名与非法阶段置 null。
+  const dirty = readRunningStep({
+    stepId: 's-1', memberId: 'm-1', startedAt: 1000, canSkip: true,
+    progressSeq: -1, phase: 'C:\\Windows\\system32', phaseLabel: '执行 C:/secret',
+    activeTool: 'run_command --token=abc', toolCallsCompleted: -5, lastActivityAt: 'now',
+  });
+  expect(dirty?.progressSeq).toBeUndefined();
+  expect(dirty?.phase).toBeNull();
+  expect(dirty?.phaseLabel).toBeNull();
+  expect(dirty?.activeTool).toBeNull();
+  expect(dirty?.toolCallsCompleted).toBe(0);
+  expect(dirty?.lastActivityAt).toBeUndefined();
+
+  // 老核心不返回新字段：保持旧形状，不伪造阶段或工具计数。
+  const legacy = readRunningStep({ stepId: 's-2', memberId: 'm-2', startedAt: 2000, canSkip: true,
+    correctionsUsed: 1, gatewayAttempts: 2 });
+  expect(legacy?.phase).toBeNull();
+  expect(legacy?.phaseLabel).toBeNull();
+  expect(legacy?.activeTool).toBeNull();
+  expect(legacy?.toolCallsCompleted).toBe(0);
+  expect(legacy?.progressSeq).toBeUndefined();
+});
+
+it('阶段文案只接受核心五种公开文案，recovered 保持原样，正文与错配一律丢弃', () => {
+  const recovered = readRunningStep({
+    stepId: 's-1', memberId: 'm-1', startedAt: 1000, canSkip: true,
+    phase: 'recovered', phaseLabel: '原外部会话已失效，已新建会话并补喂近期可见记录',
+    progressSeq: 4, toolCallsCompleted: 0, lastActivityAt: 1_700_000_000_000,
+  });
+  expect(recovered?.phase).toBe('recovered');
+  expect(recovered?.phaseLabel).toBe('原外部会话已失效，已新建会话并补喂近期可见记录');
+  expect(recovered?.lastActivityAt).toBe(1_700_000_000_000);
+
+  // 任意短正文不得被当成阶段文案显示。
+  expect(readRunningStep({ stepId: 's', memberId: 'm', startedAt: 1, canSkip: true,
+    phase: 'thread', phaseLabel: '请帮我删掉这个文件' })?.phaseLabel).toBeNull();
+  // 阶段与文案必须成对一致。
+  expect(readRunningStep({ stepId: 's', memberId: 'm', startedAt: 1, canSkip: true,
+    phase: 'thread', phaseLabel: '正在执行工具' })?.phaseLabel).toBeNull();
+  // 只有文案、没有已知阶段时也不显示。
+  expect(readRunningStep({ stepId: 's', memberId: 'm', startedAt: 1, canSkip: true,
+    phaseLabel: '正在执行工具' })?.phaseLabel).toBeNull();
+  // 五种公开文案本身全部通过。
+  for (const [phase, label] of [
+    ['starting', '正在启动外部执行器…'],
+    ['thread', '正在建立外部会话…'],
+    ['sending', '正在等待外部模型回复…'],
+    ['recovered', '原外部会话已失效，已新建会话并补喂近期可见记录'],
+    ['tool', '正在执行工具'],
+  ]) {
+    expect(readRunningStep({ stepId: 's', memberId: 'm', startedAt: 1, canSkip: true,
+      phase, phaseLabel: label })?.phaseLabel).toBe(label);
+  }
+
+  // lastActivityAt 只接受非负安全整数。
+  for (const bad of [-1, 1.5, Number.MAX_SAFE_INTEGER + 1, '1700000000000']) {
+    expect(readRunningStep({ stepId: 's', memberId: 'm', startedAt: 1, canSkip: true,
+      lastActivityAt: bad })?.lastActivityAt).toBeUndefined();
+  }
+});
+
+it('胜出快照清空的原因与身份字段不被迟到旧记录补回或覆盖', () => {
+  const cleared = stepOf({ progressSeq: 9, phase: 'sending', phaseLabel: '正在等待外部模型回复…',
+    activeTool: null, toolCallsCompleted: 2, lastActivityAt: 3000, gatewayAttempts: 1,
+    correctionsUsed: 1, lastCorrectionReason: null, memberName: '甲（群内改名）', clientSendId: 'send-2' });
+  const stale = stepOf({ progressSeq: 6, lastCorrectionReason: '成员未按约定提交本轮回复',
+    gatewayAttempts: 1, correctionsUsed: 1, memberName: '甲', clientSendId: 'send-1' });
+  const late = mergeRunningSteps([cleared], [stale]);
+  expect(late[0].lastCorrectionReason).toBeNull();
+  expect(late[0].memberName).toBe('甲（群内改名）');
+  expect(late[0].clientSendId).toBe('send-2');
+  // 新事件先到、后到的仍是旧记录：同样不把原因写回，身份字段也不退回旧值。
+  const outOfOrder = mergeRunningSteps([stale], [cleared]);
+  expect(outOfOrder[0].lastCorrectionReason).toBeNull();
+  expect(outOfOrder[0].memberName).toBe('甲（群内改名）');
+  expect(outOfOrder[0].clientSendId).toBe('send-2');
+  // 新尝试仍按 startedAt 取代旧尝试。
+  expect(mergeRunningSteps([stale], [stepOf({ attemptId: 'a-2', startedAt: 2_000_000 })])[0].attemptId).toBe('a-2');
+});
+
+it('同尝试内以 progressSeq 为权威序：迟到旧事件不覆盖新阶段与已清空的 activeTool', () => {
+  const newer = stepOf({ progressSeq: 8, phase: 'tool', phaseLabel: '正在执行工具',
+    activeTool: 'run_command', toolCallsCompleted: 3, lastActivityAt: 2000, gatewayAttempts: 1 });
+  const stale = stepOf({ progressSeq: 5, phase: 'sending', phaseLabel: '正在等待外部模型回复…',
+    activeTool: null, toolCallsCompleted: 1, lastActivityAt: 1200, gatewayAttempts: 1 });
+  const kept = mergeRunningSteps([newer], [stale]);
+  expect(kept).toHaveLength(1);
+  expect(kept[0].progressSeq).toBe(8);
+  expect(kept[0].phase).toBe('tool');
+  expect(kept[0].activeTool).toBe('run_command');
+  expect(kept[0].toolCallsCompleted).toBe(3);
+  expect(kept[0].lastActivityAt).toBe(2000);
+
+  // 新事件把工具清空、回显基底阶段后，迟到的旧工具事件不得把它盖回去。
+  const finished = stepOf({ progressSeq: 9, phase: 'sending', phaseLabel: '正在等待外部模型回复…',
+    activeTool: null, toolCallsCompleted: 4, lastActivityAt: 2600, gatewayAttempts: 1 });
+  const late = mergeRunningSteps([finished], [newer]);
+  expect(late[0].progressSeq).toBe(9);
+  expect(late[0].phase).toBe('sending');
+  expect(late[0].phaseLabel).toBe('正在等待外部模型回复…');
+  expect(late[0].activeTool).toBeNull();
+  expect(late[0].toolCallsCompleted).toBe(4);
+
+  // 序号更高的一方胜出。
+  const advanced = mergeRunningSteps([newer], [finished]);
+  expect(advanced[0].progressSeq).toBe(9);
+  expect(advanced[0].activeTool).toBeNull();
+  expect(advanced[0].phaseLabel).toBe('正在等待外部模型回复…');
+});
+
+it('老核心缺 progressSeq 时回退计数元组比较，gatewayAttempts 不变也能按工具计数与活动时间推进', () => {
+  const prior = stepOf({ gatewayAttempts: 1, toolCallsCompleted: 1, lastActivityAt: 1000 });
+  const next = stepOf({ gatewayAttempts: 1, toolCallsCompleted: 2, lastActivityAt: 2000,
+    phase: 'tool', phaseLabel: '正在执行工具', activeTool: 'read_file' });
+  const merged = mergeRunningSteps([prior], [next]);
+  expect(merged[0].activeTool).toBe('read_file');
+  expect(merged[0].phaseLabel).toBe('正在执行工具');
+  expect(merged[0].toolCallsCompleted).toBe(2);
+  expect(merged[0].gatewayAttempts).toBe(1);
+  expect(runningProgressAdvanced(prior, merged[0])).toBe(true);
+  // 旧事件后到：合并结果不变，不算推进。
+  const kept = mergeRunningSteps([next], [prior]);
+  expect(kept[0].activeTool).toBe('read_file');
+  expect(runningProgressAdvanced(next, kept[0])).toBe(false);
+  // 只有 lastActivityAt 推进也算推进（阶段切换会更新它）。
+  const ticked = stepOf({ gatewayAttempts: 1, toolCallsCompleted: 2, lastActivityAt: 3000,
+    phase: 'tool', phaseLabel: '正在执行工具', activeTool: 'read_file' });
+  expect(runningProgressAdvanced(merged[0], ticked)).toBe(true);
+  // 完全重复的事件不算推进。
+  expect(runningProgressAdvanced(merged[0], merged[0])).toBe(false);
+});
+
+it('过程行、展开列表展示阶段、活跃工具与已完成工具次数', async () => {
+  const start = Date.now() - 24_000;
+  const request = vi.fn(async (method: string) => method === 'group.task.get'
+    ? { groupId: 'g-1', clientSendId: 'send-1', nextCursor: null, workEvents: [], toolSummaries: [], steps: [], publicMessages: [], routingDecisions: [] }
+    : { ok: true });
+  const step = stepOf({ startedAt: start, gatewayAttempts: 1, progressSeq: 4,
+    phase: 'tool', phaseLabel: '正在执行工具', activeTool: 'run_command',
+    toolCallsCompleted: 3, lastActivityAt: start + 20_000 });
+  renderRow({ client: { request } as unknown as CoreClient, runningSteps: [step] });
+  const process = screen.getByTestId('group-process').textContent ?? '';
+  // 主行用“正在执行 <工具>”取代“正在处理”，且未满 10 秒也显示进度。
+  expect(process).toContain('甲 正在执行 run_command');
+  expect(process).not.toContain('甲 正在处理');
+  const progress = screen.getByTestId('group-process-progress').textContent ?? '';
+  expect(progress).toContain('已完成 3 次工具');
+  expect(progress).toMatch(/已耗时 2[3-9]s/);
+  expect(progress).not.toContain('run_command');
+
+  fireEvent.click(screen.getByRole('button', { name: /查看过程/ }));
+  const list = await screen.findByTestId('group-running-steps');
+  expect(list.textContent).toContain('甲 · 请求 1 次 · 纠正 0 次 · 已耗时');
+  expect(list.textContent).toContain('正在执行 run_command · 已完成 3 次工具');
+});
+
+it('无新字段时状态条与过程行保持原有精确文案；只有基底阶段时显示阶段文案', () => {
+  vi.useFakeTimers();
+  vi.setSystemTime(1_005_000);
+  const legacy = stepOf({ startedAt: 1_000_000, gatewayAttempts: 1 });
+  const view = render(<GroupRunningStepsBar steps={[legacy]} groupId="g-1"
+    client={{ request: vi.fn(async () => ({})) } as unknown as CoreClient} memberName={(id) => id} />);
+  expect(screen.getByTestId('group-running-steps-bar').textContent).toContain('甲 · 正在处理 · 已耗时 5s · 请求 1 次');
+
+  const phased = stepOf({ startedAt: 1_000_000, gatewayAttempts: 1, progressSeq: 3,
+    phase: 'thread', phaseLabel: '正在建立外部会话…', activeTool: null, toolCallsCompleted: 0, lastActivityAt: 1_002_000 });
+  view.rerender(<GroupRunningStepsBar steps={[phased]} groupId="g-1"
+    client={{ request: vi.fn(async () => ({})) } as unknown as CoreClient} memberName={(id) => id} />);
+  expect(screen.getByTestId('group-running-steps-bar').textContent).toContain('甲 · 正在建立外部会话… · 已耗时 5s');
 });
 
 it('runningSteps 解析丢弃缺字段记录，乱序旧事件不回退计数与开始时间', () => {

@@ -1208,6 +1208,22 @@ export interface RunningStep {
   lastCorrectionReason?: string | null;
   /** 本机可跳过；配对移动端恒为 false。 */
   canSkip: boolean;
+  /**
+   * 单调递增进度序号（change `streamline-delegated-work-and-live-tool-progress` 阶段 Q1）：
+   * 每次阶段切换、工具起止、纠正与新请求都 +1，用于同 `attemptId` 内的权威单调合并。
+   * 老核心不返回该字段。
+   */
+  progressSeq?: number;
+  /** 基底或当前阶段：`starting`/`thread`/`sending`/`recovered`/`tool`（无正文公共元数据）。 */
+  phase?: string | null;
+  /** 阶段短中文公共文案；永不含参数、路径或正文。 */
+  phaseLabel?: string | null;
+  /** 正在执行的工具名（仅安全字符集，绝不带参数与路径）；无工具在途时为 null。 */
+  activeTool?: string | null;
+  /** 本步内已正常完成的工具调用次数（取消中断不计数）。 */
+  toolCallsCompleted?: number;
+  /** 最近一次进度变更时核心时钟的毫秒时间戳。 */
+  lastActivityAt?: number;
 }
 
 /** `group.step.skip` 的结果（仅本机控制；重复跳过幂等）。 */

@@ -115,6 +115,7 @@ $OutputEncoding = [System.Text.UTF8Encoding]::new($false)
 - 默认等待超时为 `60000` 毫秒（与 `task wait` 的 60 秒默认口径一致），可通过 `--timeout-ms` 调整。
 - 使用 `ALIASAGENT_CALLER`（或 `--caller-id`）通过受限参与者通道提交 `participant delegate`，内部静默轮询无正文的 `participant events`（CLI 等待全程至多在 stderr 打印 1 次等待提示，不随轮询重复刷屏），最后调用显式 `participant receipt`（持 `can_read` 时附带只读公开 `delivery.{publicSeqs, works}` 摘要）和 `participant read` 组装单个结构化 JSON 返回；输出的 `clientRequestId` 与 `requestId` 均为回执中的规范值。
 - 退出码保持统一口径：`0` 完成、`2` 输入错误、`3` 连接或身份错误、`4` RPC 拒绝、`5` 等待超时、`6` 任务失败/取消。
+- 正式委托在模型上下文里标注为「应用外委托方（已获本群委托权限） <name> [<participantId>]」（仅当调用者在该群持有 `delegate` 且未被撤销），群主可据此直接派工而无需二次确认；同一调用者的 `participant post` 仍严格标注为「应用外参与者（非用户授权） <name> [<participantId>]」。
 
 ### 超时后只读续等既有委托（`dev-group wait`）
 
@@ -139,7 +140,7 @@ $OutputEncoding = [System.Text.UTF8Encoding]::new($false)
 ```
 
 - 纯只读聚合命令（`--group G [--request-id K] [--send-id S]`），零写入、不放宽重启安全边界：依次调用 `group.chain`（链状态/轮数/触发序号/停止原因/运行中成员/`runningSteps`/步骤计数）、`group.work.list`（全量工单与 `pendingDirectOperations[]`）、仅对含 `operations.started > 0` 或 `operations.unknown > 0` 的工单按需调用 `group.work.get`、可选的 `group.delegation.get`（`--request-id` 先按 `requestId` 查，未命中再以 `{"sourceGroupId":"@caller","clientRequestId":K}` 回退并在客户端按 `groupId` 筛选，设置了 `ALIASAGENT_CALLER` 时优先匹配 `callerId`）与按 `nextCursor` 翻页的 `group.task.get`（`pageSize: 100`，安全上限 20 页，达上限时在 `task.truncated` 标 `true`）。
-- **顶层 `report.runningSteps`**：直接从 `group.chain.runningSteps` 透出当前活跃成员步（`stepId`/`attemptId`/`memberId`/`memberName`/`correctionsUsed`/`gatewayAttempts`/`startedAt`/`elapsedMs`/脱敏 `lastCorrectionReason`/`canSkip`），无需另查 `group.list` 即可定位卡顿步骤并用返回的 `stepId` 调用 `aliasagent call group.step.skip`。旧核心没有该字段时输出空数组。
+- **顶层 `report.runningSteps`**：直接从 `group.chain.runningSteps` 透出当前活跃成员步（`stepId`/`attemptId`/`memberId`/`memberName`/`correctionsUsed`/`gatewayAttempts`/`startedAt`/`elapsedMs`/脱敏 `lastCorrectionReason`/`canSkip`，以及无正文的 `progressSeq`/`phase`/`phaseLabel`/`activeTool`/`toolCallsCompleted`/`lastActivityAt`），无需另查 `group.list` 即可定位卡顿步骤并用返回的 `stepId` 调用 `aliasagent call group.step.skip`。旧核心没有该字段时输出空数组，缺新六项时按老格式输出。
 - 返回结构化 JSON：
 
 ```json
@@ -159,7 +160,13 @@ $OutputEncoding = [System.Text.UTF8Encoding]::new($false)
       "correctionsUsed": 2,
       "gatewayAttempts": 3,
       "lastCorrectionReason": "成员未按约定提交本轮回复",
-      "canSkip": true
+      "canSkip": true,
+      "progressSeq": 12,
+      "phase": "tool",
+      "phaseLabel": "正在执行工具",
+      "activeTool": "run_command",
+      "toolCallsCompleted": 4,
+      "lastActivityAt": 1700000002400
     }
   ],
   "works": [

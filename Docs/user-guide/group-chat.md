@@ -56,7 +56,7 @@
 
 群主可以连续发布多项任务，指定接手人。群主自己接手时也要等下一次发言机会才能认领。仅说“我来做”不会获得权限。
 
-成员汇报后继续持有任务。要改动时直接说“请接着改”，由群主安排原负责人续做。本人放弃后，其他人可以认领同一个任务。群主可以直接完成或撤回。撤回会中止后续操作，已经写入的文件或已发生的费用可能保留。
+成员汇报后继续持有任务。要改动时直接说“请接着改”，由群主安排原负责人续做。本人放弃后，其他人可以认领同一个任务。只有群主可以完成或撤回：执行成员做完后直接用 `group_react` 汇报结果，由群主核实后结单；非群主调用 `complete`/`withdraw` 会被拒绝并返回这条指引。撤回会中止后续操作，已经写入的文件或已发生的费用可能保留。
 
 管理员可以通过 CLI 将群的调查豁免清单设为空，只保留必要的沟通和工作管理。详见[工作授权与工具接入](../group-work-authorization.md)。
 
@@ -209,7 +209,9 @@
 
 ### 成员运行中查看进度与跳过卡住的成员
 
-成员在跑自己的那一轮时，原问题的「查看过程」会实时显示当前成员、已用耗时和自动纠正次数（有纠正或耗时达到 10 秒时直接在主行显示）。没有工具调用、只是反复重交回复也会出现这一行，不会因缺工具卡片而看不到进度。
+成员在跑自己的那一轮时，原问题的「查看过程」会实时显示当前成员、已用耗时和自动纠正次数（有纠正、耗时达到 10 秒、显示了当前阶段或正在执行的工具、或已完成至少一次工具时，直接在主行显示）。没有工具调用、只是反复重交回复也会出现这一行，不会因缺工具卡片而看不到进度。
+
+- 成员执行期间还会显示当前阶段（如「正在建立外部会话…」「正在等待外部模型回复…」）、正在执行的工具名（如「正在执行 run_command」）和已完成工具次数（如「已完成 3 次工具」）。工具结束或步骤被取消时工具名立即消失，取消中断不计入已完成次数。阶段与工具名只含公有元数据，不含工具参数、本地路径或消息正文。
 
 - 桌面端在过程行旁（以及展开后的每个并发成员行）提供「跳过该成员」：只结束这一个成员当前这一步，其他同时运行的成员继续完成，已经发出的公开回复保留。
 - 被跳过的成员显示为「已由用户跳过」。已发出的公开发言和最终回复会保留。尚无汇报且没有在途或结果未知审计的独占正式工作会回到「待认领」。
@@ -368,7 +370,7 @@
 | `group.step.retry` | `{groupId, stepId, attemptId}` | 从原成员的暂停步骤继续，返回最新群反应链快照。重复提交同一尝试只执行一次。 |
 | `group.step.end` | `{groupId, stepId, attemptId}` | 结束本次纠正并返回最新群反应链快照，保留其他成员的结果。 |
 | `group.step.skip` | `{groupId, stepId?, memberId?, attemptId?}` | **仅本机**控制：跳过单个运行中的成员步（`stepId` 与 `memberId` 至少传其一），立刻返回 `{ok: true, skipped: true, stepId, attemptId, memberId}`。跳过仅针对目标步，其他并发成员继续。若撤销和隔离登记都失败，核心仅终止相应工作，失败工作不会自动重开。无法确认安全终止时停止整链并报错。授权清理成功后，该步尚无汇报且没有在途或结果未知审计（`work_audit` 的 `started`/`unknown`）的独占正式工作退回「待认领」；已发布的公开过程发言与最终回复保留，跳过不改写也不删除公开原件；步骤记 `status = "cancelled"`、`reasonCode = "user_skipped"`。已暂停步引导改用 `group.step.end`；跨链重放须提供原 `groupId`、`stepId`、`attemptId`，命中已跳过记录返回 `alreadySkipped: true`；已完成步不篡改；归档群与配对移动端被拒 |
-| `group.chain` | `groupId` | 当前 / 最近一条链的只读状态：`groupId` / `sessionId` / `status` / `triggerSeq` / `rounds` / `stopReason` / `error` / `runningMemberIds` / `runningSteps` / `steps` / `routingDecisions`。`status ∈ {idle, running, completed, cancelled, failed}`；`stopReason ∈ {all_passed, round_cap, cancelled, failed, no_members, work_failed, member_failed, user_skipped}`（运行中为 null；`user_skipped` = 活跃步均由用户跳过）；`error` 为字符串或 null（`failed` 时非空且含可归因文本，`completed` / `cancelled` 为 null）；`runningMemberIds` 是当前在途成员 id 数组（并行组可多个、空数组 = 无人在跑）；`runningSteps` 是活跃成员步实时进度数组（`stepId`/`attemptId`/`memberId`/`memberName`/`startedAt`/`elapsedMs`/`correctionsUsed`/`gatewayAttempts`/脱敏 `lastCorrectionReason`/`canSkip`，配对移动端 `canSkip` 恒为 false）；`routingDecisions` 是本次链的群主路由决策数组（未走路由 = 空数组，每项 `{triggerSeq, ownerMemberId, selectedMemberIds, fallback, reason, model, inputTokens, outputTokens}`）；核心重启后为 `idle` |
+| `group.chain` | `groupId` | 当前 / 最近一条链的只读状态：`groupId` / `sessionId` / `status` / `triggerSeq` / `rounds` / `stopReason` / `error` / `runningMemberIds` / `runningSteps` / `steps` / `routingDecisions`。`status ∈ {idle, running, completed, cancelled, failed}`；`stopReason ∈ {all_passed, round_cap, cancelled, failed, no_members, work_failed, member_failed, user_skipped}`（运行中为 null；`user_skipped` = 活跃步均由用户跳过）；`error` 为字符串或 null（`failed` 时非空且含可归因文本，`completed` / `cancelled` 为 null）；`runningMemberIds` 是当前在途成员 id 数组（并行组可多个、空数组 = 无人在跑）；`runningSteps` 是活跃成员步实时进度数组（`stepId`/`attemptId`/`memberId`/`memberName`/`startedAt`/`elapsedMs`/`correctionsUsed`/`gatewayAttempts`/脱敏 `lastCorrectionReason`/`canSkip`，以及无正文的 `progressSeq`/`phase`/`phaseLabel`/`activeTool`/`toolCallsCompleted`/`lastActivityAt`；配对移动端 `canSkip` 恒为 false）；`routingDecisions` 是本次链的群主路由决策数组（未走路由 = 空数组，每项 `{triggerSeq, ownerMemberId, selectedMemberIds, fallback, reason, model, inputTokens, outputTokens}`）；核心重启后为 `idle` |
 | `group.list` | — | 全部组 + 每组成员清单（id / 显示名 / 模板 / `removedAt` / 「overrides」 / 「effective」）；组项另带 `commonNotes`（群公告）、`reactionsEnabled`、`maxRounds`、`parallelEnabled`、`ownerMemberId`（群主成员 id 或 null）、`busy`（布尔）、`runningMemberId`（`runningMemberIds` 首元素或 null）、`runningMemberIds`（在途成员 id 数组）与 `workspace`（组的工作路径设置值，字符串或 null） |
 | `group.delete` | `groupId` | 删组：成员 / 消息 / 摘要随外键级联删除（先停反应链、再取消并销毁成员实例） |
 | `group.member.add` | `groupId` / 「name」 / `templateName` / `overrides?` | 加成员（重名或空名可归因拒绝） |
@@ -384,7 +386,7 @@
 | --- | --- |
 | `session.list` | 每项带 「kind」（「single」 / 「group」）、`reactionsEnabled`、`maxRounds`（整数或 null）、`parallelEnabled`（布尔）、`workspace`（工作路径设置值，字符串或 null）与 「overrides」（会话级覆盖层，可空） |
 | `message.query` | 每条消息带 `author`（稳定成员 id，用户消息为 「null」）与 `visibility`（`public` / `private-to-author`）；分页语义不变 |
-| `agent.event` | 成员运行产生的组事件在 `sessionId` 之外带 `groupId` 与 `memberId`；**组服务自己写入的用户消息只带 `groupId`**（没有成员可归，不伪造 memberId）；链进入终态时发 `group.chain.completed`（本 change 唯一新增的事件类型）；`forced_pass` / `forced_empty` **不走** `turn.failed`；成员步启动/发新请求/触发纠正时另发无正文的 `group.step.progress`（带 `runningSteps` 同形字段与 `canSkip`），Web 过程行据此实时显示纠正次数与耗时 |
+| `agent.event` | 成员运行产生的组事件在 `sessionId` 之外带 `groupId` 与 `memberId`；**组服务自己写入的用户消息只带 `groupId`**（没有成员可归，不伪造 memberId）；链进入终态时发 `group.chain.completed`（本 change 唯一新增的事件类型）；`forced_pass` / `forced_empty` **不走** `turn.failed`；成员步启动、阶段切换（`starting`/`thread`/`sending`/`recovered`，外部成员同步自 `external.phase`）、非交卷工具开始与结束、发新请求与触发自动纠正时另发无正文的 `group.step.progress`（带 `runningSteps` 同形字段与 `canSkip`），Web 过程行据此实时显示纠正次数、耗时、当前阶段与工具进度 |
 | `agent.cancel` | 组会话按组路由：链运行中停整条链并**清空排队**，回包带 `reactionChainStopped`；带 `memberId` 取消排队成员 ⇒ `cancelled: false` + `reactionChainStopped: true`（不谎报 cancelled）；没有链时「该组当前没有成员在运行」 |**`reactions_enabled`、`max_reaction_rounds` 与 `parallel_enabled` 不是 `config.json` 键**：它们是 `sessions` 表的列（组级持久属性），`configuration.md` 里没有它们，也不该有。
 
 ## 已知限制

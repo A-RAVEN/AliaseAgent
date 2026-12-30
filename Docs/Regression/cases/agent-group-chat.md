@@ -2847,6 +2847,13 @@
 - **WHEN** 规则文件超过模型窗口 10% 派生预算，或 `workspace/AGENTS.md` 为指向仓根外文件的符号链接
 - **THEN** 超预算文件按 UTF-8 字符边界截断并附文件路径提示（元数据标 `truncated`），符号链接逃逸文件被拒绝加载（元数据标 `skipped`），会话不中断。
 
+### S-5c8aacd866df5a96.c1fa261f0d18a7b5 外部与内置成员执行工具期间实时外露阶段、活跃工具名与完成计数
+
+**活跃成员步实时重试进度广播与单成员人工跳过控制** · 主规格
+
+- **WHEN** 外部 Codex 成员或内置网关成员在单步执行中依次经历启动/会话阶段并执行多个非交卷工具（含单轮 `gatewayAttempts = 1` 的外部多工具调用），随后某工具完成或步骤被取消
+- **THEN** 核心经控制通道实时广播无正文 `group.step.progress` 并在 `group.chain`、`group.task.get` 与 `dev-group status` 的 `runningSteps` 返回最新 `phase`、`phaseLabel`、`activeTool`（脱敏工具名、不含参数与路径）、递增的 `toolCallsCompleted` 与 `lastActivityAt`；工具结束或步骤取消时 `activeTool` 立即清空且取消中断不虚增 `toolCallsCompleted`；Web 端按单调序更新并在过程行与运行条显示当前阶段/工具与已完成次数
+
 ### S-a1b205ca728d7bfb.d07fe947a99460c7 运行中多次自动纠正实时外露脱敏进度
 
 **活跃成员步实时重试进度广播与单成员人工跳过控制** · 主规格
@@ -2937,3 +2944,10 @@
 
 - **WHEN** `parallelEnabled = false` 的串行群中，请求 A 的被选成员「乙」仍在途，用户发送不带 `@群主` 的请求 B
 - **THEN** 请求 B 的群主合并轮 MUST 继续等待请求 A 完整结束后才起跑，与原有串行语义一致
+
+### S-76f01baf9eb85b43.f3f59c1ab68fa3b4 非群主误调 `complete` 或 `withdraw` 收到清晰角色指引
+
+**工单收尾角色边界在工具描述与服务端拒绝文本中保持一致清晰** · 主规格
+
+- **WHEN** 非群主群成员在活跃工单期间调用 `group_work(action="complete")` 或 `group_work(action="withdraw")`
+- **THEN** 服务端拒绝执行并返回包含 `work_role_denied` 与「仅群主可执行 complete/withdraw，请直接用 group_react 汇报结果，由群主核实结单」指引的错误，工单状态不被修改

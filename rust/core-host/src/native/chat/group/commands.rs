@@ -517,6 +517,17 @@ mod tests {
         std::fs::remove_dir_all(root).unwrap();
     }
 
+    // Claim resolves the runner's live template before granting command access.
+    #[cfg(windows)]
+    fn command_config() -> Value {
+        json!({
+            "version":1,
+            "providers":{"P":{"api_key":"test","base_url":"https://example.invalid/v1",
+                "models":[{"id":"m","context_window":128000}]}},
+            "agent_types":{"general":{"provider":"P","model":"m","tools":["run_command"]}}
+        })
+    }
+
     #[cfg(windows)]
     #[tokio::test]
     #[ignore = "requires the matching locally built DLL"]
@@ -528,7 +539,9 @@ mod tests {
             let (mut core, _frames) = crate::native::fixture::with_pipe(&root);
             core.sidecar =
                 std::path::PathBuf::from(std::env::var_os("ALIASAGENT_TEST_COMMAND_DLL").unwrap());
-            let old = json!({"version":1,"providers":{},"unknown":"keep","agent_types":{"legacy":{"provider":"none","model":"test","command_max_timeout_ms":2,"command_timeout_ms":1}}});
+            let mut old = command_config();
+            old["unknown"] = json!("keep");
+            old["agent_types"]["legacy"] = json!({"provider":"none","model":"test","command_max_timeout_ms":2,"command_timeout_ms":1});
             std::fs::write(&core.config, old.to_string()).unwrap();
             let cfg = store::handle(&core, "config.get", &json!({}))
                 .await
@@ -630,12 +643,11 @@ mod tests {
             let (mut core, _frames) = crate::native::fixture::with_pipe(&root);
             core.sidecar =
                 std::path::PathBuf::from(std::env::var_os("ALIASAGENT_TEST_COMMAND_DLL").unwrap());
+            std::fs::write(&core.config, command_config().to_string()).unwrap();
             let sid = tracked_group(&core);
             let mut turn = work_turn(&core, &sid, "A");
             publish_then_claim(&turn, "take", "test");
             turn.work_execution = work::snapshot(&turn).unwrap();
-            std::fs::write(&core.config,json!({"version":1,"providers":{"P":{"api_key":"test","base_url":"https://example.invalid/v1",
-                "models":[{"id":"m","context_window":128000}]}},"agent_types":{"general":{"provider":"P","model":"m","tools":["run_command"]}}}).to_string()).unwrap();
             let mut cfg = model::Config {
                 percentage_defaults: vec![],
                 compaction: Ok(None),

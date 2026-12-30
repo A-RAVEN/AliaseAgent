@@ -321,7 +321,8 @@ async fn open_thread(
     })
 }
 
-pub(super) fn emit_phase(turn: &Turn, phase: &str, label: &str) {
+pub(super) fn emit_phase(turn: &Turn, phase: &'static str, label: &'static str) {
+    turn.step_phase(phase, label);
     turn.event("external.phase", json!({"phase": phase, "label": label}));
 }
 
@@ -1347,7 +1348,10 @@ async fn emit_phase_broadcasts_live_event_without_persisting_messages() {
         },
     );
     let sid = tracked_group(&core);
-    let turn = work_turn(&core, &sid, "A");
+    let mut turn = work_turn(&core, &sid, "A");
+    turn.lease["stepId"] = json!("phase");
+    turn.lease["attemptId"] = json!("phase-attempt");
+    turn.running = group::RunningStep::register(&core, &sid, &turn).unwrap();
     // Drain turn-start frames before emitting phases.
     while rx.try_recv().is_ok() {}
     let msg_count_before: i64 = db(&core)
@@ -1360,12 +1364,16 @@ async fn emit_phase_broadcasts_live_event_without_persisting_messages() {
     emit_phase(&turn, "sending", "正在等待外部模型回复…");
 
     let mut phases = Vec::new();
+    let mut progress = Vec::new();
     while let Ok(frame) = rx.try_recv() {
         let outer: Value = serde_json::from_slice(&frame).unwrap();
         if outer["kind"] != "text" {
             continue;
         }
         let msg: Value = serde_json::from_str(outer["text"].as_str().unwrap()).unwrap();
+        if msg["params"]["type"] == "group.step.progress" {
+            progress.push(msg["params"]["data"].clone());
+        }
         if msg["method"] == "agent.event" && msg["params"]["type"] == "external.phase" {
             assert_eq!(msg["params"]["sessionId"], sid);
             assert_eq!(msg["params"]["groupId"], sid);
@@ -1384,6 +1392,20 @@ async fn emit_phase_broadcasts_live_event_without_persisting_messages() {
             ("sending".to_owned(), "正在等待外部模型回复…".to_owned()),
         ]
     );
+    assert_eq!(progress.len(), phases.len());
+    for (i, (phase, label)) in phases.iter().enumerate() {
+        assert_eq!(progress[i]["progressSeq"], i + 1);
+        assert_eq!(progress[i]["phase"], *phase);
+        assert_eq!(progress[i]["phaseLabel"], *label);
+    }
+    emit_phase(&turn, "recovered", RECOVERED_LABEL);
+    turn.begin_step_tool("group_work").complete();
+    let restored = turn.running.as_ref().unwrap().progress(true);
+    assert_eq!(restored["phase"], "recovered");
+    assert_eq!(restored["phaseLabel"], RECOVERED_LABEL);
+    assert_eq!(restored["progressSeq"], 6);
+    assert_eq!(restored["toolCallsCompleted"], 1);
+    assert!(restored["activeTool"].is_null());
     let msg_count_after: i64 = db(&core)
         .unwrap()
         .query_row("SELECT COUNT(*) FROM messages WHERE session_id=?1", [&sid], |r| r.get(0))

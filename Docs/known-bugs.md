@@ -26,8 +26,8 @@
 
 > 以下源自 2026-12-05 外部 harness 实测报告与主循环实证，扣除 F1 及已核实修复项（含 `sidecar/src/tools.cpp` 批量 `edit_file` 多次匹配已返回 `pair`/`matches` 行号）后仍留存的待复核/待改进条目；采纳进具体 change 前须先在当前代码复核。
 
-### 外部轮次长时间「正在生成…」缺少阶段进度解释【代码与单测已落地，真实外部账号实测待验】
-- **说明**：change `improve-external-turn-progress-and-template-guidance` 已在 Rust `core-host`（`external.rs` / `external/acp.rs`）与 Web 单聊/群聊前端（`App.tsx`、`events.ts`、`render.ts`、`MessageList.tsx`、`GroupView.tsx`）实现瞬态 `external.phase` 事件推送（`starting` / `thread` / `sending`）与成员隔离渲染，且已通过 Rust 6-crate 全测与 Web Vitest 单测。因无人值守验收环境本机 `codex.auth.status` 为 `signedOut`（按规则不发起登录），真实外部账号端到端轮次观感待有已登录外部账号时补验。
+### 外部轮次长时间「正在生成…」缺少阶段进度解释【群聊实窗已验通过，单聊待补验】
+- **说明**：change `improve-external-turn-progress-and-template-guidance` 已在 Rust `core-host`（`external.rs` / `external/acp.rs`）与 Web 单聊/群聊前端实现瞬态 `external.phase` 事件推送（`starting` / `thread` / `sending`）；阶段 Q1 `streamline-delegated-work-and-live-tool-progress` 进一步将阶段与活跃工具进度同步进 `RunningStep` 与群聊底部实时条。**群聊实窗已验通过（2026-12-30）**：在唯一可见开发版窗口（`E:\Projects\AliasAgent\shell\dist\AliasAgent.Desktop.exe --profile dev`，数据根 `%USERPROFILE%\.aliasagent-dev`，`codex.auth.status = signedIn`）原群 `a0fe5c8f-883f-438a-8c26-61dc9110c2f4`（`验收·阶段Q1·免二次确认与实时进度`，`triggerSeq=9655`）实测真实 `Codex·Astra-6.3-High` 多工具轮次，`dev-group status` 实时观测 `progressSeq` 单调递增 `1→34`、`phase` 覆盖 `starting`→`sending`→`tool`(`grep_file`)→`sending`、`toolCallsCompleted` 推进 `0→15`，同根非交互实窗截图 `build/history-review/stage-q1-codex-live-progress.png` 清晰呈现 `开发群主 · 正在等待外部模型回复… · 已耗时 17s · 已完成 2 次工具 · 请求 1 次`，`desktop.alert = 0`。**单聊路径**：本次未单独验证 Codex 单聊的 `external.phase` 渲染，单聊实窗体验仍待补验。
 
 ### 模板编辑器对 Codex/Antigravity 与空 Provider 缺内联指引【已落地】
 - **说明**：change `improve-external-turn-progress-and-template-guidance` 已在 `web/src/components/TemplatesPage.tsx` 补齐无 Provider 列表提示（`templates-no-providers-hint`，仅干净加载后为空时显示，加载中/失败不误闪）及表单「执行方式」栏无外部执行器指引（`template-external-provider-hint`，存在已配置或本地探测的 Codex/Antigravity 时自动隐藏）；已通过 Vitest 5 态单测及唯一开发版真实 GUI 截图核验。

@@ -9,6 +9,7 @@ use std::sync::{
 };
 use tokio::sync::{Notify, broadcast, watch};
 
+const SUBMITTED_GUIDANCE: &str = "本轮已提交，无需再调用其他工具；如需后续操作请等待下一轮。";
 const TOOLS_CHANGED: &[u8] =
     b"event: message\ndata: {\"jsonrpc\":\"2.0\",\"method\":\"notifications/tools/list_changed\"}\n\n";
 
@@ -361,7 +362,7 @@ impl Binding {
                 (None,prior.clone())
             } else {
                 if self.submitted.lock().unwrap().decision.is_some() {
-                    return Ok(text("本轮已提交。",true));
+                    return Ok(text(SUBMITTED_GUIDANCE, true));
                 }
                 let (tx,rx)=tokio::sync::watch::channel(None);
                 calls.insert(key,(fingerprint,rx.clone()));
@@ -475,13 +476,18 @@ impl Binding {
         if !input.is_object() || !self.catalog.iter().any(|item| item["name"] == name) {
             return Ok(text("本轮未授权该工具或工具参数无效。", true));
         }
+        let guard;
         let outcome = if matches!(name, "group_send" | "group_read" | "group_work")
             && turn.member().is_some()
         {
             let state = self.submitted.lock().unwrap();
-            if state.decision.is_some() || !self.available() {
+            if state.decision.is_some() {
+                return Ok(text(SUBMITTED_GUIDANCE, true));
+            }
+            if !self.available() {
                 return Ok(text("本轮已结束或已提交。", true));
             }
+            guard = turn.begin_step_tool(name);
             if name == "group_work" {
                 let outcome=work::manage(&turn, &call);
                 if outcome.is_ok() && matches!(input["action"].as_str(),Some("claim"|"release"|"complete"|"withdraw")) {
@@ -494,6 +500,13 @@ impl Binding {
                 speech::call(&turn, &call)
             }
         } else {
+            if self.submitted.lock().unwrap().decision.is_some() {
+                return Ok(text(SUBMITTED_GUIDANCE, true));
+            }
+            if !self.available() {
+                return Ok(text("本轮已结束或已提交。", true));
+            }
+            guard = self.turn.begin_step_tool(name);
             let outcome=model::tool(&turn, &self.cfg, call).await;
             if turn.auto_ticket.is_some() && work::automatic::active_auto(&turn)? {
                 self.offered(&mut turn)?;
@@ -501,6 +514,9 @@ impl Binding {
             }
             outcome
         };
+        if self.available() {
+            guard.finish(&outcome);
+        }
         let result = match outcome {
             Ok(v) => v,
             Err(e) => return Ok(text(&e.message, true)),

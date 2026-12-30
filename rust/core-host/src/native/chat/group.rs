@@ -1,7 +1,7 @@
 //! Only the host scheduler selects members, owns attempts, and authorizes
 //! publication. The worker holds the durable messages and confirms their seqs.
 use super::*;
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU64, AtomicUsize, Ordering};
 mod commands;
 pub(super) use commands::{watch_job, watch_video, attach_notices, acknowledge_notices};
 
@@ -73,6 +73,23 @@ pub(crate) fn public_correction_reason(raw: &str) -> &'static str {
     }
 }
 
+fn public_tool_name(raw: &str) -> String {
+    let valid = (1..=96).contains(&raw.len())
+        && raw.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_')
+        && raw.bytes().all(|b| b.is_ascii_alphanumeric() || b"_.:-".contains(&b));
+    if valid { raw } else { "工具调用" }.to_owned()
+}
+
+#[derive(Default)]
+struct StepActivity {
+    stopped: bool,
+    base_phase: Option<&'static str>,
+    base_phase_label: Option<&'static str>,
+    // Start sequence identifies overlapping calls even when public names coincide.
+    active_tools: Vec<(u64, String)>,
+    last_correction_reason: Option<&'static str>,
+}
+
 /// One live member step. The cancel channel is the same single-step watch
 /// used by `Turn`, so skipping never needs a second token or the chain lock.
 pub(crate) struct RunningStep {
@@ -85,7 +102,10 @@ pub(crate) struct RunningStep {
     pub(crate) started_at: i64,
     corrections_used: AtomicUsize,
     gateway_attempts: AtomicUsize,
-    last_correction_reason: Mutex<Option<String>>,
+    activity: Mutex<StepActivity>,
+    progress_seq: AtomicU64,
+    tool_calls_completed: AtomicUsize,
+    last_activity_at: AtomicI64,
     skipped: AtomicBool,
     stop: watch::Sender<bool>,
 }
@@ -108,14 +128,9 @@ impl RunningStep {
             let conn = db(core)?;
             member_name(&conn, sid, &member)
         };
-        let stop = turn
-            .state
-            .active
-            .lock()
-            .unwrap()
-            .get(&member)
-            .map(|active| active.stop.clone())
-            .ok_or_else(|| failed("成员没有在途请求"))?;
+        let mut active = turn.state.active.lock().unwrap();
+        let owner = active.get_mut(&member).ok_or_else(|| failed("成员没有在途请求"))?;
+        let started_at = now_ms();
         let step = Arc::new(Self {
             group_id: sid.to_owned(),
             step_id: step_id.clone(),
@@ -123,13 +138,18 @@ impl RunningStep {
             client_send_id: turn.lease["clientSendId"].as_str().map(str::to_owned),
             member_id: member,
             member_name: name,
-            started_at: now_ms(),
+            started_at,
             corrections_used: AtomicUsize::new(0),
             gateway_attempts: AtomicUsize::new(0),
-            last_correction_reason: Mutex::new(None),
+            activity: Mutex::new(StepActivity::default()),
+            progress_seq: AtomicU64::new(0),
+            tool_calls_completed: AtomicUsize::new(0),
+            last_activity_at: AtomicI64::new(started_at),
             skipped: AtomicBool::new(false),
-            stop,
+            stop: owner.stop.clone(),
         });
+        owner.step = Arc::downgrade(&step);
+        drop(active);
         turn.state
             .running
             .lock()
@@ -140,17 +160,63 @@ impl RunningStep {
     pub(crate) fn skipped(&self) -> bool {
         self.skipped.load(Ordering::SeqCst)
     }
-    pub(crate) fn mark_skipped(&self) {
+    pub(super) fn mark_skipped(&self, core: &Core) {
         self.skipped.store(true, Ordering::SeqCst);
-        let _ = self.stop.send(true);
+        self.cancel(core);
     }
-    pub(crate) fn gateway_attempt(&self) {
-        self.gateway_attempts.fetch_add(1, Ordering::SeqCst);
+    pub(super) fn cancel(&self, core: &Core) {
+        // A command may keep running after the user stops waiting. Invalidate
+        // all its guards before waking the worker, including parallel siblings.
+        self.advance(core, |activity, _| {
+            activity.stopped = true;
+            activity.active_tools.clear();
+        });
+        self.stop.send_replace(true);
     }
-    pub(crate) fn correction(&self, raw: &str) {
-        self.corrections_used.fetch_add(1, Ordering::SeqCst);
-        *self.last_correction_reason.lock().unwrap() =
-            Some(public_correction_reason(raw).to_owned());
+    fn advance(&self, core: &Core, update: impl FnOnce(&mut StepActivity, u64)) -> Option<u64> {
+        let (seq, snapshot) = {
+            let mut activity = self.activity.lock().unwrap();
+            if activity.stopped {
+                return None;
+            }
+            let seq = self.progress_seq.fetch_add(1, Ordering::Relaxed) + 1;
+            self.last_activity_at.store(now_ms(), Ordering::Relaxed);
+            update(&mut activity, seq);
+            (seq, self.snapshot(&activity, true))
+        };
+        event(core, &self.group_id, true, Some(&self.member_id), "group.step.progress", snapshot);
+        Some(seq)
+    }
+    pub(super) fn gateway_attempt(&self, core: &Core) {
+        self.advance(core, |_, _| {
+            self.gateway_attempts.fetch_add(1, Ordering::SeqCst);
+        });
+    }
+    pub(super) fn correction(&self, core: &Core, raw: &str) {
+        self.advance(core, |activity, _| {
+            self.corrections_used.fetch_add(1, Ordering::SeqCst);
+            activity.last_correction_reason = Some(public_correction_reason(raw));
+        });
+    }
+    pub(super) fn set_phase(&self, core: &Core, phase: &'static str, label: &'static str) {
+        if matches!(phase, "starting" | "thread" | "sending" | "recovered") {
+            self.advance(core, |activity, _| {
+                activity.base_phase = Some(phase);
+                activity.base_phase_label = Some(label);
+            });
+        }
+    }
+    pub(super) fn tool_start(&self, core: &Core, raw: &str) -> Option<u64> {
+        let name = public_tool_name(raw);
+        self.advance(core, |activity, seq| activity.active_tools.push((seq, name)))
+    }
+    pub(super) fn tool_end(&self, core: &Core, id: u64, completed: bool) {
+        self.advance(core, |activity, _| {
+            activity.active_tools.retain(|(seq, _)| *seq != id);
+            if completed {
+                self.tool_calls_completed.fetch_add(1, Ordering::Relaxed);
+            }
+        });
     }
     pub(crate) fn corrections_used(&self) -> usize {
         self.corrections_used.load(Ordering::SeqCst)
@@ -159,6 +225,15 @@ impl RunningStep {
         self.gateway_attempts.load(Ordering::SeqCst)
     }
     pub(crate) fn progress(&self, can_skip: bool) -> Value {
+        self.snapshot(&self.activity.lock().unwrap(), can_skip)
+    }
+    fn snapshot(&self, activity: &StepActivity, can_skip: bool) -> Value {
+        let tool = activity.active_tools.last().map(|(_, name)| name);
+        let (phase, label) = if tool.is_some() {
+            (Some("tool"), Some("正在执行工具"))
+        } else {
+            (activity.base_phase, activity.base_phase_label)
+        };
         json!({
             "groupId": self.group_id,
             "clientSendId": self.client_send_id,
@@ -170,7 +245,13 @@ impl RunningStep {
             "elapsedMs": (now_ms() - self.started_at).max(0),
             "correctionsUsed": self.corrections_used(),
             "gatewayAttempts": self.gateway_attempts(),
-            "lastCorrectionReason": self.last_correction_reason.lock().unwrap().clone(),
+            "lastCorrectionReason": activity.last_correction_reason,
+            "progressSeq": self.progress_seq.load(Ordering::Relaxed),
+            "phase": phase,
+            "phaseLabel": label,
+            "activeTool": tool,
+            "toolCallsCompleted": self.tool_calls_completed.load(Ordering::Relaxed),
+            "lastActivityAt": self.last_activity_at.load(Ordering::Relaxed),
             "canSkip": can_skip,
         })
     }
@@ -572,9 +653,7 @@ impl Chain {
         self.reason = Some("failed".into());
         self.run = None;
         self.pauses.clear();
-        for tx in slot(sid).active.lock().unwrap().values() {
-            let _ = tx.send(true);
-        }
+        slot(sid).cancel_active(core, None);
         // Stop admitting work on every interrupted request before writing
         // any receipt. A worker may still be waiting for this chain lock.
         let mut error = err.message.clone();
@@ -2691,6 +2770,158 @@ mod tests {
         fixture.turn.finish();
     }
 
+    #[test]
+    fn public_tool_name_rejects_paths_arguments_and_control_characters() {
+        for valid in ["_tool.1:read-only", "run_command", &"a".repeat(96)] {
+            assert_eq!(public_tool_name(valid), valid);
+        }
+        for raw in ["", "0read", "read file", "read\nfile", "read\0file", "工具",
+                    "read/path", r"C:\secret", "read(x)", &"a".repeat(97)] {
+            assert_eq!(public_tool_name(raw), "工具调用");
+        }
+    }
+
+    fn progress_frames(
+        frames: &mut tokio::sync::mpsc::Receiver<crate::native::output::Frame>,
+    ) -> Vec<Value> {
+        drain_frames(frames).into_iter()
+            .filter(|(_, msg)| msg["params"]["type"] == "group.step.progress")
+            .map(|(_, msg)| msg["params"]["data"].clone())
+            .collect()
+    }
+
+    #[tokio::test]
+    async fn concurrent_tool_changes_each_broadcast_their_own_snapshot() {
+        let scratch = Scratch::new();
+        let (core, mut frames) = crate::native::fixture::with_pipe(&scratch.0);
+        let sid = tracked_group(&core);
+        crate::native::rpc::incoming(&core, json!({"id":7,"kind":"open"}));
+        let mut turn = step_turn(&core, &sid, "B", "step-b", "att-b");
+        turn.running = RunningStep::register(&core, &sid, &turn).unwrap();
+        let barrier = std::sync::Barrier::new(2);
+        std::thread::scope(|scope| {
+            let run = |name| {
+                barrier.wait();
+                let guard = turn.begin_step_tool(name);
+                barrier.wait();
+                guard.complete();
+            };
+            scope.spawn(move || run("read_file"));
+            scope.spawn(move || run("list_dir"));
+        });
+        // Delivery order may differ. The snapshots themselves must never coalesce.
+        let mut events = progress_frames(&mut frames);
+        events.sort_by_key(|data| data["progressSeq"].as_u64().unwrap());
+        assert_eq!(events.len(), 4);
+        for (i, data) in events.iter().enumerate() {
+            assert_eq!(data["progressSeq"], i + 1);
+            assert_eq!(data["toolCallsCompleted"], [0, 0, 1, 2][i]);
+        }
+        let name = |i: usize| events[i]["activeTool"].as_str().unwrap();
+        let mut names = [name(0), name(1)];
+        names.sort_unstable();
+        assert_eq!(names, ["list_dir", "read_file"]);
+        assert!(names.contains(&name(2)));
+        assert!(events[3]["activeTool"].is_null());
+        turn.finish();
+        forget(&sid);
+    }
+
+    #[tokio::test]
+    async fn chain_cancel_clears_parallel_tools_before_any_guard_returns() {
+        let scratch = Scratch::new();
+        let (core, mut frames) = crate::native::fixture::with_pipe(&scratch.0);
+        let sid = tracked_group(&core);
+        crate::native::rpc::incoming(&core, json!({"id":7,"kind":"open"}));
+        let state = slot(&sid);
+        state.chain.lock().await.start(&core, &sid, false).unwrap();
+        let mut a = step_turn(&core, &sid, "A", "step-a", "att-a");
+        let mut b = step_turn(&core, &sid, "B", "step-b", "att-b");
+        a.running = RunningStep::register(&core, &sid, &a).unwrap();
+        b.running = RunningStep::register(&core, &sid, &b).unwrap();
+        let first = a.begin_step_tool("read_file");
+        let second = a.begin_step_tool("list_dir");
+        let third = b.begin_step_tool("run_command");
+        drain_frames(&mut frames);
+        let host = async {
+            while let Some(raw) = frames.recv().await {
+                let frame: Value = serde_json::from_slice(&raw).unwrap();
+                if frame["action"] != "group" { continue; }
+                let payload = &frame["payload"];
+                assert_eq!(payload["method"], "cancel");
+                core.event(json!({"generation":core.generation,"run":frame["run"],"sequence":1,
+                    "event":{"kind":"groupReply","id":payload["id"],
+                        "result":{"cancelled":true,"reactionChainStopped":true}}}));
+                break;
+            }
+        };
+        let (response, ()) = tokio::time::timeout(std::time::Duration::from_secs(5), async {
+            tokio::join!(cancel(&core, &sid, None), host)
+        }).await.unwrap();
+        assert_eq!(response.unwrap()["reactionChainStopped"], true);
+        assert!(a.cancelled() && b.cancelled());
+        let updates = progress_frames(&mut frames);
+        assert_eq!(updates.len(), 2);
+        let check = || {
+            let steps = running_step_values(&sid, None, true);
+            assert_eq!(steps.len(), 2);
+            for data in steps.iter().chain(&updates) {
+                assert_eq!(data["progressSeq"], if data["memberId"] == "A" { 3 } else { 2 });
+                assert_eq!(data["toolCallsCompleted"], 0);
+                assert!(data["activeTool"].is_null() && data["phase"].is_null());
+            }
+        };
+        check();
+        first.complete();
+        drop(second);
+        third.complete();
+        a.begin_step_tool("late").complete();
+        b.step_phase("sending", "正在等待外部模型回复…");
+        check();
+        assert!(progress_frames(&mut frames).is_empty());
+        a.finish();
+        b.finish();
+        forget(&sid);
+    }
+
+    #[tokio::test]
+    async fn overlapping_tools_keep_the_latest_call_and_cancel_without_counting() {
+        let scratch = Scratch::new();
+        let core = crate::native::fixture::core(&scratch.0);
+        let sid = tracked_group(&core);
+        let mut turn = step_turn(&core, &sid, "B", "step-b", "att-b");
+        turn.running = RunningStep::register(&core, &sid, &turn).unwrap();
+        let step = turn.running.as_ref().unwrap();
+        let initial = step.progress(true);
+        assert_eq!(initial["progressSeq"], 0);
+        assert_eq!(initial["lastActivityAt"], initial["startedAt"]);
+        assert!(initial["phase"].is_null());
+        let first = turn.begin_step_tool("read_file");
+        let second = turn.begin_step_tool("list_dir");
+        let third = turn.begin_step_tool("read_file");
+        first.complete();
+        assert_eq!(step.progress(true)["activeTool"], "read_file");
+        drop(third);
+        assert_eq!(step.progress(true)["activeTool"], "list_dir");
+        second.complete();
+        let private = turn.begin_step_tool("read/secret");
+        let during = running_step_values(&sid, Some("task"), false);
+        assert_eq!(during[0]["progressSeq"], 7);
+        assert_eq!(during[0]["phase"], "tool");
+        assert_eq!(during[0]["phaseLabel"], "正在执行工具");
+        assert_eq!(during[0]["activeTool"], "工具调用");
+        assert_eq!(during[0]["canSkip"], false);
+        assert!(!during[0].to_string().contains("secret"));
+        step.mark_skipped(&core);
+        drop(private);
+        let end = step.progress(true);
+        assert_eq!(end["progressSeq"], 8);
+        assert_eq!(end["toolCallsCompleted"], 2);
+        assert!(end["activeTool"].is_null() && end["phase"].is_null() && end["phaseLabel"].is_null());
+        turn.finish();
+        forget(&sid);
+    }
+
     #[tokio::test]
     async fn live_step_progress_broadcasts_counts_and_hides_skip_from_mobile() {
         let scratch = Scratch::new();
@@ -2717,6 +2948,8 @@ mod tests {
         assert_eq!(live[0]["memberName"], "B");
         assert_eq!(live[0]["correctionsUsed"], 2);
         assert_eq!(live[0]["gatewayAttempts"], 2);
+        assert_eq!(live[0]["progressSeq"], 4);
+        assert_eq!(live[0]["toolCallsCompleted"], 0);
         assert_eq!(
             live[0]["lastCorrectionReason"],
             "群主路由指定的成员名不在本群名单中"
@@ -2730,11 +2963,13 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(chain["runningSteps"][0]["correctionsUsed"], 2);
+        assert_eq!(chain["runningSteps"][0]["progressSeq"], 4);
         assert_eq!(chain["runningSteps"][0]["canSkip"], true);
         assert_eq!(chain["runningMemberIds"][0], "B");
         let task = ledger::task(&core, &json!({"groupId": sid, "clientSendId": "task"})).unwrap();
         assert_eq!(task["runningSteps"][0]["stepId"], "step-b");
         assert_eq!(task["runningSteps"][0]["memberName"], "B");
+        assert_eq!(task["runningSteps"][0]["progressSeq"], 4);
         let other = ledger::task(&core, &json!({"groupId": sid, "clientSendId": "other"})).unwrap();
         assert!(other["runningSteps"].as_array().unwrap().is_empty());
 
@@ -4386,7 +4621,7 @@ mod tests {
                 _ = std::future::ready(()) => {}
             }
             // 排队期间被用户跳过：不计数 gatewayAttempts。
-            running.mark_skipped();
+            running.mark_skipped(&core);
             let err = pending.await.unwrap_err();
             assert_eq!(err.message, "cancelled");
         }
@@ -4477,9 +4712,7 @@ pub(super) async fn cancel(core: &Core, sid: &str, member: Option<&str>) -> RpcR
         if state.active.lock().unwrap().is_empty() && chain.job_stops.is_empty() {
             chain.advance(core, sid).await?;
         }
-        for tx in state.active.lock().unwrap().values() {
-            let _ = tx.send(true);
-        }
+        state.cancel_active(core, None);
     }
     response["sessionId"] = json!(sid);
     response["groupId"] = json!(sid);
@@ -4610,7 +4843,7 @@ fn skip(core: &Core, sid: &str, p: &Value, chain: &mut Chain) -> RpcResult {
         if step.skipped() {
             return Ok(skip_result(&step, true));
         }
-        step.mark_skipped();
+        step.mark_skipped(core);
         return Ok(skip_result(&step, false));
     }
     // A finished step is never mutated. A repeated skip of a user-skipped
@@ -4841,13 +5074,8 @@ impl Chain {
         }
         let state = slot(sid);
         for member in response["members"].as_array().into_iter().flatten() {
-            if let Some(tx) = state
-                .active
-                .lock()
-                .unwrap()
-                .get(member.as_str().unwrap_or_default())
-            {
-                let _ = tx.send(true);
+            if let Some(member) = member.as_str() {
+                state.cancel_active(core, Some(member));
             }
         }
         self.advance(core, sid).await

@@ -216,7 +216,7 @@ pub(in crate::native::chat) fn surface(
         }
         detail.push_str("release 主动放弃本人认领。");
         if owner {
-            detail.push_str("complete 标完成，withdraw 撤回。");
+            detail.push_str("complete/withdraw 仅群主可操作。执行成员在普通轮直接回复，在反应轮用 group_react 汇报结果，由群主核实后用 complete 结单或 withdraw 撤回。");
             if props["tasks"]["items"].is_object() {
                 props["task"] = props["tasks"]["items"].clone();
                 props["tasks"]["description"] =
@@ -226,7 +226,7 @@ pub(in crate::native::chat) fn surface(
         }
         detail.push_str("claim 每次只领一项。");
         if !owner {
-            detail.push_str("propose 用 title 提议。");
+            detail.push_str("propose 用 title 提议。complete/withdraw 仅群主可操作，完成任务后，普通轮直接回复，反应轮用 group_react 汇报结果，由群主核实结单。");
         }
         item["description"] = json!(detail);
     }

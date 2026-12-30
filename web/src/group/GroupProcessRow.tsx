@@ -102,11 +102,31 @@ export function useStepSkip(groupId: string, client: CoreClient, active: Running
   return { skip, disabled, problemFor };
 }
 
-function progressText(corrections: number, elapsed: number) {
+function progressText(corrections: number, elapsed: number, step?: RunningStep) {
   return [
+    step ? completedToolsText(step) : '',
     corrections > 0 ? `自动纠正第 ${corrections} 次` : '',
     `已耗时 ${elapsed}s`,
   ].filter(Boolean).join(' · ');
+}
+
+/** 正在执行的工具或基底阶段文案（阶段 Q1）：无新字段时返回空串，旧文案保持不变。 */
+function stepPhaseText(step: RunningStep | undefined): string {
+  if (!step) return '';
+  const tool = step.activeTool?.trim();
+  if (tool) return `正在执行 ${tool}`;
+  return step.phaseLabel?.trim() ?? '';
+}
+
+/** 已完成工具次数（阶段 Q1）：为 0 或缺失时不展示。 */
+function completedToolsText(step: RunningStep): string {
+  const completed = step.toolCallsCompleted ?? 0;
+  return completed > 0 ? `已完成 ${completed} 次工具` : '';
+}
+
+/** 展开列表与状态条的附加段：阶段/活跃工具 + 已完成工具次数。 */
+function stepActivityText(step: RunningStep): string {
+  return [stepPhaseText(step), completedToolsText(step)].filter(Boolean).join(' · ');
 }
 
 /**
@@ -131,14 +151,16 @@ export function GroupRunningStepsBar({ steps, groupId, client, memberName, remot
     {steps.map((step) => {
       const name = step.memberName || memberName(step.memberId);
       const reason = step.lastCorrectionReason?.trim();
+      const phase = stepPhaseText(step) || '正在处理';
       const extra = [
+        completedToolsText(step),
         step.correctionsUsed > 0 ? `自动纠正第 ${step.correctionsUsed} 次` : '',
         step.gatewayAttempts > 0 ? `请求 ${step.gatewayAttempts} 次` : '',
         reason ?? '',
       ].filter(Boolean).join(' · ');
       return <span key={step.stepId} data-running-step={step.stepId} data-running-attempt={step.attemptId} className="flex flex-wrap items-center gap-2">
         <span>
-          {name} · 正在处理 · 已耗时 {elapsedSeconds(step.startedAt, now)}s{extra ? ` · ${extra}` : ''}
+          {name} · {phase} · 已耗时 {elapsedSeconds(step.startedAt, now)}s{extra ? ` · ${extra}` : ''}
         </span>
         {!remote && step.canSkip && <button type="button" disabled={disabled(step)} onClick={() => void skip(step)}
           title={`跳过 ${name} 的当前步骤，其他成员继续`}
@@ -230,9 +252,13 @@ export function GroupProcessRow({ row, videoDetail, groupId, client, memberName,
     ? active.find(step => step.memberId === running.memberId)
     : active[0];
   const currentName = current ? current.memberName || memberName(current.memberId) : '';
+  // 主行显示该成员自己的活跃步（与跳过目标同一步）：后台工具无对应活跃步时不借用其他成员的阶段。
+  const memberStep = running ? active.find(step => step.memberId === running.memberId) : current;
+  const headline = stepPhaseText(memberStep) || '正在处理';
   const corrections = current?.correctionsUsed ?? 0;
   const elapsed = current ? elapsedSeconds(current.startedAt, now) : 0;
-  const showProgress = Boolean(current) && (corrections > 0 || elapsed >= 10);
+  const showProgress = Boolean(current) && (corrections > 0 || elapsed >= 10
+    || Boolean(stepPhaseText(current)) || (current?.toolCallsCompleted ?? 0) > 0);
   const entries: { order: number; key: string; node: ReactNode }[] = [];
   const add = (key: string, order: number | undefined, node: ReactNode) =>
     entries.push({ key, order: order ?? Infinity, node });
@@ -292,13 +318,13 @@ export function GroupProcessRow({ row, videoDetail, groupId, client, memberName,
       <button ref={button} data-process-send={send} type="button" className="flex min-h-8 items-center gap-1 rounded-card px-2 hover:bg-surface-2"
         aria-expanded={open} onClick={() => { if (!open && row.firstFolded) ensureHistory?.(row.firstFolded,true); reading[row.key] = !open; setOpen(!open); }}>
         <Chevron size={14} aria-hidden="true" />
-        {running ? memberName(running.memberId) + ' 正在处理 · ' : ''}
-        {!running && current ? currentName + ' 正在处理 · ' : ''}
+        {running ? memberName(running.memberId) + ' ' + headline + ' · ' : ''}
+        {!running && current ? currentName + ' ' + headline + ' · ' : ''}
         {!open && failed.length > 0 && <span className="text-warn">{failed.length === 1 && failed[0].issue === 'file_missing'
           ? '未找到文件，无法读取。请检查路径。'
           : failed.length + ' 项工作未完成'} · </span>}
         {open ? '收起过程' : '查看过程'}
-        {showProgress && <span data-testid="group-process-progress"> · {progressText(corrections, elapsed)}</span>}
+        {showProgress && <span data-testid="group-process-progress"> · {progressText(corrections, elapsed, current)}</span>}
         {!!row.reminders?.length && <span className="text-accent"> · 成员有提醒（{row.reminders.map(memberName).join('、')}）</span>}
         {!!row.folded?.length && <span> · {row.folded.length} 条协作消息</span>}
       </button>
@@ -313,9 +339,11 @@ export function GroupProcessRow({ row, videoDetail, groupId, client, memberName,
         {active.map((step) => {
           const name = step.memberName || memberName(step.memberId);
           const reason = step.lastCorrectionReason?.trim();
+          const activity = stepActivityText(step);
           return <li key={step.stepId} data-running-step={step.stepId} data-running-attempt={step.attemptId} className="flex flex-wrap items-center gap-2">
             <span>
               {name} · 请求 {step.gatewayAttempts} 次 · 纠正 {step.correctionsUsed} 次 · 已耗时 {elapsedSeconds(step.startedAt, now)}s
+              {activity ? ` · ${activity}` : ''}
               {reason ? ` · ${reason}` : ''}
             </span>
             {!remote && step.canSkip && <button type="button" data-testid={`group-skip-step-${step.stepId}`}
