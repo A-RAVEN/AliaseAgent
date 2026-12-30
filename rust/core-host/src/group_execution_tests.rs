@@ -200,7 +200,7 @@ fn delayed_owner_routes_its_own_request_and_preserves_a_later_forced_dispatch() 
         Some(&["owner", "reader", "reader"]),
     );
     let after_route = group.next();
-    assert_eq!(leases(&after_route).len(), 1);
+    assert_eq!(leases(&after_route).len(), 2);
     let reader_a = &leases(&after_route)[0];
     assert_eq!(reader_a["requestId"], "A");
     assert_eq!(reader_a["memberId"], "reader");
@@ -208,21 +208,109 @@ fn delayed_owner_routes_its_own_request_and_preserves_a_later_forced_dispatch() 
     assert_eq!(reader_a["visibilitySeq"], 10);
     assert_eq!(reader_a["waveId"], owner_a["waveId"]);
 
-    complete(&mut group, reader_a, "passed", None);
-    // A's selected member released the barrier. B's forced member may still be in flight.
-    let released = group.next();
-    let owner_b = &leases(&released)[0];
+    assert_eq!(group.active["reviewer"].value, *forced_b);
+    let owner_b = &leases(&after_route)[1];
     assert_eq!(owner_b["requestId"], "B");
     assert_eq!(owner_b["triggerSeq"], 11);
     assert_eq!(owner_b["visibilitySeq"], 11);
     assert_eq!(owner_b["memberId"], "owner");
 
     complete(&mut group, owner_b, "passed", Some(&[]));
+    complete(&mut group, reader_a, "passed", None);
     complete(&mut group, forced_b, "forced_pass", None);
     let settled = group.next();
     assert_eq!(settled["status"], "completed");
     assert!(leases(&settled).is_empty());
     assert!(group.active.is_empty());
+}
+
+fn reader_in_flight(parallel: bool) -> (Group, Value) {
+    let mut g = group();
+    admit(&mut g, "A", Some(10), Some("owner"), &[], parallel, true, 8);
+    let first = g.next();
+    complete(&mut g, &leases(&first)[0], "passed", Some(&["reader"]));
+    let reader = leases(&g.next())[0].clone();
+    assert_eq!(reader["memberId"], "reader");
+    admit(&mut g, "B", Some(11), Some("owner"), &[], parallel, true, 8);
+    (g, reader)
+}
+
+fn next_owner(g: &mut Group, id: &str) -> Value {
+    let progress = g.next();
+    assert_eq!(leases(&progress).len(), 1, "{progress}");
+    let owner = &leases(&progress)[0];
+    assert_eq!(owner["memberId"], "owner");
+    assert_eq!(owner["requestId"], id);
+    owner.clone()
+}
+
+#[test]
+fn idle_owner_can_settle_a_new_message_while_reader_runs() {
+    let (mut g, reader) = reader_in_flight(true);
+    let owner = next_owner(&mut g, "B");
+    publish(&mut g, &owner, 12);
+    complete(&mut g, &owner, "replied", Some(&[]));
+    let progress = g.next();
+    assert_eq!(progress["settled"][0]["requestId"], "B");
+    assert_eq!(progress["settled"][0]["status"], "completed");
+    assert_eq!(g.active["reader"].value, reader);
+    complete(&mut g, &reader, "passed", None);
+    assert_eq!(g.next()["idle"], true);
+}
+
+#[test]
+fn idle_owner_routes_another_member_in_parallel() {
+    let (mut g, reader) = reader_in_flight(true);
+    let owner = next_owner(&mut g, "B");
+    complete(&mut g, &owner, "passed", Some(&["reviewer"]));
+    let next = g.next();
+    assert_eq!(leases(&next).len(), 1);
+    assert_eq!(leases(&next)[0]["requestId"], "B");
+    assert_eq!(leases(&next)[0]["memberId"], "reviewer");
+    assert_eq!(g.active["reader"].value, reader);
+    assert_eq!(g.active.len(), 2);
+}
+
+#[test]
+fn repeated_reader_route_waits_for_the_exact_previous_lease() {
+    let (mut g, reader) = reader_in_flight(true);
+    let owner = next_owner(&mut g, "B");
+    complete(&mut g, &owner, "passed", Some(&["reader"]));
+    let waiting = g.next();
+    assert!(leases(&waiting).is_empty());
+    assert_eq!(waiting["settled"], json!([]));
+    assert_eq!(g.active["reader"].value, reader);
+    complete(&mut g, &reader, "passed", None);
+    let next = g.next();
+    assert_eq!(leases(&next).len(), 1);
+    assert_eq!(leases(&next)[0]["requestId"], "B");
+    assert_eq!(leases(&next)[0]["memberId"], "reader");
+}
+
+#[test]
+fn waiting_and_unplanned_owner_requests_preserve_fifo() {
+    let mut g = group();
+    for (seq, id) in [(10, "A"), (11, "B"), (12, "C")] {
+        admit(&mut g, id, Some(seq), Some("owner"), &[], true, true, 8);
+    }
+    let first = next_owner(&mut g, "A");
+    assert!(matches!(g.requests[0].routing, Routing::Waiting));
+    assert!(matches!(g.requests[1].routing, Routing::Unplanned));
+    assert!(g.requests[0].blocks_later_owner(&g.active));
+    assert!(g.requests[1].blocks_later_owner(&g.active));
+    assert!(leases(&g.next()).is_empty());
+    complete(&mut g, &first, "passed", Some(&[]));
+    let second = next_owner(&mut g, "B");
+    complete(&mut g, &second, "passed", Some(&[]));
+    next_owner(&mut g, "C");
+}
+
+#[test]
+fn serial_owner_still_waits_for_the_previous_reader() {
+    let (mut g, reader) = reader_in_flight(false);
+    assert!(leases(&g.next()).is_empty());
+    complete(&mut g, &reader, "passed", None);
+    next_owner(&mut g, "B");
 }
 
 #[test]

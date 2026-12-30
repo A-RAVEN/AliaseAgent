@@ -266,18 +266,19 @@ describe('环几何：两种尺寸同一比例（P0-3 红靶）', () => {
 });
 
 describe('齿轮面板：字段清单与已移除成员的只读态', () => {
-  it('面板字段恰好是模板 / 工具子集 / 提示词追加 / 思考强度 / 生效结果 / 保存 / 移除七项', () => {
+  it('面板字段恰好是模板 / 工具子集 / 提示词追加 / 同伴备注覆盖 / 思考强度 / 生效结果 / 保存 / 移除八项', () => {
     console.log('[面板] 字段清单', kMemberPanelFields);
     expect([...kMemberPanelFields]).toEqual([
       'template',
       'toolsSubset',
       'systemPromptAppend',
+      'peerNotes',
       'thinkingEffort',
       'effective',
       'save',
       'remove',
     ]);
-    expect(kMemberPanelFields).toHaveLength(7);
+    expect(kMemberPanelFields).toHaveLength(8);
   });
 
   it('已移除成员：面板仍可开，保存与移除为禁用（不发写请求）', () => {

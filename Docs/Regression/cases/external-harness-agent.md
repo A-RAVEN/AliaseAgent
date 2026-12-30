@@ -631,3 +631,31 @@
 
 - **WHEN** 请求来自无效绑定，或合法成员提交非法发言或路由
 - **THEN** 无效绑定不得进入成员上下文或写入任何消息。非法交卷按原规则纠正和去重，工具纠错不能规避交卷限制或暴露令牌
+
+### S-acfd81c335da5f54.e8a94eeaadf91902 认领工单后同轮通过 SSE 推送 `notifications/tools/list_changed`
+
+**外部工具桥支持 `tools/list_changed` SSE 实时推送以实现同轮解锁刷新** · unblock-parallel-owner-and-refresh-external-tools (ADDED)
+
+- **WHEN** 外部成员模板已勾选 `write_file`/`edit_file`/`run_command`，外部客户端完成 `initialize` 并建立 `GET /mcp/codex` SSE 连接，成员在当前轮调用 `group_work(action="claim")` 认领工单解锁写盘与命令工具
+- **THEN** `initialize` 响应包含 `capabilities.tools.listChanged = true` 与非敏感 `mcp-session-id` 响应头，`group_work(claim)` 成功后 `GET /mcp/codex` SSE 流立即收到 `{"jsonrpc":"2.0","method":"notifications/tools/list_changed"}` 事件；客户端随后在同一轮发起 `tools/list` 即可看到新解锁的 `write_file`/`edit_file`/`run_command` 并可直接调用
+
+### S-08073ad3bea67279.e6ba12dcd6458b4d 释放、撤回或自动认领导致工具集合变化时推送通知并拒绝旧写调用
+
+**外部工具桥支持 `tools/list_changed` SSE 实时推送以实现同轮解锁刷新** · unblock-parallel-owner-and-refresh-external-tools (ADDED)
+
+- **WHEN** 外部成员释放工单、工单被撤回或自动认领引起可提供工具集合变化
+- **THEN** 桥端向活跃 `GET /mcp/codex` SSE 订阅者推送 `notifications/tools/list_changed`，后续 `tools/list` 反映最新工具集合，且任何滞后的已撤权工具调用仍被桥端拒绝
+
+### S-6149253613e3f8df.aeca3070ffe1beb7 轮次结束或客户端断连时安全回收 SSE 流与槽位
+
+**外部工具桥支持 `tools/list_changed` SSE 实时推送以实现同轮解锁刷新** · unblock-parallel-owner-and-refresh-external-tools (ADDED)
+
+- **WHEN** 外部成员当前轮结束（`Guard` 释放）或外部客户端主动断开 `GET /mcp/codex` 连接，或 SSE 流空闲超过 15 秒
+- **THEN** 空闲超过 15 秒仅输出心跳不断流；轮次结束或断连时 SSE 流立即关闭、工作进程转发任务被回收且常规资源请求槽位不受长连接占用影响
+
+### S-ca1a7d711c0b0b6e.f5808243513a4729 新建外部执行目标模板默认带齐编码工具
+
+**外部执行目标新建模板默认推荐群聊编码所需工具** · unblock-parallel-owner-and-refresh-external-tools (ADDED)
+
+- **WHEN** 客户端调用 `template.list`（含 `includeLocalCodex: true` 或 `includeLocalAntigravity: true`）或在模板页新建选择 Codex/Antigravity 执行方式的模板
+- **THEN** 对应 `executionTargets[].recommendedTools` 包含当前运行时可用的 `read_file`、`write_file`、`edit_file`、`run_command` 等基础编码工具，且模板工具说明准确提示群聊桥接关系；用户取消勾选某工具后保存仍以用户选择为准

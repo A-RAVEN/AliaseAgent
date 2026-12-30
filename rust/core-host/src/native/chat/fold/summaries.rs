@@ -27,6 +27,9 @@ async fn member_summary_preserves_other_speakers_without_public_reply_rules() {
         id: "a".into(),
         name: "甲".into(),
         revision: "1".into(),
+        template_name: "general".into(),
+        overrides_json: None,
+        peer_notes: None,
     });
     let input = batch(&turn, &cfg, &source, &[], 1).unwrap();
     assert!(input.system.ends_with(GROUP_ATTRIBUTION));

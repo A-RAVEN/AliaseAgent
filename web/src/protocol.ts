@@ -354,6 +354,8 @@ export interface TemplateSummary {
   model?: string;
   thinking_effort?: string | null;
   system_prompt?: string;
+  /** 同伴协作备注（仅同群其他成员可见）；空/缺席表示未配置，不会自己出现在本成员提示词里。 */
+  peer_notes?: string;
   promptComposition?: PromptComposition;
   tools?: string[];
   max_context_tokens?: number | null;
@@ -397,6 +399,25 @@ export interface TemplateListResult {
   thinkingEfforts: string[];
   allowedModalities: string[];
   effectiveNote: string;
+}
+
+/**
+ * `template.peerNotes.draft` 的只读统计与可编辑草稿。
+ *
+ * 只基于本地已有协作记录生成，绝不自动保存：用户审定后再走 `template.save`。
+ * 无历史样本时 `sampleSteps = 0`、`draft = ""`，`note` 说明原因。
+ */
+export interface TemplatePeerNotesDraft {
+  templateName: string;
+  sampleSteps: number;
+  stats: {
+    avgToolsPerStep: number;
+    correctionSteps: number;
+    skippedSteps: number;
+    failedSteps: number;
+  };
+  draft: string;
+  note: string;
 }
 
 /** `session.delete` 的结果形状。 */
@@ -1045,11 +1066,13 @@ export class RpcClient {
 // 群聊（change `agent-group-chat`）
 // ---------------------------------------------------------------------------
 
-/** 覆盖层三字段（与核心 `AgentInstanceOverrides` 同一格式）。 */
+/** 覆盖层字段（与核心 `AgentInstanceOverrides` 同一格式）。 */
 export interface InstanceOverrides {
   toolsSubset?: string[] | null;
   systemPromptAppend?: string | null;
   thinkingEffort?: string | null;
+  /** 群内同伴协作备注覆盖：留空/缺席回退模板 `peer_notes`。 */
+  peerNotes?: string | null;
 }
 
 /** 成员的生效配置（`group.list` 的 `effective`）：覆盖层"真的生效"在界面上可核。 */

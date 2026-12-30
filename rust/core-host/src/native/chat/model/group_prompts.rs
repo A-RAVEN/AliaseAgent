@@ -33,6 +33,22 @@ pub(super) fn member(
     sections.push(ROLE.into());
     if members.len() > 1 {
         sections.push(format!("{TEAM}本群成员：{roster}。"));
+        // 仅同群其他成员的同伴协作备注：`m.id != id` 硬过滤，本人自己的备注永不出现在
+        // 自己的系统提示词里（包括 group.view 与 prompt.layers.inspect 的同源装配）。
+        let notes: Vec<String> = members
+            .iter()
+            .filter(|m| m.id != id)
+            .filter_map(|m| {
+                let notes = m.peer_notes.as_deref().map(str::trim).filter(|s| !s.is_empty())?;
+                Some(format!("- {}：{notes}", m.name))
+            })
+            .collect();
+        if !notes.is_empty() {
+            sections.push(format!(
+                "同伴协作备注（仅供参考，帮助你合理分工与沟通）：\n{}",
+                notes.join("\n")
+            ));
+        }
     }
     Ok(())
 }
@@ -177,6 +193,73 @@ mod tests {
             assert_eq!(view["snapshot"]["messages"], Value::Array(messages));
         }
         forget(&sid);
+        fixture.turn.finish();
+        forget(&fixture.turn.sid);
+    }
+
+    #[tokio::test]
+    async fn peer_notes_are_visible_to_others_only_and_absent_in_solo_groups() {
+        let fixture = SingleDisplay::new().await;
+        let core = &fixture.turn.core;
+        // 模板级备注写在 general；群内成员 a 另有覆盖（优先于模板），b 无覆盖（回退模板）。
+        let mut global = store::load_config(core).unwrap();
+        global["agent_types"]["general"]["peer_notes"] = json!("模板备注：长任务里容易自己先收尾");
+        std::fs::write(&core.config, global.to_string()).unwrap();
+        *core.config_guard.lock().unwrap() = None;
+        let sid = new_id();
+        {
+            let conn = db(core).unwrap();
+            conn.execute(
+                "INSERT INTO sessions(id,kind,created_at,updated_at) VALUES(?1,'group',1,1)",
+                [&sid],
+            )
+            .unwrap();
+            for (id, name, overrides) in [
+                ("a", "甲", Some(json!({"peerNotes":"甲的覆盖备注：派工请写清验收"}).to_string())),
+                ("b", "乙", None),
+            ] {
+                conn.execute(
+                    "INSERT INTO group_members(id,group_session_id,name,template_name,created_at,overrides_json)\n                     VALUES(?1,?2,?3,'general',1,?4)",
+                    params![id, sid, name, overrides],
+                )
+                .unwrap();
+            }
+        }
+        for (id, own, other) in [
+            ("a", "甲的覆盖备注", "- 乙：模板备注：长任务里容易自己先收尾"),
+            ("b", "模板备注：长任务里容易自己先收尾", "- 甲：甲的覆盖备注：派工请写清验收"),
+        ] {
+            let turn = Turn::begin(core, &sid, json!({"memberId":id,"mode":"ordinary"})).unwrap();
+            let cfg = Config::load(core, &sid, turn.member()).unwrap();
+            let (system, _) = cfg.surface(&turn);
+            assert!(system.contains("同伴协作备注（仅供参考，帮助你合理分工与沟通）："), "{id}: {system}");
+            assert!(system.contains(other), "{id}: {system}");
+            assert!(!system.contains(own), "{id} 看到了自己的备注：{system}");
+            // 备注只来自 L4 静态层，不进模板存储的 systemPrompt。
+            assert!(!cfg.template["system_prompt"].as_str().unwrap_or("").contains("备注"));
+        }
+        // 单人群：唯一成员本身配了备注，也不注入任何标题或占位行。
+        let solo = new_id();
+        {
+            let conn = db(core).unwrap();
+            conn.execute(
+                "INSERT INTO sessions(id,kind,created_at,updated_at) VALUES(?1,'group',1,1)",
+                [&solo],
+            )
+            .unwrap();
+            conn.execute(
+                "INSERT INTO group_members(id,group_session_id,name,template_name,created_at,overrides_json)\n                 VALUES('s1',?1,'独','general',1,?)",
+                params![solo, json!({"peerNotes":"只有自己"}).to_string()],
+            )
+            .unwrap();
+        }
+        let turn = Turn::begin(core, &solo, json!({"memberId":"s1","mode":"ordinary"})).unwrap();
+        let cfg = Config::load(core, &solo, turn.member()).unwrap();
+        let (system, _) = cfg.surface(&turn);
+        assert!(!system.contains("同伴协作备注"), "{system}");
+        assert!(!system.contains("只有自己"), "{system}");
+        forget(&sid);
+        forget(&solo);
         fixture.turn.finish();
         forget(&fixture.turn.sid);
     }

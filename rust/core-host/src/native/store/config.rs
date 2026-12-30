@@ -24,6 +24,26 @@ pub(super) fn read(path: &Path) -> RpcResult {
     read_live(path, &mut None)
 }
 
+/// Read and normalize the config **without** writing migrations back to disk.
+/// Strictly read-only RPCs such as `template.peerNotes.draft` must not flip
+/// bytes in `config.json` (e.g. adding a missing `provider_id`).
+fn read_only(path: &Path, active: &mut Option<Value>) -> RpcResult {
+    let bytes = match fs::read(path) {
+        Ok(b) => b,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            return Ok(active
+                .clone()
+                .unwrap_or_else(|| json!({"version":1,"providers":{},"agent_types":{}})));
+        }
+        Err(e) => return Err(e.into()),
+    };
+    let cfg: Value =
+        serde_json::from_slice(bytes.strip_prefix(&[0xef, 0xbb, 0xbf]).unwrap_or(&bytes))
+            .map_err(|e| internal(format!("配置文件 {} 解析失败：{e}", path.display())))?;
+    let (cfg, _migration) = checked_config(cfg, path)?;
+    Ok(cfg)
+}
+
 pub(super) fn read_live(path: &Path, active: &mut Option<Value>) -> RpcResult {
     let bytes = match fs::read(path) {
         Ok(b) => b,
@@ -315,6 +335,19 @@ fn normalize(cfg: &mut Value) -> Result<(), RpcError> {
             video_setting(value)?;
         }
         trim_optional(t, "avatar_path");
+        if !t["peer_notes"].is_null() && !t["peer_notes"].is_string() {
+            return Err(invalid(format!("模板 {name} 的 peer_notes 必须是字符串")));
+        }
+        // 手填配置：显式 null 与纯空白都移除键（不留空值），其余去首尾空白后保留长度与控制字符校验。
+        trim_optional(t, "peer_notes");
+        if let Some(raw) = t["peer_notes"].as_str().map(str::to_owned) {
+            match templates::peer_notes_text(&raw)? {
+                Some(text) => t["peer_notes"] = json!(text),
+                None => {
+                    t.as_object_mut().unwrap().remove("peer_notes");
+                }
+            }
+        }
         if let Some(v) = t.get_mut("input_modalities") {
             let mut modes = vec![];
             for mode in v.as_array().into_iter().flatten() {
@@ -432,7 +465,11 @@ pub(super) fn handle(core: &Core, method: &str, p: &Value) -> RpcResult {
 pub(super) fn change(core: &Core, method: &str, p: &Value, mobile: bool) -> RpcResult {
     let needs_db = matches!(
         method,
-        "template.delete" | "template.save" | "template.patch" | "template.derive"
+        "template.delete"
+            | "template.save"
+            | "template.patch"
+            | "template.derive"
+            | "template.peerNotes.draft"
     );
     let (mut active, conn) = if needs_db {
         let (a, c) = lock_config_and_db(core)?;
@@ -445,7 +482,15 @@ pub(super) fn change(core: &Core, method: &str, p: &Value, mobile: bool) -> RpcR
             None,
         )
     };
-    let mut cfg = read_live(&core.config, &mut active)?;
+    let mut cfg = match method {
+        // 严格只读的草稿统计：必须在 read_live 的迁移写回之前分流，
+        // 不写回迁移、不写配置、不广播事件。
+        "template.peerNotes.draft" => {
+            let cfg = read_only(&core.config, &mut active)?;
+            return templates::peer_notes_draft(conn.as_deref().unwrap(), &cfg, p);
+        }
+        _ => read_live(&core.config, &mut active)?,
+    };
     let out = match method {
         "config.get" => return Ok(redacted(core, &cfg)),
         "command.setGrace" => {

@@ -7,7 +7,7 @@
 1. 从 [Google 官方页面](https://antigravity.google/cli) 安装 agy。在主机终端运行 `agy --version` 和 `agy acp --help`，再运行 `agy` 登录。桌面版的安装路径不能代替 CLI。详见 [Google ACP 说明](https://antigravity.google/docs/ide/extensions/acp/)。
 2. 选择「本地 Antigravity」，或在 Providers 页添加 Antigravity 并填写命令。模型目录和档位取自 CLI 当前账号。目录不可用时仍可手输 ID。
 3. 在隔离工作区试用。单聊可自主读写、运行命令并同意当前轮的一次性权限请求。CLI 自带权限和钩子仍可能生效。发送会使用账号额度，工具可能访问网络或改写文件。停止不会撤销已完成的操作。
-4. 应用工具通过 HTTP MCP 提供。群聊使用独立目录的自定义主 Agent，原生工具列表留空，应用桥随 ACP 会话注入。当前管理 CLI 的 `session.create` 创建单成员群，同样遵守群工作授权。请在模板中勾选需要的应用工具。已用 Windows agy 1.5.30 验证读文件、读图、认领后写入和命令执行，以及任务结束后的写入拒绝。其他版本请先在隔离工作区验证。
+4. 应用工具通过 HTTP MCP 提供。群聊使用独立目录的自定义主 Agent，原生工具列表留空，应用桥随 ACP 会话注入。当前管理 CLI 的 `session.create` 创建单成员群，同样遵守群工作授权。新建模板默认推荐当前可用的基础读写与命令工具，可按需勾选或取消。已用 Windows agy 1.5.30 验证读文件、读图、认领后写入和命令执行，以及任务结束后的写入拒绝。其他版本请先在隔离工作区验证。
 5. 登录失败先在终端确认 CLI 身份。握手或桥接失败请检查版本、命令和网络。确认原会话已丢失时用当前可见上下文重建，其他错误保留绑定。重发前先检查已执行的副作用。缺少用量不代表免费。
 6. 显式读图可用 `read_image`。应用生图使用所选网关，原生图片需要可读取的完成结果或文件引用，两者可用性分别判断。
 
@@ -80,6 +80,20 @@ Codex 不弹出人工审批窗口。每次启动或恢复会话，AliasAgent 只
 - **工具目录与勾选**：模板的「工具」勾选决定 Codex 进程能看到哪些应用工具——browser
   四件套、文件工具、`run_command`、`spawn_subagent` 等，与内置成员是同一份目录。
   成员编辑面板的「工具子集」还能继续收紧（与内置同语义）。
+- **新建模板的默认推荐**：新建 Codex / Antigravity 模板时，推荐的 AliasAgent 工具已包含当前
+  可用的基础文件读写、搜索与命令工具（`read_file`、`write_file`、`edit_file`、`list_dir`、
+  `glob_file`、`grep_file`、`run_command` 与 `job_*`），不再默认排除。群聊只读沙箱下勾选的
+  工具经桥使用：默认群策略允许 `read_file`、`list_dir`、`glob_file`、`grep_file` 与
+  `get_current_time` 免认领，群策略可以收紧；修改文件和执行命令要在认领工作后按工作授权才可用
+  （见[群任务授权](../group-work-authorization.md)）。可按需取消或增选；已有已保存模板的配置
+  不会被改动。
+- **工具清单随授权刷新**：桥在 `initialize` 声明 `capabilities.tools.listChanged = true`，
+  并返回独立的非敏感 `mcp-session-id`（不复用 Bearer 令牌；不带该头的请求照常兼容）。
+  `GET /mcp/codex` 的事件流仅在**有效工具名集合**发生变化时推送标准的
+  `notifications/tools/list_changed`（例如认领、释放、完成、撤回工作或自动认领改变了可调用的
+  工具名，空闲时保持 15 秒心跳不断流），同名工具换了授权执行时不推送。支持该通知的客户端可在
+  **同一轮**重新请求 `tools/list` 并使用新解锁的工具；不支持的客户端仍由桥端在每次调用实时
+  校验授权，并在下一轮重新协商，权限不放宽。
 - **执行在哪**：应用工具经 **MCP 桥**转发到本产品的 sidecar 执行（与内置同一个执行
   入口），结果文本与截断标记原样返回给 Codex；执行错误回一行可读原因 + 重调提示，
   不会静默吞错。
@@ -150,6 +164,9 @@ Codex 不弹出人工审批窗口。每次启动或恢复会话，AliasAgent 只
 - **MCP 令牌走本机 loopback（回环地址）**：本机其它进程若拿到令牌，理论上可以冒充该成员调用 `group_react` / `group_route` 或该成员被勾选的应用工具。这是本机信任边界内的设计，不对局域网开放。
 - **Codex 版本 / 协议变化可能导致适配失败**：本产品按 app-server 的 JSON-RPC 协议对接，Codex 大版本改动可能让适配失效；失败会以可归因错误显示。
 - **`model/list` 依赖登录与网络**：失败时回退 `<当前数据根>/codex/models_cache.json`；两者都失败只能手填模型。
+- **外部客户端可能不支持工具清单热刷新**：桥端已声明 `capabilities.tools.listChanged` 并经
+  `GET /mcp/codex` 推送 `notifications/tools/list_changed`，但是否消费该通知取决于外部客户端
+  版本。不消费时认领后的新工具从下一轮生效，权限校验不变。
 - **不支持 Claude Code**（本版没有它的适配器）；Gemini CLI 后续再看。
 
 ## 相关文档

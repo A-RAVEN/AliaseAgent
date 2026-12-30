@@ -46,7 +46,7 @@
 
 ### S-b680ef5fc905b170.a8f40e80bde89a2b 读取生成图
 
-**Rust 候选保留生成图和工具桥授权** · 主规格
+**Rust 候选保留生成图和工具桥授权** · 主规格 / unblock-parallel-owner-and-refresh-external-tools (MODIFIED)
 
 - **WHEN** 本机客户端读取获准的生成图或其他成员无权读取的图片
 - **THEN** 获准图片以原字节、准确媒体类型和长度返回，最大支持 32 MiB；越权、无效标识与缺失对外统一失败，非同源和非 GET 请求被拒绝
@@ -58,9 +58,16 @@
 - **WHEN** 外部客户端用短期令牌发起 MCP POST，或开启、关闭和重连 GET SSE
 - **THEN** POST 保留原协议状态、工具清单与实际工具执行，未知或失效令牌不能执行工具；获准 SSE 立即返回头并发送现有周期心跳，断连停止心跳，重连重新校验令牌
 
+### S-88980d20c16c31dd.d64ea87a3d76c40c 外部 MCP 调用和事件流
+
+**Rust 候选保留生成图和工具桥授权** · unblock-parallel-owner-and-refresh-external-tools (MODIFIED)
+
+- **WHEN** 外部客户端用短期令牌发起 MCP POST，或开启、空闲保持、接收工具变更事件、关闭和重连 GET SSE
+- **THEN** POST 保留原协议状态、合法 `mcp-session-id` 头、工具清单与实际工具执行，未知或失效令牌不能执行工具；获准 GET SSE 立即返回头、实时转发工作进程推送的 SSE 事件并与周期心跳并存（空闲超过 15 秒不误超时断连），不占用常规请求槽位，断连或轮末立即停止转发并释放资源，重连重新校验令牌
+
 ### S-92b3168378bb4f75.14295f6590be39fa 网络请求尝试调用私有帧
 
-**Rust 候选保留生成图和工具桥授权** · 主规格
+**Rust 候选保留生成图和工具桥授权** · 主规格 / unblock-parallel-owner-and-refresh-external-tools (MODIFIED)
 
 - **WHEN** 外部客户端经 HTTP 或 WebSocket 提交形似私有资源帧的输入
 - **THEN** 请求不能注册资源、注入可信元数据、越权读取图片或执行令牌之外的工具

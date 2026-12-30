@@ -125,6 +125,7 @@ export const kMemberPanelFields = [
   'template',
   'toolsSubset',
   'systemPromptAppend',
+  'peerNotes',
   'thinkingEffort',
   'effective',
   'save',

@@ -95,7 +95,7 @@ it('选择与模板保存 payload 不触发生成请求，旧生图字段保持�
     const videoTarget = { provider_id: 'prov-b', model: 'shared/video-1', source: 'catalog' } as const;
     const form: TemplateFormState = {
       originalName: 'viewer', name: 'viewer', provider: 'alpha', model: 'm', thinkingEffort: '',
-      systemPrompt: '', tools: ['generate_video'], maxContextTokens: '', inputModalities: ['text'],
+      systemPrompt: '', peerNotes: '', tools: ['generate_video'], maxContextTokens: '', inputModalities: ['text'],
       compactionThresholdPercent: '', compactionWaitThresholdPercent: '',
       imageGenerationModel: imageTarget, videoGenerationModel: videoTarget,
     };

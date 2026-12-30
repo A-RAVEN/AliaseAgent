@@ -23,7 +23,7 @@ mod video_tools;
 pub(super) use video_tools::resolve as resolved_tools;
 // Shared with the restricted caller channel (`participant templates`/`create`/`archive`).
 pub(crate) use sessions::{archive_ready, archive_write, archived_at, create_in, group_view};
-pub(crate) use templates::{caller_summary, role_presets};
+pub(crate) use templates::{caller_summary, effective_peer_notes, role_presets};
 
 pub use database::open;
 pub use legacy_images::native_image_candidates;
@@ -138,7 +138,8 @@ pub async fn handle(core: &Core, method: &str, params: &Value) -> Option<RpcResu
         | "template.save"
         | "template.patch"
         | "template.derive"
-        | "template.delete" => Some(config::handle(core, method, params)),
+        | "template.delete"
+        | "template.peerNotes.draft" => Some(config::handle(core, method, params)),
         "group.child.create"
         | "group.parent.set"
         | "group.participant.grant"

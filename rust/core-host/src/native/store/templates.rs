@@ -43,6 +43,49 @@ pub(super) fn external_kind<'a>(cfg: &'a Value, t: &Value) -> Option<&'a str> {
         .filter(|k| matches!(*k, "codex" | "antigravity")))
 }
 
+/// 同伴协作备注的公共服务端校验：去首尾空白；空/纯空白返回 `None`（清除）；
+/// 非空时校验 Unicode 字符数 ≤ 1000 且不含除 `\n`/`\t` 外的控制字符。
+pub(super) fn peer_notes_text(raw: &str) -> Result<Option<String>, RpcError> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return Ok(None);
+    }
+    if trimmed.chars().count() > 1000 {
+        return Err(invalid("peerNotes 不能超过 1000 个字符"));
+    }
+    if trimmed
+        .chars()
+        .any(|c| c.is_control() && !matches!(c, '\n' | '\t'))
+    {
+        return Err(invalid("peerNotes 不能包含换行与制表符以外的控制字符"));
+    }
+    Ok(Some(trimmed.to_owned()))
+}
+
+/// 成员在当前群的生效同伴协作备注：优先取非空群内覆盖 `overrides.peerNotes`，
+/// 其次取模板 `peer_notes`；两者都空返回 `None`。
+pub(crate) fn effective_peer_notes(
+    cfg: &Value,
+    template_name: &str,
+    overrides_json: Option<&str>,
+) -> Option<String> {
+    if let Some(notes) = overrides_json
+        .and_then(|raw| serde_json::from_str::<Value>(raw).ok())
+        .as_ref()
+        .and_then(|o| o["peerNotes"].as_str())
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        return Some(notes.to_owned());
+    }
+    cfg["agent_types"]
+        .get(template_name)
+        .and_then(|t| t["peer_notes"].as_str())
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_owned)
+}
+
 pub(super) fn tools() -> Vec<String> {
     runtime_tools::names()
 }
@@ -96,6 +139,12 @@ pub(super) fn overrides(cfg: &Value, p: &Value, t: &Value, external: bool) -> Re
     }
     if let Some(append) = optional(p, "systemPromptAppend")? {
         out["systemPromptAppend"] = json!(append);
+    }
+    // 群内同伴协作备注覆盖：空串/纯空白不写入键（清除覆盖、回退模板值）。
+    if let Some(notes) = optional(p, "peerNotes")? {
+        if let Some(text) = peer_notes_text(notes)? {
+            out["peerNotes"] = json!(text);
+        }
     }
     if let Some(effort) = optional(p, "thinkingEffort")? {
         if !external && !effort.is_empty() && !EFFORTS.contains(&effort) {
@@ -186,6 +235,7 @@ pub(super) fn public(name: &str, t: &Value) -> Value {
         "image_generation_model",
         "video_generation_model",
         "avatar_path",
+        "peer_notes",
     ] {
         if !t[key].is_null() {
             out[key] = t[key].clone();
@@ -217,21 +267,20 @@ fn execution_target(name: &str, kind: &str, models: &Value) -> Value {
     let tools = DEFAULTS
         .into_iter()
         .filter(|tool| runtime_tools::available(tool))
-        .filter(|tool| {
-            kind == "gateway"
-                || !matches!(
-                    *tool,
-                    "read_file"
-                        | "list_dir"
-                        | "glob_file"
-                        | "grep_file"
-                        | "write_file"
-                        | "edit_file"
-                        | "run_command" | "job_output" | "job_list" | "job_kill"
-                )
-        })
         .collect::<Vec<_>>();
     json!({"provider":name,"kind":kind,"models":models,"modelRequired":!matches!(kind, "localCodex" | "localAntigravity"),"recommendedTools":tools})
+}
+
+#[test]
+fn local_recommendations_match_gateway_even_without_installed_clients() {
+    let gateway = execution_target("gateway", "gateway", &json!([]));
+    for (name, kind) in [(LOCAL, "localCodex"), (AGY, "localAntigravity")] {
+        let target = execution_target(name, kind, &json!([]));
+        assert_eq!(target["recommendedTools"], gateway["recommendedTools"]);
+        for tool in ["read_file", "write_file", "edit_file", "run_command"] {
+            assert!(target["recommendedTools"].as_array().unwrap().iter().any(|v| v == tool));
+        }
+    }
 }
 
 fn preset_tools(list: &[&str]) -> Vec<&'static str> {
@@ -287,7 +336,7 @@ pub(crate) fn role_presets() -> Value {
             "name": "dev-coder",
             "label": "开发编码员（实现与自测）",
             "description": "阅读源码、实施代码改动并运行构建与单元测试后汇报修改和验证结果。",
-            "systemPrompt": "你是软件开发群的编码员，改动前先读取相关源码，保持变更聚焦并遵循项目规范；改完后运行构建与单元测试，清晰汇报修改文件、测试命令与实际结果。",
+            "systemPrompt": "你是软件开发群的编码员，改动前先读取相关源码，保持变更聚焦并遵循项目规范；改完后运行构建与单元测试，清晰汇报修改文件、测试命令与实际结果。当前工作回合无单轮工具次数上限，尽量在同轮完成修改与验证后再汇报。",
             "tools": preset_tools(&coder),
         },
         {
@@ -578,6 +627,21 @@ pub(super) fn modify(root: &Path, db: &Connection, cfg: &mut Value, method: &str
     } else if !source["avatar_path"].is_null() {
         t["avatar_path"] = source["avatar_path"].clone();
     }
+    // 同伴协作备注四态：省略或 null 只在修改既有模板时保留原值；新建与 `template.derive`
+    // 一律不写入，绝不继承 `general` 或源模板的 `peer_notes`；空串/纯空白移除键；
+    // 非字符串由 `optional` 以 `-32602` 拒绝并点名 peerNotes。
+    match optional(&draft, "peerNotes")? {
+        Some(raw) => {
+            if let Some(text) = peer_notes_text(raw)? {
+                t["peer_notes"] = json!(text);
+            }
+        }
+        None => {
+            if method != "template.derive" && !created && !source["peer_notes"].is_null() {
+                t["peer_notes"] = source["peer_notes"].clone();
+            }
+        }
+    }
     let image = match draft.get("imageGenerationModel") {
         Some(v) => config::target(cfg, v)?,
         None => source["image_generation_model"].clone(),
@@ -621,4 +685,225 @@ pub(super) fn modify(root: &Path, db: &Connection, cfg: &mut Value, method: &str
     let result = json!({"template":listed(cfg,name,&t),"created":created});
     cfg["agent_types"][name] = t;
     Ok(result)
+}
+
+/// 只读草稿统计的备注文本：只读既有持久化表，不写配置也不写数据库。
+const PEER_NOTES_NOTE: &str =
+    "草稿仅基于近期本地协作统计生成，不会自动保存；请按实际体验删改后手动保存。";
+const PEER_NOTES_EMPTY: &str =
+    "暂无该模板的群协作历史记录，请先积累几轮真实协作后再生成草稿，或直接手动填写。";
+
+/// `template.peerNotes.draft`：按模板（及可选 groupId/memberId）汇总近期步证据的
+/// 客观统计，返回可编辑中文草稿。严格只读，调用方不得写盘或广播事件。
+pub(super) fn peer_notes_draft(db: &Connection, cfg: &Value, p: &Value) -> RpcResult {
+    const SAMPLE_STEPS: i64 = 50;
+    let template = text(p, "templateName")?.trim();
+    if cfg["agent_types"].get(template).is_none() {
+        return Err(invalid(format!("Agent 模板 \"{template}\" 不存在")));
+    }
+    let group = optional(p, "groupId")?.map(str::trim).filter(|s| !s.is_empty());
+    let member = optional(p, "memberId")?.map(str::trim).filter(|s| !s.is_empty());
+    struct Sample {
+        group: String,
+        send: String,
+        member: String,
+        id: i64,
+        status: String,
+        reason: String,
+        corrections: i64,
+        run: Option<String>,
+    }
+    let mut samples: Vec<Sample> = vec![];
+    {
+        // 先在 SQL 里按成员与模板（及可选群/成员）过滤，再在目标模板历史内限量取最近样本；
+        // 不能先全库截断，否则其他群噪声会把有历史的模板挤成零样本。
+        let mut stmt = db.prepare(
+            "SELECT e.id, e.group_id, e.client_send_id, e.detail \
+             FROM group_task_evidence e \
+             JOIN group_members m ON m.group_session_id = e.group_id \
+               AND m.id = json_extract(e.detail, '$.memberId') \
+             WHERE e.kind='steps' AND m.template_name=?1 \
+               AND (?2 IS NULL OR e.group_id=?2) \
+               AND (?3 IS NULL OR m.id=?3) \
+             ORDER BY e.id DESC LIMIT ?4",
+        )?;
+        let rows = stmt.query_map(params![template, group, member, SAMPLE_STEPS], |r| {
+            Ok((
+                r.get::<_, i64>(0)?,
+                r.get::<_, String>(1)?,
+                r.get::<_, String>(2)?,
+                r.get::<_, Option<String>>(3)?,
+            ))
+        })?;
+        for row in rows {
+            let (id, group_id, send, detail) = row?;
+            let detail = detail
+                .and_then(|raw| serde_json::from_str::<Value>(&raw).ok())
+                .unwrap_or(Value::Null);
+            samples.push(Sample {
+                group: group_id,
+                send,
+                member: detail["memberId"].as_str().unwrap_or("").to_owned(),
+                id,
+                status: detail["status"].as_str().unwrap_or("").to_owned(),
+                reason: detail["reasonCode"].as_str().unwrap_or("").to_owned(),
+                corrections: detail["correctionsUsed"].as_i64().unwrap_or(0),
+                run: detail["runId"]
+                    .as_str()
+                    .filter(|s| !s.is_empty())
+                    .map(str::to_owned),
+            });
+        }
+    }
+    let (mut failed, mut skipped, mut corrected, mut tools_total) = (0usize, 0usize, 0usize, 0usize);
+    {
+        // 新步的步证据带真实 runId：直接按该 run 统计 control=0 的工具与纠偏。
+        // 旧步记录没有 runId：退回相邻步证据区间，用区间内 toolSummaries 的 ref 定位活动与 run。
+        let mut previous = db.prepare(
+            "SELECT coalesce(max(id),0) FROM group_task_evidence WHERE kind='steps' \
+             AND group_id=?1 AND client_send_id=?2 AND json_extract(detail,'$.memberId')=?3 AND id<?4",
+        )?;
+        let mut run_tools = db.prepare(
+            "SELECT a.id FROM group_activities a WHERE a.group_id=?1 AND a.member_id=?2 \
+             AND a.run_id=?3 AND a.control=0",
+        )?;
+        let mut activities = db.prepare(
+            "SELECT a.id, a.run_id, a.control FROM group_task_evidence ts \
+             JOIN group_activities a ON a.id = ts.ref WHERE ts.kind='toolSummaries' \
+             AND ts.group_id=?1 AND ts.client_send_id=?2 AND ts.id>?3 AND ts.id<?4 AND a.member_id=?5",
+        )?;
+        let mut correction = db.prepare(
+            "SELECT EXISTS(SELECT 1 FROM gateway_attempts WHERE session_id=?1 AND member_id=?2 \
+             AND run_id=?3 AND json_extract(record,'$.purpose')='correction')",
+        )?;
+        // 旧步回退：同群同成员同一发送的全部历史步证据计数，以及该发送的网关尝试 run 集合。
+        // 仅当二者都唯一时才能把纠偏归到该步，多步或跑多 run 一律不串算。
+        let mut steps_of_send = db.prepare(
+            "SELECT count(*) FROM group_task_evidence WHERE kind='steps' AND group_id=?1 \
+             AND client_send_id=?2 AND json_extract(detail,'$.memberId')=?3",
+        )?;
+        let mut runs_of_send = db.prepare(
+            "SELECT DISTINCT run_id FROM gateway_attempts WHERE session_id=?1 AND member_id=?2 \
+             AND client_send_id=?3 AND run_id IS NOT NULL",
+        )?;
+        for sample in &samples {
+            if sample.status == "failed" {
+                failed += 1;
+            }
+            if sample.reason == "user_skipped" {
+                skipped += 1;
+            }
+            let mut tools = std::collections::HashSet::new();
+            let mut runs = std::collections::HashSet::new();
+            if let Some(run) = &sample.run {
+                runs.insert(run.clone());
+                let rows = run_tools.query_map(
+                    params![sample.group, sample.member, run],
+                    |r| r.get::<_, String>(0),
+                )?;
+                for row in rows {
+                    tools.insert(row?);
+                }
+            } else {
+                let before: i64 = previous.query_row(
+                    params![sample.group, sample.send, sample.member, sample.id],
+                    |r| r.get(0),
+                )?;
+                let rows = activities.query_map(
+                    params![sample.group, sample.send, before, sample.id, sample.member],
+                    |r| {
+                        Ok((
+                            r.get::<_, String>(0)?,
+                            r.get::<_, String>(1)?,
+                            r.get::<_, i64>(2)?,
+                        ))
+                    },
+                )?;
+                for row in rows {
+                    let (id, run, control) = row?;
+                    runs.insert(run);
+                    if control == 0 {
+                        tools.insert(id);
+                    }
+                }
+            }
+            tools_total += tools.len();
+            if runs.is_empty() {
+                // 旧步可能只成功调用过被摘要过滤的控制工具，因而既无 toolSummaries 也无 runId。
+                // 只有全部历史里同群同成员同一发送仅此一步、且该发送的网关尝试只有唯一 run 时
+                // 才能唯一归属；否则可能串算到其他步，宁可不计。
+                let steps: i64 = steps_of_send.query_row(
+                    params![sample.group, sample.send, sample.member],
+                    |r| r.get(0),
+                )?;
+                if steps == 1 {
+                    let mut found: Vec<String> = vec![];
+                    let rows = runs_of_send.query_map(
+                        params![sample.group, sample.member, sample.send],
+                        |r| r.get::<_, String>(0),
+                    )?;
+                    for row in rows {
+                        found.push(row?);
+                    }
+                    if found.len() == 1 {
+                        runs.insert(found.remove(0));
+                    }
+                }
+            }
+            // 两种纠偏来源（步骤自身计数与网关纠偏尝试）同一步只计一次。
+            let mut is_correction = sample.corrections > 0;
+            if !is_correction {
+                for run in &runs {
+                    if correction.query_row(
+                        params![sample.group, sample.member, run],
+                        |r| r.get::<_, bool>(0),
+                    )? {
+                        is_correction = true;
+                        break;
+                    }
+                }
+            }
+            if is_correction {
+                corrected += 1;
+            }
+        }
+    }
+    let sample_steps = samples.len();
+    let avg = if sample_steps == 0 {
+        0.0
+    } else {
+        (tools_total as f64 / sample_steps as f64 * 10.0).round() / 10.0
+    };
+    let (draft, note) = if sample_steps == 0 {
+        (String::new(), PEER_NOTES_EMPTY)
+    } else {
+        let mut parts = vec![format!("近期协作 {sample_steps} 步，平均每步调用 {avg:.1} 次工具")];
+        if corrected > 0 {
+            parts.push(format!("出现 {corrected} 次交卷纠正"));
+        }
+        if skipped > 0 {
+            parts.push(format!("有 {skipped} 次人工跳过"));
+        }
+        if failed > 0 {
+            parts.push(format!("有 {failed} 步失败"));
+        }
+        let advice = if corrected > 0 {
+            "派工时建议一次写清验收边界与自测命令，并提醒其在同轮完成修改与验证后再交卷。"
+        } else {
+            "派工时建议保持清晰的验收标准与自测要求，交付前核对其实际修改与验证结果。"
+        };
+        (format!("{}；{advice}", parts.join("，")), PEER_NOTES_NOTE)
+    };
+    Ok(json!({
+        "templateName": template,
+        "sampleSteps": sample_steps,
+        "stats": {
+            "avgToolsPerStep": avg,
+            "correctionSteps": corrected,
+            "skippedSteps": skipped,
+            "failedSteps": failed,
+        },
+        "draft": draft,
+        "note": note,
+    }))
 }

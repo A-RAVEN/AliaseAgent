@@ -56,7 +56,7 @@ it('成员思考关闭写空串，恢复继承移除覆盖，单人不显示无�
   await waitFor(()=>expect((screen.getByTestId('member-save-a') as HTMLButtonElement).disabled).toBe(false));
   fireEvent.change(effort,{target:{value:'inherit'}});
   fireEvent.click(screen.getByTestId('member-save-a'));
-  expect(client.request).toHaveBeenLastCalledWith('group.member.update',expect.objectContaining({overrides:{systemPromptAppend:''}}));
+  expect(client.request).toHaveBeenLastCalledWith('group.member.update',expect.objectContaining({overrides:{systemPromptAppend:'',peerNotes:''}}));
 });
 
 it('keeps authorless work notices separate from the user and members', () => {
@@ -1309,7 +1309,7 @@ describe('群成员工具覆盖仅来自当前模板', () => {
     await waitFor(() => expect(onError).toHaveBeenCalledWith(expect.stringContaining('其他窗口更新')));
     expect(request).toHaveBeenCalledWith('group.member.update', {
       groupId: 'g-1', memberId: 'a', templateName: 'general', expectedRevision: 'latest',
-      overrides: { toolsSubset: ['read_file'], systemPromptAppend: '我的草稿' },
+      overrides: { toolsSubset: ['read_file'], systemPromptAppend: '我的草稿', peerNotes: '' },
     });
     expect(append.value).toBe('我的草稿');
   });
@@ -1323,14 +1323,14 @@ describe('群成员工具覆盖仅来自当前模板', () => {
     fireEvent.change(screen.getByTestId('append-a'), { target: { value: '说明' } });
     fireEvent.click(screen.getByTestId('member-save-a'));
     await waitFor(() => expect(client.request).toHaveBeenLastCalledWith('group.member.update', {
-      groupId: 'g-1', memberId: 'a', templateName: 'general', overrides: { systemPromptAppend: '说明' },
+      groupId: 'g-1', memberId: 'a', templateName: 'general', overrides: { systemPromptAppend: '说明', peerNotes: '' },
     }));
     await waitFor(() => expect((screen.getByTestId('member-save-a') as HTMLButtonElement).disabled).toBe(false));
     fireEvent.click(screen.getByTestId('tool-a-list_dir'));
     fireEvent.click(screen.getByTestId('member-save-a'));
     await waitFor(() => expect(client.request).toHaveBeenLastCalledWith('group.member.update', {
       groupId: 'g-1', memberId: 'a', templateName: 'general',
-      overrides: { systemPromptAppend: '说明', toolsSubset: ['read_file'] },
+      overrides: { systemPromptAppend: '说明', toolsSubset: ['read_file'], peerNotes: '' },
     }));
   });
 
@@ -1346,14 +1346,14 @@ describe('群成员工具覆盖仅来自当前模板', () => {
     fireEvent.click(screen.getByTestId('member-save-a'));
     await waitFor(() => expect(client.request).toHaveBeenLastCalledWith('group.member.update', {
       groupId: 'g-1', memberId: 'a', templateName: 'other',
-      overrides: { systemPromptAppend: '', toolsSubset: [] },
+      overrides: { systemPromptAppend: '', toolsSubset: [], peerNotes: '' },
     }));
     await waitFor(() => expect((screen.getByTestId('member-save-a') as HTMLButtonElement).disabled).toBe(false));
     fireEvent.click(screen.getByLabelText('只允许使用指定工具'));
     expect((screen.getByTestId('tool-a-write_file') as HTMLInputElement).checked).toBe(true);
     fireEvent.click(screen.getByTestId('member-save-a'));
     await waitFor(() => expect(client.request).toHaveBeenLastCalledWith('group.member.update', {
-      groupId: 'g-1', memberId: 'a', templateName: 'other', overrides: { systemPromptAppend: '' },
+      groupId: 'g-1', memberId: 'a', templateName: 'other', overrides: { systemPromptAppend: '', peerNotes: '' },
     }));
   });
 
@@ -1370,6 +1370,40 @@ describe('群成员工具覆盖仅来自当前模板', () => {
     fireEvent.click(screen.getByTestId('member-add'));
     await waitFor(() => expect(client.request).toHaveBeenLastCalledWith('group.member.add', {
       groupId: 'g-1', name: 'other', templateName: 'other', overrides: { toolsSubset: ['list_dir'] },
+    }));
+  });
+
+  it('成员面板可填写与清除群内同伴协作备注覆盖', async () => {
+    const stored = { ...member('a', '甲'), overrides: { peerNotes: '长任务里容易自己先收尾' } };
+    const { client, update } = renderGroup({ members: [stored] });
+    update({ templates, templateSummaries });
+    fireEvent.click(screen.getByTestId('member-edit-a'));
+    const notes = await screen.findByTestId('peer-notes-a') as HTMLTextAreaElement;
+    expect(notes.value).toBe('长任务里容易自己先收尾');
+    fireEvent.click(screen.getByTestId('member-save-a'));
+    await waitFor(() => expect(client.request).toHaveBeenLastCalledWith('group.member.update', {
+      groupId: 'g-1', memberId: 'a', templateName: 'general',
+      overrides: { systemPromptAppend: '', peerNotes: '长任务里容易自己先收尾' },
+    }));
+    await waitFor(() => expect((screen.getByTestId('member-save-a') as HTMLButtonElement).disabled).toBe(false));
+    // 清空后保存：提交空串让核心移除覆盖，回退模板的同伴备注。
+    fireEvent.change(notes, { target: { value: '' } });
+    fireEvent.click(screen.getByTestId('member-save-a'));
+    await waitFor(() => expect(client.request).toHaveBeenLastCalledWith('group.member.update', {
+      groupId: 'g-1', memberId: 'a', templateName: 'general',
+      overrides: { systemPromptAppend: '', peerNotes: '' },
+    }));
+  });
+
+  it('添加成员可选用群内同伴备注覆盖，留空不提交该键', async () => {
+    const { client, update } = renderGroup({ members: [] });
+    update({ templates, templateSummaries });
+    fireEvent.click(screen.getByTestId('empty-group-add-member'));
+    expect((screen.getByTestId('member-add-peer-notes') as HTMLTextAreaElement).value).toBe('');
+    fireEvent.change(screen.getByTestId('member-add-peer-notes'), { target: { value: ' 爱先读后改 ' } });
+    fireEvent.click(screen.getByTestId('member-add'));
+    await waitFor(() => expect(client.request).toHaveBeenLastCalledWith('group.member.add', {
+      groupId: 'g-1', name: 'general', templateName: 'general', overrides: { peerNotes: '爱先读后改' },
     }));
   });
 });

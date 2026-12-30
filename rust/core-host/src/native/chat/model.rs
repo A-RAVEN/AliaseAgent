@@ -269,7 +269,7 @@ impl Config {
         member: Option<&str>,
         existing: Option<&Connection>,
     ) -> Result<Self, RpcError> {
-        let (template_name, workspace, overrides, session_overrides, snap, common, members, child, fragments) = {
+        let (template_name, workspace, overrides, session_overrides, snap, common, mut members, child, fragments) = {
             let guard;
             let conn = match existing {
                 Some(conn) => conn,
@@ -332,6 +332,12 @@ impl Config {
             return Err(invalid(format!("工作路径不可用：{}", workspace.display())));
         }
         let global = store::load_config(core)?;
+        // L4 同伴协作备注：此时数据库锁已释放且配置已读完，才逐项解析生效值
+        // （优先群内 `overrides.peerNotes`，其次模板 `peer_notes`），不改 `Member.revision`。
+        for m in &mut members {
+            m.peer_notes =
+                store::effective_peer_notes(&global, &m.template_name, m.overrides_json.as_deref());
+        }
         let mut template = global["agent_types"]
             .get(&template_name)
             .cloned()
@@ -1761,6 +1767,179 @@ fn tool_groups(calls: &[Value], limit: usize) -> Vec<(usize, usize)> {
     crate::execution::plan_tool_groups(&names, &read_only, limit)
 }
 
+/// 早退轻拉回的固定静态提醒（逐字节恒定，不进入任何静态 system 前缀）。
+pub(super) const PREMATURE_STOP_NUDGE: &str = "当前工作回合没有工具调用次数上限，你也尚未释放当前工作。如果还能继续完成修改或验证，请直接继续调用工具；如确实受阻或已完成全部必要工作，请再次调用 group_react 说明具体结果或阻塞原因。";
+
+/// 六重确定性早退轻拉回守卫的输入（宁漏勿误，全部满足才触发）。
+pub(super) struct PrematureGuard<'a> {
+    pub nudged: bool,
+    pub owner: bool,
+    pub active_work: bool,
+    pub writable: bool,
+    pub mutated: bool,
+    pub had_error: bool,
+    pub pending: bool,
+    pub closing: bool,
+    pub pass: bool,
+    pub text: &'a str,
+}
+
+/// 确定性早退判定：只看固定子串，宁漏勿误。
+/// （A）显式工具预算/次数上限措辞；或（B）同时出现未完成与留待后续两类措辞。
+pub(super) fn looks_like_premature_budget_stop(text: &str) -> bool {
+    const BUDGET: [&str; 6] = [
+        "工具预算",
+        "调用次数上限",
+        "工具调用次数",
+        "tool call budget",
+        "tool budget",
+        "tool limit",
+    ];
+    const UNFINISHED: [&str; 3] = ["尚未完成", "还没完成", "未完成"];
+    const LATER: [&str; 4] = ["下一轮", "下轮", "后续轮次", "下一次继续"];
+    let lowered = text.to_lowercase();
+    if BUDGET
+        .iter()
+        .any(|needle| lowered.contains(&needle.to_lowercase()))
+    {
+        return true;
+    }
+    UNFINISHED.iter().any(|n| text.contains(n)) && LATER.iter().any(|n| text.contains(n))
+}
+
+/// 六重确定性早退轻拉回判定：全部条件同时成立才拦。
+pub(super) fn premature_stop_guard(g: &PrematureGuard<'_>) -> bool {
+    !g.nudged
+        && !g.owner
+        && g.active_work
+        && g.writable
+        && !g.mutated
+        && !g.had_error
+        && !g.pending
+        && !g.closing
+        && !g.pass
+        && looks_like_premature_budget_stop(g.text)
+}
+
+/// 本步已成功写盘、起后台命令，或已释放/完成/撤回工单：不再轻拉回。
+pub(super) fn mutating_or_release(record: &Value) -> bool {
+    match record["name"].as_str() {
+        Some("write_file" | "edit_file" | "run_command") => {
+            record["status"] == "done" || record["background"] == true
+        }
+        Some("group_work") => matches!(
+            record["input"]["action"].as_str(),
+            Some("release" | "complete" | "withdraw")
+        ),
+        _ => false,
+    }
+}
+
+/// 控制调用的配对落盘：清空私聊回复正文、追加配对的 tool_use/tool_result 行，
+/// 并把控制调用从公开记录里剔除。生产循环与离线回归共用。
+pub(super) fn settle_control_rows(
+    turn: &Turn,
+    cfg: &Config,
+    ctl: &str,
+    controls: usize,
+    reply: &mut Reply,
+    saved: &mut Vec<Value>,
+    messages: &mut Vec<Value>,
+) -> Result<(), RpcError> {
+    let private = turn.member().is_some();
+    if private && controls > 0 {
+        reply.text.clear()
+    }
+    if controls > 0 && !turn.cancelled() {
+        messages.extend(render_row(
+            turn,
+            cfg,
+            &json!({"role":"assistant","toolCalls":saved}),
+        )?);
+    }
+    if controls > 0 {
+        saved.retain(|c| c["name"] != ctl);
+    }
+    Ok(())
+}
+
+/// Only an accepted reply ends the step. A nudge must have its tool result
+/// queued for the next model request before we report that the step continues.
+fn deliver_control(
+    turn: &Turn,
+    call: Value,
+    outcome: ControlOutcome,
+    ack: &mut Option<i64>,
+    saved: &mut Vec<Value>,
+) -> Result<Option<Reply>, RpcError> {
+    match outcome {
+        ControlOutcome::Accepted { decision, ack: slot } => {
+            *ack = slot;
+            Ok(Some(decision))
+        }
+        ControlOutcome::Nudged => {
+            saved.push(deliver(turn, call, Err(invalid(PREMATURE_STOP_NUDGE)))?);
+            Ok(None)
+        }
+    }
+}
+
+/// 控制调用（group_react / group_route）在生产分支里的两种结局。
+pub(super) enum ControlOutcome {
+    Accepted { decision: Reply, ack: Option<i64> },
+    Nudged,
+}
+
+/// 控制调用的落盘与早退轻拉回分支：生产循环与离线回归走同一函数。
+/// 守卫的全部输入都从真实生产对象（Turn / defs / Attempt）推出；被拉回时不写
+/// `control.accepted`、不公开半成品，也不碰协议纠偏预算（本函数无预算参数）。
+#[allow(clippy::too_many_arguments)]
+pub(super) fn settle_control(
+    turn: &Turn,
+    cfg: &Config,
+    defs: &Value,
+    attempt: &Attempt,
+    call: &Value,
+    mut decision: Reply,
+    reply: &Reply,
+    nudged: &mut bool,
+    mutated: bool,
+    ack: Option<i64>,
+) -> Result<ControlOutcome, RpcError> {
+    let writable = defs.as_array().is_some_and(|list| {
+        list.iter()
+            .any(|d| matches!(d["name"].as_str(), Some("write_file" | "edit_file")))
+    });
+    if premature_stop_guard(&PrematureGuard {
+        nudged: *nudged,
+        owner: turn.mode() == "owner",
+        active_work: turn.work_execution.is_some(),
+        writable,
+        mutated,
+        had_error: attempt.recovery.had_error,
+        pending: attempt.recovery.pending,
+        closing: attempt.recovery.closing,
+        pass: decision.pass,
+        text: &decision.text,
+    }) {
+        *nudged = true;
+        history::event(
+            turn,
+            "premature_stop_nudged",
+            &json!({"callId": call["id"], "workExecution": turn.work_execution}),
+        )?;
+        return Ok(ControlOutcome::Nudged);
+    }
+    history::event(turn,"control.accepted",&json!({"id":call["id"],"input":call["input"],
+        "name":call["name"],"pass":decision.pass,"text":decision.text,
+        "routes":decision.routes,"thinking":reply.thinking}))?;
+    ledger::record_tool(turn, call, "done")?;
+    decision.input = reply.input;
+    decision.output = reply.output;
+    projection::link_images(turn, cfg, &mut decision);
+    Ok(ControlOutcome::Accepted { decision, ack })
+}
+
 pub(super) fn deliver(turn: &Turn, call: Value, output: RpcResult) -> RpcResult {
     let value=match &output { Ok(r)=>r.clone(),Err(e)=>json!({"ok":false,"error":e.message}) };
     if value["spill"].is_object(){history::command(turn,required(&call,"id")?,&value)?;}
@@ -2045,6 +2224,10 @@ pub(super) async fn execute(
         attempt.messages = std::mem::take(&mut attempt.projection.messages);
     }
     let mut corrections = 0;
+    // 早退轻拉回：每步硬限 1 次，独立于 4 次协议纠偏预算。
+    let mut premature_stop_nudged = false;
+    // 本步是否已发生成功的写盘/命令或工单释放/完成/撤回：发生后就绝不强拉。
+    let mut had_mutating_or_release = false;
 
 
     let mut previous_corrections = 0;
@@ -2363,20 +2546,31 @@ pub(super) async fn execute(
                     decision.and_then(|reply| recovery::validate_close(turn, reply))
                 } else { decision };
                 match decision {
-                    Ok(mut decision) => {
-                        history::event(turn,"control.accepted",&json!({"id":call["id"],"input":call["input"],
-                            "name":call["name"],"pass":decision.pass,"text":decision.text,
-                            "routes":decision.routes,"thinking":reply.thinking}))?;
-                        ledger::record_tool(turn, &call, "done")?;
-                        attempt.ack = call["input"]["answered_seq"].as_i64().filter(|seq| {
+                    Ok(decision) => {
+                        let ack = call["input"]["answered_seq"].as_i64().filter(|seq| {
                             matches!(attempt.experiment.as_str(), "D" | "S" | "T" | "P")
                                 && !decision.pass
                                 && attempt.incoming.contains(seq)
                         });
-                        decision.input = reply.input;
-                        decision.output = reply.output;
-                        projection::link_images(turn, cfg, &mut decision);
-                        return Ok(decision);
+                        let outcome = settle_control(
+                            turn,
+                            cfg,
+                            &defs,
+                            attempt,
+                            &call,
+                            decision,
+                            &reply,
+                            &mut premature_stop_nudged,
+                            had_mutating_or_release,
+                            ack,
+                        )?;
+                        if let Some(accepted) =
+                            deliver_control(turn, call, outcome, &mut attempt.ack, &mut saved)?
+                        {
+                            return Ok(accepted);
+                        }
+                        // The queued nudge goes through settle_control_rows below.
+                        continue;
                     }
                     Err(reason) => {
                         correction = Some(reason.clone());
@@ -2411,6 +2605,10 @@ pub(super) async fn execute(
                 }
             };
             saved.push(deliver(turn, call, output)?);
+            // 本步已成功写盘/起后台命令，或已释放/完成/撤回工单：不再轻拉回。
+            if saved.last().is_some_and(mutating_or_release) {
+                had_mutating_or_release = true;
+            }
         }
         if structured && controls == 0 && !saved.is_empty() {
             let grant = json!([turn.work_execution, digest(&defs)]);
@@ -2434,21 +2632,17 @@ pub(super) async fn execute(
             };
             attempt.messages.push(json!({"role":"user","content":hint}));
         } else {
-            let private = turn.member().is_some();
-            if private && controls > 0 {
-                reply.text.clear()
-            }
-            if controls > 0 && !turn.cancelled() {
-                attempt.messages.extend(render_row(
-                    turn,
-                    cfg,
-                    &json!({"role":"assistant","toolCalls":saved}),
-                )?);
-            }
-            if controls > 0 {
-                saved.retain(|c| c["name"] != ctl);
-            }
+            settle_control_rows(
+                turn,
+                cfg,
+                ctl,
+                controls,
+                &mut reply,
+                &mut saved,
+                &mut attempt.messages,
+            )?;
             if !saved.is_empty() {
+                let private = turn.member().is_some();
                 let row = ledger::assistant(turn, &reply, private, &saved)?;
                 if controls == 0 && !turn.cancelled() {
                     attempt.messages.extend(render_row(turn, cfg, &row)?);
@@ -2923,6 +3117,491 @@ mod tests {
             turn.finish();
             forget(&sid);
         }
+    }
+
+    #[tokio::test]
+    async fn premature_stop_guard_is_bounded_and_pairs_its_tool_result() {
+        let base = PrematureGuard {
+            nudged: false, owner: false, active_work: true, writable: true, mutated: false,
+            had_error: false, pending: false, closing: false, pass: false,
+            text: "工具预算有限，修改尚未完成，下一轮继续",
+        };
+        assert!(premature_stop_guard(&base));
+        // 六重条件任一不满足都不得拦（含二次提交无条件放行、审查员与已动手/已报错成员）。
+        assert!(!premature_stop_guard(&PrematureGuard { nudged: true, ..base }));
+        assert!(!premature_stop_guard(&PrematureGuard { owner: true, ..base }));
+        assert!(!premature_stop_guard(&PrematureGuard { active_work: false, ..base }));
+        assert!(!premature_stop_guard(&PrematureGuard { writable: false, ..base }));
+        assert!(!premature_stop_guard(&PrematureGuard { mutated: true, ..base }));
+        assert!(!premature_stop_guard(&PrematureGuard { had_error: true, ..base }));
+        assert!(!premature_stop_guard(&PrematureGuard { pending: true, ..base }));
+        assert!(!premature_stop_guard(&PrematureGuard { closing: true, ..base }));
+        assert!(!premature_stop_guard(&PrematureGuard { pass: true, ..base }));
+        assert!(!premature_stop_guard(&PrematureGuard { text: "正在实现，稍后交卷", ..base }));
+        // 子串判定：A 类预算措辞直接命中；B 类必须“未完成 + 留待后续”同时出现。
+        for hit in [
+            "工具预算只剩 2 次，我先汇报进展",
+            "调用次数上限可能是 3",
+            "工具调用次数有限，下轮再做",
+            "I likely have ~2-4 tool calls, tool budget is tight",
+            "尚未完成，下一轮继续",
+            "还没完成，下轮继续",
+            "部分项未完成，后续轮次补齐",
+            "未完成，下一次继续",
+        ] {
+            assert!(looks_like_premature_budget_stop(hit), "{hit}");
+        }
+        for miss in ["尚未完成，需要确认权限", "下一轮再回复", "已完成全部修改并通过自测"] {
+            assert!(!looks_like_premature_budget_stop(miss), "{miss}");
+        }
+        // 触发后按配对 tool_result 返回（不公开半成品、不改静态前缀）。
+        let (_scratch, _core, sid, turn, cfg, defs, _job) = nudged_negative_fixture(None);
+        let call = json!({"id":"c1","name":"group_react","input":{"pass":false,"message":base.text}});
+        let mut nudged = false;
+        let outcome = settle_control(&turn, &cfg, &defs, &Attempt::default(), &call,
+            Reply { text: base.text.into(), ..Default::default() }, &Reply::default(),
+            &mut nudged, false, None).unwrap();
+        let mut saved = vec![];
+        assert!(deliver_control(&turn, call, outcome, &mut None, &mut saved).unwrap().is_none());
+        let record = saved.pop().unwrap();
+        assert_eq!(record["status"], "error");
+        assert_eq!(record["name"], "group_react");
+        let rows = render_row(&turn, &cfg, &json!({"role":"assistant","toolCalls":[record]})).unwrap();
+        let blocks: Vec<Value> = rows
+            .iter()
+            .flat_map(|r| r["content"].as_array().cloned().unwrap_or_default())
+            .collect();
+        let tool_use = blocks.iter().find(|b| b["type"] == "tool_use").expect("tool_use");
+        let result = blocks.iter().find(|b| b["type"] == "tool_result").expect("tool_result");
+        assert_eq!(result["tool_use_id"], tool_use["id"]);
+        assert_eq!(result["is_error"], true);
+        assert!(result["content"].to_string().contains("没有工具调用次数上限"));
+        assert_eq!(rows[0]["role"], "assistant");
+        assert_eq!(rows[1]["role"], "user");
+        assert_eq!(rows.len(), 2);
+        turn.finish();
+        forget(&sid);
+    }
+
+    #[tokio::test]
+    async fn settle_control_allows_recovery_owner_idle_and_normal_replies() {
+        use crate::native::chat::tests::work_turn;
+        let (_scratch, core, sid, mut turn, cfg, defs, _job) = nudged_negative_fixture(None);
+        let stop = "工具预算有限，修改尚未完成，下一轮继续";
+        let accept = |turn: &Turn, cfg: &Config, id: &str, text: &str, attempt: &Attempt| {
+            let call = json!({"id":id,"name":"group_react","runId":turn.run_id,
+                "input":{"pass":false,"message":text}});
+            let mut nudged = false;
+            let outcome = settle_control(turn, cfg, &defs, attempt, &call,
+                Reply { text: text.into(), ..Default::default() }, &Reply::default(),
+                &mut nudged, false, None).unwrap();
+            assert!(matches!(outcome, ControlOutcome::Accepted { .. }), "{id}");
+            assert!(!nudged);
+        };
+        let mut errored = Attempt::default();
+        errored.recovery.had_error = true;
+        accept(&turn, &cfg, "had-error", stop, &errored);
+        let mut closing = Attempt::default();
+        closing.recovery.closing = true;
+        accept(&turn, &cfg, "closing", stop, &closing);
+        let mut pending = Attempt::default();
+        pending.recovery.pending = true;
+        accept(&turn, &cfg, "pending", stop, &pending);
+        let attempt = Attempt::default();
+        accept(&turn, &cfg, "normal", "正在实现，稍后交卷", &attempt);
+        turn.lease["mode"] = json!("owner");
+        accept(&turn, &cfg, "owner", stop, &attempt);
+        let idle = work_turn(&core, &sid, "A");
+        let cfg_idle = Config::load(&core, &sid, Some("A")).unwrap();
+        assert!(idle.work_execution.is_none());
+        accept(&idle, &cfg_idle, "idle", stop, &attempt);
+        idle.finish();
+        turn.finish();
+        forget(&sid);
+    }
+
+    #[tokio::test]
+    async fn group_view_serves_each_members_own_snapshot_and_current_digest() {
+        use crate::native::chat::tests::{Scratch, tracked_group, work_turn};
+        let scratch = Scratch::new();
+        let core = crate::native::fixture::core(&scratch.0);
+        let sid = tracked_group(&core);
+        for (id, note) in [("A", "甲备注：长任务里容易自己先收尾"), ("B", "乙备注：派工请写清验收")] {
+            let raw = json!({"peerNotes": note}).to_string();
+            db(&core)
+                .unwrap()
+                .execute(
+                    "UPDATE group_members SET overrides_json=? WHERE id=? AND group_session_id=?",
+                    [raw.as_str(), id, sid.as_str()],
+                )
+                .unwrap();
+        }
+        let mut hashes = std::collections::BTreeSet::new();
+        let mut attempts = std::collections::BTreeSet::new();
+        for (id, own, other) in [
+            ("A", "甲备注：长任务里容易自己先收尾", "乙备注：派工请写清验收"),
+            ("B", "乙备注：派工请写清验收", "甲备注：长任务里容易自己先收尾"),
+        ] {
+            let mut turn = work_turn(&core, &sid, id);
+            turn.lease["mode"] = json!("member");
+            turn.lease["stepId"] = json!(format!("step-{id}"));
+            let cfg = Config::load(&core, &sid, Some(id)).unwrap();
+            let (mut system, mut defs) = cfg.surface(&turn);
+            work::configure(&turn, &mut system, &mut defs).unwrap();
+            // 真实装配 → 真实快照保存路径（capture / history::save_snapshot）。
+            let record = usage::Record::begin_with_prefix(
+                &turn,
+                &cfg,
+                "main",
+                &json!({"localInputTokens": 100}),
+                None,
+                usage::PrefixInput { system: &system, defs: &defs, closing: false, reviews: 0 },
+            )
+            .unwrap();
+            capture(&turn, &cfg, &system, &[], &defs, &record).unwrap();
+            let attempt = record.id.clone();
+            attempts.insert(attempt.clone());
+            let seen = store::handle(
+                &core,
+                "group.view",
+                &json!({"groupId": sid, "memberId": id, "attemptId": attempt}),
+            )
+            .await
+            .unwrap()
+            .unwrap();
+            let saved_system = seen["snapshot"]["system"].as_str().unwrap_or("");
+            assert!(!saved_system.is_empty(), "{id} 的快照缺 system");
+            assert!(saved_system.contains(other), "{id} 的快照未含对方备注：{saved_system}");
+            assert!(!saved_system.contains(own), "{id} 的快照泄露了自己的备注：{saved_system}");
+            // 当前层摘要按成员各自计算：与逐层检查一致，且两人不同。
+            let inspect = store::prompt_diagnostics(
+                &core,
+                "prompt.layers.inspect",
+                &json!({"groupId": sid, "memberId": id}),
+                None,
+            )
+            .unwrap();
+            assert_eq!(seen["promptLayersHash"], inspect["promptLayersHash"], "{id}");
+            hashes.insert(seen["promptLayersHash"].as_str().unwrap().to_owned());
+            turn.finish();
+        }
+        // 两人的快照 attemptId 互不相同，当前 L4 摘要也因备注不同而不同。
+        assert_eq!(attempts.len(), 2);
+        assert_eq!(hashes.len(), 2, "{hashes:?}");
+        forget(&sid);
+    }
+
+    #[tokio::test]
+    async fn nudged_stop_pairs_through_production_rows_and_never_spends_corrections() {
+        use crate::native::chat::tests::{Scratch, tracked_group, work_call, work_turn};
+        let scratch = Scratch::new();
+        let core = crate::native::fixture::core(&scratch.0);
+        let sid = tracked_group(&core);
+        let mut settings = store::load_config(&core).unwrap();
+        let presets = store::role_presets();
+        let tools = |name: &str| {
+            presets.as_array().unwrap().iter().find(|p| p["name"] == name).unwrap()["tools"].clone()
+        };
+        let reviewer = tools("dev-reviewer");
+        let writable = tools("dev-coder");
+        settings["agent_types"]["general"]["tools"] = writable.clone();
+        std::fs::write(&core.config, settings.to_string()).unwrap();
+        *core.config_guard.lock().unwrap() = None;
+        let set_tools = |id: &str, tools: Value| {
+            let raw = json!({"toolsSubset": tools}).to_string();
+            db(&core)
+                .unwrap()
+                .execute(
+                    "UPDATE group_members SET overrides_json=? WHERE id=? AND group_session_id=?",
+                    [raw.as_str(), id, sid.as_str()],
+                )
+                .unwrap();
+        };
+        let stop = "工具预算有限，修改尚未完成，下一轮继续";
+        let catalog = |t: &mut Turn, cfg: &Config| -> Value {
+            let (mut system, mut defs) = cfg.surface(t);
+            work::configure(t, &mut system, &mut defs).unwrap();
+            work::surface(t, cfg, &mut system, &mut defs).unwrap();
+            defs
+        };
+        let tool_names = |defs: &Value| -> std::collections::BTreeSet<String> {
+            defs.as_array()
+                .unwrap()
+                .iter()
+                .filter_map(|d| d["name"].as_str().map(str::to_owned))
+                .collect()
+        };
+        let call = |id: &str| {
+            json!({"id":id,"name":"group_react","toolName":"group_react",
+                "input":{"pass":false,"message":stop}})
+        };
+        let events = |run: &str, kind: &str| -> i64 {
+            db(&core)
+                .unwrap()
+                .query_row(
+                    "SELECT count(*) FROM history_events WHERE session_id=? AND run_id=? AND kind=?",
+                    [sid.as_str(), run, kind],
+                    |r| r.get(0),
+                )
+                .unwrap()
+        };
+        set_tools("A", reviewer);
+        set_tools("B", writable.clone());
+        // 所有者一次性发布三份工单：A 审查员集、A 可写预算步、B 可写完整步。
+        let jobs = {
+            let mut owner = work_turn(&core, &sid, "A");
+            owner.lease["mode"] = json!("owner");
+            owner.lease["stepId"] = json!("owner-publish");
+            let jobs = work_call(&owner, "pub-2", json!({"action":"publish","tasks":[{"title":"a-review"},{"title":"a-budget"},{"title":"b-full"}]})).unwrap();
+            owner.finish();
+            jobs
+        };
+        let job_review = jobs[0]["id"].as_str().unwrap().to_owned();
+        let job_budget = jobs[1]["id"].as_str().unwrap().to_owned();
+        let job_b = jobs[2]["id"].as_str().unwrap().to_owned();
+        // 1) A 用真实审查员工具集（无 write_file/edit_file）在同一轮认领并交卷：不拉回。
+        {
+            let mut a = work_turn(&core, &sid, "A");
+            a.lease["mode"] = json!("member");
+            a.lease["stepId"] = json!("step-reviewer");
+            work_call(&a, "claim-a", json!({"action":"claim","id":job_review})).unwrap();
+            let cfg = Config::load(&core, &sid, Some("A")).unwrap();
+            let defs = catalog(&mut a, &cfg);
+            assert!(a.work_execution.is_some());
+            let names = tool_names(&defs);
+            assert!(
+                !names.contains("write_file") && !names.contains("edit_file"),
+                "{names:?}"
+            );
+            assert!(names.contains("run_command") && names.contains("read_spill"), "{names:?}");
+            let mut flag = false;
+            let reply = Reply { text: stop.into(), ..Default::default() };
+            let outcome = settle_control(&a, &cfg, &defs, &Attempt::default(), &call("rev-1"),
+                reply, &Reply { text: stop.into(), ..Default::default() }, &mut flag, false, None).unwrap();
+            assert!(matches!(outcome, ControlOutcome::Accepted { .. }));
+            assert!(!flag);
+            assert_eq!(events(&a.run_id.clone(), "premature_stop_nudged"), 0);
+            // 释放审查工单，腾出该成员的活跃工单名额给后面的预算步。
+            work_call(&a, "rel-review", json!({"action":"release","id":job_review})).unwrap();
+            a.finish();
+        }
+        // 2) 满预算的独立步骤（A 取可写工具集并在同一轮认领）：拉回不耗协议纠偏预算，也不置 exhausted。
+        set_tools("A", writable.clone());
+        {
+            let mut a = work_turn(&core, &sid, "A");
+            a.lease["mode"] = json!("member");
+            a.lease["stepId"] = json!("step-budget");
+            let claim = work_call(&a, "claim-budget", json!({"action":"claim","id":job_budget})).unwrap();
+            assert!(claim["unlockedTools"].as_array().is_some());
+            let cfg = Config::load(&core, &sid, Some("A")).unwrap();
+            let defs = catalog(&mut a, &cfg);
+            let names = tool_names(&defs);
+            assert!(
+                names.contains("write_file") && names.contains("edit_file"),
+                "names={names:?}"
+            );
+            let mut full = Attempt::default();
+            let mut budget = 0usize;
+            for _ in 0..4 {
+                full.correct(&mut budget, "hint").unwrap();
+            }
+            assert_eq!(budget, 4);
+            let mut flag = false;
+            let reply = Reply { text: stop.into(), ..Default::default() };
+            let outcome = settle_control(&a, &cfg, &defs, &full, &call("budget-1"),
+                reply, &Reply { text: stop.into(), ..Default::default() }, &mut flag, false, None).unwrap();
+            assert!(matches!(outcome, ControlOutcome::Nudged));
+            assert_eq!(budget, 4, "拉回不得消耗协议纠偏预算");
+            assert!(!full.exhausted);
+            let run = a.run_id.clone();
+            assert_eq!(events(&run, "premature_stop_nudged"), 1);
+            assert_eq!(events(&run, "control.accepted"), 0);
+            a.finish();
+        }
+        // 3) B 在同一轮认领并走完整一步：Nudged → deliver(Err) → settle_control_rows 得到配对结果。
+        let mut b = work_turn(&core, &sid, "B");
+        b.lease["mode"] = json!("member");
+        b.lease["stepId"] = json!("step-b");
+        work_call(&b, "claim-b", json!({"action":"claim","id":job_b})).unwrap();
+        let cfg_b = Config::load(&core, &sid, Some("B")).unwrap();
+        let defs_b = catalog(&mut b, &cfg_b);
+        assert!(b.work_execution.is_some());
+        let names_b = tool_names(&defs_b);
+        assert!(names_b.contains("write_file") && names_b.contains("edit_file"), "{names_b:?}");
+        let attempt = Attempt::default();
+        let mut nudged = false;
+        let mut messages: Vec<Value> = vec![];
+        let mut saved: Vec<Value> = vec![];
+        let mut reply_b = Reply { text: stop.into(), ..Default::default() };
+        let outcome = settle_control(&b, &cfg_b, &defs_b, &attempt, &call("ctl-1"),
+            Reply { text: stop.into(), ..Default::default() }, &reply_b, &mut nudged, false, None).unwrap();
+        assert!(matches!(outcome, ControlOutcome::Nudged));
+        let mut ack_slot = None;
+        let result = deliver_control(&b, call("ctl-1"), outcome, &mut ack_slot, &mut saved).unwrap();
+        assert!(result.is_none(), "a nudge must continue this step");
+        assert!(ack_slot.is_none());
+        assert_eq!(saved.len(), 1);
+        assert_eq!(saved[0]["status"], "error");
+        settle_control_rows(&b, &cfg_b, "group_react", 1, &mut reply_b, &mut saved, &mut messages).unwrap();
+        assert!(saved.is_empty(), "控制调用不得留作公开记录");
+        assert!(reply_b.text.is_empty(), "私聊回复正文被清空");
+        assert_eq!(messages.len(), 2);
+        let blocks: Vec<Value> = messages
+            .iter()
+            .flat_map(|m| m["content"].as_array().cloned().unwrap_or_default())
+            .collect();
+        let tool_use = blocks.iter().find(|v| v["type"] == "tool_use").expect("tool_use");
+        let result = blocks.iter().find(|v| v["type"] == "tool_result").expect("tool_result");
+        assert_eq!(result["tool_use_id"], tool_use["id"]);
+        assert_eq!(result["is_error"], true);
+        assert!(result["content"].to_string().contains("没有工具调用次数上限"));
+        let run_b = b.run_id.clone();
+        assert_eq!(events(&run_b, "premature_stop_nudged"), 1, "同一步只记一次事件");
+        assert_eq!(events(&run_b, "control.accepted"), 0);
+        // 同一标记不重置：再次提交即放行并落 control.accepted。
+        let outcome = settle_control(&b, &cfg_b, &defs_b, &attempt, &call("ctl-2"),
+            Reply { text: stop.into(), ..Default::default() }, &Reply { text: stop.into(), ..Default::default() },
+            &mut nudged, false, Some(3)).unwrap();
+        let accepted = deliver_control(&b, call("ctl-2"), outcome, &mut ack_slot, &mut saved)
+            .unwrap().expect("二次提交必须放行");
+        assert_eq!(accepted.text, stop);
+        assert_eq!(ack_slot, Some(3));
+        assert!(saved.is_empty());
+        assert_eq!(events(&run_b, "premature_stop_nudged"), 1);
+        assert_eq!(events(&run_b, "control.accepted"), 1);
+        b.finish();
+        forget(&sid);
+    }
+
+    fn nudged_negative_fixture(dll: Option<PathBuf>) -> (
+        crate::native::chat::tests::Scratch,
+        Core,
+        String,
+        Turn,
+        Config,
+        Value,
+        String,
+    ) {
+        use crate::native::chat::tests::{Scratch, publish_input, tracked_group, work_call, work_turn};
+        let scratch = Scratch::new();
+        let mut core = crate::native::fixture::core(&scratch.0);
+        if let Some(path) = dll {
+            core.sidecar = path.canonicalize().unwrap();
+        }
+        let sid = tracked_group(&core);
+        let mut settings = store::load_config(&core).unwrap();
+        settings["agent_types"]["general"]["tools"] = json!([
+            "read_file", "write_file", "edit_file", "list_dir", "run_command", "read_spill", "load_skill"
+        ]);
+        std::fs::write(&core.config, settings.to_string()).unwrap();
+        *core.config_guard.lock().unwrap() = None;
+        let job = {
+            let mut owner = work_turn(&core, &sid, "A");
+            owner.lease["mode"] = json!("owner");
+            owner.lease["stepId"] = json!("owner-pub");
+            let jobs = work_call(&owner, "pub-neg", publish_input("neg")).unwrap();
+            owner.finish();
+            jobs[0]["id"].as_str().unwrap().to_owned()
+        };
+        let mut b = work_turn(&core, &sid, "B");
+        b.lease["mode"] = json!("member");
+        b.lease["stepId"] = json!("step-neg");
+        let claim = work_call(&b, "claim-neg", json!({"action":"claim","id":job})).unwrap();
+        assert!(claim["executionId"].is_string(), "{claim}");
+        let cfg = Config::load(&core, &sid, Some("B")).unwrap();
+        let (mut system, mut defs) = cfg.surface(&b);
+        work::configure(&b, &mut system, &mut defs).unwrap();
+        work::surface(&mut b, &cfg, &mut system, &mut defs).unwrap();
+        (scratch, core, sid, b, cfg, defs, job)
+    }
+
+    async fn check_no_nudge_after(name: &str) {
+        let dll = std::env::var_os("ALIASAGENT_TEST_COMMAND_DLL").map(PathBuf::from);
+        let native = dll.is_some();
+        let (_scratch, core, sid, turn, cfg, defs, job) = nudged_negative_fixture(dll);
+        let offered = |n: &str| defs.as_array().unwrap().iter().any(|d| d["name"] == n);
+        assert!(turn.work_execution.is_some() && offered("write_file") && offered(name));
+        let input = match name {
+            "write_file" => json!({"path":"probe.txt","content":"hello"}),
+            "run_command" => json!({"command":"echo hi"}),
+            "group_work" => json!({"action":"release","id":job}),
+            _ => unreachable!(),
+        };
+        let call = json!({"id":"operation","runId":turn.run_id,"name":name,"toolName":name,"input":input});
+        ledger::record_tool(&turn, &call, "executing").unwrap();
+        let result = if name == "group_work" {
+            let out = work::manage(&turn, &call).unwrap();
+            let response: Value = serde_json::from_str(out["content"].as_str().unwrap()).unwrap();
+            assert_eq!(response["state"], "open", "{response}");
+            assert!(work::snapshot(&turn).unwrap().is_none());
+            Ok(out)
+        } else if native {
+            tool(&turn, &cfg, &call).await
+        } else {
+            // Exercise admission and delivery without requiring a locally built sidecar.
+            let admission = work::admit(&turn, &call).unwrap();
+            let out = if name == "write_file" {
+                let result = std::fs::write(cfg.workspace.join("probe.txt"), "hello");
+                json!({"ok":result.is_ok()})
+            } else {
+                #[cfg(windows)]
+                let output = std::process::Command::new("cmd.exe").args(["/D","/C","echo hi"]).output().unwrap();
+                #[cfg(not(windows))]
+                let output = std::process::Command::new("echo").arg("hi").output().unwrap();
+                json!({"ok":output.status.success(),"exit_code":output.status.code(),
+                    "stdout":String::from_utf8(output.stdout).unwrap()})
+            };
+            admission.finish(out["ok"] == true).unwrap();
+            Ok(out)
+        };
+        // Delivery reads the command spill before the native context disposes it.
+        let record = deliver(&turn, call, result.clone());
+        if native {
+            crate::native::tools::contexts::stop(&core).await.unwrap();
+        }
+        let value = result.unwrap();
+        assert_eq!(value["ok"], true, "{value}");
+        if name == "write_file" {
+            let contents = std::fs::read_to_string(cfg.workspace.join("probe.txt")).unwrap();
+            assert_eq!(contents, "hello");
+            eprintln!("write_file native={native} probe.txt={contents}");
+        } else if name == "run_command" {
+            assert_eq!(value["exit_code"], 0, "{value}");
+            assert_eq!(value["stdout"].as_str().unwrap().trim(), "hi");
+            eprintln!("run_command native={native} stdout={} exit={}", value["stdout"], value["exit_code"]);
+        }
+        let record = record.unwrap();
+        assert_eq!(record["status"], "done", "{record}");
+        let mutated = mutating_or_release(&record);
+        assert!(mutated, "{record}");
+        let stop = "工具预算有限，修改尚未完成，下一轮继续";
+        let react = json!({"id":"stop","name":"group_react","input":{"pass":false,"message":stop}});
+        let mut nudged = false;
+        let outcome = settle_control(&turn, &cfg, &defs, &Attempt::default(), &react,
+            Reply { text: stop.into(), ..Default::default() }, &Reply::default(),
+            &mut nudged, mutated, None).unwrap();
+        assert!(matches!(outcome, ControlOutcome::Accepted { .. }) && !nudged);
+        let count: i64 = db(&core).unwrap().query_row(
+            "SELECT count(*) FROM history_events WHERE session_id=? AND kind='premature_stop_nudged'",
+            [&sid], |r| r.get(0)).unwrap();
+        assert_eq!(count, 0);
+        turn.finish();
+        forget(&sid);
+    }
+
+    #[tokio::test]
+    async fn write_stops_nudge() {
+        check_no_nudge_after("write_file").await;
+    }
+
+    #[tokio::test]
+    async fn command_stops_nudge() {
+        check_no_nudge_after("run_command").await;
+    }
+
+    #[tokio::test]
+    async fn release_stops_nudge() {
+        check_no_nudge_after("group_work").await;
     }
 
     fn done() -> GatewayEvent {
@@ -4047,6 +4726,16 @@ mod dispatch_tests {
         assert!(unlocked.contains(&"edit_file".to_owned()), "{unlocked:?}");
         assert!(unlocked.contains(&"read_spill".to_owned()), "{unlocked:?}");
         assert!(!unlocked.contains(&"read_file".to_owned()), "{unlocked:?}");
+        // 认领回执的固定静态续做说明：不含动态计数，重放逐字节一致。
+        assert_eq!(claim_body["executionGuidance"], json!(work::EXECUTION_GUIDANCE));
+        assert!(claim_body["executionGuidance"]
+            .as_str()
+            .unwrap()
+            .contains("没有单轮工具调用次数上限"));
+        assert!(
+            !claim_body["executionGuidance"].as_str().unwrap().chars().any(|c| c.is_ascii_digit()),
+            "executionGuidance 不得带动态计数：{claim_body}"
+        );
 
         // Exact match against active surface minus idle surface
         let active_names = tool_names(&catalog(&mut b, &cfg_coder));
@@ -4057,6 +4746,7 @@ mod dispatch_tests {
         // Idempotent replay returns exact same unlockedTools
         let replay_body = work_call(&b, "claim-coder", claim_call).unwrap();
         assert_eq!(replay_body["unlockedTools"], claim_body["unlockedTools"]);
+        assert_eq!(replay_body["executionGuidance"], claim_body["executionGuidance"]);
         work_call(&b, "rel-coder", json!({"action":"release","id":job_coder})).unwrap();
         b.finish();
 
@@ -4124,6 +4814,17 @@ mod dispatch_tests {
         ]);
         std::fs::write(&core.config, settings.to_string()).unwrap();
         *core.config_guard.lock().unwrap() = None;
+        // 两人带不同的非空同伴备注：B 的 L4 必须含 A 的备注、不含自己的。
+        for (id, note) in [("A", "甲备注：长任务里容易自己先收尾"), ("B", "乙备注：派工请写清验收")] {
+            let raw = json!({"peerNotes": note}).to_string();
+            db(&core)
+                .unwrap()
+                .execute(
+                    "UPDATE group_members SET overrides_json=? WHERE id=? AND group_session_id=?",
+                    [raw.as_str(), id, sid.as_str()],
+                )
+                .unwrap();
+        }
 
         // Owner A publishes initial task for B.
         let mut owner = work_turn(&core, &sid, "A");
@@ -4153,9 +4854,20 @@ mod dispatch_tests {
         b.lease["mode"] = json!("reaction");
         b.lease["stepId"] = json!("step-b");
         let cfg_b = Config::load(&core, &sid, Some("B")).unwrap();
+        let notes_block = |system: &str| -> String {
+            system
+                .split("同伴协作备注")
+                .nth(1)
+                .and_then(|rest| rest.split("\n\n").next())
+                .unwrap_or("")
+                .to_owned()
+        };
 
         // Step 0 (idle): records initial prefixHash.
         let (idle_sys, idle_defs, idle_hash) = build_prefix(&mut b, &cfg_b);
+        assert!(idle_sys.contains("同伴协作备注"), "{idle_sys}");
+        assert!(idle_sys.contains("- A：甲备注：长任务里容易自己先收尾"), "{idle_sys}");
+        assert!(!idle_sys.contains("乙备注：派工请写清验收"), "B 不应看到自己的备注：{idle_sys}");
         let r0 = usage::Record::begin_with_prefix(
             &b,
             &cfg_b,
@@ -4193,6 +4905,9 @@ mod dispatch_tests {
         .unwrap();
         assert_eq!(r1.data["prefixChanged"], true);
         assert_eq!(r1.data["prefixChangeReason"], "auth_state_transition");
+        assert!(active_sys.contains("- A：甲备注：长任务里容易自己先收尾"), "{active_sys}");
+        assert!(!active_sys.contains("乙备注：派工请写清验收"), "{active_sys}");
+        assert_eq!(notes_block(&idle_sys), notes_block(&active_sys), "认领不得改动 L4 同伴备注段");
         assert!(!active_sys.contains("当前工作（数据）"));
         assert!(!active_sys.contains("\"operations\""));
 

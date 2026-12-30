@@ -43,7 +43,7 @@ export function TemplateToolLibrary({ groups, selected, codex, runtime = 'Codex'
       </legend>
       <p className="text-xs text-muted">
         {codex
-          ? `勾选的工具通过 MCP 桥提供给 ${runtime}。${runtime} 自身的文件与命令能力由外部运行时提供。群聊受群工作授权约束。`
+          ? `勾选的工具通过 MCP 桥提供给 ${runtime}，可按需勾选或取消。群聊中 ${runtime} 在只读沙箱运行，认领工作后才能经 AliasAgent 工具桥修改文件与执行命令；${runtime} 自带的工具由外部运行时提供。`
           : '网关自动提供 load_skill · 必带工具'}
       </p>
       <div className="flex flex-wrap items-center gap-2">

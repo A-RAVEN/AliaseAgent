@@ -698,11 +698,17 @@ mod tests {
                     id: "A".into(),
                     name: "林".into(),
                     revision: "1".into(),
+                    template_name: "general".into(),
+                    overrides_json: None,
+                    peer_notes: None,
                 },
                 group::Member {
                     id: "B".into(),
                     name: "周".into(),
                     revision: "1".into(),
+                    template_name: "general".into(),
+                    overrides_json: None,
+                    peer_notes: None,
                 },
             ]);
         }

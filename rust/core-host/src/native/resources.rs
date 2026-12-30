@@ -1,7 +1,7 @@
 //! Credit-controlled bridge between the inherited pipe and scoped resources.
 use super::*;
 use base64::{Engine, engine::general_purpose::STANDARD};
-use tokio::sync::Semaphore;
+use tokio::sync::{Semaphore, broadcast, watch};
 mod files;
 pub(crate) use files::{allow_attachment, local_name, ordinary_image, read_file as bounded_read, import_bytes, import_local, owns, path_for};
 pub(super) use files::{key, owner_dir, probe};
@@ -13,6 +13,13 @@ pub(super) struct State {
     uploads: Mutex<HashMap<PathBuf, (String, i64)>>,
     buffered: std::sync::atomic::AtomicUsize,
 }
+#[cfg(test)]
+impl State {
+    pub(super) fn pending_count(&self) -> usize {
+        self.pending.lock().unwrap().len()
+    }
+}
+
 struct Request {
     head: Value,
     body: Vec<u8>,
@@ -21,13 +28,46 @@ struct Request {
     delivered: Option<tokio::sync::oneshot::Sender<bool>>,
 }
 
+pub(crate) struct SseStream {
+    pub events: broadcast::Receiver<Vec<u8>>,
+    pub closed: watch::Receiver<()>,
+    pub catch_up: &'static [u8],
+}
+
+impl SseStream {
+    async fn forward(&mut self, core: &Core, rid: u64, credits: &Semaphore) -> Result<(), RpcError> {
+        let forward = async {
+            loop {
+                let event = match self.events.recv().await {
+                    Ok(bytes) => bytes,
+                    Err(broadcast::error::RecvError::Closed) => return Ok(()),
+                    Err(broadcast::error::RecvError::Lagged(_)) => {
+                        // One invalidation covers the entire backlog up to this point.
+                        self.events = self.events.resubscribe();
+                        self.catch_up.to_vec()
+                    }
+                };
+                credits.acquire().await.map_err(|_| RpcError::internal("Stream closed"))?.forget();
+                core.emit_wait(json!({"kind":"resource.responseChunk","rid":rid,
+                    "data":STANDARD.encode(event)}), false).await?;
+            }
+        };
+        // A slow client may never return credit. Guard drop must still end the task.
+        tokio::select! {
+            biased;
+            _ = self.closed.changed() => Ok(()),
+            result = forward => result,
+        }
+    }
+}
+
 pub(crate) struct Response {
     pub status: u16,
     pub headers: Value,
     pub body: Vec<u8>,
     pub cookies: Vec<String>,
     pub asset: Option<String>,
-    pub sse: bool,
+    pub sse: Option<SseStream>,
     pub after: Option<Value>,
 }
 impl Response {
@@ -38,7 +78,7 @@ impl Response {
             headers: json!({"content-type":media}),
             cookies: vec![],
             asset: None,
-            sse: false,
+            sse: None,
             after: None,
         }
     }
@@ -56,9 +96,9 @@ impl Response {
             message.as_bytes().to_vec(),
         )
     }
-    pub fn sse() -> Self {
+    pub fn sse(stream: SseStream) -> Self {
         Self {
-            sse: true,
+            sse: Some(stream),
             ..Self::new(200, "text/event-stream", vec![])
         }
     }
@@ -208,14 +248,18 @@ async fn transmit(
     delivered: tokio::sync::oneshot::Receiver<bool>,
 ) -> Result<(), RpcError> {
     let wait = Duration::from_secs(30);
-    if !response.sse {
+    if response.sse.is_none() {
         response.headers["content-length"] = json!(response.body.len().to_string());
     }
     core.emit_wait(
         json!({"kind":"resource.head","rid":rid,"status":response.status,"headers":response.headers,
-        "mode":if response.sse{"sse"}else{"body"},"cookieHeaders":response.cookies,
+        "mode":if response.sse.is_some(){"sse"}else{"body"},"cookieHeaders":response.cookies,
         "asset":response.asset,"afterDelivery":response.after.is_some()}),
     false).await?;
+    if let Some(mut stream) = response.sse {
+        stream.forward(core, rid, &credits).await?;
+        return core.emit_wait(json!({"kind":"resource.end","rid":rid}), true).await;
+    }
     for chunk in response.body.chunks(crate::pipe::CHUNK) {
         tokio::time::timeout(wait, credits.acquire())
             .await

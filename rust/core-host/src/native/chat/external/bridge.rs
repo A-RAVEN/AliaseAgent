@@ -1,13 +1,16 @@
 //! One capability per process and turn. A process can never choose the session,
 //! workspace, member or tool catalog by changing the JSON-RPC arguments.
 use super::*;
-use crate::native::resources::Response;
+use crate::native::resources::{Response, SseStream};
 use base64::{Engine, engine::general_purpose::STANDARD};
 use std::sync::{
     LazyLock,
     atomic::{AtomicBool, Ordering},
 };
-use tokio::sync::Notify;
+use tokio::sync::{Notify, broadcast, watch};
+
+const TOOLS_CHANGED: &[u8] =
+    b"event: message\ndata: {\"jsonrpc\":\"2.0\",\"method\":\"notifications/tools/list_changed\"}\n\n";
 
 static ACTIVE: LazyLock<Mutex<HashMap<String, Arc<Binding>>>> = LazyLock::new(Default::default);
 
@@ -31,6 +34,9 @@ struct Binding {
     catalog: Vec<Value>,
     // A cached bridge catalog must never silently inherit an unrelated claim.
     offered_turn: Mutex<Option<Turn>>,
+    session_id: String,
+    notifications: Mutex<Option<broadcast::Sender<Vec<u8>>>>,
+    closed: watch::Receiver<()>,
     active: AtomicBool,
     started: AtomicBool,
     submitted: Mutex<Submission>,
@@ -44,6 +50,7 @@ struct Binding {
 pub(super) struct Guard {
     pub token: String,
     binding: Arc<Binding>,
+    _lifetime: watch::Sender<()>,
 }
 impl Guard {
     pub fn register(turn: &Turn, cfg: &model::Config, defs: &Value) -> Self {
@@ -63,7 +70,11 @@ impl Guard {
                 "inputSchema":{"type":"object","properties":{"audience":crate::native::chat::presentation::audience(),"attention":crate::native::chat::presentation::attention(),"pass":{"type":"boolean"},"message":{"type":"string"},
                 "attachment_ids":{"type":"array","items":{"type":"string"}}},"required":["pass"]}}));
         }
+        let (lifetime, closed) = watch::channel(());
         let binding = Arc::new(Binding {
+            session_id: new_id(),
+            notifications: Mutex::new(Some(broadcast::channel(16).0)),
+            closed,
             calls: Mutex::default(),
             turn: turn.clone(),
             cfg: cfg.clone(),
@@ -83,7 +94,7 @@ impl Guard {
             .lock()
             .unwrap()
             .insert(token.clone(), binding.clone());
-        Self { token, binding }
+        Self { token, binding, _lifetime: lifetime }
     }
     pub fn tool_names(&self) -> impl Iterator<Item = &str> {
         self.binding.catalog.iter().filter_map(|tool| tool["name"].as_str())
@@ -159,6 +170,7 @@ impl Guard {
 impl Drop for Guard {
     fn drop(&mut self) {
         self.binding.active.store(false, Ordering::Release);
+        self.binding.notifications.lock().unwrap().take();
         ACTIVE.lock().unwrap().remove(&self.token);
         if self.binding.cfg.provider["kind"] == "antigravity" {
             eprintln!(
@@ -216,6 +228,35 @@ impl Binding {
         }
         Ok(defs)
     }
+    fn refresh_tools(&self, before: &Value) -> Result<(), RpcError> {
+        let mut fresh = self.turn.clone();
+        let after = self.offered(&mut fresh)?;
+        fn names(defs: &Value) -> Vec<&str> {
+            let mut names: Vec<_> = defs.as_array().into_iter().flatten()
+                .filter_map(|tool| tool["name"].as_str()).collect();
+            names.sort_unstable();
+            names
+        }
+        if names(before) != names(&after) {
+            *self.offered_turn.lock().unwrap() = Some(fresh);
+            let receivers = self
+                .notifications
+                .lock()
+                .unwrap()
+                .as_ref()
+                .map(|events| events.send(TOOLS_CHANGED.to_vec()).unwrap_or(0))
+                .unwrap_or(0);
+            eprintln!(
+                "[native] mcp tools/list_changed member={} before={} after={} receivers={}",
+                self.turn.member().unwrap_or("-"),
+                names(before).len(),
+                names(&after).len(),
+                receivers
+            );
+        }
+        Ok(())
+    }
+
     fn available(&self) -> bool {
         self.active.load(Ordering::Acquire) && !self.turn.cancelled()
     }
@@ -348,11 +389,12 @@ impl Binding {
         let listed = offered.as_array().is_some_and(|rows| rows.iter().any(|item| item["name"] == name));
         let grant = json!([turn.work_execution, digest(&offered)]);
         let result = if uncertain {
-            text("原操作结果未知，请先查原记录。", true)
+            Ok(text("原操作结果未知，请先查原记录。", true))
         } else {
-            self.invoke(turn, &offered, &call).await?
+            self.invoke(turn, &offered, &call).await
         };
-        if group {
+        let mut entered_closing = false;
+        if group && let Ok(result) = &result {
             let mut recovery = self.recovery.lock().unwrap();
             let normalized = if listed { &input } else { &Value::Null };
             let outcome = result["content"][0]["text"].as_str()
@@ -364,11 +406,19 @@ impl Binding {
             self.followup.store(recovery.pending, Ordering::Release);
             if closing && result["isError"] == true {
                 self.stop_blocked();
-            } else if recovery.closing && !closing {
-                return Ok(text("同一操作反复失败，请说明已完成的部分和限制。", true));
             }
+            entered_closing = recovery.closing && !closing;
         }
-        Ok(result)
+        // offered() takes recovery itself. Refresh even when entering closing or
+        // when an invocation failed after creating automatic work.
+        // Directed ordinary turns also expose group_work, without group recovery.
+        if self.turn.member().is_some() {
+            self.refresh_tools(&offered)?;
+        }
+        if entered_closing {
+            return Ok(text("同一操作反复失败，请说明已完成的部分和限制。", true));
+        }
+        result
     }
 
     fn corrections_exhausted(&self) -> bool {
@@ -465,13 +515,19 @@ impl Binding {
         let params = &message["params"];
         match required(message, "method")? {
             "initialize" => Ok(json!({"protocolVersion":params["protocolVersion"].as_str()
-                .filter(|s|!s.is_empty()).unwrap_or("2025-06-18"),"capabilities":{"tools":{}},
+                .filter(|s|!s.is_empty()).unwrap_or("2025-06-18"),"capabilities":{"tools":{"listChanged":true}},
                 "serverInfo":{"name":"aliasagent","version":"1.0.0"}})),
             "ping" => Ok(json!({})),
             "tools/list" => {
                 self.listed.store(true, Ordering::Release);
                 let mut turn=self.turn.clone();
                 let tools=self.offered(&mut turn)?;
+                let count = tools.as_array().map(Vec::len).unwrap_or(0);
+                eprintln!(
+                    "[native] mcp tools/list member={} count={}",
+                    self.turn.member().unwrap_or("-"),
+                    count
+                );
                 *self.offered_turn.lock().unwrap()=Some(turn);
                 Ok(json!({"tools":tools}))
             }
@@ -489,11 +545,23 @@ pub(crate) async fn mcp(core: &Core, token: &str, method: &str, body: &[u8]) -> 
         .cloned()
         .filter(|b| Arc::ptr_eq(&core.db, &b.turn.core.db) && b.available());
     if method == "GET" {
-        return if binding.is_some() {
-            Response::sse()
-        } else {
-            Response::text(403, "Forbidden")
+        let Some(binding) = binding else {
+            return Response::text(403, "Forbidden");
         };
+        let Some(events) = binding.notifications.lock().unwrap().as_ref().map(|tx| tx.subscribe()) else {
+            return Response::text(403, "Forbidden");
+        };
+        eprintln!(
+            "[native] mcp sse subscribed member={}",
+            binding.turn.member().unwrap_or("-")
+        );
+        let mut response = Response::sse(SseStream {
+            events,
+            closed: binding.closed.clone(),
+            catch_up: TOOLS_CHANGED,
+        });
+        response.headers["mcp-session-id"] = json!(binding.session_id);
+        return response;
     }
     if method != "POST" {
         return Response::text(405, "Method not allowed");
@@ -522,10 +590,19 @@ pub(crate) async fn mcp(core: &Core, token: &str, method: &str, body: &[u8]) -> 
         return Response::new(202, "application/json", vec![]);
     }
     match binding.dispatch(id, &message).await {
-        Ok(result) => Response::json(200, json!({"jsonrpc":"2.0","id":id,"result":result})),
+        Ok(result) => {
+            let mut response = Response::json(200, json!({"jsonrpc":"2.0","id":id,"result":result}));
+            if message["method"] == "initialize" {
+                response.headers["mcp-session-id"] = json!(binding.session_id);
+            }
+            response
+        }
         Err(err) => error(id, err.code, &err.message),
     }
 }
+
+#[cfg(test)]
+mod sse_tests;
 
 #[cfg(test)]
 mod tests {
@@ -726,8 +803,10 @@ mod tests {
                 assert_eq!(guard.decision().unwrap().text,"暂时无法读取。");
                 continue;
             }
+            let mut events = mcp(&core, &guard.token, "GET", &[]).await.sse.unwrap().events;
             assert_eq!(invoke(2).await["isError"],true);
             assert!(guard.closing());
+            assert_eq!(events.try_recv().unwrap(), TOOLS_CHANGED);
             let offered = guard.binding.offered(&mut turn.clone()).unwrap();
             assert_eq!(offered.as_array().unwrap().len(),1);
             assert_eq!(offered[0]["name"],"group_route");

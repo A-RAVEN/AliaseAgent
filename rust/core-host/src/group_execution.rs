@@ -494,7 +494,7 @@ impl Group {
                 && !request.speaker_pending
                 && !matches!(request.routing, Routing::Failed)
                 && request.candidate(&busy, owner_barrier).is_none()
-                && !request.blocks_owner(&self.active)
+                && !request.wave_pending(&self.active)
                 && (!had_active || request.admission.parallel)
             {
                 // Once a directed wave settles, later public replies can trigger another
@@ -576,7 +576,7 @@ impl Group {
                 || request.waiting(&busy, owner_barrier)
             {
                 earlier_busy = true;
-                owner_barrier |= request.blocks_owner(&self.active);
+                owner_barrier |= request.blocks_later_owner(&self.active);
                 self.requests.push_back(request);
             } else if waiting_notice
                 || has_running
@@ -610,7 +610,30 @@ impl Group {
     }
 }
 impl Request {
-    fn blocks_owner(&self, active: &HashMap<String, Lease>) -> bool {
+    fn blocks_later_owner(&self, active: &HashMap<String, Lease>) -> bool {
+        if self.stopped || self.serial_failed {
+            return false;
+        }
+        if !self.admission.parallel {
+            return self.wave_pending(active);
+        }
+        // Preserve FIFO for owner planning. Routed members keep only their own wave open.
+        match self.routing {
+            Routing::Waiting => true,
+            Routing::Unplanned => {
+                !self.admission.private_notice
+                    && self.admission.reactions_enabled
+                    && self.trigger.is_some()
+                    && self.admission.owner_id.as_deref().is_some_and(|owner| {
+                        self.has_member(owner)
+                            && (self.can_count() || self.mentions.iter().any(|id| id == owner))
+                    })
+            }
+            Routing::Ready(_) | Routing::Failed => false,
+        }
+    }
+
+    fn wave_pending(&self, active: &HashMap<String, Lease>) -> bool {
         if self.stopped {
             return false;
         }

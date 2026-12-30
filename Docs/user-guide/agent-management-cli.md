@@ -150,7 +150,7 @@ $changes.compactionRoute = $reply.compactionPreview.route
 
 ## 创建独立角色
 
-1. 查询当前环境的模板目录，从 `executionTargets` 选择执行方式与模型，取该目标的 `recommendedTools` 作为新角色的起点。若已发现可用的本地 Codex，模型可留空。
+1. 查询当前环境的模板目录，从 `executionTargets` 选择执行方式与模型，取该目标的 `recommendedTools` 作为新角色的起点。外部执行目标（`codex`、`localCodex`、`antigravity`、`localAntigravity`）的 `recommendedTools` 同样包含当前可用的基础读写与命令工具。若已发现可用的本地 Codex，模型可留空。
 2. 用 `template.save` 创建模板。指定角色名、`provider`、`model`、`systemPrompt` 和 `tools`。例如把审稿员的职责写成“先读取样稿，列出事实，再给一句修改意见”，工具选 `read_file`。
 3. 用 `session.create` 将 `agentType` 设为模板名，`workspace` 指向样稿所在的目录。用返回的会话 ID 调用 `agent.send`。查看 `status`、`finalText` 和 `message.query` 的工具结果，可以核对角色是否真的读到了样稿。
 4. 只改职责时用 `template.patch`，创建独立角色时用 `template.derive`。两个操作都通过核心应用变更。未指定字段继承当前值，重复创建同名角色会得到错误。修改提示词、工具或模型后新建单聊验证；对已运行实例，只有推理强度从下一条消息起生效。
@@ -166,6 +166,61 @@ $changes.compactionRoute = $reply.compactionPreview.route
 ```
 
 在开发应用左下角选择「设置 → 模板配置」，打开角色核对配置。从终端切回已打开的桌面窗口时，侧栏和模板列表会刷新；可以直接选择 CLI 刚创建的会话或群，此前正在输入的草稿也会保留。
+
+## 同伴协作备注与只读草稿
+
+模板的同伴协作备注存在 `peer_notes`（API / CLI 字段名 `peerNotes`），用于告诉**同群其他成员**这个角色在协作中的特点与配合建议。备注只经过成员名录这一条注入路径，不进任何人自己的系统提示词，不进 `caller_summary`，也不会让 `group.list` 成员的 `effective` 多出备注；多人群中只注入别人的非空备注，单人群与全空时不输出任何标题或占位行。管理接口只把它当普通模板字段透出：非空时 `template.list` 与 `config.get` 带 `peer_notes`，`template.list` 另带 `fields.peerNotes` 说明。
+
+四态语义与其它可选字段一致：
+
+- 省略或 `null`：修改已有模板（`template.save` 编辑 / `template.patch`）保留原值；**新建与 `template.derive` 一律留空**，不继承 `general` 或源模板的备注；
+- 空串或纯空白：清除并移除 `peer_notes` 键；
+- 非空字符串：去首尾空白后不超 1000 个 Unicode 字符，不能带除 `\n`/`\t` 以外的控制字符；
+- 非字符串类型：`-32602` 拒绝并点名 `peerNotes`。
+
+`template.peerNotes.draft` 是**只读**方法，仅基于本地已有的 `group_members`、`group_task_evidence(kind='steps')`、`gateway_attempts` 与 `group_activities` 统计返回 `sampleSteps`、`stats`（平均每步工具数、纠偏步数、人工跳过步数、失败步数）、一段可编辑的 `draft` 与 `note`；它不会写 `config.json`、不会广播 `config.changed`、不会写数据库。无样本时 `draft` 为空串并给出原因。草稿只能由人审定后再走保存入口，任何 Agent 不得静默写回。
+
+```powershell
+# 1. 只读生成草稿（可加 groupId / memberId 限定统计范围）
+@{ templateName = 'dev-coder' } | ConvertTo-Json -Compress |
+  & .\scripts\aliasagent.cmd --profile dev call template.peerNotes.draft
+
+# 2. 人工删改后写入模板（空串清除；新建与派生默认留空）
+@{ name = 'dev-coder'; changes = @{ peerNotes = '长任务里容易自行先收尾；派工请一次写清验收与自测命令。' } } |
+  ConvertTo-Json -Compress |
+  & .\scripts\aliasagent.cmd --profile dev call template.patch
+
+# 3. 群内覆盖单个成员：先读回该成员现有 overrides，只改 peerNotes 再整层提交。
+#    overrides 是整层替换（core-host store/members.rs）：少交哪个键就等于不保留该覆盖，
+#    所以不能只发 peerNotes：那样会把已有的 toolsSubset、systemPromptAppend、thinkingEffort 写丢。
+$list = & .\scripts\aliasagent.cmd --profile dev call group.list --empty | ConvertFrom-Json
+$matched = @($list.groups | Where-Object { $_.id -eq $groupId })
+if (-not $list.groups -or $matched.Count -ne 1) {
+  throw "未能唯一匹配到群 $groupId（匹配数 $($matched.Count)），已中止，未提交任何覆盖"
+}
+$target = @($matched[0].members | Where-Object { $_.id -eq $memberId })
+if ($target.Count -ne 1) {
+  throw "未能唯一匹配到成员 $memberId（匹配数 $($target.Count)），已中止，未提交任何覆盖"
+}
+$member = $target[0]
+$overrides = @{}
+if ($member.overrides) {
+  $member.overrides.PSObject.Properties | ForEach-Object { $overrides[$_.Name] = $_.Value }
+}
+# 清空备注覆盖（回退模板值）；改写成具体备注文本则在本群内覆盖。
+$overrides['peerNotes'] = ''
+@{ groupId = $groupId; memberId = $memberId; overrides = $overrides } |
+  ConvertTo-Json -Depth 5 -Compress |
+  & .\scripts\aliasagent.cmd --profile dev call group.member.update
+
+# 核对：清空后 overrides 不残留空 peerNotes 键，toolsSubset 与 thinkingEffort 保持提交前原值。
+$after = & .\scripts\aliasagent.cmd --profile dev call group.list --empty | ConvertFrom-Json
+$after.groups | Where-Object { $_.id -eq $groupId } |
+  ForEach-Object { $_.members | Where-Object { $_.id -eq $memberId } } |
+  Select-Object -ExpandProperty overrides
+```
+
+注意 `overrides` 里各字段的空串语义不同：`peerNotes` 空串是**清除覆盖、回退模板**；`systemPromptAppend` 空串是“追加内容为空”；`thinkingEffort` 空串是**关闭思考**（不是清除，恢复继承要去掉该键）；`toolsSubset` 显式 `[]` 是零工具。
 
 
 ## 按职能组选择工具

@@ -122,6 +122,7 @@ describe('模板保存 payload（3.4 / design D9）', () => {
       model: 'm2',
       thinkingEffort: 'max',
       systemPrompt: 'hi',
+      peerNotes: '',
       tools: ['read_file'],
       maxContextTokens: '200000',
       inputModalities: ['text', 'image'],
@@ -136,6 +137,7 @@ describe('模板保存 payload（3.4 / design D9）', () => {
       model: 'm2',
       thinkingEffort: 'max',
       systemPrompt: 'hi',
+      peerNotes: '',
       tools: ['read_file'],
       maxContextTokens: '200000',
       inputModalities: ['text', 'image'],
@@ -152,6 +154,7 @@ describe('模板保存 payload（3.4 / design D9）', () => {
       model: 'm',
       thinkingEffort: '',
       systemPrompt: '',
+      peerNotes: '',
       tools: [],
       maxContextTokens: '',
       inputModalities: ['text'],
@@ -166,13 +169,26 @@ describe('模板保存 payload（3.4 / design D9）', () => {
     const toolOverrides = { audio_overview: true, video_overview: null, group_external_read: false };
     const payload = templateSavePayload({
       originalName: 'before', name: 'after', provider: 'p', model: 'm', thinkingEffort: '',
-      systemPrompt: '', maxContextTokens: '', inputModalities: ['text'],
+      systemPrompt: '', peerNotes: '', maxContextTokens: '', inputModalities: ['text'],
       compactionThresholdPercent: '', compactionWaitThresholdPercent: '',
       tools: ['read_file', 'audio_overview', 'video_overview', 'group_external_read'],
       toolOverrides,
     });
     expect(payload.tools).toEqual(['read_file']);
     expect(payload.toolOverrides).toEqual(toolOverrides);
+  });
+
+  it('同伴备注去空白提交，空白串显式清空（让核心移除 `peer_notes`）', () => {
+    const base = {
+      originalName: 'coder', name: 'coder', provider: 'p', model: 'm', thinkingEffort: '',
+      systemPrompt: '', tools: ['read_file'], maxContextTokens: '', inputModalities: ['text'],
+      compactionThresholdPercent: '', compactionWaitThresholdPercent: '',
+    };
+    expect(templateSavePayload({ ...base, peerNotes: '  易早退，请写清验收  ' }).peerNotes).toBe('易早退，请写清验收');
+    expect(templateSavePayload({ ...base, peerNotes: '   ' }).peerNotes).toBe('');
+    expect(templateSavePayload({ ...base, peerNotes: '第一行\n\t第二行' }).peerNotes).toBe('第一行\n\t第二行');
+    expect(templateSavePayload({ ...base, peerNotes: '只有备注变化' }))
+      .toMatchObject({ name: 'coder', systemPrompt: '', tools: ['read_file'] });
   });
 
   it('阈值不是整数时抛错（不许把 NaN 序列化成 null 静默当作"没填"）', () => {
@@ -183,6 +199,7 @@ describe('模板保存 payload（3.4 / design D9）', () => {
       model: 'm',
       thinkingEffort: '',
       systemPrompt: '',
+      peerNotes: '',
       tools: [] as string[],
       maxContextTokens: '',
       inputModalities: ['text'],
@@ -431,6 +448,7 @@ describe('模板编辑器：provider 驱动的模型与档位（change 任务 9.
       model: 'gpt-6.2-sol',
       thinkingEffort: 'ultra',
       systemPrompt: '你是写作者',
+      peerNotes: '',
       tools: [],
       maxContextTokens: '',
       inputModalities: ['text'],

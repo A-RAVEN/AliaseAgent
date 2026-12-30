@@ -6,12 +6,12 @@
 | --- | ---: | ---: | ---: |
 | [agent-config](cases/agent-config.md) | 48 | 0 | 48 |
 | [agent-conversation-history](cases/agent-conversation-history.md) | 5 | 0 | 5 |
-| [agent-group-chat](cases/agent-group-chat.md) | 407 | 0 | 407 |
+| [agent-group-chat](cases/agent-group-chat.md) | 413 | 21 | 420 |
 | [agent-image-generation](cases/agent-image-generation.md) | 12 | 0 | 12 |
 | [agent-instance-overrides](cases/agent-instance-overrides.md) | 22 | 0 | 22 |
-| [agent-management-cli](cases/agent-management-cli.md) | 66 | 0 | 66 |
+| [agent-management-cli](cases/agent-management-cli.md) | 67 | 0 | 67 |
 | [agent-runtime](cases/agent-runtime.md) | 68 | 0 | 68 |
-| [agent-template-management](cases/agent-template-management.md) | 82 | 0 | 82 |
+| [agent-template-management](cases/agent-template-management.md) | 85 | 0 | 85 |
 | [agent-video-generation](cases/agent-video-generation.md) | 18 | 0 | 18 |
 | [android-mobile-client](cases/android-mobile-client.md) | 12 | 0 | 12 |
 | [app-shell-tests](cases/app-shell-tests.md) | 4 | 0 | 4 |
@@ -44,7 +44,7 @@
 | [desktop-build](cases/desktop-build.md) | 14 | 0 | 14 |
 | [desktop-shell](cases/desktop-shell.md) | 55 | 0 | 55 |
 | [extended-thinking](cases/extended-thinking.md) | 22 | 0 | 22 |
-| [external-harness-agent](cases/external-harness-agent.md) | 90 | 0 | 90 |
+| [external-harness-agent](cases/external-harness-agent.md) | 90 | 4 | 94 |
 | [fake-sidecar](cases/fake-sidecar.md) | 8 | 0 | 8 |
 | [ffi-bridge](cases/ffi-bridge.md) | 50 | 0 | 50 |
 | [ffi-tracing](cases/ffi-tracing.md) | 13 | 0 | 13 |
@@ -80,7 +80,7 @@
 | [reference-music-generation](cases/reference-music-generation.md) | 0 | 6 | 6 |
 | [runtime-capacity](cases/runtime-capacity.md) | 6 | 0 | 6 |
 | [runtime-environments](cases/runtime-environments.md) | 7 | 0 | 7 |
-| [rust-core-transport](cases/rust-core-transport.md) | 30 | 0 | 30 |
+| [rust-core-transport](cases/rust-core-transport.md) | 30 | 3 | 31 |
 | [scenario-prompt-library](cases/scenario-prompt-library.md) | 8 | 0 | 8 |
 | [session-persistence](cases/session-persistence.md) | 103 | 0 | 103 |
 | [setup-dialog-tests](cases/setup-dialog-tests.md) | 8 | 0 | 8 |
@@ -106,9 +106,9 @@
 | [web-chat-screen](cases/web-chat-screen.md) | 119 | 0 | 119 |
 | [web-core-shim](cases/web-core-shim.md) | 96 | 0 | 96 |
 | [web-fetch](cases/web-fetch.md) | 45 | 0 | 45 |
-| [web-management-ui](cases/web-management-ui.md) | 92 | 0 | 92 |
+| [web-management-ui](cases/web-management-ui.md) | 94 | 0 | 94 |
 | [web-search](cases/web-search.md) | 11 | 0 | 11 |
 | [widget-interaction-tests](cases/widget-interaction-tests.md) | 7 | 0 | 7 |
 | [widget-ui-tests](cases/widget-ui-tests.md) | 8 | 0 | 8 |
 | [windows-release-directory](cases/windows-release-directory.md) | 20 | 0 | 20 |
-| **合计** | 2979 | 10 | 2989 |
+| **合计** | 2991 | 38 | 3013 |

@@ -1040,6 +1040,44 @@ fn cross_group_migration_rollback_and_reopen() {
     }
 }
 
+#[test]
+fn external_templates_recommend_available_coding_tools_without_changing_saved_choices() {
+    let root = Temp::new();
+    let core = super::super::fixture::core(&root.0);
+    let cfg = json!({
+        "providers":{"gateway":{}, "c":{"kind":"codex"}, "a":{"kind":"antigravity"}},
+        "agent_types":{"existing":{"provider":"c","tools":["read_file"],"tools_explicit":true}}
+    });
+    config::write(&core.config, &cfg).unwrap();
+    let before = fs::read(&core.config).unwrap();
+    let list = templates::list(&core, &cfg, &json!({
+        "includeLocalCodex":true, "includeLocalAntigravity":true
+    })).unwrap();
+    let targets = list["executionTargets"].as_array().unwrap();
+    let recommendations = |kind: &str| {
+        targets.iter().find(|row| row["kind"] == kind).map(|row| &row["recommendedTools"])
+    };
+    let expected = recommendations("gateway").unwrap();
+    for (kind, available) in [
+        ("codex", true),
+        ("antigravity", true),
+        ("localCodex", providers::codex_path().is_some()),
+        ("localAntigravity", super::super::chat::external::acp::path().is_some()),
+    ] {
+        let tools = recommendations(kind);
+        assert_eq!(tools.is_some(), available, "{kind}");
+        let Some(tools) = tools else { continue };
+        assert_eq!(tools, expected, "{kind}");
+        for name in ["read_file", "write_file", "edit_file", "run_command", "glob_file",
+            "list_dir", "grep_file", "job_output", "job_list", "job_kill"] {
+            assert_eq!(tools.as_array().unwrap().iter().any(|v| v == name),
+                super::super::tools::available(name), "{kind} {name}");
+        }
+    }
+    assert_eq!(list["templates"][0]["tools"], json!(["read_file"]));
+    assert_eq!(fs::read(&core.config).unwrap(), before);
+}
+
 #[tokio::test]
 async fn antigravity_legacy_and_mobile_command_scope() {
     let root = Temp::new();
@@ -2061,4 +2099,470 @@ fn template_delete_never_deadlocks_against_db_then_config_readers() {
         .expect("template.delete deadlocked against db -> config_guard reader");
     reader.join().unwrap();
     writer.join().unwrap();
+}
+
+#[test]
+fn peer_notes_follow_four_state_rules_never_inherit_and_never_leak() {
+    let root = Temp::new();
+    let core = super::super::fixture::core(&root.0);
+    let data = json!({
+        "providers": {"alpha": {"provider_id":"prov-a","api_key":"k","base_url":"https://a.example.test",
+            "models":[{"id":"m","context_window":8000}]}},
+        "agent_types": {"general": {"provider":"alpha","model":"m","tools":[]}},
+    });
+    config::write(&core.config, &data).unwrap();
+    // 给 general 写备注（去首尾空白后存）。
+    let saved = config::handle(&core, "template.patch",
+        &json!({"name":"general","changes":{"peerNotes":"  general 的备注  "}})).unwrap();
+    assert_eq!(saved["template"]["peer_notes"], "general 的备注");
+    // 修改既有模板：省略与 null 都保留原值。
+    for changes in [json!({"systemPrompt":"x"}), json!({"peerNotes":null})] {
+        let kept = config::handle(&core, "template.patch", &json!({"name":"general","changes":changes})).unwrap();
+        assert_eq!(kept["template"]["peer_notes"], "general 的备注", "{changes}");
+    }
+    // 新建与派生：省略与 null 一律留空，绝不继承 general 或源模板。
+    let created = config::handle(&core, "template.save",
+        &json!({"name":"alpha","provider":"alpha","model":"m","systemPrompt":"","tools":[]})).unwrap();
+    assert!(created["template"]["peer_notes"].is_null(), "{created}");
+    for (name, changes) in [("beta", json!({})), ("gamma", json!({"peerNotes":null}))] {
+        let derived = config::handle(&core, "template.derive",
+            &json!({"source":"general","name":name,"changes":changes})).unwrap();
+        assert!(derived["template"]["peer_notes"].is_null(), "{derived}");
+    }
+    // 空串/纯空白清除键。
+    let cleared = config::handle(&core, "template.patch",
+        &json!({"name":"general","changes":{"peerNotes":"   "}})).unwrap();
+    assert!(cleared["template"].get("peer_notes").is_none(), "{cleared}");
+    // 超长、控制字符与非字符串：-32602 并点名 peerNotes，配置不变。
+    let before = fs::read(&core.config).unwrap();
+    for bad in [json!("字".repeat(1001)), json!("a\u{0007}b"), json!(7), json!(true), json!(["x"]), json!({"a":1})] {
+        let err = config::handle(&core, "template.patch",
+            &json!({"name":"general","changes":{"peerNotes":bad}})).unwrap_err();
+        assert_eq!(err.code, -32602, "{}", err.message);
+        assert!(err.message.contains("peerNotes"), "{}", err.message);
+    }
+    assert_eq!(fs::read(&core.config).unwrap(), before, "非法值不得改动配置");
+    // 换行与制表符允许；template.list 透出备注与字段说明。
+    config::handle(&core, "template.patch",
+        &json!({"name":"general","changes":{"peerNotes":"第一行\n\t第二行"}})).unwrap();
+    let list = config::handle(&core, "template.list", &json!({})).unwrap();
+    assert!(list["fields"]["peerNotes"].as_str().is_some_and(|s| !s.is_empty()));
+    let row = list["templates"].as_array().unwrap().iter().find(|r| r["name"] == "general").unwrap();
+    assert_eq!(row["peer_notes"], "第一行\n\t第二行");
+    // 严格防泄漏：caller_summary、effective 与模板回包里都不带备注字段的额外副本。
+    let cfg = super::load_config(&core).unwrap();
+    let general = &cfg["agent_types"]["general"];
+    assert!(templates::caller_summary(&cfg, "general", general).get("peer_notes").is_none());
+    let eff = templates::effective(&cfg, general, &Value::Null).unwrap();
+    assert!(eff.get("peer_notes").is_none() && eff.get("peerNotes").is_none(), "{eff}");
+    assert!(!eff["systemPrompt"].as_str().unwrap_or("").contains("第一行"));
+    assert_eq!(templates::effective(
+        &cfg, &cfg["agent_types"]["alpha"], &Value::Null).unwrap()["systemPrompt"], "");
+    // 成员覆盖：非空写入、空串/纯空白不写键（清除覆盖、回退模板）、非法拒绝。
+    let over = templates::overrides(&cfg, &json!({"peerNotes":" 群内覆盖 ","thinkingEffort":"high"}), general, false).unwrap().unwrap();
+    assert_eq!(over["peerNotes"], "群内覆盖");
+    assert_eq!(over["thinkingEffort"], "high");
+    assert!(templates::overrides(&cfg, &json!({"peerNotes":"   "}), general, false).unwrap().is_none());
+    assert!(templates::overrides(&cfg, &json!({"peerNotes":"字".repeat(1001)}), general, false).is_err());
+    assert!(templates::overrides(&cfg, &json!({"peerNotes":5}), general, false).is_err());
+    // 生效解析：覆盖优先，其次模板，均空为 None。
+    let with_override = json!({"peerNotes":"群内覆盖"}).to_string();
+    assert_eq!(templates::effective_peer_notes(&cfg, "general", Some(&with_override)).as_deref(), Some("群内覆盖"));
+    assert_eq!(templates::effective_peer_notes(&cfg, "general", Some(&json!({"peerNotes":"  "}).to_string())).as_deref(), Some("第一行\n\t第二行"));
+    assert_eq!(templates::effective_peer_notes(&cfg, "general", None).as_deref(), Some("第一行\n\t第二行"));
+    assert_eq!(templates::effective_peer_notes(&cfg, "alpha", None), None);
+    // config.json 加载归一化：去空白、空值移除；非字符串拒绝加载。
+    let mut edited: Value = serde_json::from_slice(&fs::read(&core.config).unwrap()).unwrap();
+    edited["agent_types"]["general"]["peer_notes"] = json!("  手工编辑  ");
+    fs::write(&core.config, edited.to_string()).unwrap();
+    *core.config_guard.lock().unwrap() = None;
+    assert_eq!(super::load_config(&core).unwrap()["agent_types"]["general"]["peer_notes"], "手工编辑");
+    for empty in [Value::Null, json!("   ")] {
+        edited["agent_types"]["general"]["peer_notes"] = empty;
+        fs::write(&core.config, edited.to_string()).unwrap();
+        *core.config_guard.lock().unwrap() = None;
+        assert!(super::load_config(&core).unwrap()["agent_types"]["general"].get("peer_notes").is_none());
+    }
+    edited["agent_types"]["general"]["peer_notes"] = json!(3);
+    fs::write(&core.config, edited.to_string()).unwrap();
+    *core.config_guard.lock().unwrap() = None;
+    assert!(super::load_config(&core).is_err());
+}
+
+#[test]
+fn peer_notes_cli_examples_reach_the_template_store() {
+    let root = Temp::new();
+    let core = crate::native::fixture::core(&root.0);
+    config::write(&core.config, &json!({
+        "providers":{"网关":{"provider_id":"example","api_key":"test",
+            "base_url":"https://example.invalid","models":[{"id":"example-model","context_window":8000}]}},
+        "agent_types":{"general":{"provider":"网关","model":"example-model","tools":[]}}
+    })).unwrap();
+    let catalog: Vec<Value> = serde_json::from_str(include_str!("../../bin/aliasagent/methods.json")).unwrap();
+    let example = |method: &str| {
+        let entry = catalog.iter().find(|m| m["method"] == method).unwrap();
+        assert_eq!(entry["parameters"].get("peerNotes").is_some(), method == "template.save");
+        entry["paramsExample"].clone()
+    };
+    let save = example("template.save");
+    let mut patch = example("template.patch");
+    let mut derive = example("template.derive");
+    for (method, args, note) in [
+        ("template.save", &save, &save["peerNotes"]),
+        ("template.patch", &patch, &patch["changes"]["peerNotes"]),
+        ("template.derive", &derive, &derive["changes"]["peerNotes"]),
+    ] {
+        assert!(note.as_str().is_some_and(|s| !s.trim().is_empty()));
+        let out = config::handle(&core, method, args).unwrap();
+        assert_eq!(&out["template"]["peer_notes"], note, "{method}");
+        let cfg = config::read(&core.config).unwrap();
+        assert_eq!(&cfg["agent_types"][args["name"].as_str().unwrap()]["peer_notes"], note);
+    }
+    derive["name"] = json!("无备注派生");
+    derive["changes"].as_object_mut().unwrap().remove("peerNotes");
+    let derived = config::handle(&core, "template.derive", &derive).unwrap();
+    assert!(derived["template"].get("peer_notes").is_none());
+    patch["changes"]["peerNotes"] = json!("");
+    let cleared = config::handle(&core, "template.patch", &patch).unwrap();
+    assert!(cleared["template"].get("peer_notes").is_none());
+}
+
+#[test]
+fn peer_notes_legacy_correction_requires_one_step_and_one_run_across_history() {
+    let root = Temp::new();
+    let db = root.db();
+    db.execute_batch(
+        "INSERT INTO sessions(id,kind,created_at,updated_at,agent_type) VALUES('g','group',1,1,'general');
+         INSERT INTO group_members(id,group_session_id,name,template_name,created_at)
+            VALUES('m','g','member','general',1);
+         INSERT INTO send_receipts(session_id,client_send_id,kind,fingerprint,status)
+            VALUES('g','s','group','f','completed'),('g','other','group','f','completed');"
+    ).unwrap();
+    let step = |send: &str, id: i32| {
+        db.execute("INSERT INTO group_task_evidence(group_id,client_send_id,kind,ref,detail)
+                    VALUES('g',?,'steps',?,?)",
+            params![send,format!("lease-{id}"),json!({"memberId":"m","status":"replied"}).to_string()]).unwrap();
+    };
+    let attempt = |id: &str, run: &str, purpose: &str| {
+        db.execute("INSERT INTO gateway_attempts(attempt_id,session_id,member_id,client_send_id,run_id,status,record)
+                    VALUES(?,'g','m','s',?,'completed',?)",
+            params![id,run,json!({"purpose":purpose}).to_string()]).unwrap();
+    };
+    let check = |steps: i64, corrections: i64| {
+        let out = templates::peer_notes_draft(&db, &json!({"agent_types":{"general":{}}}),
+            &json!({"templateName":"general","groupId":"g","memberId":"m"})).unwrap();
+        assert_eq!(out["sampleSteps"], steps, "{out}");
+        assert_eq!(out["stats"]["correctionSteps"], corrections, "{out}");
+        assert_eq!(out["stats"]["avgToolsPerStep"], 0.0, "{out}");
+    };
+    step("s", 0);
+    attempt("a", "r", "main");
+    attempt("b", "r", "correction");
+    attempt("c", "r", "correction");
+    check(1, 1);
+    attempt("d", "another", "main");
+    check(1, 0);
+    db.execute("DELETE FROM gateway_attempts WHERE attempt_id='d'", []).unwrap();
+    step("s", 1);
+    check(2, 0);
+    // 50 步窗口中 s 仅余一步，全部历史仍有两步。
+    for i in 2..51 {
+        step("other", i);
+    }
+    check(50, 0);
+}
+
+#[test]
+fn peer_notes_draft_reads_real_tables_and_never_writes_config_or_db() {
+    let root = Temp::new();
+    let (core, mut frames) = crate::native::fixture::with_pipe(&root.0);
+    core.peers.lock().unwrap().insert(
+        1,
+        crate::native::Peer {
+            participant: None,
+            workspace: None,
+            compact: false,
+            device: None,
+            pending: std::sync::Arc::new(tokio::sync::Semaphore::new(16)),
+        },
+    );
+    // 故意不给 provider_id：普通读取会迁移写回，只读草稿必须一个字节都不能改。
+    let legacy = json!({
+        "providers": {"alpha": {"api_key":"k","base_url":"https://a.example.test","models":[{"id":"m","context_window":8000}]}},
+        "agent_types": {
+            "general": {"provider":"alpha","model":"m","tools":[]},
+            "coder": {"provider":"alpha","model":"m","tools":["read_file","group_react"]},
+            "empty": {"provider":"alpha","model":"m","tools":[]},
+            "longrun": {"provider":"alpha","model":"m","tools":[]},
+            "noise": {"provider":"alpha","model":"m","tools":[]},
+        },
+    });
+    config::write(&core.config, &legacy).unwrap();
+    let tool = |conn: &Connection, id: &str, member: &str, run: &str, control: i64| {
+        conn.execute(
+            "INSERT INTO group_activities(id,group_id,member_id,run_id,process_id,call_id,tool_name,position,after_seq,status,control)
+             VALUES(?1,'G1',?2,?3,'p',?1,'read_file',0,1,'done',?4)",
+            params![id, member, run, control],
+        )
+        .unwrap();
+    };
+    let step = |conn: &Connection, detail: Value| {
+        let n: i64 = conn
+            .query_row("SELECT coalesce(max(rowid),0)+1 FROM group_task_evidence", [], |r| r.get(0))
+            .unwrap();
+        conn.execute(
+            "INSERT INTO group_task_evidence(group_id,client_send_id,kind,ref,detail) VALUES('G1','S1','steps',?,?)",
+            params![format!("step-{n}"), detail.to_string()],
+        )
+        .unwrap();
+    };
+    let summarized = |conn: &Connection, activity: &str| {
+        conn.execute(
+            "INSERT INTO group_task_evidence(group_id,client_send_id,kind,ref,detail) VALUES('G1','S1','toolSummaries',?,NULL)",
+            [activity],
+        )
+        .unwrap();
+    };
+    {
+        let conn = core.db.lock().unwrap();
+        conn.execute_batch(
+            "INSERT INTO sessions(id,kind,created_at,updated_at,agent_type) VALUES('G1','group',1,1,'general'),('G2','group',1,1,'general');
+             INSERT INTO send_receipts(session_id,client_send_id,kind,fingerprint,status) VALUES('G1','S1','group','fp','completed'),('G2','S2','group','fp','completed');
+             INSERT INTO group_members(id,group_session_id,name,template_name,created_at)
+               VALUES('M1','G1','编码','coder',1),('M2','G1','同伴','coder',1),('M3','G1','其他','general',1),
+                     ('M4','G1','长跑','longrun',1),('N1','G2','噪声','noise',1);",
+        )
+        .unwrap();
+        // 旧记录（无 runId）：步骤 1（M1）3 个工具 + 1 个控制调用，失败并记过一次纠偏。
+        for (id, control) in [("t1", 0), ("t2", 0), ("t3", 0), ("t4", 1)] {
+            tool(&conn, id, "M1", "run-1", control);
+            summarized(&conn, id);
+        }
+        step(&conn, json!({"memberId":"M1","status":"failed","correctionsUsed":1}));
+        // 旧记录：步骤 2（M1）无工具、被人工跳过。
+        step(&conn, json!({"memberId":"M1","status":"cancelled","reasonCode":"user_skipped"}));
+        // 旧记录：步骤 3（M2）2 个工具，纠偏只落在网关尝试上（旧步骤没有 correctionsUsed）。
+        for id in ["u1", "u2"] {
+            tool(&conn, id, "M2", "run-2", 0);
+            summarized(&conn, id);
+        }
+        conn.execute(
+            "INSERT INTO gateway_attempts(attempt_id,session_id,member_id,client_send_id,run_id,status,record)
+             VALUES('att-1','G1','M2','S1','run-2','completed',?)",
+            [json!({"purpose":"correction","runId":"run-2"}).to_string()],
+        )
+        .unwrap();
+        step(&conn, json!({"memberId":"M2","status":"replied"}));
+        // 新记录（带 runId）：步骤 4（M2）。run-3 有 3 个工具 + 1 个控制调用，run-2 旧步的
+        // 第 3 个工具也在同成员名下，必须按 run 分账；两种纠偏来源同时存在只计一次。
+        for (id, run, control) in [("w1", "run-3", 0), ("w2", "run-3", 0), ("w3", "run-3", 0), ("w4", "run-3", 1), ("x1", "run-2", 0)] {
+            tool(&conn, id, "M2", run, control);
+        }
+        conn.execute(
+            "INSERT INTO gateway_attempts(attempt_id,session_id,member_id,client_send_id,run_id,status,record)
+             VALUES('att-2','G1','M2','S1','run-3','completed',?)",
+            [json!({"purpose":"correction","runId":"run-3"}).to_string()],
+        )
+        .unwrap();
+        step(&conn, json!({"memberId":"M2","status":"replied","runId":"run-3","correctionsUsed":1}));
+        // 其他模板成员（M3/general）的 4 个工具：不得计入 coder 的统计。
+        for id in ["v1", "v2", "v3", "v4"] {
+            tool(&conn, id, "M3", "run-g", 0);
+        }
+        step(&conn, json!({"memberId":"M3","status":"failed","correctionsUsed":3,"runId":"run-g"}));
+        // 同一发送的第 51 步（边界）：每一步 2 个工具；最旧那步即使有 5 个工具也不得进入最近 50 步。
+        conn.execute_batch("BEGIN").unwrap();
+        for k in 0..51 {
+            let run = format!("run-l{k}");
+            let n = if k == 0 { 5 } else { 2 };
+            for j in 0..n {
+                tool(&conn, &format!("l{k}-{j}"), "M4", &run, 0);
+            }
+            step(
+                &conn,
+                json!({"memberId":"M4","status":"replied","runId":run,
+                    "correctionsUsed": if k == 50 { 1 } else { 0 }}),
+            );
+            if k == 0 || k == 50 {
+                conn.execute(
+                    "INSERT INTO gateway_attempts(attempt_id,session_id,member_id,client_send_id,run_id,status,record)
+                     VALUES(?,'G1','M4','S1',?,'completed',?)",
+                    params![format!("att-l{k}"), run, json!({"purpose":"correction"}).to_string()],
+                )
+                .unwrap();
+            }
+        }
+        // 500 条以上的其他群、其他模板噪声步（插在最后，比目标模板的样本更新）。
+        for k in 0..520 {
+            conn.execute(
+                "INSERT INTO group_task_evidence(group_id,client_send_id,kind,ref,detail) VALUES('G2','S2','steps',?,?)",
+                params![format!("noise-{k}"), json!({"memberId":"N1","status":"replied","correctionsUsed":0}).to_string()],
+            )
+            .unwrap();
+        }
+        conn.execute_batch("COMMIT").unwrap();
+    }
+    let drain = |frames: &mut tokio::sync::mpsc::Receiver<crate::native::output::Frame>| -> Vec<String> {
+        let mut seen = vec![];
+        while let Ok(frame) = frames.try_recv() {
+            let bytes: &[u8] = &frame;
+            let Ok(frame) = serde_json::from_slice::<Value>(bytes) else { continue };
+            if frame["kind"] == "text" {
+                if let Ok(message) = serde_json::from_str::<Value>(frame["text"].as_str().unwrap_or("")) {
+                    seen.push(format!(
+                        "{}:{}",
+                        message["method"].as_str().unwrap_or(""),
+                        message["params"]["type"].as_str().unwrap_or("")
+                    ));
+                }
+            }
+        }
+        seen
+    };
+    // 种子完成后重写旧字节并清空事件，再要求草稿调用零写入、零广播。
+    config::write(&core.config, &legacy).unwrap();
+    *core.config_guard.lock().unwrap() = None;
+    let before_config = fs::read(&core.config).unwrap();
+    let before_changes = core.db.lock().unwrap().total_changes();
+    let _ = drain(&mut frames);
+    let out = config::handle(&core, "template.peerNotes.draft", &json!({"templateName":"coder"})).unwrap();
+    assert_eq!(out["templateName"], "coder");
+    assert_eq!(out["sampleSteps"], 4, "{out}");
+    assert_eq!(out["stats"]["failedSteps"], 1, "{out}");
+    assert_eq!(out["stats"]["skippedSteps"], 1, "{out}");
+    assert_eq!(out["stats"]["correctionSteps"], 3, "{out}");
+    assert_eq!(out["stats"]["avgToolsPerStep"], 2.0, "{out}");
+    assert!(out["draft"].as_str().unwrap().contains("近期协作 4 步"));
+    assert!(out["draft"].as_str().unwrap().contains("3 次交卷纠正"));
+    assert!(out["note"].as_str().unwrap().contains("不会自动保存"));
+    // 新步按 run 分账：run-3 的 3 个非控制工具计数，run-2 的 x1 不计入。
+    let newest = config::handle(&core, "template.peerNotes.draft",
+        &json!({"templateName":"coder","groupId":"G1","memberId":"M2"})).unwrap();
+    assert_eq!(newest["sampleSteps"], 2, "{newest}");
+    assert_eq!(newest["stats"]["avgToolsPerStep"], 2.5, "{newest}");
+    assert_eq!(newest["stats"]["correctionSteps"], 2, "{newest}");
+    // 520 条其他群噪声不得把有历史的模板挤成零样本。
+    let longrun = config::handle(&core, "template.peerNotes.draft", &json!({"templateName":"longrun"})).unwrap();
+    assert_eq!(longrun["sampleSteps"], 50, "{longrun}");
+    assert_eq!(longrun["stats"]["avgToolsPerStep"], 2.0, "{longrun}");
+    assert_eq!(longrun["stats"]["correctionSteps"], 1, "{longrun}");
+    let general = config::handle(&core, "template.peerNotes.draft", &json!({"templateName":"general"})).unwrap();
+    assert_eq!(general["sampleSteps"], 1, "{general}");
+    assert_eq!(general["stats"]["avgToolsPerStep"], 4.0, "{general}");
+    assert_eq!(general["stats"]["correctionSteps"], 1, "{general}");
+    assert_eq!(general["stats"]["failedSteps"], 1, "{general}");
+    // 零样本：空草稿 + 明确提示；范围外群同样零样本。
+    let empty = config::handle(&core, "template.peerNotes.draft", &json!({"templateName":"empty"})).unwrap();
+    assert_eq!(empty["sampleSteps"], 0, "{empty}");
+    assert_eq!(empty["draft"], "", "{empty}");
+    assert!(empty["note"].as_str().unwrap().contains("暂无该模板的群协作历史记录"));
+    let other_group = config::handle(&core, "template.peerNotes.draft",
+        &json!({"templateName":"coder","groupId":"G-none"})).unwrap();
+    assert_eq!(other_group["sampleSteps"], 0, "{other_group}");
+    // 严格只读：config.json 字节（含未迁移旧字段）、数据库写入计数与事件流均不得变化。
+    assert_eq!(fs::read(&core.config).unwrap(), before_config, "只读草稿不得写回配置迁移");
+    assert_eq!(core.db.lock().unwrap().total_changes(), before_changes, "只读草稿不得写数据库");
+    let events = drain(&mut frames);
+    assert!(!events.iter().any(|e| e == "agent.event:config.changed"), "{events:?}");
+    let err = config::handle(&core, "template.peerNotes.draft", &json!({"templateName":"nope"})).unwrap_err();
+    assert_eq!(err.code, -32602);
+    // 正向对照：普通写入确实会被同一观测手段看到（说明上面的零事件断言有效）。
+    config::handle(&core, "template.patch", &json!({"name":"empty","changes":{"peerNotes":"手写"}})).unwrap();
+    let events = drain(&mut frames);
+    assert!(events.iter().any(|e| e == "agent.event:config.changed"), "{events:?}");
+    assert_ne!(fs::read(&core.config).unwrap(), before_config, "普通读取会把旧配置的 provider_id 迁移写回");
+    // 同一连接上的写入确实会抬高 total_changes（说明上面的零写入断言有效）。
+    core.db
+        .lock()
+        .unwrap()
+        .execute(
+            "INSERT INTO sessions(id,kind,created_at,updated_at) VALUES('probe','single',1,1)",
+            [],
+        )
+        .unwrap();
+    assert!(core.db.lock().unwrap().total_changes() > before_changes);
+}
+#[tokio::test]
+async fn peer_notes_are_assembled_into_l4_for_layer_inspection_and_group_view() {
+    use crate::native::store::handle as store;
+    let dir = Temp::new();
+    let core = crate::native::fixture::core(&dir.0);
+    let data = json!({
+        "providers": {"alpha": {"provider_id":"prov-a","api_key":"k","base_url":"https://a.example.test",
+            "models":[{"id":"m","context_window":8000}]}},
+        "agent_types": {
+            "general": {"provider":"alpha","model":"m","tools":[],"system_prompt":"你是主编码。"},
+            "reviewer": {"provider":"alpha","model":"m","tools":[],"system_prompt":"你是审查员。"},
+        },
+    });
+    config::write(&core.config, &data).unwrap();
+    *core.config_guard.lock().unwrap() = None;
+    config::handle(&core, "template.patch",
+        &json!({"name":"general","changes":{"peerNotes":"general 备注：长任务容易先收尾"}})).unwrap();
+    config::handle(&core, "template.patch",
+        &json!({"name":"reviewer","changes":{"peerNotes":"审查备注：先读代码再改"}})).unwrap();
+    let gid = new_id();
+    {
+        let c = core.db.lock().unwrap();
+        c.execute_batch(&format!(
+            "INSERT INTO sessions(id,title,kind,created_at,updated_at,agent_type) VALUES('{gid}','G','group',1,1,'general');
+             INSERT INTO group_members(id,group_session_id,name,template_name,created_at)
+               VALUES('a','{gid}','甲','general',1),('b','{gid}','乙','reviewer',1);"
+        ))
+        .unwrap();
+    }
+    let inspect = |member: &str| {
+        prompt_diagnostics(&core, "prompt.layers.inspect", &json!({"groupId":gid,"memberId":member}), None)
+            .unwrap()
+    };
+    let text = |v: &Value| {
+        v["layers"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(|l| l["text"].as_str())
+            .collect::<Vec<_>>()
+            .join("\n")
+    };
+    let a = inspect("a");
+    let plain_a = text(&a);
+    assert!(plain_a.contains("同伴协作备注"), "{plain_a}");
+    assert!(plain_a.contains("- 乙：审查备注：先读代码再改"), "{plain_a}");
+    assert!(!plain_a.contains("general 备注：长任务容易先收尾"), "甲不应看到自己的备注：{plain_a}");
+    let b = inspect("b");
+    let plain_b = text(&b);
+    assert!(plain_b.contains("- 甲：general 备注：长任务容易先收尾"), "{plain_b}");
+    assert!(!plain_b.contains("审查备注：先读代码再改"), "乙不应看到自己的备注：{plain_b}");
+    // group.view 与逐层检查同源：只给元数据，但哈希一致。
+    let view = store(&core, "group.view", &json!({"groupId":gid,"memberId":"a"}))
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(view["promptLayersHash"], a["promptLayersHash"]);
+    let l4 = |v: &Value| {
+        v["layers"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|l| l["layer"] == "L4")
+            .map(|l| l["sha256"].as_str().unwrap_or("").to_owned())
+            .collect::<Vec<_>>()
+            .join(",")
+    };
+    let before_l4 = l4(&a);
+    assert!(!before_l4.is_empty(), "缺 L4 层");
+    // 改一条同伴备注：同伴看到的内容与 L4 层摘要、整体哈希一起变化。
+    config::handle(&core, "template.patch",
+        &json!({"name":"reviewer","changes":{"peerNotes":"审查备注：改为先跑测试"}})).unwrap();
+    let a2 = inspect("a");
+    assert!(text(&a2).contains("- 乙：审查备注：改为先跑测试"));
+    assert_ne!(l4(&a2), before_l4);
+    assert_ne!(a2["promptLayersHash"], a["promptLayersHash"]);
+    // 清掉全部备注：L4 摘要回到与未配置备注时一致的形态（不再含同伴协作备注标题）。
+    config::handle(&core, "template.patch",
+        &json!({"name":"reviewer","changes":{"peerNotes":""}})).unwrap();
+    config::handle(&core, "template.patch",
+        &json!({"name":"general","changes":{"peerNotes":""}})).unwrap();
+    let a3 = inspect("a");
+    assert!(!text(&a3).contains("同伴协作备注"), "{}", text(&a3));
 }

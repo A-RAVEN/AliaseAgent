@@ -2,7 +2,7 @@
 // 模板编辑器：Codex provider 下恢复工具勾选控件（change `add-external-harness-agent`
 // 任务 14.5）。判据：控件真实渲染、勾选进入 `template.save` payload、页面上不再出现
 // 「工具不适用」的旧口径。
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { PhoneNavigation, usePhoneNavigation, usePhoneViewport } from '../layout/phoneNavigation';
@@ -300,6 +300,18 @@ describe('模板工具库', () => {
     expect(tool('read_image').checked).toBe(true);
     fireEvent.click(screen.getByRole('button', { name: '移除 read_file' }));
     expect(screen.queryByRole('button', { name: '移除 read_file' })).toBeNull();
+  });
+
+  it('explains the read-only group sandbox and bridge authorization for external targets', async () => {
+    setup();
+    await add();
+    target('@local');
+    expect(screen.getByText(
+      '勾选的工具通过 MCP 桥提供给 Codex，可按需勾选或取消。群聊中 Codex 在只读沙箱运行，认领工作后才能经 AliasAgent 工具桥修改文件与执行命令；Codex 自带的工具由外部运行时提供。',
+    )).toBeTruthy();
+    expect(screen.queryByText(/群聊受群工作授权约束/)).toBeNull();
+    target('gateway');
+    expect(screen.getByText('网关自动提供 load_skill · 必带工具')).toBeTruthy();
   });
 
   it('reflects mixed selection and only adjusts matches when searching by purpose', async () => {
@@ -744,5 +756,165 @@ describe('模板页内的气泡拼装与分层预览（阶段 O1）', () => {
     fireEvent.click(await screen.findByRole('button', { name: '场景素材库' }));
     await waitFor(() => expect(inspectEditor({ target: 'promptLibrary' })).toMatchObject({ matched: true }));
     expect(inspectEditor({ target: 'templateEditor', id: '实现者' })).toMatchObject({ matched: false });
+  });
+});
+
+describe('同伴协作备注与只读草稿（阶段 P2）', () => {
+  function setup(templates: TemplateListResult['templates'] = []) {
+    const { client, requests } = fakeClient({
+      providers: ['gateway'],
+      templates,
+      tools: ['read_file', 'list_dir', 'run_command'],
+    });
+    render(<TemplatesPage client={client} onClose={() => {}} onChanged={() => {}} />);
+    return { client, requests };
+  }
+
+  it('主表单紧邻系统提示词提供备注与草稿按钮，编辑回填、去空白保存并支持清空', async () => {
+    const { requests } = setup([
+      { name: 'coder', provider: 'gateway', model: 'm', system_prompt: '角色', peer_notes: '易早退，派工写清验收' },
+    ]);
+    fireEvent.click(await screen.findByTestId('template-edit'));
+    const notes = screen.getByTestId('template-form-peer-notes') as HTMLTextAreaElement;
+    expect(notes.value).toBe('易早退，派工写清验收');
+    // 不藏在折叠的高级设置里，且位于系统提示词之后（主表单区）。
+    expect(notes.closest('details')).toBeNull();
+    expect(notes.compareDocumentPosition(screen.getByTestId('template-form-system-prompt')) & Node.DOCUMENT_POSITION_PRECEDING).toBeTruthy();
+    const draftButton = screen.getByTestId('template-peer-notes-draft') as HTMLButtonElement;
+    expect(draftButton.closest('details')).toBeNull();
+    expect(draftButton.disabled).toBe(false);
+
+    fireEvent.change(notes, { target: { value: '  改写后的备注  ' } });
+    fireEvent.click(screen.getByTestId('template-form-save'));
+    await waitFor(() => expect(requests.find((entry) => entry.method === 'template.save')?.params)
+      .toMatchObject({ name: 'coder', peerNotes: '改写后的备注' }));
+
+    // 清空后保存：向核心发空串，由核心移除 `peer_notes` 键。
+    fireEvent.click(await screen.findByTestId('template-edit'));
+    fireEvent.change(screen.getByTestId('template-form-peer-notes'), { target: { value: '   ' } });
+    fireEvent.click(screen.getByTestId('template-form-save'));
+    await waitFor(() => expect(requests.filter((entry) => entry.method === 'template.save').at(-1)?.params)
+      .toMatchObject({ name: 'coder', peerNotes: '' }));
+  });
+
+  it('新建与派生都不继承源模板的同伴备注，草稿按钮在未保存前禁用', async () => {
+    const { requests } = setup([
+      { name: 'coder', provider: 'gateway', model: 'm', peer_notes: '源模板备注' },
+    ]);
+    fireEvent.click(await screen.findByTestId('template-add'));
+    expect((screen.getByTestId('template-form-peer-notes') as HTMLTextAreaElement).value).toBe('');
+    expect((screen.getByTestId('template-peer-notes-draft') as HTMLButtonElement).disabled).toBe(true);
+    vi.spyOn(window, 'confirm').mockReturnValue(true);
+    fireEvent.click(screen.getByTestId('template-form-cancel'));
+
+    fireEvent.click(await screen.findByRole('button', { name: '派生' }));
+    expect((screen.getByTestId('template-form-peer-notes') as HTMLTextAreaElement).value).toBe('');
+    fireEvent.change(screen.getByTestId('template-form-name'), { target: { value: 'coder-copy' } });
+    fireEvent.click(screen.getByTestId('template-form-save'));
+    await waitFor(() => expect(requests.find((entry) => entry.method === 'template.derive')?.params)
+      .toMatchObject({ source: 'coder', name: 'coder-copy', changes: expect.objectContaining({ peerNotes: '' }) }));
+  });
+
+  it('草稿按钮只回填并标为未保存，零样本保留已填内容且提示原因', async () => {
+    const { client, requests } = setup([{ name: 'coder', provider: 'gateway', model: 'm' }]);
+    const inner = client.request;
+    const draftCalls: unknown[] = [];
+    let draft: Record<string, unknown> = {
+      templateName: 'coder', sampleSteps: 12,
+      stats: { avgToolsPerStep: 4.2, correctionSteps: 2, skippedSteps: 1, failedSteps: 0 },
+      draft: '近期协作 12 步，平均每步调用 4.2 次工具；派工时请一次写清验收边界与自测命令。',
+      note: '草稿仅基于近期本地协作统计生成，不会自动保存；请按实际体验删改后手动保存。',
+    };
+    client.request = async <T,>(method: string, params?: Record<string, unknown>) => {
+      if (method === 'template.peerNotes.draft') {
+        draftCalls.push(params);
+        return draft as T;
+      }
+      return inner<T>(method, params);
+    };
+
+    fireEvent.click(await screen.findByTestId('template-edit'));
+    fireEvent.click(screen.getByTestId('template-peer-notes-draft'));
+    const notes = await waitFor(() => {
+      const field = screen.getByTestId('template-form-peer-notes') as HTMLTextAreaElement;
+      expect(field.value).toBe('近期协作 12 步，平均每步调用 4.2 次工具；派工时请一次写清验收边界与自测命令。');
+      return field;
+    });
+    expect(draftCalls).toEqual([{ templateName: 'coder' }]);
+    expect(screen.getByTestId('templates-page').dataset.dirty).toBe('true');
+    expect(screen.getByTestId('template-peer-notes-hint').textContent).toContain('不会自动保存');
+    expect(requests.some((entry) => entry.method === 'template.save')).toBe(false);
+
+    // 零样本：只给中性提示，不覆盖用户已填的内容，也不写盘。
+    fireEvent.change(notes, { target: { value: '手写内容' } });
+    draft = {
+      templateName: 'coder', sampleSteps: 0,
+      stats: { avgToolsPerStep: 0, correctionSteps: 0, skippedSteps: 0, failedSteps: 0 },
+      draft: '',
+      note: '暂无该模板的群协作历史记录，请先积累几轮真实协作后再生成草稿，或直接手动填写。',
+    };
+    fireEvent.click(screen.getByTestId('template-peer-notes-draft'));
+    await waitFor(() => expect(screen.getByTestId('template-peer-notes-hint').textContent)
+      .toContain('暂无该模板的群协作历史记录'));
+    expect((screen.getByTestId('template-form-peer-notes') as HTMLTextAreaElement).value).toBe('手写内容');
+    expect(requests.some((entry) => entry.method === 'template.save')).toBe(false);
+  });
+
+  it('过期草稿响应不改动新表单、提示或忙碌态，也不自动保存', async () => {
+    const { client, requests } = setup([
+      { name: 'coder', provider: 'gateway', model: 'm' },
+      { name: 'reader', provider: 'gateway', model: 'm', peer_notes: '读者备注' },
+    ]);
+    const inner = client.request;
+    const pending: Array<{ resolve: (value: unknown) => void; reject: (error: Error) => void }> = [];
+    client.request = async <T,>(method: string, params?: Record<string, unknown>) => {
+      if (method === 'template.peerNotes.draft') {
+        return await new Promise<T>((resolve, reject) => {
+          pending.push({ resolve: resolve as (value: unknown) => void, reject });
+        });
+      }
+      return inner<T>(method, params);
+    };
+    const reply = (text: string) => ({
+      templateName: 'coder', sampleSteps: 3,
+      stats: { avgToolsPerStep: 2, correctionSteps: 0, skippedSteps: 0, failedSteps: 0 },
+      draft: text,
+      note: '草稿仅基于近期本地协作统计生成，不会自动保存。',
+    });
+    const notesField = () => screen.getByTestId('template-form-peer-notes') as HTMLTextAreaElement;
+    const draftButton = () => screen.getByTestId('template-peer-notes-draft') as HTMLButtonElement;
+
+    // ① 取消后打开另一份模板：A 的旧草稿不能覆盖 B，也不留提示或忙碌态。
+    fireEvent.click((await screen.findAllByTestId('template-edit'))[0]);
+    fireEvent.click(draftButton());
+    expect(draftButton().textContent).toBe('正在生成草稿…');
+    fireEvent.click(screen.getByTestId('template-form-cancel'));
+    fireEvent.click((await screen.findAllByTestId('template-edit'))[1]);
+    await act(async () => { pending.shift()!.resolve(reply('A 的旧草稿')); });
+    expect(notesField().value).toBe('读者备注');
+    expect(screen.queryByTestId('template-peer-notes-hint')).toBeNull();
+    expect(draftButton().textContent).toBe('基于协作记录生成草稿');
+    expect(draftButton().disabled).toBe(false);
+
+    // ② 派生表单不接收上一份表单的失败结果（含其错误提示）。
+    fireEvent.click(draftButton());
+    fireEvent.click(screen.getByTestId('template-form-cancel'));
+    fireEvent.click((await screen.findAllByRole('button', { name: '派生' }))[0]);
+    await act(async () => { pending.shift()!.reject(new Error('网关超时')); });
+    expect(notesField().value).toBe('');
+    expect(screen.queryByTestId('template-peer-notes-hint')).toBeNull();
+    expect(draftButton().disabled).toBe(true);
+
+    // ③ 请求期间手改备注：旧草稿不得覆盖手填内容，也不留提示，忙碌态复位。
+    fireEvent.click(screen.getByTestId('template-form-cancel'));
+    fireEvent.click((await screen.findAllByTestId('template-edit'))[0]);
+    fireEvent.click(draftButton());
+    fireEvent.change(notesField(), { target: { value: '手写的内容' } });
+    await act(async () => { pending.shift()!.resolve(reply('迟到的草稿')); });
+    expect(notesField().value).toBe('手写的内容');
+    expect(screen.queryByTestId('template-peer-notes-hint')).toBeNull();
+    expect(draftButton().disabled).toBe(false);
+    expect(draftButton().textContent).toBe('基于协作记录生成草稿');
+    expect(requests.some((entry) => entry.method === 'template.save')).toBe(false);
   });
 });

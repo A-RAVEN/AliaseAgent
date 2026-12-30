@@ -220,6 +220,7 @@ pub(super) fn check_mobile(core: &Core, device: &str, method: &str, params: &Val
             | "template.derive"
             | "template.list"
             | "template.patch"
+            | "template.peerNotes.draft"
             | "template.save"
             | "tool.detail"
             | "workspace.listDirs"
@@ -872,6 +873,23 @@ mod cross_access {
                 .unwrap_err();
             assert_eq!(err.code, -32602, "{method} {params}");
         }
+        drop(core);
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn mobile_allows_read_only_peer_notes_draft_and_still_rejects_unknown_methods() {
+        let root = std::env::temp_dir().join(crate::native::new_id());
+        std::fs::create_dir_all(&root).unwrap();
+        let core = crate::native::fixture::core(&root);
+        assert!(check_mobile(&core, "phone", "template.peerNotes.draft",
+            &json!({"templateName":"general"})).is_ok());
+        assert_eq!(
+            check_mobile(&core, "phone", "template.peerNotes.draft.unknown", &json!({}))
+                .unwrap_err()
+                .code,
+            -32601
+        );
         drop(core);
         std::fs::remove_dir_all(root).unwrap();
     }

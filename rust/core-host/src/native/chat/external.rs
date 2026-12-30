@@ -739,6 +739,87 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn external_group_threads_carry_peer_notes_and_never_own_notes() {
+        let fixture = SingleDisplay::new().await;
+        let core = &fixture.turn.core;
+        let sid = tracked_group(core);
+        let notes = [("A", "A_B 的协作备注", "B_A 的协作备注"), ("B", "B_A 的协作备注", "A_B 的协作备注")];
+        for (id, own, _) in notes {
+            let updated = db(core)
+                .unwrap()
+                .execute(
+                    "UPDATE group_members SET overrides_json=? WHERE id=? AND group_session_id=?",
+                    params![json!({"peerNotes": own}).to_string(), id, sid],
+                )
+                .unwrap();
+            assert_eq!(updated, 1, "{id} 的备注覆盖未写入");
+        }
+        // 生效备注确实从数据库与配置解析而来。
+        let cfg_a = model::Config::load(core, &sid, Some("A")).unwrap();
+        assert_eq!(cfg_a.members.len(), 2, "{:?}", cfg_a.members.iter().map(|m| (&m.id, &m.peer_notes)).collect::<Vec<_>>());
+        assert!(
+            cfg_a.members.iter().any(|m| m.peer_notes.as_deref() == Some("B_A 的协作备注")),
+            "{:?}",
+            cfg_a.members.iter().map(|m| (&m.id, &m.peer_notes)).collect::<Vec<_>>()
+        );
+        for (id, own, other) in notes {
+            let turn = work_turn(core, &sid, id);
+            let cfg = model::Config::load(core, &sid, Some(id)).unwrap();
+            let (system, defs) = cfg.surface(&turn);
+            assert!(
+                system.contains(other),
+                "{id} 的系统提示词缺同伴备注：{:?}\n{system}",
+                cfg.members.iter().map(|m| (&m.id, &m.peer_notes)).collect::<Vec<_>>()
+            );
+            assert!(!system.contains(own), "{id} 看到了自己的备注：{system}");
+            // Codex：实际发给外部线程的 developerInstructions 就是同一份 system。
+            let guard = Guard::register(&turn, &cfg, &defs);
+            let params = codex_thread_params(&cfg, &system, true, &guard);
+            drop(guard);
+            let instructions = params["developerInstructions"].as_str().unwrap();
+            assert!(instructions.contains(other), "{id} 的 Codex 指令缺同伴备注");
+            assert!(!instructions.contains(own), "{id} 的 Codex 指令泄露了自己的备注");
+            // Antigravity：Role 角色文件里的正文同样来自这份 system。
+            let role = acp_group::Role::create(&turn, &system).unwrap();
+            let key = format!(
+                "{:x}",
+                Sha256::digest(json!([turn.sid, turn.member()]).to_string().as_bytes())
+            );
+            let file = turn
+                .core
+                .root
+                .join("external")
+                .join(&key)
+                .join(".agents/agents")
+                .join(format!("aliasagent-{}.md", &key[..16]));
+            let role_file = std::fs::read_to_string(&file).unwrap();
+            assert!(role_file.contains(other), "{id} 的 Antigravity 角色文件缺同伴备注");
+            assert!(!role_file.contains(own), "{id} 的 Antigravity 角色文件泄露了自己的备注");
+            drop(role);
+            assert!(!file.exists());
+            turn.finish();
+        }
+        // 多人群但所有同伴备注都清空：不注入标题，也不注入占位行。
+        for id in ["A", "B"] {
+            db(core)
+                .unwrap()
+                .execute(
+                    "UPDATE group_members SET overrides_json=NULL WHERE id=? AND group_session_id=?",
+                    params![id, sid],
+                )
+                .unwrap();
+        }
+        for id in ["A", "B"] {
+            let turn = work_turn(core, &sid, id);
+            let cfg = model::Config::load(core, &sid, Some(id)).unwrap();
+            let (system, _) = cfg.surface(&turn);
+            assert!(!system.contains("同伴协作备注"), "{id}: {system}");
+            turn.finish();
+        }
+        fixture.turn.finish();
+    }
+
+    #[tokio::test]
     async fn codex_thread_approval_tracks_current_group_role() {
         let fixture = SingleDisplay::new().await;
         let core = &fixture.turn.core;

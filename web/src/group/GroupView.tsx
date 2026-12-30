@@ -344,6 +344,8 @@ export function GroupView({
   const editorRevision = useRef<string | undefined>(undefined);
   const [subset, setSubset] = useState<Record<string, string[] | undefined>>({});
   const [append, setAppend] = useState<Record<string, string>>({});
+  // 群内同伴协作备注覆盖（`overrides.peerNotes`）：留空保存 = 清除覆盖、回退模板值。
+  const [peerNotes, setPeerNotes] = useState<Record<string, string>>({});
   const [effort, setEffort] = useState<Record<string, string>>({});
   // 齿轮面板里的模板草稿（D5：改模板后保存必须把 templateName 发给核心）。
   const [templateDraft, setTemplateDraft] = useState<Record<string, string>>({});
@@ -713,6 +715,10 @@ export function GroupView({
       ...previous,
       [member.id]: member.overrides?.systemPromptAppend ?? '',
     }));
+    setPeerNotes((previous) => ({
+      ...previous,
+      [member.id]: member.overrides?.peerNotes ?? '',
+    }));
     setEffort((previous) => ({
       ...previous,
       [member.id]: member.overrides?.thinkingEffort ?? 'inherit',
@@ -737,6 +743,8 @@ export function GroupView({
     const projected = projectMemberToolSubset(tools, subset[member.id]);
     if (projected !== undefined) overrides.toolsSubset = projected;
     overrides.systemPromptAppend = append[member.id] ?? '';
+    // 空串清除群内覆盖（不保留空键）并回退模板 `peer_notes`。
+    overrides.peerNotes = peerNotes[member.id] ?? '';
     const effortValue = effort[member.id] ?? 'inherit';
     const target = templateSummaries?.find(t => t.name === selectedTemplate);
     if (effortValue !== 'inherit') {
@@ -2044,6 +2052,23 @@ export function GroupView({
                             }))
                           }
                           className="mt-1 h-7 w-full rounded-card border border-line bg-surface px-2 text-xs"
+                        />
+                      </label>
+                      <label className="block">
+                        同伴协作备注覆盖（仅同群其他成员可见）
+                        <textarea
+                          data-testid={`peer-notes-${member.id}`}
+                          value={peerNotes[member.id] ?? ''}
+                          rows={2}
+                          placeholder="留空沿用模板设置；填写则在当前群内覆盖"
+                          disabled={busy || controls.controlsDisabled}
+                          onChange={(event) =>
+                            setPeerNotes((previous) => ({
+                              ...previous,
+                              [member.id]: event.target.value,
+                            }))
+                          }
+                          className="mt-1 w-full rounded-card border border-line bg-surface px-2 py-1 text-xs"
                         />
                       </label>
                       <label className="block">

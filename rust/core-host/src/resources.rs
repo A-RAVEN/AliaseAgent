@@ -27,7 +27,7 @@ use crate::pipe::{
 const ACTIVE: usize = 16;
 const SSE_STREAMS: usize = 32;
 const RESOURCE_QUEUE: usize = ACTIVE * (CREDITS + 3);
-const CONTROL_QUEUE: usize = ACTIVE * (CREDITS + 2);
+const CONTROL_QUEUE: usize = (ACTIVE + SSE_STREAMS) * (CREDITS + 2);
 const REQUEST_MAX: usize = 32 * 1024 * 1024;
 const MOBILE_REQUEST_MAX: usize = 4096;
 const IMAGE_MAX: usize = 32 * 1024 * 1024;
@@ -52,7 +52,7 @@ enum Terminal {
 }
 
 struct Peer {
-    _slot: OwnedSemaphorePermit,
+    slot: OwnedSemaphorePermit,
     _monitor_end: oneshot::Sender<()>,
     cancel: mpsc::OwnedPermit<HostFrame>,
     upload: Arc<Semaphore>,
@@ -199,7 +199,7 @@ impl Resources {
         peers.live.insert(
             rid,
             Peer {
-                _slot: slot,
+                slot,
                 _monitor_end: monitor_tx,
                 cancel,
                 upload: upload.clone(),
@@ -231,6 +231,27 @@ impl Resources {
             terminal,
             monitor_end,
         })
+    }
+
+    fn promote_sse(
+        &self,
+        rid: u64,
+        slot: OwnedSemaphorePermit,
+        terminal: &watch::Receiver<Terminal>,
+    ) -> Result<(), StatusCode> {
+        let mut peers = self.peers.lock().unwrap();
+        if let Some(peer) = peers.live.get_mut(&rid) {
+            // Swap the regular slot for the SSE slot under the dispatch lock.
+            peer.slot = slot;
+            return Ok(());
+        }
+        // End may have removed the peer between receiving the head and promotion.
+        // Drop the unused permit and let the body drain its existing channel.
+        match *terminal.borrow() {
+            Terminal::End => Ok(()),
+            Terminal::Error(status) => Err(status),
+            Terminal::Active => Err(StatusCode::SERVICE_UNAVAILABLE),
+        }
     }
 
     pub fn active(&self, rid: u64) -> bool {
@@ -320,6 +341,7 @@ impl Resources {
                     status,
                     headers,
                     mode,
+                    peer.route == ResourceRoute::Mcp,
                     peer.mcp_get,
                     peer.limit(),
                     peer.route.mobile(),
@@ -356,7 +378,7 @@ impl Resources {
                 let _ = sender.send(Ok(head));
             }
             WorkerFrame::ResourceChunk { data, .. } => {
-                if peer.mode != Some(ResourceMode::Body) || peer.credit == 0 {
+                if !matches!(peer.mode, Some(ResourceMode::Body | ResourceMode::Sse)) || peer.credit == 0 {
                     return Err(invalid("resource chunk without head or credit"));
                 }
                 if data.len() > CHUNK.div_ceil(3) * 4 {
@@ -369,7 +391,9 @@ impl Resources {
                     return Err(invalid("invalid resource chunk size"));
                 }
                 peer.credit -= 1;
-                peer.received += raw.len();
+                if peer.mode == Some(ResourceMode::Body) {
+                    peer.received += raw.len();
+                }
                 if peer.received > peer.length.unwrap_or(peer.limit()) {
                     let peer = peers.live.remove(&rid).unwrap();
                     peer.abort(rid, StatusCode::BAD_GATEWAY);
@@ -398,6 +422,10 @@ impl Resources {
                 };
                 peer.terminal.send_replace(terminal);
                 peer.body.take();
+                if peer.mode == Some(ResourceMode::Sse) {
+                    // The HTTP body may never be polled again after backpressure.
+                    peers.live.remove(&rid);
+                }
             }
             WorkerFrame::ResourceError { category, .. } => {
                 let status = match category {
@@ -410,6 +438,9 @@ impl Resources {
                 }
                 peer.terminal.send_replace(Terminal::Error(status));
                 peer.body.take();
+                if peer.mode == Some(ResourceMode::Sse) {
+                    peers.live.remove(&rid);
+                }
             }
             _ => unreachable!("non-resource frame was routed as a resource"),
         }
@@ -510,6 +541,7 @@ fn parse_head(
     status: u16,
     headers: BTreeMap<String, String>,
     mode: ResourceMode,
+    mcp: bool,
     mcp_get: bool,
     max: usize,
     mobile: bool,
@@ -533,7 +565,7 @@ fn parse_head(
                 | "cache-control"
                 | "cross-origin-resource-policy"
                 | "x-content-type-options"
-        ) && !(mobile
+        ) && !(mcp && name == "mcp-session-id") && !(mobile
             && matches!(
                 name.as_str(),
                 "referrer-policy" | "x-frame-options" | "location"
@@ -751,16 +783,20 @@ pub async fn exchange(
         }
         Body::from(bytes)
     } else if head.mode == ResourceMode::Sse {
-        await_end(terminal).await?;
-        drop(lease);
         let slot = resources
             .sse
             .clone()
             .try_acquire_owned()
             .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?;
-        Body::from_stream(stream::unfold(slot, |slot| async {
-            tokio::time::sleep(HEARTBEAT).await;
-            Some((Ok::<_, io::Error>(Bytes::from_static(b": ping\n\n")), slot))
+        resources.promote_sse(rid, slot, &terminal)?;
+        let download = Download { lease, body, terminal, left: None };
+        Body::from_stream(stream::unfold(download, |mut download| async move {
+            let bytes = tokio::select! {
+                biased;
+                event = download.next_sse() => event.ok()??,
+                _ = tokio::time::sleep(HEARTBEAT) => Bytes::from_static(b": ping\n\n"),
+            };
+            Some((Ok::<_, io::Error>(bytes), download))
         }))
     } else if head.length == Some(0)
         || head.status == StatusCode::NO_CONTENT
@@ -846,6 +882,30 @@ struct Download {
 }
 
 impl Download {
+    async fn next_sse(&mut self) -> Result<Option<Bytes>, StatusCode> {
+        loop {
+            if let Terminal::Error(status) = *self.terminal.borrow_and_update() {
+                return Err(status);
+            }
+            // ResourceEnd drops the sender. Drain any credited frames before EOF.
+            tokio::select! {
+                biased;
+                Ok(()) = self.terminal.changed() => continue,
+                chunk = self.body.recv() => {
+                    if let Some(bytes) = chunk {
+                        self.lease.shared.consumed(self.lease.rid, true);
+                        return Ok(Some(bytes));
+                    }
+                    return match *self.terminal.borrow() {
+                        Terminal::End => Ok(None),
+                        Terminal::Error(status) => Err(status),
+                        Terminal::Active => Err(StatusCode::SERVICE_UNAVAILABLE),
+                    };
+                }
+            }
+        }
+    }
+
     async fn next(&mut self) -> Result<Option<Bytes>, StatusCode> {
         loop {
             if let Terminal::Error(status) = *self.terminal.borrow_and_update() {
@@ -1052,6 +1112,182 @@ mod tests {
         }
         let mut other = Request::post("/mcp/synthetic").body(Body::empty()).unwrap();
         assert_eq!(bridge_authorization(&mut other).as_deref(), Some("synthetic"));
+    }
+
+    async fn start_mcp(
+        resources: &Arc<Resources>,
+        outbound: &mut Outgoing,
+        method: Method,
+    ) -> (u64, tokio::task::JoinHandle<Result<Response, StatusCode>>) {
+        let host = resources.clone();
+        let get = method == Method::GET;
+        let request = Request::builder().uri("/mcp/codex").method(method)
+            .body(Body::empty()).unwrap();
+        let exchange = tokio::spawn(exchange(host, ResourceRoute::Mcp,
+            ResourceMetadata::Mcp { token: "fixture".into() }, request));
+        let Some(HostFrame::ResourceOpen { rid, .. }) = outbound.frames.recv().await else {
+            panic!("expected resource.open");
+        };
+        assert!(matches!(outbound.frames.recv().await, Some(HostFrame::ResourceEnd { .. })));
+        assert!(matches!(outbound.frames.recv().await, Some(HostFrame::ResourceCredit { .. })));
+        let mut headers = BTreeMap::from([("mcp-session-id".into(), "session".into())]);
+        if get {
+            headers.insert("content-type".into(), "text/event-stream".into());
+        } else {
+            headers.insert("content-length".into(), "0".into());
+        }
+        resources.dispatch(rid, WorkerFrame::ResourceHead {
+            rid, status: 200, headers,
+            mode: if get { ResourceMode::Sse } else { ResourceMode::Body },
+            cookie_headers: vec![], after_delivery: false, asset: None,
+        }).unwrap();
+        if !get {
+            resources.dispatch(rid, WorkerFrame::ResourceEnd { rid }).unwrap();
+        }
+        (rid, exchange)
+    }
+
+    async fn open_mcp(
+        resources: &Arc<Resources>,
+        outbound: &mut Outgoing,
+        method: Method,
+    ) -> (u64, Result<Response, StatusCode>) {
+        let (rid, exchange) = start_mcp(resources, outbound, method).await;
+        (rid, exchange.await.unwrap())
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn sse_end_reclaims_full_pool_slot_before_poll_and_preserves_buffered_frames() {
+        let (resources, mut outbound) = Resources::new();
+        let mut held = Vec::new();
+        for _ in 1..SSE_STREAMS {
+            let (_, response) = open_mcp(&resources, &mut outbound, Method::GET).await;
+            held.push(response.unwrap());
+        }
+        let (rid, response) = open_mcp(&resources, &mut outbound, Method::GET).await;
+        let mut stream = response.unwrap().into_body().into_data_stream();
+        assert_eq!(resources.sse.available_permits(), 0);
+        resources.dispatch(rid, chunk(rid, b"first")).unwrap();
+        resources.dispatch(rid, chunk(rid, b"second")).unwrap();
+        resources.dispatch(rid, WorkerFrame::ResourceEnd { rid }).unwrap();
+
+        // Keep the stalled body alive and unpolled until its slot has been reused.
+        assert_eq!((resources.active(rid), resources.sse.available_permits()), (false, 1));
+        let (next, replacement) = open_mcp(&resources, &mut outbound, Method::GET).await;
+        let replacement = replacement.unwrap();
+        assert_eq!(resources.sse.available_permits(), 0);
+        assert_eq!(stream.next().await.unwrap().unwrap(), "first");
+        assert_eq!(stream.next().await.unwrap().unwrap(), "second");
+        assert!(stream.next().await.is_none());
+        assert!(resources.active(next));
+        assert!(outbound.controls.try_recv().is_err());
+        drop(replacement);
+        drop(held);
+        assert_eq!(resources.sse.available_permits(), SSE_STREAMS);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn sse_error_reclaims_unpolled_response_without_cancellation() {
+        let (resources, mut outbound) = Resources::new();
+        let (rid, response) = open_mcp(&resources, &mut outbound, Method::GET).await;
+        let response = response.unwrap();
+        resources.dispatch(rid, WorkerFrame::ResourceError {
+            rid, category: ResourceError::Unavailable,
+        }).unwrap();
+        assert!(!resources.active(rid));
+        assert_eq!(resources.sse.available_permits(), SSE_STREAMS);
+        assert!(response.into_body().into_data_stream().next().await.is_none());
+        assert!(outbound.controls.try_recv().is_err());
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn sse_end_before_promotion_preserves_head_and_drains_buffer() {
+        let (resources, mut outbound) = Resources::new();
+        // On this single-thread runtime the exchange cannot resume until we yield.
+        let (rid, exchange) = start_mcp(&resources, &mut outbound, Method::GET).await;
+        assert_eq!(resources.slots.available_permits(), ACTIVE - 1);
+        resources.dispatch(rid, chunk(rid, b"last")).unwrap();
+        resources.dispatch(rid, WorkerFrame::ResourceEnd { rid }).unwrap();
+        let response = exchange.await.unwrap().unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        assert!(!resources.active(rid));
+        assert_eq!(resources.slots.available_permits(), ACTIVE);
+        assert_eq!(resources.sse.available_permits(), SSE_STREAMS);
+        let mut stream = response.into_body().into_data_stream();
+        assert_eq!(stream.next().await.unwrap().unwrap(), "last");
+        assert!(stream.next().await.is_none());
+        assert!(outbound.controls.try_recv().is_err());
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn sse_error_before_promotion_keeps_worker_status_and_releases_slots() {
+        let (resources, mut outbound) = Resources::new();
+        let (rid, exchange) = start_mcp(&resources, &mut outbound, Method::GET).await;
+        resources.dispatch(rid, WorkerFrame::ResourceError {
+            rid, category: ResourceError::BadRequest,
+        }).unwrap();
+        assert!(!resources.active(rid));
+        assert_eq!(resources.slots.available_permits(), ACTIVE);
+        assert_eq!(exchange.await.unwrap().unwrap_err(), StatusCode::BAD_REQUEST);
+        assert_eq!(resources.sse.available_permits(), SSE_STREAMS);
+        assert!(outbound.controls.try_recv().is_err());
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn sse_heartbeats_do_not_consume_credit_or_time_out_and_end_drains_frames() {
+        let (resources, mut outbound) = Resources::new();
+        let (rid, response) = open_mcp(&resources, &mut outbound, Method::GET).await;
+        let response = response.unwrap();
+        assert_eq!(response.headers()["mcp-session-id"], "session");
+        let mut stream = response.into_body().into_data_stream();
+        let start = Instant::now();
+        for _ in 0..2 {
+            assert_eq!(stream.next().await.unwrap().unwrap(), ": ping\n\n");
+        }
+        assert_eq!(start.elapsed(), Duration::from_secs(30));
+        assert!(outbound.controls.try_recv().is_err());
+        resources.dispatch(rid, chunk(rid, b"one")).unwrap();
+        resources.dispatch(rid, chunk(rid, b"two")).unwrap();
+        assert!(resources.dispatch(rid, chunk(rid, b"over credit")).is_err());
+        assert_eq!(stream.next().await.unwrap().unwrap(), "one");
+        assert!(matches!(outbound.controls.try_recv(), Ok(HostFrame::ResourceCredit { chunks: 1, .. })));
+        resources.dispatch(rid, chunk(rid, b"three")).unwrap();
+        resources.dispatch(rid, WorkerFrame::ResourceEnd { rid }).unwrap();
+        assert_eq!(stream.next().await.unwrap().unwrap(), "two");
+        assert_eq!(stream.next().await.unwrap().unwrap(), "three");
+        assert!(stream.next().await.is_none());
+        assert!(!resources.active(rid));
+        assert_eq!(resources.sse.available_permits(), SSE_STREAMS);
+        assert!(outbound.controls.try_recv().is_err());
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn full_sse_pool_rejects_only_excess_get_and_reclaims_every_slot() {
+        let (resources, mut outbound) = Resources::new();
+        let mut streams = Vec::new();
+        for _ in 0..SSE_STREAMS {
+            let (rid, response) = open_mcp(&resources, &mut outbound, Method::GET).await;
+            streams.push((rid, response.unwrap()));
+        }
+        assert_eq!(resources.slots.available_permits(), ACTIVE);
+        assert_eq!(resources.sse.available_permits(), 0);
+        let (rejected, response) = open_mcp(&resources, &mut outbound, Method::GET).await;
+        assert_eq!(response.unwrap_err(), StatusCode::SERVICE_UNAVAILABLE);
+        assert!(matches!(outbound.controls.try_recv(), Ok(HostFrame::ResourceCancel { rid }) if rid == rejected));
+        let (_, post) = open_mcp(&resources, &mut outbound, Method::POST).await;
+        assert_eq!(post.unwrap().headers()["mcp-session-id"], "session");
+        let regular: Vec<_> = (0..ACTIVE).map(|_| {
+            resources.begin(ResourceRoute::GeneratedImage, &Method::GET, image()).unwrap()
+        }).collect();
+        for (rid, response) in streams {
+            drop(response);
+            assert!(!resources.active(rid));
+            assert!(matches!(outbound.controls.try_recv(), Ok(HostFrame::ResourceCancel { rid: id }) if id == rid));
+        }
+        drop(regular);
+        assert_eq!(resources.sse.available_permits(), SSE_STREAMS);
+        assert_eq!(resources.slots.available_permits(), ACTIVE);
+        assert!(resources.peers.lock().unwrap().live.is_empty());
     }
 
     #[tokio::test]

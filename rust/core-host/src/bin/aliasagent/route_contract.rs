@@ -217,3 +217,45 @@ fn catalog_mentions_and_device_only_branches_are_not_dispatch() {
     );
     assert!(!desktop(&mobile, STORE, SESSIONS).contains("workspace.inspect"));
 }
+
+#[test]
+fn peer_notes_draft_stays_catalogued_mobile_visible_and_read_only() {
+    // 1) 公共目录里只出现一次，由 store 分发，移动端白名单放行。
+    let catalog = super::super::methods();
+    let entries: Vec<_> = catalog
+        .iter()
+        .filter(|v| v["method"] == "template.peerNotes.draft")
+        .collect();
+    assert_eq!(entries.len(), 1, "template.peerNotes.draft 必须在公共目录中唯一出现");
+    let store = dispatch(STORE, "handle", "method");
+    assert!(store.names.contains("template.peerNotes.draft"));
+    let allowed = tokens(&function(RPC, "check_mobile"));
+    assert!(
+        allowed.contains(r#""template.peerNotes.draft""#),
+        "移动端白名单缺少 template.peerNotes.draft"
+    );
+    // 2) 只读分流必须在 change() 的 match method 内、位于 read_live 之前，并显式 return，
+    // 同时列入 needs_db，保证跑在配置+数据库锁下。
+    let change = tokens(&function(include_str!("../../native/store/config.rs"), "change"));
+    let arm = change
+        .split_once(r#""template.peerNotes.draft"=>{"#)
+        .expect("change() 缺少 template.peerNotes.draft 分支")
+        .1;
+    let arm_body = arm.split("}_=>read_live(").next().unwrap();
+    assert!(arm_body.contains("read_only("), "{arm_body}");
+    assert!(arm_body.contains("return"), "只读分支必须在 match 内显式 return：{arm_body}");
+    assert!(
+        !arm_body.contains("read_live("),
+        "只读分支不得调用会写回迁移的 read_live：{arm_body}"
+    );
+    assert!(
+        change.contains(
+            r#""template.delete"|"template.save"|"template.patch"|"template.derive"|"template.peerNotes.draft""#
+        ),
+        "needs_db 未包含草稿方法：{change}"
+    );
+    // 3) 任何写回配置或广播事件的调用都不能出现在只读分支里。
+    for forbidden in ["write(", "config.changed", "notify(", "save("] {
+        assert!(!arm_body.contains(forbidden), "只读分支出现禁用调用 {forbidden}：{arm_body}");
+    }
+}

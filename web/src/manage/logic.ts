@@ -262,6 +262,8 @@ export interface TemplateFormState {
   model: string;
   thinkingEffort: string;
   systemPrompt: string;
+  /** 同伴协作备注（仅同群其他成员可见）；新建与派生默认空串。 */
+  peerNotes: string;
   tools: string[];
   maxContextTokens: string;
   inputModalities: string[];
@@ -297,6 +299,8 @@ export function templateSavePayload(form: TemplateFormState): Record<string, unk
     model: form.model.trim(),
     thinkingEffort: form.thinkingEffort,
     systemPrompt: form.systemPrompt,
+    // 四态：空串 = 清除 `peer_notes`，非空 = 写入（trim 后由核心校验 1000 字符与控制字符）。
+    peerNotes: form.peerNotes.trim(),
     tools: [...new Set(form.toolOverrides ? ordinaryTools(form.tools) : form.tools)],
     ...(form.toolOverrides && {toolOverrides: form.toolOverrides}),
     maxContextTokens: form.maxContextTokens.trim(),

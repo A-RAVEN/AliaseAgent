@@ -464,3 +464,10 @@
 
 - **WHEN** 开发群内某成员运行中持续执行或反复纠正，调用 `aliasagent --profile dev dev-group status` 后使用 `report.runningSteps` 返回的 `stepId` 调用 `aliasagent --profile dev call group.step.skip`
 - **THEN** `dev-group status` 无需额外查 `group.list` 即可直接展示该成员的活跃 `stepId`、`memberName`、`correctionsUsed` 与 `elapsedMs`，`call group.step.skip` 立即跳过该步且不取消整个委托。
+
+### S-066f99f19213b126.9ad3b7dd25feaad2 通过纯 CLI 读取草稿并写入模板与成员同伴备注
+
+**纯 CLI 支持模板与成员同伴协作备注及只读草稿查询** · 主规格
+
+- **WHEN** 开发者执行 `aliasagent call template.peerNotes.draft` 获取草稿后，人工审定并通过 `aliasagent call template.patch` 写入模板 `peerNotes`，或通过 `aliasagent call group.member.update` 设置成员 `overrides.peerNotes`
+- **THEN** 草稿查询返回只读统计与建议文本且不落盘；保存后 `template.list` 与 `group.list` 返回对应生效值，传入空串可清除

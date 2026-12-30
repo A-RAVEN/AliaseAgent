@@ -576,3 +576,24 @@
 
 - **WHEN** 编辑只提交普通项与单独的逐项选择，或只更新无关字段
 - **THEN** 保留未改的明确选择和普通非空模板的动态继承。包含受管名的整表替换按所有工具重算，同次逐项选择优先。无覆盖的显式空集不得继承额外权限
+
+### S-dedbca09117f3225.d5bc1c787df43b0a 新建与派生模板默认不继承 `peerNotes`，清空与越界被正确处理
+
+**模板与成员支持可选同伴协作备注（`peerNotes`）及只读草稿生成** · 主规格
+
+- **WHEN** `general` 模板配置了非空 `peer_notes`，用户新建模板「甲」或从 `general` 派生模板「乙」且均省略 `peerNotes`；随后用户尝试向模板「甲」保存超过 1000 字符或非字符串类型的 `peerNotes`
+- **THEN** 模板「甲」与「乙」创建后均不带 `peer_notes`；超长或非字符串请求被 `-32602` 拒绝并点名 `peerNotes` 且不改动配置；传入空串 `""` 时移除已有的 `peer_notes`
+
+### S-c705bf9e7e9db65f.59b5503dec9dd0f2 群成员 `overrides.peerNotes` 覆盖模板值且留空回退
+
+**模板与成员支持可选同伴协作备注（`peerNotes`）及只读草稿生成** · 主规格
+
+- **WHEN** 模板配置了 `peer_notes = "模板备注"`，用户通过 `group.member.update` 为该群成员设置 `overrides.peerNotes = "群内覆盖备注"`，随后再以空串清空覆盖
+- **THEN** 覆盖生效期间该成员在当前群的生效同伴备注为 `"群内覆盖备注"`；清空覆盖后 `overrides` 不残留空 `peerNotes` 键并回退为 `"模板备注"`，原模板配置不受影响
+
+### S-6df4e97df5d21a51.d5fb6bf14e0c6972 `template.peerNotes.draft` 只读返回统计草稿且不落盘
+
+**模板与成员支持可选同伴协作备注（`peerNotes`）及只读草稿生成** · 主规格
+
+- **WHEN** 用户对已有真实群协作历史的模板调用 `template.peerNotes.draft`，以及对零历史的新模板调用 `template.peerNotes.draft`
+- **THEN** 前者基于真实落库记录返回非空统计（`sampleSteps > 0`、`stats`）与一段可编辑中文草稿，后者返回 `sampleSteps = 0`、`draft = ""` 与明确提示；两次调用前后 `config.json` 字节与数据库均无任何写入变更

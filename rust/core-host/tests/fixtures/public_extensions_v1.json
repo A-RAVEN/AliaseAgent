@@ -151,5 +151,12 @@
     "methods": [
       "group.step.skip"
     ]
+  },
+  {
+    "anchor": "template.derive",
+    "after": true,
+    "methods": [
+      "template.peerNotes.draft"
+    ]
   }
 ]

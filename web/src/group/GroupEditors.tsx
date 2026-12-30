@@ -290,6 +290,8 @@ export function AddMemberDialog({ client, groupId, commonNotes, templates: suppl
   const [expanded, setExpanded] = useState(false);
   const [draft, setDraft] = useState<InstancePromptDraft>({});
   const [subset, setSubset] = useState<string[] | undefined>();
+  // 可选群内同伴协作备注覆盖（`overrides.peerNotes`）；留空不提交，沿用模板值。
+  const [peerNotes, setPeerNotes] = useState('');
   const initial = useRef({template, name});
   const submitted = useRef(false);
   // The default name follows the latest roster while the user has not typed a
@@ -313,6 +315,7 @@ export function AddMemberDialog({ client, groupId, commonNotes, templates: suppl
     const overrides: InstanceOverrides = {};
     if (draft.systemPromptAppend) overrides.systemPromptAppend = draft.systemPromptAppend;
     if (projected !== undefined) overrides.toolsSubset = projected;
+    if (peerNotes.trim()) overrides.peerNotes = peerNotes.trim();
     try {
       before.current = new Set(memberIds);
       await client.request('group.member.add', {
@@ -342,7 +345,7 @@ export function AddMemberDialog({ client, groupId, commonNotes, templates: suppl
   </dialog>;
   return <Editor title="添加成员" action="加入" testId="member-add-dialog" onSave={add} onClose={onClose}
     invite={{client, id: groupId, pending: unknown || checking || needsRefresh,
-      dirty: template !== initial.current.template || name !== initial.current.name || subset !== undefined || !!Object.keys(draft).length}}
+      dirty: template !== initial.current.template || name !== initial.current.name || subset !== undefined || !!Object.keys(draft).length || peerNotes !== ''}}
     blocked={offline || checking || needsRefresh || unknown || !templates.includes(template)}>
     {offline && <p role="status">已断线，保留当前选择。恢复后再加入。</p>}
     {(unknown || (needsRefresh && !offline)) && <button type="button" disabled={checking || offline} className={secondary} onClick={() => void checkRoster()}>
@@ -369,6 +372,12 @@ export function AddMemberDialog({ client, groupId, commonNotes, templates: suppl
     {((tools?.length ?? 0) > 0 || subset !== undefined) && <details><summary>配置成员工具</summary>
       <MemberToolSubset tools={tools ?? []} subset={subset} disabled={tools === undefined} unavailable={tools === undefined} onChange={setSubset} />
     </details>}
+    <details><summary>配置群内同伴协作备注（可选）</summary>
+      <label className="block">同伴协作备注覆盖（仅同群其他成员可见）
+        <textarea data-testid="member-add-peer-notes" value={peerNotes} rows={2}
+          placeholder="留空沿用模板设置；填写则在当前群内覆盖" className={field}
+          onChange={e => setPeerNotes(e.target.value)} /></label>
+    </details>
     </fieldset>
   </Editor>;
 }

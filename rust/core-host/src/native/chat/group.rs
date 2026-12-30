@@ -194,19 +194,23 @@ pub(super) struct Member {
     pub id: String,
     pub name: String,
     pub revision: String,
+    pub template_name: String,
+    pub overrides_json: Option<String>,
+    /// 生效同伴协作备注（仅用于 L4 静态名录）：`roster` 只读数据库，不得在其中取
+    /// 配置锁，所以一律置 `None`，由 `Config::load_from` 在释放数据库锁并读完配置后填充。
+    pub peer_notes: Option<String>,
 }
 pub(super) fn roster(conn: &Connection, sid: &str) -> Result<Vec<Member>, RpcError> {
     let mut query=conn.prepare("SELECT id,name,template_name,overrides_json FROM group_members WHERE group_session_id=?1 AND removed_at IS NULL ORDER BY created_at,rowid")?;
     let rows = query.query_map([sid], |row| {
         let id: String = row.get(0)?;
         let name: String = row.get(1)?;
-        let revision = digest(&json!([
-            id,
-            name,
-            row.get::<_, String>(2)?,
-            row.get::<_, Option<String>>(3)?
-        ]));
-        Ok(Member { id, name, revision })
+        let template_name: String = row.get(2)?;
+        let overrides_json: Option<String> = row.get(3)?;
+        // 哈希输入保持 id / name / template_name / 原始 overrides_json：同伴备注属于
+        // L4 静态装配，不得进入 revision（否则会动到在途步骤的 Turn::validate_scope）。
+        let revision = digest(&json!([id, name, template_name, overrides_json]));
+        Ok(Member { id, name, revision, template_name, overrides_json, peer_notes: None })
     })?;
     Ok(rows.collect::<rusqlite::Result<_>>()?)
 }
@@ -1024,10 +1028,12 @@ impl Chain {
         if skipped {
             step["reasonCode"] = json!("user_skipped");
             step["error"] = Value::Null;
-            let used = turn.running.as_ref().map_or(0, |s| s.corrections_used());
-            if used > 0 {
-                step["correctionsUsed"] = json!(used);
-            }
+        }
+        // 所有用过协议纠偏的步骤都落库 correctionsUsed，不只跳过的那一类，
+        // 供只读草稿统计直接核对历史步骤（仍不写任何新计数器）。
+        let used = turn.running.as_ref().map_or(0, |s| s.corrections_used());
+        if used > 0 {
+            step["correctionsUsed"] = json!(used);
         }
         step["status"] = json!(status);
         if skipped {
@@ -1036,6 +1042,9 @@ impl Chain {
         history::event(turn,"step.finished",&step)?;
         let mut evidence = step.clone();
         evidence.as_object_mut().unwrap().remove("finalText");
+        // 步证据带上本步真实 runId，只读草稿统计按 run 核对工具与纠偏；
+        // 旧记录没有该字段时统计侧退回相邻步证据区间关联。
+        evidence["runId"] = json!(turn.run_id);
         ledger::evidence(
             &*db(&turn.core)?,
             &turn.sid,
@@ -1944,6 +1953,9 @@ mod tests {
             id: s.into(),
             name: s.into(),
             revision: "rev".into(),
+            template_name: "general".into(),
+            overrides_json: None,
+            peer_notes: None,
         });
         assert_eq!(
             mentions("@甲二三 ＠甲 @甲二，@A@甲! @甲 @甲二", &members),
@@ -2656,6 +2668,9 @@ mod tests {
             id: "A".into(),
             name: "甲".into(),
             revision: "r".into(),
+            template_name: "general".into(),
+            overrides_json: None,
+            peer_notes: None,
         }];
         for (input, expected) in [
             (json!({"pass":"yes","message":"m"}), "pass 必须是布尔值"),

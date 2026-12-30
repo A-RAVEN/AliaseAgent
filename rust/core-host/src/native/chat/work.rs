@@ -4,6 +4,8 @@ use std::collections::BTreeSet;
 
 // A resource class, never a tool binding.
 pub(super) const ATTACHMENT: &str = "visible_attachments";
+/// 认领回执里的固定静态说明：逐字节恒定，不含动态计数或时间戳。
+pub(super) const EXECUTION_GUIDANCE: &str = "当前工作回合没有单轮工具调用次数上限；鼓励同轮并行调用多个只读工具，完成必要修改与验证后再用 group_react 交卷，不要因猜测工具预算不足而提前停工。";
 const READERS: [&str; 6] = [
     ATTACHMENT,
     "read_file",
@@ -463,6 +465,8 @@ fn transition_for(
             "UPDATE work_grants SET claim_seq=? WHERE execution=?",
             params![messages[0]["seq"].as_i64(), result["executionId"].as_str()],
         )?;
+        // 固定静态运行事实：不含任何动态计数或时间戳，对 KV Cache 静态前缀零影响。
+        result["executionGuidance"] = json!(EXECUTION_GUIDANCE);
         if let (Some(t), Some(member)) = (turn, a.member) {
             let unlocked = surface::unlocked_tools(c, t, member)?;
             result["unlockedTools"] = json!(unlocked);

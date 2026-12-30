@@ -31,6 +31,7 @@ import type {
   PromptComposition,
   MemoryStyle,
   TemplateListResult,
+  TemplatePeerNotesDraft,
   TemplateSummary,
   TemplateToolGroup,
 } from '../protocol';
@@ -74,6 +75,7 @@ function formFromTemplate(template: TemplateSummary): TemplateFormState {
     model: template.model ?? '',
     thinkingEffort: template.thinking_effort ?? '',
     systemPrompt: template.system_prompt ?? '',
+    peerNotes: template.peer_notes ?? '',
     tools: [...(template.tools ?? [])],
     toolOverrides: template.toolOverrides,
     maxContextTokens:
@@ -106,6 +108,7 @@ const EMPTY_FORM: TemplateFormState = {
   model: '',
   thinkingEffort: '',
   systemPrompt: '',
+  peerNotes: '',
   tools: [],
   maxContextTokens: '',
   inputModalities: ['text'],
@@ -176,6 +179,22 @@ export function TemplatesPage({
   // keystroke must never become the baseline for closing a draft.
   const selectionState=JSON.stringify([form,composition,avatarDraft,modelQuery,conflict,editingStyle]);
   const formStart = useRef(false);
+  // 草稿按钮的只读回填：不自动保存，只填进输入框供人工审定。
+  const [peerNotesBusy, setPeerNotesBusy] = useState(false);
+  const [peerNotesHint, setPeerNotesHint] = useState<string | null>(null);
+  // 草稿请求绑定「当前表单实例 + 请求序号 + 备注编辑版本」：过期的成功、失败与 finally
+  // 一律丢弃，不能改动新表单的内容、提示或忙碌状态。
+  const peerNotesForm = useRef(0);
+  const peerNotesRequest = useRef(0);
+  const peerNotesEdit = useRef(0);
+  /** 换了一份表单或退出编辑：作废在途草稿请求，清掉提示与忙碌态。 */
+  const resetPeerNotes = () => {
+    peerNotesForm.current += 1;
+    peerNotesRequest.current += 1;
+    peerNotesEdit.current += 1;
+    setPeerNotesBusy(false);
+    setPeerNotesHint(null);
+  };
   const discard = () => !dirty.current || window.confirm('放弃当前模板未保存的修改？取消可继续编辑。');
   const cancel = () => {
     if (!discard()) return;
@@ -183,6 +202,7 @@ export function TemplatesPage({
     formStart.current = false;
     setForm(null);
     setAvatarDraft(undefined);
+    resetPeerNotes();
     if (onCreated) { if (navigation?.top === 'template-editor') navigation.back('template-editor'); onClose(); }
   };
   const leaveFromHistory = () => {
@@ -194,10 +214,11 @@ export function TemplatesPage({
     }
     dirty.current = false;
     setForm(null);
+    resetPeerNotes();
     if (onCreated) onClose();
   };
   usePhoneEditor('template-editor', form, next => {
-    if (next) setForm(next);
+    if (next) { resetPeerNotes(); setForm(next); }
     else leaveFromHistory();
   }, null);
   const [toolsEdited, setToolsEdited] = useState(false);
@@ -210,6 +231,7 @@ export function TemplatesPage({
   useEffect(() => {
     if (!error || !editor.current) return;
     const field = /窗口|context/i.test(error) ? 'max-context'
+      : /同伴|peer\s*notes/i.test(error) ? 'peer-notes'
       : /模型|model/i.test(error) ? 'model'
       : /provider|服务/i.test(error) ? 'provider'
       : /推理|effort/i.test(error) ? 'thinking' : 'name';
@@ -286,6 +308,7 @@ export function TemplatesPage({
   function editTemplate(template: TemplateSummary) {
     setError(null);
     setAvatarDraft(undefined);
+    resetPeerNotes();
     setFormVersion(version => version + 1);
     setForm(formFromTemplate(template));
     setDeriveSource(undefined);
@@ -496,6 +519,7 @@ export function TemplatesPage({
       formStart.current = false;
       setForm(null);
       setAvatarDraft(undefined);
+      resetPeerNotes();
       onChanged();
       if (onCreated) {
         if (navigation?.top === 'template-editor') navigation.back('template-editor');
@@ -542,6 +566,48 @@ export function TemplatesPage({
     }
   };
 
+  /**
+   * 只读生成同伴协作备注草稿：回填输入框并标为未保存改动，绝不自动保存。
+   *
+   * 零样本时保留用户已填内容，只显示核心返回的中性提示。响应只对发起时
+   * 的同一份表单与同一份备注草稿生效：期间换了表单（切换/取消重开/派生）
+   * 或用户手改了备注，就整个丢弃（含提示与忙碌态）。
+   */
+  const generatePeerNotes = async () => {
+    if (!form || peerNotesBusy) return;
+    const templateName = form.originalName ?? form.name.trim();
+    if (!templateName) {
+      setPeerNotesHint('先填写模板名并保存，积累群协作记录后才能生成草稿。');
+      return;
+    }
+    const request = ++peerNotesRequest.current;
+    const formAt = peerNotesForm.current;
+    const editAt = peerNotesEdit.current;
+    const current = () => request === peerNotesRequest.current &&
+      formAt === peerNotesForm.current && editAt === peerNotesEdit.current;
+    setPeerNotesBusy(true);
+    setPeerNotesHint(null);
+    try {
+      const result = await client.request<TemplatePeerNotesDraft>('template.peerNotes.draft', { templateName });
+      if (!current()) return;
+      const draft = (result.draft ?? '').trim();
+      const note = (result.note ?? '').trim();
+      if (draft) {
+        // 回填算一次备注编辑：后续任何旧响应都不能再覆盖它。
+        peerNotesEdit.current += 1;
+        setForm(value => (value ? { ...value, peerNotes: draft } : value));
+        setPeerNotesHint(note || '草稿已填入备注框，请审定后手动保存；不会自动保存。');
+      } else {
+        setPeerNotesHint(note || '暂无该模板的群协作历史记录，请先积累几轮真实协作后再生成草稿，或直接手动填写。');
+      }
+    } catch (draftError: unknown) {
+      if (!current()) return;
+      setPeerNotesHint(`生成草稿失败：${errorText(draftError)}`);
+    } finally {
+      if (request === peerNotesRequest.current) setPeerNotesBusy(false);
+    }
+  };
+
   if (showLibrary) return <PromptLibrary client={client} onClose={closeLibrary} />;
 
   return (
@@ -572,6 +638,7 @@ export function TemplatesPage({
             onClick={() => {
               setError(null);
               setAvatarDraft(undefined);
+              resetPeerNotes();
               setToolsEdited(false);
               setDeriveSource(undefined);
               setComposition(undefined);
@@ -763,7 +830,41 @@ export function TemplatesPage({
                 className="mt-1 w-full rounded-card border border-line bg-surface px-2 py-1 text-sm text-fg"
               />
             </label>
-            <div className="col-span-full text-xs text-muted">工具权限 · {permissionSummary(form.tools)} · {form.tools.length} 项</div>
+            <div className="col-span-full text-xs text-muted">
+            <label className="block">
+              同伴协作备注（仅同群其他成员可见）
+              <textarea
+                data-testid="template-form-peer-notes"
+                value={form.peerNotes}
+                onChange={(event) => {
+                  peerNotesEdit.current += 1;
+                  setForm({ ...form, peerNotes: event.target.value });
+                }}
+                rows={2}
+                placeholder="可选。描述这个模板在多人群协作中的行为特点与配合建议；本成员自身看不到，只有同群其他成员可见。"
+                className="mt-1 w-full rounded-card border border-line bg-surface px-2 py-1 text-sm text-fg"
+              />
+            </label>
+            <div className="mt-1 flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                data-testid="template-peer-notes-draft"
+                disabled={busy || peerNotesBusy || !form.originalName}
+                title={form.originalName ? undefined : '先保存模板并积累群协作记录后才能生成草稿'}
+                onClick={() => void generatePeerNotes()}
+                className="min-h-6 rounded-card border border-line px-2 py-1 text-muted hover:text-fg disabled:opacity-40"
+              >
+                {peerNotesBusy ? '正在生成草稿…' : '基于协作记录生成草稿'}
+              </button>
+              <span className="text-xs text-muted">草稿只填入本框供你修改，不会自动保存；新建与派生模板默认留空。</span>
+            </div>
+            {peerNotesHint && (
+              <p data-testid="template-peer-notes-hint" role="status" className="mt-1 text-xs text-muted">
+                {peerNotesHint}
+              </p>
+            )}
+          </div>
+          <div className="col-span-full text-xs text-muted">工具权限 · {permissionSummary(form.tools)} · {form.tools.length} 项</div>
             {!providerIsExternal && <fieldset className="min-w-0 space-y-2 rounded-card border border-line p-3 sm:col-span-2">
               <legend className="px-1 text-sm font-semibold text-fg">上下文整理</legend>
               <MemoryStyleEditor key={formVersion} client={client} styles={styles} form={form}
@@ -1017,9 +1118,11 @@ export function TemplatesPage({
                     onClick={() => {
                       setError(null);
                       setAvatarDraft(undefined);
+                      resetPeerNotes();
                       setToolsEdited(true);
                       setFormVersion((version) => version + 1);
-                      setForm({ ...formFromTemplate(template), originalName: null, name: '' });
+                      // 派生不继承源模板的 `peer_notes`：显式置空，避免误将源评价套到新模板上。
+                      setForm({ ...formFromTemplate(template), originalName: null, name: '', peerNotes: '' });
                       setDeriveSource(template.name);
                       setComposition(template.promptComposition);
                       setShowComposition(false);
