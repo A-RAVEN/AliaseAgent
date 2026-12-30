@@ -221,10 +221,38 @@ fn image_response(root: &std::path::Path, result: &Value) -> RpcResult {
 }
 impl Binding {
     fn offered(&self, turn: &mut Turn) -> Result<Value, RpcError> {
+        if turn.member().is_none() {
+            // The original catalog is a ceiling. Never route a cached tool to a
+            // different template or a reconnected server with the same name.
+            let mut live = model::Config::load(&turn.core, &turn.sid, None)?;
+            if live.template_name != self.cfg.template_name {
+                return Ok(json!([]));
+            }
+            crate::native::mcp::refresh(&mut live.names, &mut live.template, &mut json!([]));
+            let allowed = |tool: &&Value| {
+                let Some(name) = tool["name"].as_str() else { return false };
+                if name == "read_tool_result" {
+                    return true; // Host-provided continuation, independent of group work.
+                }
+                let capability = crate::native::mcp::capability(name);
+                self.cfg.names.iter().any(|n| n == capability)
+                    && live.names.iter().any(|n| n == capability)
+                    && (!name.starts_with("mcp__")
+                        || self.cfg.template["_mcpSources"][name] == live.template["_mcpSources"][name])
+            };
+            return Ok(Value::Array(self.catalog.iter().filter(allowed).cloned().collect()));
+        }
         let mut defs = Value::Array(self.catalog.clone());
         work::surface(turn, &self.cfg, &mut String::new(), &mut defs)?;
         if self.recovery.lock().unwrap().closing {
             model::recovery::restrict(&mut defs, model::control_name(turn), !work::closing_ids(turn)?.is_empty());
+        }
+        Ok(defs)
+    }
+    fn advertised(&self, turn: &mut Turn) -> Result<Value, RpcError> {
+        let mut defs = self.offered(turn)?;
+        if !self.recovery.lock().unwrap().closing {
+            work::append_deferred_external_tools(turn, &self.cfg, &self.catalog, &mut defs)?;
         }
         Ok(defs)
     }
@@ -521,7 +549,7 @@ impl Binding {
             "tools/list" => {
                 self.listed.store(true, Ordering::Release);
                 let mut turn=self.turn.clone();
-                let tools=self.offered(&mut turn)?;
+                let tools=self.advertised(&mut turn)?;
                 let count = tools.as_array().map(Vec::len).unwrap_or(0);
                 eprintln!(
                     "[native] mcp tools/list member={} count={}",
@@ -759,6 +787,9 @@ mod tests {
         let mut task=publish_input("审稿");
         task["tasks"][0]["inviteMember"]=json!("absent");
         assert_eq!(invoke(1,"group_work",task.clone()).await["isError"],true);
+        assert!(work::dispatch::pending(&turn));
+        assert_eq!(guard.binding.advertised(&mut turn.clone()).unwrap(),
+            guard.binding.offered(&mut turn.clone()).unwrap());
         assert_ne!(invoke(2,"group_work",json!({"action":"list"})).await["isError"],true);
         assert_eq!(invoke(3,"group_route",json!({"pass":false,"message":"已安排","members":["B"]})).await["isError"],true);
         assert!(guard.decision().is_none());
@@ -810,6 +841,7 @@ mod tests {
             let offered = guard.binding.offered(&mut turn.clone()).unwrap();
             assert_eq!(offered.as_array().unwrap().len(),1);
             assert_eq!(offered[0]["name"],"group_route");
+            assert_eq!(guard.binding.advertised(&mut turn.clone()).unwrap(), offered);
             if choice == "answer" {
                 let answer=json!({"name":"group_route","arguments":{"message":"当前无法读取音轨。","pass":false,"members":[]}});
                 assert_eq!(guard.binding.call(&json!(3),&answer).await.unwrap()["isError"],false);
@@ -863,7 +895,7 @@ mod tests {
         let narrowed=guard.binding.dispatch(&json!("relist"),&json!({"method":"tools/list"})).await.unwrap();
         assert!(!narrowed["tools"].as_array().unwrap().iter().any(|definition|definition["name"]=="generate_video"));
         let revoked=guard.binding.call(&json!("revoked"),&p).await.unwrap();
-        assert!(revoked.to_string().contains("授权"),"{revoked}");
+        assert!(revoked.to_string().contains("execution_permission_required"),"{revoked}");
         let jobs=crate::native::video_jobs::manage(&core,"videoGeneration.list",&json!({})).await.unwrap();
         assert_eq!(jobs["jobs"],json!([]));
         drop(guard);
@@ -904,10 +936,25 @@ mod tests {
         work::rpc(&core,"group.work.policy",&json!({"groupId":sid,"exemptions":[]})).unwrap();
         work::describe_access(&turn,&cfg,&mut defs).unwrap();
         assert_eq!(description(&defs,"mcp__demo__read"),"【需当前任务授权】read");
+        let prefix = "【需先通过 group_work(claim) 认领工单授权】";
+        let image = defs.as_array_mut().unwrap().iter_mut().find(|v| v["name"] == "read_image").unwrap();
+        image["description"] = json!(format!(
+            "【免认领】{prefix}【本群可见附件直读免认领，本机路径和其他服务需任务授权】【需当前任务授权】图片"
+        ));
         let guard = Guard::register(&turn,&cfg,&defs);
         let response = guard.binding.dispatch(&json!(1),&json!({"method":"tools/list"})).await.unwrap();
         assert!(!response["tools"].as_array().unwrap().iter()
-            .any(|v| matches!(v["name"].as_str(), Some("read_file"|"mcp__demo__read"))));
+            .any(|v| v["name"] == "mcp__demo__read"));
+        assert_eq!(description(&response["tools"], "read_image"), format!("{prefix}图片"));
+        let original = description(&defs, "read_file");
+        let plain = original.strip_prefix("【需当前任务授权】").unwrap();
+        assert_eq!(description(&response["tools"], "read_file"), format!("{prefix}{plain}"));
+        guard.start();
+        for name in ["read_file", "mcp__demo__read"] {
+            let denied = guard.binding.call(&json!(name), &json!({"name":name,"arguments":{}})).await.unwrap();
+            assert_eq!(denied["isError"], true);
+            assert!(denied.to_string().contains("execution_permission_required"), "{denied}");
+        }
         drop(guard);
         turn.finish();
     }

@@ -366,19 +366,19 @@
 - **WHEN** 外部成员被设为群主并触发群主合并轮，它经桥调用 `group_route {pass:false, message:"先让甲说", members:["甲"]}`
 - **THEN** 桥闩锁该路由决定，`group.chain` 记录与内置群主同形状的路由结果，「甲」按波次起跑；该轮若调用 `group_react` 则回 `isError` 一行点名本轮该用 `group_route`
 
-### S-74a1f2ec21ddb62a.8e18a566fc07b711 未勾选的工具不暴露
+### S-ea76ab721ef1bcf2.eeb7915c8928ecbc 未勾选工具与失效绑定不暴露，已勾选待认领工具按服务端硬鉴权
 
 **作为 MCP server 的通用工具桥** · 主规格
 
-- **WHEN** 外部成员的模板只勾选了 `read_file`，它经桥请求 `tools/list`，现行策略允许该读取
-- **THEN** 清单只含 `read_file`（群成员另含交卷工具）；调用未勾选的 `run_command` 得到 MCP 未知工具错误
+- **WHEN** 外部群成员模板勾选了 `read_file` 与 `write_file`、未勾选 `run_command`，且当前尚未认领工单，客户端请求 `tools/list` 后依次尝试在认领前调用 `write_file`、调用 `group_work(claim)`、不重拉 `tools/list` 直接调用 `write_file`、以及调用 `group_work(release)` 后再次调用 `write_file`
+- **THEN** `tools/list` 包含 `read_file` 与带 `【需先通过 group_work(claim) 认领工单授权】` 描述前缀的 `write_file`，不含未勾选的 `run_command` 与非群主 `group_route`；认领前调用 `write_file` 返回 `execution_permission_required`；调用 `group_work(claim)` 后无需重拉 `tools/list` 即可在同一轮直接执行 `write_file`；`release` 后再次调用 `write_file` 返回 `execution_permission_required`；若模板随后撤销某工具或 MCP 绑定失效，该工具立即从 `tools/list` 消失且调用被拒
 
-### S-90127b7736756c49.4ca2bf33078f12d6 工作授权变化时保持一致
+### S-90127b7736756c49.8162cd6cca58d0e4 工作授权变化时保持一致
 
 **作为 MCP server 的通用工具桥** · 主规格
 
-- **WHEN** 同一外部成员认领后结束本次执行，跨轮续做时工具桥刷新，旧调用在撤权后到达
-- **THEN** 无需重新认领，按本次执行身份与现行权限重算清单，旧调用不得执行。客户端不能刷新时在下一步重协商，无法实施等价限制则明确拒绝相关操作，不更换账号或放开权限
+- **WHEN** 同一外部成员认领后结束本次执行，跨轮续做时工具桥刷新，旧调用在撤权或执行句柄被外部替换后到达
+- **THEN** 无需重新认领，按本次执行身份与现行权限重算授权，撤权或替换句柄后的旧调用均不得执行；无法实施等价限制时明确拒绝相关操作，不更换账号或放开权限
 
 ### S-e73ad56818a21b02.8b37b84c3759310e 日志能串起一轮
 
@@ -632,30 +632,30 @@
 - **WHEN** 请求来自无效绑定，或合法成员提交非法发言或路由
 - **THEN** 无效绑定不得进入成员上下文或写入任何消息。非法交卷按原规则纠正和去重，工具纠错不能规避交卷限制或暴露令牌
 
-### S-acfd81c335da5f54.e8a94eeaadf91902 认领工单后同轮通过 SSE 推送 `notifications/tools/list_changed`
+### S-47fbd45a8a6d3fc3.0c1f96b931a0a455 认领工单后同轮推送 `notifications/tools/list_changed` 并支持零重拉直接执行
 
-**外部工具桥支持 `tools/list_changed` SSE 实时推送以实现同轮解锁刷新** · unblock-parallel-owner-and-refresh-external-tools (ADDED)
+**外部工具桥支持 `tools/list_changed` SSE 实时推送以配合同轮授权刷新** · 主规格
 
-- **WHEN** 外部成员模板已勾选 `write_file`/`edit_file`/`run_command`，外部客户端完成 `initialize` 并建立 `GET /mcp/codex` SSE 连接，成员在当前轮调用 `group_work(action="claim")` 认领工单解锁写盘与命令工具
-- **THEN** `initialize` 响应包含 `capabilities.tools.listChanged = true` 与非敏感 `mcp-session-id` 响应头，`group_work(claim)` 成功后 `GET /mcp/codex` SSE 流立即收到 `{"jsonrpc":"2.0","method":"notifications/tools/list_changed"}` 事件；客户端随后在同一轮发起 `tools/list` 即可看到新解锁的 `write_file`/`edit_file`/`run_command` 并可直接调用
+- **WHEN** 外部成员模板已勾选 `write_file`/`edit_file`/`run_command`，外部客户端完成 `initialize`、建立 `GET /mcp/codex` SSE 连接并完成轮初 `tools/list`，成员先在未认领前调用 `write_file`，随后在同一轮调用 `group_work(action="claim")` 并直接调用已勾选工具
+- **THEN** `initialize` 响应包含 `capabilities.tools.listChanged = true` 与非敏感 `mcp-session-id` 响应头；认领前调用 `write_file` 返回 `execution_permission_required`；`group_work(claim)` 成功后 `GET /mcp/codex` SSE 流立即收到 `{"jsonrpc":"2.0","method":"notifications/tools/list_changed"}` 事件，且客户端无论是否重拉 `tools/list`，在同一轮内均可直接执行已解锁的写盘/命令工具（若重拉 `tools/list`，对应描述前缀同步切换为已授权）
 
-### S-08073ad3bea67279.e6ba12dcd6458b4d 释放、撤回或自动认领导致工具集合变化时推送通知并拒绝旧写调用
+### S-42f5013edbdee326.ac822bd837b818f4 释放、撤回或自动认领导致有效授权变化时推送通知并拒绝旧写调用
 
-**外部工具桥支持 `tools/list_changed` SSE 实时推送以实现同轮解锁刷新** · unblock-parallel-owner-and-refresh-external-tools (ADDED)
+**外部工具桥支持 `tools/list_changed` SSE 实时推送以配合同轮授权刷新** · 主规格
 
-- **WHEN** 外部成员释放工单、工单被撤回或自动认领引起可提供工具集合变化
-- **THEN** 桥端向活跃 `GET /mcp/codex` SSE 订阅者推送 `notifications/tools/list_changed`，后续 `tools/list` 反映最新工具集合，且任何滞后的已撤权工具调用仍被桥端拒绝
+- **WHEN** 外部成员释放工单、工单被撤回或自动认领引起实时 `offered()` 授权集合变化
+- **THEN** 桥端向活跃 `GET /mcp/codex` SSE 订阅者推送 `notifications/tools/list_changed`，任何滞后的已撤权工具调用均被桥端以 `execution_permission_required` 拒绝，且重新请求 `tools/list` 时对应工具描述恢复为待认领标注（或于 `closing` 态下不再宣告）
 
-### S-6149253613e3f8df.aeca3070ffe1beb7 轮次结束或客户端断连时安全回收 SSE 流与槽位
+### S-2634b5b3849dd393.aeca3070ffe1beb7 轮次结束或客户端断连时安全回收 SSE 流与槽位
 
-**外部工具桥支持 `tools/list_changed` SSE 实时推送以实现同轮解锁刷新** · unblock-parallel-owner-and-refresh-external-tools (ADDED)
+**外部工具桥支持 `tools/list_changed` SSE 实时推送以配合同轮授权刷新** · 主规格
 
 - **WHEN** 外部成员当前轮结束（`Guard` 释放）或外部客户端主动断开 `GET /mcp/codex` 连接，或 SSE 流空闲超过 15 秒
 - **THEN** 空闲超过 15 秒仅输出心跳不断流；轮次结束或断连时 SSE 流立即关闭、工作进程转发任务被回收且常规资源请求槽位不受长连接占用影响
 
 ### S-ca1a7d711c0b0b6e.f5808243513a4729 新建外部执行目标模板默认带齐编码工具
 
-**外部执行目标新建模板默认推荐群聊编码所需工具** · unblock-parallel-owner-and-refresh-external-tools (ADDED)
+**外部执行目标新建模板默认推荐群聊编码所需工具** · 主规格
 
 - **WHEN** 客户端调用 `template.list`（含 `includeLocalCodex: true` 或 `includeLocalAntigravity: true`）或在模板页新建选择 Codex/Antigravity 执行方式的模板
 - **THEN** 对应 `executionTargets[].recommendedTools` 包含当前运行时可用的 `read_file`、`write_file`、`edit_file`、`run_command` 等基础编码工具，且模板工具说明准确提示群聊桥接关系；用户取消勾选某工具后保存仍以用户选择为准

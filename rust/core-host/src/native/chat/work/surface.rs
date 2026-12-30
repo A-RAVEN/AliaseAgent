@@ -18,14 +18,16 @@ fn live_capability_key<'a>(
     name: &'a str,
     cfg: &'a model::Config,
     live: &model::Config,
-    bindings: &std::collections::BTreeMap<String, String>,
+    sources: &std::collections::BTreeMap<String, (String, String)>,
 ) -> Option<Option<&'a str>> {
     if name.starts_with("mcp__") {
-        let binding = cfg.template["_mcpSources"][name][0].as_str();
-        if binding.is_none() || binding != bindings.get(name).map(String::as_str) {
+        let (binding, generation) = sources.get(name)?;
+        let source = &cfg.template["_mcpSources"][name];
+        let key = source[0].as_str()?;
+        if key != binding || source[1].as_str()? != generation {
             return None;
         }
-        Some(binding)
+        Some(Some(key))
     } else {
         let cap = crate::native::mcp::capability(name);
         if live.template_name != cfg.template_name || !live.names.iter().any(|n| n == cap) {
@@ -33,6 +35,52 @@ fn live_capability_key<'a>(
         }
         Some(Some(cap))
     }
+}
+
+/// External clients may cache their first tools/list for the entire turn.
+/// Append discoverable tools only after surface() has resolved the live grant.
+pub(in crate::native::chat) fn append_deferred_external_tools(
+    turn: &Turn,
+    cfg: &model::Config,
+    catalog: &[Value],
+    defs: &mut Value,
+) -> Result<(), RpcError> {
+    let Some(member) = turn.member() else { return Ok(()) };
+    if dispatch::pending(turn) || dispatch::stopped(turn) {
+        return Ok(());
+    }
+    if let Some(execution) = turn.work_execution.as_deref() {
+        let automated = turn.dispatch.lock().unwrap().automated;
+        let c = db(&turn.core)?;
+        if outcome_unknown(&c, Some(execution))? || !automated {
+            return Ok(());
+        }
+    }
+
+    let live = model::Config::load(&turn.core, &turn.sid, Some(member))?;
+    let sources = crate::native::mcp::live_sources();
+    let tools = defs.as_array_mut().ok_or_else(|| invalid("invalid_tool_catalog"))?;
+    const CLAIM: &str = "【需先通过 group_work(claim) 认领工单授权】";
+    for item in catalog {
+        let Some(name) = item["name"].as_str() else { continue };
+        if is_control_tool(name)
+            || tools.iter().any(|tool| tool["name"] == name)
+            || live_capability_key(name, cfg, &live, &sources).is_none()
+        {
+            continue;
+        }
+        let mut description = item["description"].as_str().unwrap_or_default();
+        while let Some(rest) = [
+            CLAIM, "【需当前任务授权】", "【免认领】",
+            "【本群可见附件直读免认领，本机路径和其他服务需任务授权】",
+        ].iter().find_map(|prefix| description.strip_prefix(*prefix)) {
+            description = rest;
+        }
+        let mut tool = item.clone();
+        tool["description"] = json!(format!("{CLAIM}{description}"));
+        tools.push(tool);
+    }
+    Ok(())
 }
 
 fn idle_exempt(
@@ -56,7 +104,7 @@ pub(super) fn unlocked_tools(
     let mut cfg = model::Config::load_with(&turn.core, &turn.sid, Some(member), c)?;
     let (_, mut defs) = cfg.surface(turn);
     super::super::super::mcp::refresh(&mut cfg.names, &mut cfg.template, &mut defs);
-    let bindings = super::super::super::mcp::bindings();
+    let sources = crate::native::mcp::live_sources();
     let allowed = policy(c, &turn.sid)?;
     let local = model::media::local_turn(turn, c)?;
     let mut unlocked = BTreeSet::new();
@@ -67,7 +115,7 @@ pub(super) fn unlocked_tools(
         if is_control_tool(name) {
             continue;
         }
-        let Some(key) = live_capability_key(name, &cfg, &cfg, &bindings) else {
+        let Some(key) = live_capability_key(name, &cfg, &cfg, &sources) else {
             continue;
         };
         if !idle_exempt(name, key, &cfg, &allowed, local) {
@@ -87,7 +135,7 @@ pub(in crate::native::chat) fn surface(
         return Ok(());
     };
     let live = model::Config::load(&turn.core, &turn.sid, Some(&member))?;
-    let bindings = super::super::super::mcp::bindings();
+    let sources = crate::native::mcp::live_sources();
     let c = db(&turn.core)?;
     let sid = &turn.sid;
     let current = active(&c, turn, &member)?;
@@ -189,7 +237,7 @@ pub(in crate::native::chat) fn surface(
         if is_control_tool(name) {
             return true;
         }
-        let Some(key) = live_capability_key(name, cfg, &live, &bindings) else {
+        let Some(key) = live_capability_key(name, cfg, &live, &sources) else {
             return false;
         };
         if has_work && unknown && !permits_while_unknown(name)

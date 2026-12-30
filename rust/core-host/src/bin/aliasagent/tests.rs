@@ -39,6 +39,18 @@ fn workspace_editor_catalog() {
         assert!(show["parameters"]["focus"].as_str().unwrap().contains(target));
         assert!(inspect["parameters"]["target"].as_str().unwrap().contains(target));
     }
+    for method in [show, inspect] {
+        for key in ["action", "id"] {
+            assert!(method["parameters"][key].as_str().unwrap().contains("create"));
+        }
+        assert_eq!(method["required"], json!(["target"]));
+    }
+    let provider = show["parameters"]["provider"].as_str().unwrap();
+    for value in ["create", "@local/codex", "@local/antigravity"] {
+        assert!(provider.contains(value));
+    }
+    assert!(show["parameters"]["focus"].as_str().unwrap().contains("toolSearch"));
+    assert!(inspect["parameters"].get("provider").is_none());
     assert!(catalog.iter().all(|m| m["method"] != "workspace.report" && m["method"] != "workspace.attach"));
 }
 

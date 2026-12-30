@@ -14,16 +14,18 @@ const fields = {
 } as const;
 
 export type EditorTarget = {
-  [K in keyof typeof fields]: { target: K; focus?: typeof fields[K][number] } &
-    (K extends 'groupSettings'|'groupChild'|'templateEditor' ? {action?:'close'} : unknown) &
-    (K extends 'templateEditor' ? {modelId?:string} : unknown) &
+  [K in Exclude<keyof typeof fields, 'templateEditor'>]: { target: K; focus?: typeof fields[K][number] } &
+    (K extends 'groupSettings'|'groupChild' ? {action?:'close'} : unknown) &
     (K extends 'groupTool' ? {memberId:string; messageSeq:number; toolCallId:string} : unknown) &
     (K extends 'groupParticipant' ? {participantId?:string} : unknown) &
     (K extends 'groupChild' ? {templateName?:string;sourceMemberId?:string} : unknown) &
     (K extends 'groupComposer' ? { clientSendId?: string; display?: 'all'|'default'|'brief'; expanded?: boolean; messageSeq?: number } : unknown) &
     (K extends 'videoGeneration' ? { groupId?: string; jobId?: string } : unknown) &
     (K extends 'groupCreate' | 'codexAccount' | 'commandSettings' | 'videoGeneration' | 'promptLibrary' ? { id?: never } : { id: string })
-}[keyof typeof fields];
+}[Exclude<keyof typeof fields, 'templateEditor'>]
+  | { target: 'templateEditor'; id: string; focus?: typeof fields['templateEditor'][number]; action?: 'close'; modelId?: string; provider?: never }
+  // 纯 CLI 新建模板表单：无 id，绝不带 modelId，只允许 provider/focus。
+  | { target: 'templateEditor'; action: 'create'; id?: never; modelId?: never; provider?: string; focus?: typeof fields['templateEditor'][number] };
 
 export function isEditor(value: unknown): value is EditorTarget {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
@@ -31,6 +33,12 @@ export function isEditor(value: unknown): value is EditorTarget {
   if (typeof p.target !== 'string' || !Object.hasOwn(fields, p.target)) return false;
   const allowed: readonly string[] = fields[p.target as keyof typeof fields];
   if ('focus' in p && (typeof p.focus !== 'string' || !allowed.includes(p.focus))) return false;
+  if (p.target === 'templateEditor' && p.action === 'create') {
+    return Object.keys(p).every(key => ['target','action','provider','focus'].includes(key)) &&
+      (!('provider' in p) || (typeof p.provider === 'string' && !!p.provider.trim()));
+  }
+  // 非 create 的定位不允许带 provider（含 `action: "close"` 与按 id 打开）。
+  if ('provider' in p) return false;
   if (p.target === 'groupCreate' || p.target === 'codexAccount' || p.target === 'commandSettings' || p.target === 'videoGeneration' || p.target === 'promptLibrary' ? 'id' in p : typeof p.id !== 'string' || !p.id.trim()) return false;
   if (p.target === 'videoGeneration') {
     if (Object.keys(p).some(key => !['target','groupId','jobId'].includes(key))) return false;
@@ -73,10 +81,16 @@ function foreground() {
 }
 
 function matches(root: HTMLElement, editor: EditorTarget) {
+  if (editor.target === 'templateEditor' && editor.action === 'create')
+    return root.dataset.workspaceEditor === 'templateEditor' && !root.dataset.workspaceId &&
+      !root.dataset.workspaceDerive && !root.dataset.workspaceNested;
   return root.dataset.workspaceEditor === editor.target && root.dataset.workspaceId === editor.id;
 }
 
 export function canShowEditor(editor?: EditorTarget) {
+  // 建群 / 添加成员里内嵌的新建模板表单属于上一级页面的草稿，外部导航不得换页卸载。
+  if ([...document.querySelectorAll<HTMLElement>('[data-workspace-nested="true"]')]
+    .some(node => !node.closest('[hidden], [inert], [aria-hidden="true"]'))) return false;
   const root = foreground();
   if (root && editor && matches(root, editor)) return true;
   if (root && root.dataset.workspaceEditor !== 'groupComposer' &&
@@ -182,7 +196,9 @@ export function inspectEditor(editor: EditorTarget) {
   if (editor.target === 'commandSettings') return {matched: true, graceMs: Number(root.dataset.graceMs)};
   if (editor.target === 'codexAccount') return {matched: true};
   // 场景素材库是全局只读目标（无 id）：根节点挂了 data-workspace-editor="promptLibrary" 就算命中。
-  if (editor.target === 'promptLibrary') return {matched: true};
+  if (editor.target === 'promptLibrary') return {
+    matched: true, dirty: root.dataset.dirty === 'true', pending: root.dataset.pending === 'true',
+  };
   const active = document.activeElement;
   const focused = active instanceof HTMLElement && root.contains(active) ? active.dataset.workspaceField : null;
   const viewport = window.visualViewport;

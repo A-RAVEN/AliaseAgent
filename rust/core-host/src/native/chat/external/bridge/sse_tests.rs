@@ -54,6 +54,219 @@ fn has(list: &Value, name: &str) -> bool {
         .any(|d| d["name"] == name)
 }
 
+fn deferred(list: &Value, name: &str) -> bool {
+    let tool = list["tools"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|d| d["name"] == name)
+        .unwrap_or_else(|| panic!("missing {name}"));
+    tool["description"]
+        .as_str()
+        .unwrap()
+        .starts_with("【需先通过 group_work(claim) 认领工单授权】")
+}
+
+fn standalone_guard(turn: &Turn) -> Guard {
+    let mut config = store::load_config(&turn.core).unwrap();
+    config["providers"]["P"]["kind"] = json!("codex");
+    config["agent_types"]["general"]["tools"] =
+        json!(["get_current_time", "mcp_list", "mcp_register"]);
+    std::fs::write(&turn.core.config, config.to_string()).unwrap();
+    let mut cfg = model::Config::load(&turn.core, &turn.sid, None).unwrap();
+    let (_, mut defs) = cfg.surface(turn);
+    crate::native::mcp::refresh(&mut cfg.names, &mut cfg.template, &mut defs);
+    defs.as_array_mut()
+        .unwrap()
+        .push(continuation::definition());
+    let guard = Guard::register(turn, &cfg, &defs);
+    guard.start();
+    guard
+}
+
+async fn bridge_request(guard: &Guard, id: u64, tool: Option<&str>) -> Value {
+    let request = match tool {
+        Some(name) => json!({"method":"tools/call","params":{"name":name,"arguments":{}}}),
+        None => json!({"method":"tools/list"}),
+    };
+    guard.binding.dispatch(&json!(id), &request).await.unwrap()
+}
+
+async fn assert_standalone_revoked(guard: &Guard, revoked: &str, retained: &str) {
+    // Use the original binding and call before re-listing, as a caching client would.
+    let denied = bridge_request(guard, 3, Some(revoked)).await;
+    let retained_result = bridge_request(guard, 4, Some(retained)).await;
+    let listed = bridge_request(guard, 5, None).await;
+    assert!(
+        !has(&listed, revoked)
+            && denied["isError"] == true
+            && denied.to_string().contains("execution_permission_required"),
+        "{revoked}: still listed={}, call={denied}",
+        has(&listed, revoked)
+    );
+    assert_eq!(retained_result["isError"], false, "{retained_result}");
+    assert!(has(&listed, retained));
+    assert!(has(&listed, "load_skill"));
+    assert!(has(&listed, "read_tool_result"));
+    assert!(!listed.to_string().contains("group_work(claim)"));
+    for name in [
+        "group_work",
+        "group_route",
+        "group_react",
+        "group_send",
+        "group_read",
+    ] {
+        assert!(!has(&listed, name));
+    }
+}
+
+#[tokio::test]
+async fn standalone_template_revocation_rejects_cached_call_and_removes_tool() {
+    let fixture = crate::native::chat::tests::SingleDisplay::new().await;
+    let turn = &fixture.turn;
+    let guard = standalone_guard(turn);
+    let initial = bridge_request(&guard, 1, None).await;
+    assert!(has(&initial, "get_current_time"));
+    assert!(has(&initial, "mcp_register_http"));
+    assert!(has(&initial, "mcp_register_stdio"));
+    assert_eq!(
+        bridge_request(&guard, 2, Some("get_current_time")).await["isError"],
+        false
+    );
+    let mut config = store::load_config(&turn.core).unwrap();
+    config["agent_types"]["general"]["tools"] = json!(["mcp_list", "write_file"]);
+    std::fs::write(&turn.core.config, config.to_string()).unwrap();
+    assert_standalone_revoked(&guard, "get_current_time", "mcp_list").await;
+    let listed = bridge_request(&guard, 6, None).await;
+    for name in ["mcp_register_http", "mcp_register_stdio", "write_file"] {
+        assert!(!has(&listed, name));
+    }
+    turn.finish();
+}
+
+#[tokio::test]
+async fn standalone_mcp_disconnect_rejects_cached_call_and_removes_tool() {
+    let fixture = crate::native::chat::tests::SingleDisplay::new().await;
+    let turn = &fixture.turn;
+    let (guard, name) = crate::native::mcp::transport_probe(false, 1, |name| async move {
+        let guard = standalone_guard(turn);
+        let initial = bridge_request(&guard, 1, None).await;
+        assert!(has(&initial, &name));
+        let result = bridge_request(&guard, 2, Some(&name)).await;
+        assert_eq!(result["isError"], false, "{result}");
+        (guard, name)
+    })
+    .await;
+    assert_standalone_revoked(&guard, &name, "get_current_time").await;
+
+    // Same service and schema, new generation: only a fresh binding can use it.
+    crate::native::mcp::transport_probe(false, 1, |reconnected| async move {
+        assert_eq!(reconnected, name);
+        let stale = bridge_request(&guard, 6, Some(&name)).await;
+        assert!(
+            stale.to_string().contains("execution_permission_required"),
+            "{stale}"
+        );
+        assert!(!has(&bridge_request(&guard, 7, None).await, &name));
+        let fresh = standalone_guard(turn);
+        assert!(has(&bridge_request(&fresh, 1, None).await, &name));
+        let result = bridge_request(&fresh, 2, Some(&name)).await;
+        assert_eq!(result["isError"], false, "{result}");
+    })
+    .await;
+    turn.finish();
+}
+
+async fn check_group_mcp_reconnect(claimed: bool) {
+    use crate::native::mcp::{refresh, transport_probe};
+
+    let scratch = Scratch::new();
+    let (core, _output) = fixture::with_pipe(&scratch.0);
+    let turn = setup(&core);
+    work::rpc(
+        &core,
+        "group.work.policy",
+        &json!({"groupId":turn.sid,"exemptions":["get_current_time"]}),
+    )
+    .unwrap();
+    let job = publish(&turn);
+    if claimed {
+        work_call(&turn, "claim", json!({"action":"claim","id":job})).unwrap();
+    }
+    let bind = || {
+        let mut cfg = model::Config::load(&core, &turn.sid, turn.member()).unwrap();
+        let (mut system, mut defs) = cfg.surface(&turn);
+        refresh(&mut cfg.names, &mut cfg.template, &mut defs);
+        work::configure(&turn, &mut system, &mut defs).unwrap();
+        work::describe_access(&turn, &cfg, &mut defs).unwrap();
+        let guard = Guard::register(&turn, &cfg, &defs);
+        guard.start();
+        guard
+    };
+
+    let (old, name) = transport_probe(true, usize::from(claimed), |name| async move {
+        let guard = bind();
+        let listed = bridge_request(&guard, 1, None).await;
+        assert_eq!(deferred(&listed, &name), !claimed);
+        if claimed {
+            let result = bridge_request(&guard, 2, Some(&name)).await;
+            assert_eq!(result["isError"], false, "{result}");
+        }
+        (guard, name)
+    })
+    .await;
+
+    transport_probe(true, 1, |reconnected| async move {
+        let fresh = bind();
+        assert_eq!(name, reconnected);
+        let previous = &old.binding.cfg.template["_mcpSources"][&name];
+        let current = &fresh.binding.cfg.template["_mcpSources"][&name];
+        assert_eq!(previous[0], current[0]);
+        assert_ne!(previous[1], current[1]);
+
+        // The old client calls its cached name before requesting an updated list.
+        let denied = bridge_request(&old, 3, Some(&name)).await;
+        let listed = bridge_request(&old, 4, None).await;
+        assert!(
+            denied["isError"] == true
+                && denied.to_string().contains("execution_permission_required")
+                && !has(&listed, &name),
+            "claimed={claimed}, still listed={}, call={denied}",
+            has(&listed, &name)
+        );
+        assert!(has(&listed, "get_current_time"));
+        let retained = bridge_request(&old, 5, Some("get_current_time")).await;
+        assert_eq!(retained["isError"], false, "{retained}");
+
+        let listed = bridge_request(&fresh, 6, None).await;
+        assert_eq!(deferred(&listed, &name), !claimed);
+        if !claimed {
+            let denied = bridge_request(&fresh, 7, Some(&name)).await;
+            assert!(
+                denied.to_string().contains("execution_permission_required"),
+                "{denied}"
+            );
+            let claim = json!({"name":"group_work","arguments":{"action":"claim","id":job}});
+            let result = fresh.binding.call(&json!(8), &claim).await.unwrap();
+            assert_eq!(result["isError"], false, "{result}");
+        }
+        let result = bridge_request(&fresh, 9, Some(&name)).await;
+        assert_eq!(result["isError"], false, "{result}");
+    })
+    .await;
+    crate::native::chat::forget(&turn.sid);
+}
+
+#[tokio::test]
+async fn group_mcp_reconnect_removes_deferred_tool_from_idle_bridge() {
+    check_group_mcp_reconnect(false).await;
+}
+
+#[tokio::test]
+async fn group_mcp_reconnect_rejects_cached_call_on_claimed_bridge() {
+    check_group_mcp_reconnect(true).await;
+}
+
 async fn post(
     host: &Arc<Resources>,
     token: &str,
@@ -130,17 +343,31 @@ async fn mcp_http_claim_relist_call_release_and_disconnect_over_worker_pipe() {
         .await
         .1
     };
-    assert!(!has(&list(2).await, "write_file"));
-    let claimed = call(3, "group_work", json!({"action":"claim","id":job})).await;
+    let initial = list(2).await;
+    for name in [
+        "write_file",
+        "edit_file",
+        "run_command",
+        "get_current_time",
+        "load_skill",
+    ] {
+        assert!(deferred(&initial, name), "{name}");
+    }
+    assert!(!has(&initial, "web_fetch"));
+    let denied = call(3, "write_file", json!({"path":"blocked","content":"no"})).await;
+    assert_eq!(denied["isError"], true);
+    assert!(denied.to_string().contains("execution_permission_required"));
+    let claimed = call(4, "group_work", json!({"action":"claim","id":job})).await;
     assert_eq!(claimed["isError"], false, "{claimed}");
     let event = stream.next().await.unwrap().unwrap();
     assert_eq!(event.as_ref(), b"event: message\ndata: {\"jsonrpc\":\"2.0\",\"method\":\"notifications/tools/list_changed\"}\n\n");
-    let unlocked = list(4).await;
-    for name in ["write_file", "edit_file", "run_command", "get_current_time"] {
-        assert!(has(&unlocked, name), "{name}");
-    }
+    // A client that caches the initial list can call immediately, without relisting.
     let time = call(5, "get_current_time", json!({})).await;
     assert_eq!(time["isError"], false, "{time}");
+    let unlocked = list(50).await;
+    for name in ["write_file", "edit_file", "run_command", "get_current_time"] {
+        assert!(!deferred(&unlocked, name), "{name}");
+    }
     assert!(
         timeout(Duration::from_millis(10), stream.next())
             .await
@@ -155,7 +382,7 @@ async fn mcp_http_claim_relist_call_release_and_disconnect_over_worker_pipe() {
     let stale = call(7, "write_file", json!({"path":"blocked","content":"no"})).await;
     assert_eq!(stale["isError"], true);
     assert!(stale.to_string().contains("execution_permission_required"));
-    assert!(!has(&list(8).await, "write_file"));
+    assert!(deferred(&list(8).await, "write_file"));
     drop(stream);
     tokio::task::yield_now().await;
     assert_eq!(core.resources.pending_count(), 0);
@@ -193,6 +420,30 @@ async fn ordinary_directed_member_receives_claim_notification() {
         .await
         .unwrap();
     assert!(has(&tools, "run_command"));
+    db(&core)
+        .unwrap()
+        .execute(
+            "UPDATE group_members SET overrides_json=? WHERE group_session_id=? AND id='B'",
+            [
+                json!({"toolsSubset":["read_file"]}).to_string(),
+                owner.sid.clone(),
+            ],
+        )
+        .unwrap();
+    let narrowed = guard
+        .binding
+        .dispatch(&json!(3), &json!({"method":"tools/list"}))
+        .await
+        .unwrap();
+    assert!(!has(&narrowed, "run_command"));
+    assert!(has(&narrowed, "read_file"));
+    // Editing the member override also invalidates the original lease before dispatch.
+    let denied = guard
+        .binding
+        .call(&json!(4), &json!({"name":"run_command","arguments":{}}))
+        .await
+        .unwrap_err();
+    assert_eq!(denied.message, "成员配置已变更，拒绝迟到的结果");
     crate::native::chat::forget(&owner.sid);
 }
 
@@ -224,6 +475,12 @@ async fn ending_claim_refreshes_tools_and_rejects_late_writes() {
             result.to_string().contains("execution_permission_required"),
             "{result}"
         );
+        let listed = guard
+            .binding
+            .dispatch(&json!(4), &json!({"method":"tools/list"}))
+            .await
+            .unwrap();
+        assert!(deferred(&listed, "edit_file"));
         crate::native::chat::forget(&turn.sid);
     }
 }
@@ -251,19 +508,134 @@ async fn matching_tool_names_do_not_inherit_a_replaced_execution() {
     crate::native::chat::forget(&turn.sid);
 }
 
-#[tokio::test]
-async fn automatic_work_exposes_job_output_and_refreshes_the_execution() {
-    let scratch = Scratch::new();
-    let (core, _output) = fixture::with_pipe(&scratch.0);
-    let mut turn = setup(&core);
-    db(&core)
+async fn enable_automatic_work(turn: &mut Turn) {
+    db(&turn.core)
         .unwrap()
-        .execute("UPDATE group_members SET removed_at=1 WHERE id='B'", [])
+        .execute(
+            "UPDATE group_members SET removed_at=1 WHERE group_session_id=? AND id='B'",
+            [&turn.sid],
+        )
         .unwrap();
     turn.direct_owner = true;
     let floor = Arc::new(tokio::sync::Mutex::new(()));
     let front = speech::reserve(floor.clone()).await;
     turn.speech = Some(Arc::new(speech::Speech::new(floor, front, 0)));
+}
+
+#[tokio::test]
+async fn unknown_outcome_hides_restricted_tools_for_formal_and_automatic_work() {
+    for automatic in [false, true] {
+        let scratch = Scratch::new();
+        let (core, _output) = fixture::with_pipe(&scratch.0);
+        let mut turn = setup(&core);
+        let trigger = if automatic {
+            enable_automatic_work(&mut turn).await;
+            json!({"name":"get_current_time","arguments":{}})
+        } else {
+            json!({"name":"group_work","arguments":{"action":"claim","id":publish(&turn)}})
+        };
+        let guard = register(&turn);
+        let result = guard.binding.call(&json!(1), &trigger).await.unwrap();
+        assert_eq!(result["isError"], false, "{result}");
+        let list = async || {
+            guard
+                .binding
+                .dispatch(&json!(2), &json!({"method":"tools/list"}))
+                .await
+                .unwrap()
+        };
+        let before = list().await;
+        assert!(!deferred(&before, "write_file"));
+        assert_eq!(deferred(&before, "load_skill"), automatic);
+        let execution = guard
+            .binding
+            .offered_turn
+            .lock()
+            .unwrap()
+            .as_ref()
+            .unwrap()
+            .work_execution
+            .clone()
+            .unwrap();
+        db(&core)
+            .unwrap()
+            .execute(
+                "INSERT INTO work_audit(sid,member,run,call_id,tool,execution,policy,decision,at)
+             VALUES(?1,'A','r','c','run_command',?2,'p','unknown',1)",
+                [&turn.sid, &execution],
+            )
+            .unwrap();
+        let after = list().await;
+        assert!(has(&after, "job_output"));
+        for tool in ["write_file", "run_command", "load_skill"] {
+            assert!(!has(&after, tool), "{tool}, automatic={automatic}");
+        }
+        let denied = guard
+            .binding
+            .call(&json!(3), &json!({"name":"write_file","arguments":{}}))
+            .await
+            .unwrap();
+        assert!(
+            denied.to_string().contains("execution_permission_required"),
+            "{denied}"
+        );
+        crate::native::chat::forget(&turn.sid);
+    }
+}
+
+#[cfg(windows)]
+#[tokio::test]
+#[ignore = "requires the matching locally built DLL"]
+async fn claim_allows_write_and_command_without_relisting() {
+    let scratch = Scratch::new();
+    let (mut core, _output) = fixture::with_pipe(&scratch.0);
+    core.sidecar = std::env::var_os("ALIASAGENT_TEST_COMMAND_DLL")
+        .unwrap()
+        .into();
+    let turn = setup(&core);
+    let job = publish(&turn);
+    let guard = register(&turn);
+    let initial = guard
+        .binding
+        .dispatch(&json!(0), &json!({"method":"tools/list"}))
+        .await
+        .unwrap();
+    assert!(deferred(&initial, "write_file"));
+    assert!(deferred(&initial, "run_command"));
+    let path = guard.binding.cfg.workspace.join("claimed.txt");
+    for (id, name, args) in [
+        (1, "group_work", json!({"action":"claim","id":job})),
+        (
+            2,
+            "write_file",
+            json!({"path":path,"content":"same-turn-write"}),
+        ),
+        (
+            3,
+            "run_command",
+            json!({"command":"Get-Content -Raw -LiteralPath claimed.txt"}),
+        ),
+    ] {
+        let call = json!({"name":name,"arguments":args});
+        let result = guard.binding.call(&json!(id), &call).await.unwrap();
+        assert_eq!(result["isError"], false, "{name}: {result}");
+        if name == "run_command" {
+            assert!(result.to_string().contains("same-turn-write"), "{result}");
+        }
+    }
+    assert_eq!(std::fs::read_to_string(path).unwrap(), "same-turn-write");
+    drop(guard);
+    turn.finish();
+    crate::native::tools::contexts::stop(&core).await.unwrap();
+    crate::native::chat::forget(&turn.sid);
+}
+
+#[tokio::test]
+async fn automatic_work_exposes_job_output_and_refreshes_the_execution() {
+    let scratch = Scratch::new();
+    let (core, _output) = fixture::with_pipe(&scratch.0);
+    let mut turn = setup(&core);
+    enable_automatic_work(&mut turn).await;
     let guard = register(&turn);
     let mut events = mcp(&core, &guard.token, "GET", &[])
         .await
@@ -277,7 +649,11 @@ async fn automatic_work_exposes_job_output_and_refreshes_the_execution() {
             .await
             .unwrap()
     };
-    assert!(!has(&list().await, "job_output"));
+    assert!(deferred(&list().await, "job_output"));
+    let output = json!({"name":"job_output","arguments":{"job_id":"missing"}});
+    let denied = guard.binding.call(&json!(10), &output).await.unwrap();
+    assert_eq!(denied["isError"], true);
+    assert!(denied.to_string().contains("execution_permission_required"));
     let p = json!({"name":"get_current_time","arguments":{}});
     let result = guard.binding.call(&json!(1), &p).await.unwrap();
     assert_eq!(result["isError"], false, "{result}");
@@ -294,7 +670,15 @@ async fn automatic_work_exposes_job_output_and_refreshes_the_execution() {
             .work_execution
             .is_some()
     );
-    assert!(has(&list().await, "job_output"));
+    assert!(!deferred(&list().await, "job_output"));
+    let admitted = guard.binding.call(&json!(11), &output).await.unwrap();
+    // The job lookup runs and reports the missing job, rather than a grant denial.
+    assert!(
+        admitted
+            .to_string()
+            .contains("找不到该上下文和执行授权下的作业"),
+        "{admitted}"
+    );
     crate::native::chat::forget(&turn.sid);
 }
 

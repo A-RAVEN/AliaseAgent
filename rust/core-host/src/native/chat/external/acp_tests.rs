@@ -294,10 +294,9 @@ async fn acp_role_catalog_and_submission_replay() {
                     .is_none_or(|set| set.iter().any(|n| n == *name))
             })
             .collect();
-        // The template is a ceiling. Only capabilities exempt in this
-        // unclaimed multi-member turn can appear in the live catalog.
-        expected.retain(|n| matches!(*n,"read_file"|"list_dir"|"glob_file"|"grep_file"|"get_current_time"|"audio_preview"|"music_notes"|"music_parts"|"music_overview"|"read_music_section"|"compare_music"|"audio_overview"|"read_audio_section"));
+        // load_skill is injected by the host even with an empty toolsSubset.
         expected.extend([
+            "load_skill",
             "group_work",
             "group_send",
             "group_read",
@@ -310,6 +309,21 @@ async fn acp_role_catalog_and_submission_replay() {
         assert_eq!(actual, expected);
 
         guard.start();
+        if !owner {
+            assert!(!actual.contains("group_route"));
+            let denied = request(core, &guard, json!({
+                "jsonrpc":"2.0","method":"tools/call","id":4,
+                "params":{"name":"load_skill","arguments":{"skill":"demo"}}
+            })).await;
+            assert_eq!(denied["isError"], true);
+            assert!(denied.to_string().contains("execution_permission_required"), "{denied}");
+            // Resolve the tool failure before testing silent submission and replay.
+            let work = request(core, &guard, json!({
+                "jsonrpc":"2.0","method":"tools/call","id":5,
+                "params":{"name":"group_work","arguments":{"action":"list"}}
+            })).await;
+            assert_eq!(work["isError"], false, "{work}");
+        }
         let params = if owner {
             json!({"name":"group_route","arguments":{"pass":false,"message":"assign","members":["B"]}})
         } else {
@@ -424,9 +438,10 @@ async fn acp_bridge_runtime_catalog_and_expired_bindings() {
     let fixture = SingleDisplay::new().await;
     let turn = &fixture.turn;
     let cfg = model::Config::load(&turn.core, &turn.sid, None).unwrap();
-    let expected = tools::names();
-    assert!(!expected.is_empty());
-    let mut full = Guard::register(turn, &cfg, &tools::definitions(&expected));
+    let catalog = tools::names();
+    let expected: Vec<_> = catalog.iter().filter(|name| cfg.names.contains(name)).cloned().collect();
+    assert!(!expected.is_empty() && expected.len() < catalog.len());
+    let mut full = Guard::register(turn, &cfg, &tools::definitions(&catalog));
     let empty = Guard::register(turn, &cfg, &json!([]));
     async fn list(core: &Core, token: &str) -> Value {
         let response = bridge::mcp(

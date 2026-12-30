@@ -2,6 +2,7 @@
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
 import App from './App';
+import { inspectEditor } from './workspaceEditor';
 
 vi.mock('@tanstack/react-virtual', () => ({
   useVirtualizer: ({ count, estimateSize }: { count: number; estimateSize: (index: number) => number }) => ({
@@ -104,6 +105,249 @@ it('workspace.show { target: promptLibrary } 直达场景素材库且可被 insp
   expect(reports).toEqual([{ token: 'lib', state: expect.objectContaining({ matched: true }) }]);
   expect(methods).not.toContain('prompt.save');
   expect(methods).not.toContain('prompt.archive');
+});
+
+it('workspace.show templateEditor create 不卸载带未保存内容的素材库，干净素材库仍可被替换为新建表单', async () => {
+  const methods: string[] = [];
+  const reports: Array<Record<string, unknown>> = [];
+  const responses: Record<string, unknown> = {
+    'core.ping': { profile: 'test', dataRoot: 'test-library-dirty', sessionListEvents: true },
+    'template.list': {
+      templates: [{ name: 'general', provider: 'gateway', system_prompt: '', tools: [] }],
+      tools: ['read_file'], providers: ['gateway'], defaultTools: [], thinkingEfforts: [],
+      allowedModalities: ['text'],
+      executionTargets: [{ provider: 'gateway', recommendedTools: ['read_file'] }],
+      toolGroups: [{ id: 'all', label: '可选工具', tools: [{ name: 'read_file', summary: '读取' }] }],
+      effectiveNote: '',
+    },
+    'session.list': { sessions: [] },
+    'config.get': { missing: false, providers: { gateway: { models: [] } } },
+    'scene.list': { scenes: [{ id: 'dev', name: '开发' }] },
+    'prompt.search': { items: [] },
+  };
+  let socket!: Socket;
+  class Socket {
+    readyState = 1;
+    onopen?: () => void;
+    onmessage?: (event: { data: string }) => void;
+    constructor() { socket = this; queueMicrotask(() => this.onopen?.()); }
+    send(data: string) {
+      const { method, id, params } = JSON.parse(data);
+      methods.push(method);
+      if (method === 'workspace.report') reports.push(params);
+      queueMicrotask(() => this.onmessage?.({ data: JSON.stringify({ jsonrpc: '2.0', id, result: responses[method] ?? {} }) }));
+    }
+    close() { this.readyState = 3; }
+    notify(method: string, params: unknown) {
+      this.onmessage?.({ data: JSON.stringify({ jsonrpc: '2.0', method, params }) });
+    }
+  }
+  vi.stubGlobal('WebSocket', Socket);
+  const settle = async () => { for (let i = 0; i < 8; i += 1) await new Promise(resolve => setTimeout(resolve, 0)); };
+  render(<App />);
+  await waitFor(() => expect(methods).toContain('workspace.attach'));
+
+  // ① 未保存的新场景名阻断新建模板导航。
+  await act(async () => socket.notify('workspace.show', { target: 'promptLibrary' }));
+  await screen.findByRole('heading', { name: '场景素材库' });
+  fireEvent.change(screen.getByLabelText('新场景名称'), { target: { value: '未保存场景' } });
+  await act(async () => socket.notify('workspace.show', { target: 'templateEditor', action: 'create' }));
+  await act(settle);
+  expect(screen.getByRole('heading', { name: '场景素材库' })).toBeTruthy();
+  expect(screen.getByLabelText<HTMLInputElement>('新场景名称').value).toBe('未保存场景');
+  expect(screen.queryByTestId('template-form-name')).toBeNull();
+
+  // ② 未保存的素材正文阻断。
+  await screen.findByRole('button', { name: '新建素材' });
+  fireEvent.change(screen.getByLabelText('新场景名称'), { target: { value: '' } });
+  fireEvent.click(screen.getByRole('button', { name: '新建素材' }));
+  fireEvent.change(screen.getByLabelText('Markdown 正文'), { target: { value: '未保存正文' } });
+  await act(async () => socket.notify('workspace.show', { target: 'templateEditor', action: 'create' }));
+  await act(settle);
+  expect(screen.getByRole('heading', { name: '场景素材库' })).toBeTruthy();
+  expect(screen.getByLabelText<HTMLTextAreaElement>('Markdown 正文').value).toBe('未保存正文');
+  expect(screen.queryByTestId('template-form-name')).toBeNull();
+  await act(async () => socket.notify('workspace.inspect', { token: 'lib-cleancheck', editor: { target: 'promptLibrary' } }));
+  await waitFor(() => expect(reports.find(entry => entry.token === 'lib-cleancheck')).toBeTruthy());
+  expect(reports.find(entry => entry.token === 'lib-cleancheck')?.state).toMatchObject({ matched: true, dirty: true });
+
+  // ③ 清空未保存内容后：素材库干净，新建模板可关闭素材库并打开新建表单。
+  fireEvent.click(screen.getByRole('button', { name: '取消' }));
+  await act(async () => socket.notify('workspace.show', { target: 'templateEditor', action: 'create', focus: 'name' }));
+  const name = await screen.findByTestId('template-form-name');
+  await waitFor(() => expect(document.activeElement).toBe(name));
+  expect(screen.queryByRole('heading', { name: '场景素材库' })).toBeNull();
+  await act(async () => socket.notify('workspace.inspect', { token: 'create', editor: { target: 'templateEditor', action: 'create' } }));
+  await waitFor(() => expect(reports.find(entry => entry.token === 'create')).toBeTruthy());
+  expect(reports.find(entry => entry.token === 'create')?.state).toMatchObject({
+    matched: true, dirty: false, focused: 'name',
+  });
+  expect(methods).not.toContain('template.save');
+});
+
+it('素材库仅输入未添加的标签后取消草稿即恢复新建模板与建群导航，保存失败则保留正文标签并继续拦截', async () => {
+  const methods: string[] = [];
+  const reports: Array<Record<string, unknown>> = [];
+  const responses: Record<string, unknown> = {
+    'core.ping': { profile: 'test', dataRoot: 'test-tag-cleanup', sessionListEvents: true },
+    'template.list': {
+      templates: [{ name: 'general', provider: 'gateway', system_prompt: '', tools: [] }],
+      tools: ['read_file'], providers: ['gateway'], defaultTools: [], thinkingEfforts: [],
+      allowedModalities: ['text'],
+      executionTargets: [{ provider: 'gateway', recommendedTools: ['read_file'] }],
+      toolGroups: [{ id: 'all', label: '可选工具', tools: [{ name: 'read_file', summary: '读取' }] }],
+      effectiveNote: '',
+    },
+    'session.list': { sessions: [] },
+    'config.get': { missing: false, providers: { gateway: { models: [] } } },
+    'scene.list': { scenes: [{ id: 'dev', name: '开发' }] },
+    'prompt.search': { items: [] },
+  };
+  let socket!: Socket;
+  class Socket {
+    readyState = 1;
+    onopen?: () => void;
+    onmessage?: (event: { data: string }) => void;
+    constructor() { socket = this; queueMicrotask(() => this.onopen?.()); }
+    send(data: string) {
+      const { method, id, params } = JSON.parse(data);
+      methods.push(method);
+      if (method === 'workspace.report') reports.push(params);
+      const reply = method === 'prompt.save'
+        ? { jsonrpc: '2.0', id, error: { code: -32000, message: '磁盘已满' } }
+        : { jsonrpc: '2.0', id, result: responses[method] ?? {} };
+      queueMicrotask(() => this.onmessage?.({ data: JSON.stringify(reply) }));
+    }
+    close() { this.readyState = 3; }
+    notify(method: string, params: unknown) {
+      this.onmessage?.({ data: JSON.stringify({ jsonrpc: '2.0', method, params }) });
+    }
+  }
+  vi.stubGlobal('WebSocket', Socket);
+  const settle = async () => { for (let i = 0; i < 8; i += 1) await new Promise(resolve => setTimeout(resolve, 0)); };
+  render(<App />);
+  await waitFor(() => expect(methods).toContain('workspace.attach'));
+
+  // ① 新建素材只输入未添加的标签：新建模板与建群都被拦住。
+  await act(async () => socket.notify('workspace.show', { target: 'promptLibrary' }));
+  await screen.findByRole('heading', { name: '场景素材库' });
+  fireEvent.click(await screen.findByRole('button', { name: '新建素材' }));
+  fireEvent.change(screen.getByLabelText('标签'), { target: { value: '未添加的标签' } });
+  await act(async () => socket.notify('workspace.show', { target: 'templateEditor', action: 'create' }));
+  await act(settle);
+  expect(screen.getByRole('heading', { name: '场景素材库' })).toBeTruthy();
+  expect(screen.queryByTestId('template-form-name')).toBeNull();
+  await act(async () => socket.notify('workspace.show', { target: 'groupCreate' }));
+  await act(settle);
+  expect(screen.getByRole('heading', { name: '场景素材库' })).toBeTruthy();
+  expect(screen.queryByLabelText('显示名')).toBeNull();
+
+  // ② 取消草稿后残留标签不再拦路：状态恢复干净，新建模板入口直接换页。
+  fireEvent.click(screen.getByRole('button', { name: '取消' }));
+  await act(async () => socket.notify('workspace.inspect', { token: 'cleared', editor: { target: 'promptLibrary' } }));
+  await waitFor(() => expect(reports.find(entry => entry.token === 'cleared')).toBeTruthy());
+  expect(reports.find(entry => entry.token === 'cleared')?.state).toMatchObject({ matched: true, dirty: false, pending: false });
+  await act(async () => socket.notify('workspace.show', { target: 'templateEditor', action: 'create', focus: 'name' }));
+  const name = await screen.findByTestId('template-form-name');
+  await waitFor(() => expect(document.activeElement).toBe(name));
+  expect(screen.queryByRole('heading', { name: '场景素材库' })).toBeNull();
+
+  // ③ 再开素材库，写正文与未添加的标签后保存失败：保留输入并继续拦截新建模板与建群。
+  await act(async () => socket.notify('workspace.show', { target: 'promptLibrary' }));
+  fireEvent.click(await screen.findByRole('button', { name: '新建素材' }));
+  fireEvent.change(screen.getByLabelText('Markdown 正文'), { target: { value: '保留正文' } });
+  fireEvent.change(screen.getByLabelText('标签'), { target: { value: '保留标签' } });
+  fireEvent.click(screen.getByRole('button', { name: '保存素材' }));
+  await screen.findByText(/磁盘已满/);
+  expect(screen.getByLabelText<HTMLTextAreaElement>('Markdown 正文').value).toBe('保留正文');
+  expect(screen.getByLabelText<HTMLInputElement>('标签').value).toBe('保留标签');
+  await act(async () => socket.notify('workspace.show', { target: 'templateEditor', action: 'create' }));
+  await act(settle);
+  expect(screen.getByRole('heading', { name: '场景素材库' })).toBeTruthy();
+  expect(screen.queryByTestId('template-form-name')).toBeNull();
+  await act(async () => socket.notify('workspace.show', { target: 'groupCreate' }));
+  await act(settle);
+  expect(screen.getByRole('heading', { name: '场景素材库' })).toBeTruthy();
+  expect(screen.queryByLabelText('显示名')).toBeNull();
+  expect(methods).not.toContain('group.create');
+  expect(screen.getByLabelText<HTMLInputElement>('标签').value).toBe('保留标签');
+});
+
+it('建群页内嵌新增模板时 CLI 新建模板不换页卸载，父草稿与子草稿都保留；父级草稿也不被覆盖', async () => {
+  const methods: string[] = [];
+  const responses: Record<string, unknown> = {
+    'core.ping': { profile: 'test', dataRoot: 'test-nested-editor', sessionListEvents: true },
+    'template.list': {
+      templates: [{ name: 'general', provider: 'gateway', model: 'm', system_prompt: '', tools: [] }],
+      tools: ['read_file'], providers: ['gateway'], defaultTools: [], thinkingEfforts: [],
+      allowedModalities: ['text'],
+      executionTargets: [{ provider: 'gateway', recommendedTools: ['read_file'] }],
+      toolGroups: [{ id: 'all', label: '可选工具', tools: [{ name: 'read_file', summary: '读取' }] }],
+      effectiveNote: '',
+    },
+    'session.list': { sessions: [] },
+    'config.get': { missing: false, providers: { gateway: { models: [] } } },
+    'scene.list': { scenes: [] },
+    'prompt.search': { items: [] },
+  };
+  let socket!: Socket;
+  class Socket {
+    readyState = 1;
+    onopen?: () => void;
+    onmessage?: (event: { data: string }) => void;
+    constructor() { socket = this; queueMicrotask(() => this.onopen?.()); }
+    send(data: string) {
+      const { method, id } = JSON.parse(data);
+      methods.push(method);
+      queueMicrotask(() => this.onmessage?.({ data: JSON.stringify({ jsonrpc: '2.0', id, result: responses[method] ?? {} }) }));
+    }
+    close() { this.readyState = 3; }
+    notify(method: string, params: unknown) {
+      this.onmessage?.({ data: JSON.stringify({ jsonrpc: '2.0', method, params }) });
+    }
+  }
+  vi.stubGlobal('WebSocket', Socket);
+  const settle = async () => { for (let i = 0; i < 8; i += 1) await new Promise(resolve => setTimeout(resolve, 0)); };
+  const confirm = vi.spyOn(window, 'confirm').mockReturnValue(true);
+  render(<App />);
+  await waitFor(() => expect(methods).toContain('workspace.attach'));
+
+  fireEvent.click(screen.getByLabelText('新建会话'));
+  await screen.findByText('和谁聊天');
+  // 修改群主显示名，建立建群父草稿。
+  fireEvent.change(screen.getByLabelText('显示名'), { target: { value: '甲' } });
+  // 打开嵌套的「新增模板」（建群流程内的新建模板表单）。
+  fireEvent.click(screen.getAllByRole('button', { name: '新增模板' })[0]);
+  await screen.findByTestId('template-form-name');
+  expect(screen.getByTestId('templates-page').dataset.workspaceNested).toBe('true');
+  expect(inspectEditor({ target: 'templateEditor', action: 'create' })).toEqual({ matched: false });
+
+  // 嵌套表单干净且 provider 匹配时，CLI 新建模板也不能切换面板。
+  await act(async () => socket.notify('workspace.show', { target: 'templateEditor', action: 'create', provider: 'gateway' }));
+  await act(settle);
+  expect(screen.getByTestId('template-form-name')).toBeTruthy();
+  expect(screen.getByText('和谁聊天')).toBeTruthy();
+
+  // 写下子草稿后再发相同请求，子草稿不被覆盖。
+  fireEvent.change(screen.getByTestId('template-form-name'), { target: { value: '子草稿模板' } });
+  await act(async () => socket.notify('workspace.show', { target: 'templateEditor', action: 'create' }));
+  await act(settle);
+  expect(screen.getByTestId<HTMLInputElement>('template-form-name').value).toBe('子草稿模板');
+  expect(screen.getByText('和谁聊天')).toBeTruthy();
+
+  // 关闭嵌套表单回到建群页：父草稿仍在。
+  fireEvent.click(screen.getByTestId('template-form-cancel'));
+  expect(confirm).toHaveBeenCalled();
+  expect(screen.queryByTestId('template-form-name')).toBeNull();
+  expect(screen.getByLabelText<HTMLInputElement>('显示名').value).toBe('甲');
+
+  // 建群页自身脏草稿时，直接 CLI 新建模板也被阻断。
+  await act(async () => socket.notify('workspace.show', { target: 'templateEditor', action: 'create', provider: 'gateway' }));
+  await act(settle);
+  expect(screen.getByLabelText<HTMLInputElement>('显示名').value).toBe('甲');
+  expect(screen.queryByTestId('template-form-name')).toBeNull();
+  expect(methods).not.toContain('group.create');
+  expect(methods).not.toContain('template.save');
 });
 
 it('群聊 external.phase 按 memberId 隔离展示并在输出或结束时清除', async () => {

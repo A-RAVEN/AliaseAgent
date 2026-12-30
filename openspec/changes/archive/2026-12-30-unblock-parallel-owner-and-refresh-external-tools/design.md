@@ -21,7 +21,7 @@
 
 **Non-Goals:**
 - 不改变 `parallelEnabled: false` 串行群的阻塞与调度行为，不破坏同一请求内的定向 Wave 屏障。
-- 不放宽外部执行器的群聊 `read-only` 沙箱，不绕过 `group_work` 授权校验；若外部客户端版本未消费 `listChanged`，仍由桥端实时校验与下一轮重协商兜底。
+- 不放宽外部执行器的群聊 `read-only` 沙箱，不绕过 `group_work` 服务端硬鉴权；无论外部客户端是否消费轮中 `listChanged`，未认领前与撤权后均由桥端实时拒绝，而认领后同一轮即可直接执行。
 - 不触碰 `rust/core-host/src/compaction_plan.rs`、`sidecar/`、`shell/`、`android/`；不引入或恢复 `aliasagent mcp-server`。
 
 ## Decisions
@@ -75,6 +75,51 @@
   - 更新 `rust/core-host/src/native/store/template_fields.json` 中 `fields.tools` 说明与 `web/src/components/TemplateToolLibrary.tsx:44-47` 渲染文案，准确告知用户：在群聊只读沙箱下，外部成员通过 AliasAgent 工具桥在认领工作后执行文件修改与命令，可按需勾选或取消。
   - 测试分工：`rust/core-host/src/native/store/tests.rs` 断言 `templates::list` 为 `codex`/`localCodex`/`antigravity`/`localAntigravity` 返回包含 `read_file`/`write_file`/`edit_file`/`run_command` 的 `recommendedTools`；`web/src/components/TemplatesPage.test.tsx` 保留对“切换不同 `recommendedTools` 目标时自动刷新工具勾选”的既有 mock 差异断言，并补充对 `TemplateToolLibrary` 更新后说明文案的断言。
 
+### D4. 方案 A：外部 MCP 桥 `tools/list` 静态宣告 + 服务端硬鉴权（`work/surface.rs` + `external/bridge.rs`）
+
+- **背景与实证依据**：在 Part 1 落地真实 SSE 推送后，唯一开发版实测日志（`desktop-shell.log`：`mcp sse subscribed` → `mcp tools/list count=17` → `mcp tools/list_changed before=17 after=22 receivers=1`）证明服务端 SSE 推送链路完全正常，但本机 `codex-cli 0.180.0-alpha.5.1` 客户端在收到 `notifications/tools/list_changed` 后不会于轮中重拉 `tools/list`，导致认领后同轮调用 `run_command` 报客户端侧 `TypeError: tools.mcp__aliasagent__run_command is not a function`。
+- **方案**：将外部 MCP 桥的「工具目录宣告（`tools/list`）」与「执行权限拦截（`tools/call`）」职责清晰分离：
+  1. **严格保留 `Binding::offered(&self, turn)` 作为服务端唯一执行鉴权真源**：`dispatch_once()`、`invoke()` 与 `refresh_tools()` 继续以 `self.offered(&mut turn)?` 为准；任何不在 `offered` 中的工具在 `invoke()` 被硬拒绝并返回 `execution_permission_required：当前工作未授权此操作`，外部替换执行句柄仍触发 `snapshot.work_execution != turn.work_execution` 返回 `执行授权已变更，请刷新工具清单。`。
+  2. **新增 `work::surface::append_deferred_external_tools(...)` + `Binding::advertised(&self, turn)` 专供 `dispatch("tools/list")` 使用**：
+     - 先执行 `let mut defs = self.offered(turn)?;`（填入 `turn.work_execution`、`turn.auto_ticket`、角色控制工具、当前免认领/已授权工具与 `closing` 限制）。
+     - **严格跳过条件**：若非群成员（`turn.member().is_none()`），或处于 `closing`（`self.recovery.lock().unwrap().closing`），或 `work::dispatch::pending(turn)` / `work::dispatch::stopped(turn)`，或 `outcome_unknown(&c, turn.work_execution.as_deref())?` 为真（**无论正式工作或 solo-owner 自动直做 `automated` 均适用**），或当前已有非自动正式工作（`has_work && !automated`，此时 `offered()` 已包含全部实时授权工具），则直接返回 `defs`、**一律不追加任何待认领工具**。
+     - 仅当 `!has_work || automated`（且上述跳过条件全为假）时：
+       - 复用 `work/surface.rs` 中同一套 `model::Config::load`（含 `toolsSubset`）、`mcp::bindings()`、`live_capability_key()` 与 `is_control_tool()` 规则，按 `self.catalog` 稳定顺序遍历未在 `defs` 中的条目；
+       - **严格过滤**：跳过所有控制工具（非群主绝不暴露 `group_route`）；跳过未通过 `live_capability_key(name, &self.cfg, &live, &bindings)` 校验的条目（未勾选工具、模板已撤销工具、被 `toolsSubset` 排除的工具、以及 MCP 绑定已变更/失效的工具一律不暴露）；宿主无条件注入到 `live.names` 的 `load_skill`（`model.rs:415-417`）沿用 `live_capability_key()` 零特例口径随同待认领前缀宣告；
+       - **描述前缀规范化**：对通过校验的待认领应用工具，克隆条目并依次剥离全部既有权限前缀（`【需先通过 group_work(claim) 认领工单授权】`、`【需当前任务授权】`、`【免认领】`、`【本群可见附件直读免认领，本机路径和其他服务需任务授权】`），再统一前置 `【需先通过 group_work(claim) 认领工单授权】`，杜绝双前缀叠加，随后追加到 `defs` 返回给 `tools/list`。
+  3. **保留 D2 的全部 SSE 与 `listChanged` 能力**：`group_work(claim|release|complete|withdraw)`、`automatic_work` 与 `closing` 变化时 `refresh_tools()` 仍按实时 `offered()` 变化更新 `offered_turn` 并推送 `notifications/tools/list_changed`，支持轮中重拉的客户端可同步更新工具描述状态，不支持轮中重拉的客户端（如 `codex-cli 0.180.0-alpha.5.1`）在 `group_work(claim)` 后同一轮即可零重连直接调用 `write_file`/`edit_file`/`run_command`。
+  4. **既有单测同步与新增负向边界测试**：
+     - `rust/core-host/src/native/chat/external/bridge/sse_tests.rs`：
+       - 更新 `mcp_http_claim_relist_call_release_and_disconnect_over_worker_pipe`：验证未认领前 `tools/list` 已宣告模板勾选工具且带 `【需先通过 group_work(claim) 认领工单授权】` 前缀、未勾选工具（如 `web_fetch`）绝不出现、认领前 `tools/call` 返回 `execution_permission_required`、`group_work(claim)` 后**不重拉 `tools/list`**即可同轮直接执行 `write_file`/`get_current_time`（同时 SSE 仍收到 `TOOLS_CHANGED`）、`release`/`complete`/`withdraw` 后再次硬拒绝 `execution_permission_required` 且 `tools/list` 恢复待认领前缀；
+       - 更新 `automatic_work_exposes_job_output_and_refreshes_the_execution`：验证初始 `tools/list` 已含带待认领前缀的 `job_output` 且直接调用返 `execution_permission_required`；调用 `get_current_time` 触发自动工作后推送 `TOOLS_CHANGED`、`offered_turn.work_execution.is_some()` 为真，重拉 `tools/list` 时 `job_output` 移除待认领前缀且可调用；
+       - 新增回归测试验证 `outcome_unknown` 态下（含正式工作与 `automated`）受限工具绝不被 `append_deferred_external_tools` 重新追加回 `tools/list`。
+     - `rust/core-host/src/native/chat/external/bridge.rs`：`catalog_access_follows_policy_binding_and_bridge` 验证绑定失效的 `mcp__demo__read` 仍不出现在 `tools/list`，而模板已勾选但取消豁免的 `read_file` 在 `tools/list` 带规范单前缀 `【需先通过 group_work(claim) 认领工单授权】`（无双前缀残留）且未认领调用返回 `execution_permission_required`；`video_generation_on_external_bridge_uses_lease_and_member_identity` 保持模板清空后 `generate_video` 立即从 `tools/list` 消失且被拒绝；
+     - `rust/core-host/src/native/chat/external/acp_tests.rs`：更新 `acp_role_catalog_and_submission_replay` 的组内 `tools/list` 断言为 `catalog ∩ template ∩ toolsSubset` ∪ `{"load_skill"}` ∪ 角色控制工具（含验证非群主无 `group_route` 且未认领调用受限工具被拒）。
+
+### D5. 纯 CLI 新建模板入口（`workspace.show` / `workspace.inspect` `templateEditor` `action="create"`）
+
+- **方案**：
+  1. **Rust 核心校验与帮助文档（`rust/core-host/src/native/workspace.rs`、`rust/core-host/src/bin/aliasagent/methods.json`）**：
+     - 抽取 `TEMPLATE_EDITOR_FIELDS` 常量，在 `workspace.rs::validate()` 中为 `target == "templateEditor" && p["action"] == "create"` 设独立前置分支：
+       - 严禁传入 `id` 或 `modelId`；非 `action == "create"` 分支同样禁止传入 `provider`；
+       - `workspace.inspect` 仅接受恰好 2 键 `{ "target": "templateEditor", "action": "create" }`；
+       - `workspace.show` 仅接受白名单键 `{ "target", "action", "provider"?, "focus"? }`，其中可选 `focus` 必须属于 `TEMPLATE_EDITOR_FIELDS`（含 `toolSearch`），可选 `provider` 须与 `templates::list` 同源校验：
+         - 若为配置中 `providers` 的键，须同时满足其 `kind` 属于 `"" | "codex" | "antigravity"`；
+         - 若为 `@local/codex`，须满足本机检测到可用 Codex（`providers::codex_path().is_some()`）或已有模板引用 `@local/codex`；
+         - 若为 `@local/antigravity`，须满足本机检测到可用 Antigravity（`acp::path().is_some()`）或已有模板引用 `@local/antigravity`；否则明确拒绝，杜绝静默回退假通过。
+     - 在 `workspace.rs::editor()` 的移动端过滤中将 `p["action"] == "create" && p["target"] == "templateEditor"` 同 `close` 一并排除于配对移动端之外（与 `rpc.rs::check_mobile` 形成双防线）；
+     - 在 `rust/core-host/src/bin/aliasagent/methods.json` 同步更新 `workspace.show.parameters`（新增 `provider`、更新 `action` 与 `id` 说明）与 `workspace.inspect.parameters`（新增 `action` 说明、更新 `id` 说明），保持 `public_parameters_v1.json` 既有键零删减，并在 `tests.rs::workspace_editor_catalog` 补充断言。
+  2. **Web 工作区协议与模板页状态机（`web/src/workspaceEditor.ts`、`web/src/protocol.ts`、`web/src/components/TemplatesPage.tsx`）**：
+     - `web/src/workspaceEditor.ts`：扩展 `EditorTarget`、`isEditor()` 与 `matches()`；在 `isEditor()` 中将 `p.target === 'templateEditor' && p.action === 'create'` 分支置于通用必填 `id` 校验之前，严格白名单校验仅允许 `['target', 'action', 'provider', 'focus']`（禁止 `id`/`modelId`），`provider` 若存在须为非空字符串，`focus` 若存在须在 `fields.templateEditor` 内；`matches()` 在 `action === 'create'` 时匹配 `root.dataset.workspaceEditor === 'templateEditor' && !root.dataset.workspaceId && !root.dataset.workspaceDerive`（避免把派生表单误判为新建表单）；
+     - `web/src/protocol.ts`：`workspace.inspect` 的前端守卫同步拒绝 `'provider' in params.editor`；
+     - `web/src/components/TemplatesPage.tsx`：
+       - 在 `<section>` 增加 `data-workspace-derive={deriveSource ? 'true' : undefined}`；
+       - 在处理 `editorRequest` 的 `useEffect`（依赖数组同步包含 `providers`、`targets`、`defaultTools`）中新增 `destination.action === 'create'` 分支：
+         - 当 `destination.provider` 已指定但不在 `providers` 中时，**绝不静默回退到 `providers[0]`**，直接 `editorRequest.done()` 放弃打开，使 `workspace.inspect` 如实返回 `matched: false`；仅省略 `destination.provider` 时默认取 `providers[0]`；
+         - 若当前已处于非派生新建表单（`form && form.originalName === null && !deriveSource`）且 provider 匹配（或未指定 `destination.provider`），无论表单是否已脏，均不覆盖草稿，仅执行 `focusEditor(destination)` 并 `editorRequest.done()`；
+         - 否则若 `!dirty.current && !busy` 且目标 provider 有效：若 `showLibrary` 为真先关闭素材库（`setShowLibrary(false)`），随后执行完整干净重置（`formStart.current = false`、`setError(null)`、`setAvatarDraft(undefined)`、`resetPeerNotes()`、`setToolsEdited(false)`、`setDeriveSource(undefined)`、`setComposition(undefined)`、`setShowComposition(false)`、`setFormVersion(v => v + 1)`、`setForm({ ...EMPTY_FORM, provider: desiredProvider, tools: recommendedTools(desiredProvider) })`）并返回，待下一渲染周期自动完成 `focusEditor(destination)` 与 `editorRequest.done()`；存在未保存脏草稿时绝不覆盖。
+  3. **单测覆盖**：`rust/core-host/src/native/workspace.rs` 与 `tests.rs::workspace_editor_catalog` 覆盖 `templateEditor` `action="create"` 正反向校验（已配置 provider、本地 `@local/codex` 可用/不可用、非法 `kind`、多余 `id`/`modelId`、非 create 带 `provider`、`inspect` 带 `provider`、移动端排除）；`web/src/components/TemplatesPage.test.tsx` 与 `web/src/workspaceEditor.test.ts`（或现有测试文件）覆盖纯 CLI 打开 `@local/codex` 新建表单、未安装指定 provider 不静默回退、从 `showLibrary` / 干净编辑表单切换无误判脏态、派生表单不被 `inspect(action="create")` 误匹配、脏草稿保护及 `focus: "toolSearch"` 聚焦展开。
+
 ## 交互与分层视角
 
 - **普通用户看到什么**：
@@ -82,14 +127,15 @@
   - 新建 Codex / Antigravity 模板时默认已勾选读写与命令工具，且说明准确解释群聊只读沙箱与桥接工具的关系。
 - **Agent 怎样协作**：
   - 群主收到新消息立即决策（答疑、追加约束、撤回/调整工单、或派发给其他空闲成员），互不等待；同一在途成员若被新路由选中则按租约自动排队衔接；同一请求内同波次成员未全部结束前仍守住 wave 屏障。
-  - 外部成员工具权限发生变化时，桥端通过 `GET /mcp/codex` SSE 推送 `notifications/tools/list_changed`，支持该协议的客户端同轮拉取新 `tools/list` 执行写盘/命令，不支持的客户端由桥端实时校验与下一轮重协商兜底。
+  - 外部成员轮初通过静态 `tools/list` 获知模板配置允许的工具及待认领提示；认领前与撤权后由服务端 `invoke()` 硬拦截；调用 `group_work(claim)` 后同一轮内零重连直接执行新解锁工具，同时桥端通过 `GET /mcp/codex` SSE 推送 `notifications/tools/list_changed` 通知支持实时刷新的客户端更新状态。
 - **开发者在哪里查证**：
   - 调度租约与并发轨迹：`group.task.get`、`group.view`、`dev-group status` 与 `group_execution_tests.rs`。
   - MCP 桥 SSE 与 `listChanged` 推送：`resources.rs` / `bridge.rs` 协议单测、原群私有工具调用记录（`message.query` 指定 `privateMemberId`）与核心日志。
 
 ## Risks / Trade-offs
 
-- **[Risk] 已安装版本的 Codex CLI / ACP 客户端可能未开启 `GET /mcp/codex` 或不支持轮中热刷新 `notifications/tools/list_changed`** → Mitigation：协议与 host↔worker 管道单测完整证明服务端能力声明、SSE 推送、`Lagged` 合并与资源回收；在唯一开发版使用真实已登录 Codex 实测并核对真实日志与原群上下文——若本机 Codex CLI 版本确不支持轮中消费 `listChanged`，严格按 `AGENTS.md` / `Docs/TESTING.md` 如实报告外部客户端版本限制，绝不以协议单测冒充真实客户端同轮解锁通过。
+- **[Risk] 已安装版本的 Codex CLI / ACP 客户端不消费轮中 `notifications/tools/list_changed`** → Mitigation：采用方案 A，轮初 `tools/list` 按成员实时模板 + `toolsSubset` + 活跃 MCP 绑定静态宣告配置允许的工具并标注待认领前缀，服务端 `invoke()` 100% 硬鉴权；由此无论客户端是否消费 `listChanged`，认领后同一轮均可零重连直接执行，同时未认领前与释放后仍被服务端严格拦截。
+- **[Risk] 方案 A 若实现不慎可能错误暴露未勾选工具、失效 MCP 绑定或非群主 `group_route`** → Mitigation：强制复用 `work/surface.rs` 同一套 `live_capability_key()` 与 `is_control_tool()` 过滤，跳过 `closing`、`dispatch` 挂起/终止及 `outcome_unknown` 态，并由 `sse_tests.rs`、`bridge.rs` 与 `acp_tests.rs` 显式断言上述全部负向边界。
 - **[Risk] SSE 长连接并发时耗尽 `ACTIVE` 或 `CONTROL_QUEUE` 导致常规请求被误杀** → Mitigation：`CONTROL_QUEUE` 扩容至 `(ACTIVE + SSE_STREAMS) * (CREDITS + 2) = 192`；在 `exchange()` 中申请 `SSE_STREAMS` 许可后再释放 `ACTIVE` 槽；新增并发满载与断连清理单测验证常规 `POST` 不受阻。
 - **[Risk] 放开并发群空闲群主后，新请求群主与旧请求在途成员并发交互** → Mitigation：保留同请求 `wave_pending`、单成员 `busy.contains(member)` 非重入、成员起跑视图快照与同工作区 `write_file`/`edit_file` 串行写锁不变。
 
@@ -97,8 +143,8 @@
 
 - **单元测试 / 协议回归（自动化）**：
   - `rust/core-host/src/group_execution_tests.rs`：保留 `handoff_parallel_claim_keeps_inflight_targets_in_the_owner_barrier` 零修改通过；更新 `delayed_owner_routes_its_own_request_and_preserves_a_later_forced_dispatch`；新增并发群空闲群主直接答复、并行派发第三成员、同成员非重入排队、`Routing::Waiting`/`Unplanned` FIFO 与 `parallel = false` 串行回归用例。
-  - `rust/core-host/src/resources.rs` & `rust/core-host/src/native/chat/external/bridge.rs`：覆盖 `initialize` `listChanged: true` + 非敏感 `mcp-session-id`、`GET /mcp/codex` 跨 15s 心跳不误杀并实时收到 `notifications/tools/list_changed`、`RecvError::Lagged` 合并补发、`group_work(claim)`/`automatic_work`/`release`/`withdraw` 推送刷新、满载 SSE 槽返回 `503` 不崩核、客户端断连与 `Guard::drop` 立即释放任务与槽位。
-  - `rust/core-host/src/native/store/tests.rs` & `web/src/components/TemplatesPage.test.tsx`：验证外部执行目标 `recommendedTools` 包含读写/命令工具、切换目标刷新逻辑保持覆盖，且 `TemplateToolLibrary` 显示更新后文案。
+  - `rust/core-host/src/resources.rs`、`rust/core-host/src/native/chat/external/bridge.rs`、`bridge/sse_tests.rs` & `acp_tests.rs`：覆盖 `initialize` `listChanged: true` + 非敏感 `mcp-session-id`、`GET /mcp/codex` 跨 15s 心跳不误杀并实时收到 `notifications/tools/list_changed`、`RecvError::Lagged` 合并补发、方案 A 静态 `tools/list`（含待认领单前缀规范化、未勾选/撤销/失效 MCP 绑定/非群主 `group_route`/`outcome_unknown` 均不泄露、认领前硬拒、认领后不重拉同轮直接执行、`release`/`withdraw`/`complete` 与外部替换句柄硬拒、`automatic_work` 刷新）、满载 SSE 槽返回 `503` 不崩核、客户端断连与 `Guard::drop` 立即释放任务与槽位。
+  - `rust/core-host/src/native/store/tests.rs`、`rust/core-host/src/native/workspace.rs`、`web/src/components/TemplatesPage.test.tsx` & `web/src/workspaceEditor.test.ts`：验证外部执行目标 `recommendedTools` 包含读写/命令工具、切换目标刷新逻辑保持覆盖、`TemplateToolLibrary` 显示更新后文案，以及纯 CLI `workspace.show`/`workspace.inspect` `templateEditor` `action="create"` 正反向校验、无静默回退、派生表单隔离与脏草稿保护。
 - **唯一开发版真实验收（`%USERPROFILE%\.aliasagent-dev`，复用真实网关与已登录 Codex，绝不触发登录弹窗）**：
   - **路径 A（并发群空闲群主实时响应）**：纯 CLI 在 `parallelEnabled: true, reactionsEnabled: true` 真实网关（`deepseek/deepseek-flash`）多人群先派发耗时多步工具任务给成员 A；趁 `dev-group status` 确认成员 A 仍在途且群主空闲时发送不带 `@群主` 的普通用户消息，通过原群真实上下文与租约时序证明空闲群主在成员 A 完成前立即响应回复且成员 A 正常完成不中断；采集真实可见窗口非交互截图（`ALERTS=0`）。
-  - **路径 B（外部模板推荐工具 GUI + 已登录 Codex 同轮刷新实测）**：核对 `template.list` 与唯一开发版新建外部模板真实可见窗口非交互截图（默认勾选读写/命令工具 + 更新后说明文案）；经 `codex.auth.status` 确认 `signedIn`（否则记受阻待验、绝不弹登录框），在真实多人群让 Codex 成员认领工单并核对同 `stepId` 原群真实上下文与核心日志，如实判定真实客户端是否完成同轮解锁或受限于本机 Codex CLI 版本。
+  - **路径 B（外部模板推荐工具 GUI + 已登录 Codex 方案 A 同轮认领即执行实测）**：核对 `template.list` 与通过纯 CLI `workspace.show { target: "templateEditor", action: "create", provider: "@local/codex", focus: "toolSearch" }` 在唯一可见开发版窗口打开的新建外部模板页非交互截图（默认勾选全部推荐编码工具 + 更新后说明文案）；经 `codex.auth.status` 确认 `signedIn`（否则记受阻待验、绝不弹登录框），在真实多人群让初始空闲（无活跃工单）的 Codex 成员在同一 `stepId` / 同一轮内完成 `group_work(claim)` 后直接执行 `run_command`（如 `git rev-parse --short HEAD`）返回真实结果，核对原群真实上下文（`group.view` + `message.query(privateMemberId=...)` + `group.chain`）与 `desktop.alert = 0`。

@@ -210,6 +210,17 @@ pub(super) fn valid_server_name(name:&str)->bool {
     (1..=32).contains(&name.len()) && name.bytes().all(tools::safe)
 }
 
+/// Work policy trusts a binding across reconnects, but a live tool catalog
+/// must also match the generation captured when its definitions were issued.
+pub(super) fn live_sources() -> BTreeMap<String, (String, String)> {
+    routes()
+        .into_iter()
+        .map(|(_, _, def, binding, generation)| {
+            (def["name"].as_str().unwrap().to_owned(), (binding, generation))
+        })
+        .collect()
+}
+
 pub(super) fn bindings() -> BTreeMap<String, String> {
     routes()
         .into_iter()
@@ -895,6 +906,15 @@ where
     F: FnOnce(String) -> Fut,
     Fut: std::future::Future<Output = ()>,
 {
+    transport_probe(true, 1, probe).await;
+}
+
+#[cfg(test)]
+pub(super) async fn transport_probe<F, Fut>(group: bool, expected_calls: usize, probe: F) -> Fut::Output
+where
+    F: FnOnce(String) -> Fut,
+    Fut: std::future::Future,
+{
     let name = "authorization_probe";
     let config = json!({"url":"http://localhost/never-connected"});
     let public = format!("mcp__{name}__read_file");
@@ -920,16 +940,21 @@ where
     let delivery = tokio::spawn(async move {
         let mut sent = 0;
         while let Some(mut item) = rx.recv().await {
-            assert!(item.recheck.take().unwrap()());
+            if group {
+                assert!(item.recheck.take().unwrap()());
+            } else {
+                assert!(item.recheck.is_none());
+            }
             sent += 1;
             let _ = item.reply.send(json!({"ok":true}));
         }
         sent
     });
-    probe(public).await;
+    let result = probe(public).await;
     PROBE_MANAGER.with(|manager|manager.take());
 
-    assert_eq!(delivery.await.unwrap(), 1);
+    assert_eq!(delivery.await.unwrap(), expected_calls);
+    result
 }
 
 pub(super) fn generation(name: &str) -> Option<String> {

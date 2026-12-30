@@ -376,4 +376,87 @@ describe('场景提示词管理', () => {
     // 素材库在前台时，模板编辑器不会被误判为命中。
     expect(inspectEditor({ target: 'templateEditor', id: 'general' })).toMatchObject({ matched: false });
   });
+
+  it('输入标签后取消草稿清掉残留输入，素材库恢复可被新建模板与建群导航', async () => {
+    const request = vi.fn(async (method: string, params?: Record<string, unknown>) => {
+      if (method === 'template.list') return { tools: [] };
+      if (method === 'scene.list') return { scenes: [{ id: 'dev', name: '开发' }] };
+      if (method === 'prompt.search') return { items: params?.sceneId === 'dev' ? [first] : [] };
+      if (method === 'prompt.read') return { item: { ...first, revision: params?.revision } };
+      return {};
+    });
+    render(<PromptLibrary client={{ request } as unknown as CoreClient} onClose={vi.fn()} />);
+    fireEvent.click(await screen.findByRole('button', { name: '新建素材' }));
+    fireEvent.change(screen.getByLabelText('标签'), { target: { value: '未添加的标签' } });
+    expect(inspectEditor({ target: 'promptLibrary' })).toMatchObject({ matched: true, dirty: true, pending: false });
+    expect(canShowEditor({ target: 'templateEditor', action: 'create' })).toBe(false);
+    expect(canShowEditor({ target: 'groupCreate' })).toBe(false);
+
+    fireEvent.click(screen.getByRole('button', { name: '取消' }));
+    await waitFor(() => expect(inspectEditor({ target: 'promptLibrary' })).toMatchObject({ matched: true, dirty: false, pending: false }));
+    expect(canShowEditor({ target: 'templateEditor', action: 'create' })).toBe(true);
+    expect(canShowEditor({ target: 'groupCreate' })).toBe(true);
+    expect(screen.queryByLabelText('标签')).toBeNull();
+
+    // 草稿被其他素材替换时同样清掉标签输入。
+    fireEvent.click(screen.getByRole('button', { name: '新建素材' }));
+    fireEvent.change(screen.getByLabelText('标签'), { target: { value: '替换前标签' } });
+    fireEvent.click((await screen.findAllByRole('button', { name: '查看' }))[0]);
+    await waitFor(() => expect(inspectEditor({ target: 'promptLibrary' })).toMatchObject({ dirty: false, pending: false }));
+    expect(canShowEditor({ target: 'templateEditor', action: 'create' })).toBe(true);
+    fireEvent.click(await screen.findByRole('button', { name: '修订' }));
+    expect(screen.getByLabelText<HTMLInputElement>('标签').value).toBe('');
+    expect(inspectEditor({ target: 'promptLibrary' })).toMatchObject({ dirty: false, pending: false });
+  });
+
+  it('输入标签后直接保存素材：标签随保存提交，保存成功后恢复可被新建模板与建群导航', async () => {
+    const saved = { ...first, id: 'saved', revision: 1, name: '带标签', body: '正文', tags: ['直接保存标签'] };
+    const request = vi.fn(async (method: string, params?: Record<string, unknown>) => {
+      if (method === 'template.list') return { tools: [] };
+      if (method === 'scene.list') return { scenes: [{ id: 'dev', name: '开发' }] };
+      if (method === 'prompt.search') return { items: [] };
+      if (method === 'prompt.save') return { item: saved };
+      if (method === 'prompt.read') return { item: { ...saved, revision: params?.revision } };
+      return {};
+    });
+    render(<PromptLibrary client={{ request } as unknown as CoreClient} onClose={vi.fn()} />);
+    fireEvent.click(await screen.findByRole('button', { name: '新建素材' }));
+    fireEvent.change(screen.getByLabelText('名称'), { target: { value: '带标签' } });
+    fireEvent.change(screen.getByLabelText('Markdown 正文'), { target: { value: '正文' } });
+    fireEvent.change(screen.getByLabelText('标签'), { target: { value: '直接保存标签' } });
+    expect(canShowEditor({ target: 'templateEditor', action: 'create' })).toBe(false);
+    expect(canShowEditor({ target: 'groupCreate' })).toBe(false);
+
+    fireEvent.click(screen.getByRole('button', { name: '保存素材' }));
+    await waitFor(() => expect(request).toHaveBeenCalledWith('prompt.save', expect.objectContaining({
+      name: '带标签', body: '正文', tags: ['直接保存标签'],
+    })));
+    await waitFor(() => expect(inspectEditor({ target: 'promptLibrary' })).toMatchObject({ matched: true, dirty: false, pending: false }));
+    expect(canShowEditor({ target: 'templateEditor', action: 'create' })).toBe(true);
+    expect(canShowEditor({ target: 'groupCreate' })).toBe(true);
+    fireEvent.click(await screen.findByRole('button', { name: '修订' }));
+    expect(screen.getByLabelText<HTMLInputElement>('标签').value).toBe('');
+  });
+
+  it('保存素材失败时保留正文与标签并继续阻止离开', async () => {
+    const request = vi.fn(async (method: string) => {
+      if (method === 'template.list') return { tools: [] };
+      if (method === 'scene.list') return { scenes: [{ id: 'dev', name: '开发' }] };
+      if (method === 'prompt.search') return { items: [] };
+      if (method === 'prompt.save') throw new Error('磁盘已满');
+      return {};
+    });
+    render(<PromptLibrary client={{ request } as unknown as CoreClient} onClose={vi.fn()} />);
+    fireEvent.click(await screen.findByRole('button', { name: '新建素材' }));
+    fireEvent.change(screen.getByLabelText('名称'), { target: { value: '待保存' } });
+    fireEvent.change(screen.getByLabelText('Markdown 正文'), { target: { value: '保留正文' } });
+    fireEvent.change(screen.getByLabelText('标签'), { target: { value: '保留标签' } });
+    fireEvent.click(screen.getByRole('button', { name: '保存素材' }));
+    await screen.findByText('磁盘已满');
+    expect(screen.getByLabelText<HTMLTextAreaElement>('Markdown 正文').value).toBe('保留正文');
+    expect(screen.getByLabelText<HTMLInputElement>('标签').value).toBe('保留标签');
+    expect(inspectEditor({ target: 'promptLibrary' })).toMatchObject({ matched: true, dirty: true, pending: false });
+    expect(canShowEditor({ target: 'templateEditor', action: 'create' })).toBe(false);
+    expect(canShowEditor({ target: 'groupCreate' })).toBe(false);
+  });
 });

@@ -208,6 +208,8 @@ it('workspace.show dispatches only valid opt-in notifications without consuming 
     { target: 'groupInvite', id:'two', focus:'name' },
     { target: 'groupComposer', id:'two', focus:'message' },
     { target: 'codexAccount' },
+    { target: 'templateEditor', action: 'create' },
+    { target: 'templateEditor', action: 'create', provider: '@local/codex', focus: 'toolSearch' },
   ];
   const reports: unknown[] = [];
   for (const socket of server.connections) {
@@ -226,6 +228,15 @@ it('workspace.show dispatches only valid opt-in notifications without consuming 
       { jsonrpc:'2.0', method:'workspace.show', params:{target:'groupInvite',id:'g',text:'no'} },
       { jsonrpc:'2.0', method:'workspace.inspect', params:{token:'discard',editor:valid[5]} },
       { jsonrpc:'2.0', method:'workspace.inspect', params:{token:'once',editor:{target:'groupComposer',id:'two'}} },
+      { jsonrpc:'2.0', method:'workspace.inspect', params:{token:'create',editor:{target:'templateEditor',action:'create'}} },
+      { jsonrpc:'2.0', method:'workspace.inspect', params:{token:'create-provider',editor:{target:'templateEditor',action:'create',provider:'@local/codex'}} },
+      { jsonrpc:'2.0', method:'workspace.show', params:{target:'templateEditor',action:'create',id:'general'} },
+      { jsonrpc:'2.0', method:'workspace.show', params:{target:'templateEditor',action:'create',modelId:'m'} },
+      { jsonrpc:'2.0', method:'workspace.show', params:{target:'templateEditor',action:'create',provider:''} },
+      { jsonrpc:'2.0', method:'workspace.show', params:{target:'templateEditor',action:'create',focus:'unknown'} },
+      { jsonrpc:'2.0', method:'workspace.show', params:{target:'templateEditor',action:'close',id:'general',provider:'@local/codex'} },
+      { jsonrpc:'2.0', method:'workspace.show', params:{target:'templateEditor',id:'general',provider:'@local/codex'} },
+      { jsonrpc:'2.0', method:'workspace.show', params:{target:'groupCreate',action:'create'} },
       { jsonrpc: '2.0', method: 'workspace.show', params: { target: 'group', id: ' ' } },
       { jsonrpc: '2.0', method: 'workspace.show', params: { target: 'mobileAccess', id: 'one' } },
       { jsonrpc: '2.0', method: 'workspace.show', id: 1, params: { target: 'mobileAccess' } },
@@ -237,9 +248,13 @@ it('workspace.show dispatches only valid opt-in notifications without consuming 
   expect(accountChanged).toHaveBeenCalledOnce();
   expect(targets).toEqual(valid);
   expect(ignored).toEqual([]);
-  await waitFor(() => reports.length > 0, '工作区读回');
-  expect(inspect).toHaveBeenCalledOnce();
-  expect(reports).toEqual([{token:'once', state:{matched:true,dirty:true,focused:'message'}}]);
+  await waitFor(() => reports.length === 2, '工作区读回');
+  expect(inspect).toHaveBeenCalledTimes(2);
+  expect(inspect.mock.calls[1]).toEqual([{target:'templateEditor',action:'create'}]);
+  expect(reports).toEqual([
+    {token:'once', state:{matched:true,dirty:true,focused:'message'}},
+    {token:'create', state:{matched:true,dirty:true,focused:'message'}},
+  ]);
   obs('工作区', {endpoint:server.url, reports:reports.length});
 });
 

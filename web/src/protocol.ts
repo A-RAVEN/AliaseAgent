@@ -999,7 +999,7 @@ export class RpcClient {
         return;
       }
       if (!params || typeof params.token !== 'string' || !params.token || !isEditor(params.editor) ||
-          'focus' in params.editor || Object.keys(params).length !== 2) return;
+          'focus' in params.editor || 'provider' in params.editor || Object.keys(params).length !== 2) return;
       const state = this.inspectEditor(params.editor);
       void this.request('workspace.report', {token: params.token, state}).catch(() => {});
       return;

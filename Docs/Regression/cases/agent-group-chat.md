@@ -1586,133 +1586,119 @@
 
 ### S-2cedbb622972eaa7.eb722d2d2948a3a4 多人群开启自发反应时由群主主持
 
-**群主与发言路由** · 主规格 / unblock-parallel-owner-and-refresh-external-tools (MODIFIED)
+**群主与发言路由** · 主规格
 
 - **WHEN** 用户把成员「甲」设为群主（`group.update {ownerMemberId: 甲}`），随后一条只与经济相关的消息触发反应
 - **THEN** 先由甲的**成员实例**（与它发言同一个实例）跑一轮合并轮；若它 `members: ["丙"]` 且 `pass=true`，只有「丙」起跑，「乙」零调用零预算；`routingDecisions` 记 `{ownerMemberId: 甲, selectedMemberIds: [丙], fallback: false, model: 甲的生效模型}`
 
 ### S-bed559e2564f77a4.a66736df87a801c0 群主每轮都可以自己发言
 
-**群主与发言路由** · 主规格 / unblock-parallel-owner-and-refresh-external-tools (MODIFIED)
+**群主与发言路由** · 主规格
 
 - **WHEN** 合并轮返回 `pass=false` 且 `message` 非空
 - **THEN** 群主这一轮作为普通成员产生一条公开回复行（与 `group_react` 的 `pass=false` 同口径），公开时间线可见；同轮的 `members` 照常生效
 
 ### S-a1bbc3516a91e6ca.afb9f925545fa188 群主把自己写进 members 被忽略
 
-**群主与发言路由** · 主规格 / unblock-parallel-owner-and-refresh-external-tools (MODIFIED)
+**群主与发言路由** · 主规格
 
 - **WHEN** 群主返回 `members: ["甲", "丙"]`（甲是群主自己）且 `pass=true`
 - **THEN** 「甲」从安排列表里被剔除并写一行核心日志；`selectedMemberIds` 记 `[丙]`；群主本轮不发言（只由 `pass=true` 决定）
 
 ### S-186200ac4420b921.91ca87088636ab9d 群主被 @ 点名时必须发言
 
-**群主与发言路由** · 主规格 / unblock-parallel-owner-and-refresh-external-tools (MODIFIED)
+**群主与发言路由** · 主规格
 
 - **WHEN** 用户消息 `@甲` 点名身为群主的「甲」
 - **THEN** 「甲」的合并轮按 mention 强制语义要求发言（`pass=false` 且正文或合法附件非空；`pass=true` 按 `forced_pass` 记失败），同时照常给出 `members`；`members` 里的其他成员照常起跑
 
-### S-bf1a6dd065a96ce4.a0fbb0365cae2596 wave 屏障——群主等代表说完再总结
+### S-ee6d0b90c75001e6.d5f227f519a4f245 wave 屏障——同请求内群主等本波代表说完再总结
 
 **群主与发言路由** · 主规格
 
-- **WHEN** 群主一轮点名 `members: ["乙", "丙"]`，乙、丙各自起跑
-- **THEN** 群主**自己的下一轮**等乙、丙都到达任一终态 step 状态（`kReactionStepStatuses` 封闭词表，含失败 / 取消 / 各沉默形态）后才起跑；乙、丙之间互不等待；中途新的公开消息不打断这一波
-
-### S-67b7cea1cba3ae33.e72044ff3cd31603 @ 其他成员不被 wave 阻塞
-
-**群主与发言路由** · 主规格
-
-- **WHEN** 群主刚点名乙、丙，用户又 `@乙` 发了一条消息
-- **THEN** 「乙」立即按 mention 强制轮起跑（不等待 wave）；群主下一轮仍按 wave 收尾后再起跑
+- **WHEN** 同一请求内群主一轮点名 `members: ["乙", "丙"]`，乙、丙各自起跑
+- **THEN** **该请求的下一波群主轮**等乙、丙都到达任一终态 step 状态（`kReactionStepStatuses` 封闭词表，含失败 / 取消 / 各沉默形态）后才起跑；乙、丙之间互不等待；中途新的公开消息不打断这一波成员执行
 
 ### S-67b7cea1cba3ae33.798d20e542a03a44 @ 其他成员不被 wave 阻塞
 
-**群主与发言路由** · unblock-parallel-owner-and-refresh-external-tools (MODIFIED)
+**群主与发言路由** · 主规格
 
 - **WHEN** 群主刚点名乙、丙，用户又 `@乙` 发了一条消息
 - **THEN** 「乙」立即按 mention 强制轮起跑（不等待 wave）；原请求的下一波群主轮仍按 wave 收尾后再起跑
 
 ### S-7c93bbbaa33b6c79.ce3ef500be662436 群主轮计入预算并被上限截停
 
-**群主与发言路由** · 主规格 / unblock-parallel-owner-and-refresh-external-tools (MODIFIED)
+**群主与发言路由** · 主规格
 
 - **WHEN** 有群主的并行组 `maxRounds = 1`，一条触发让群主点名两名成员
 - **THEN** 群主轮计 1 份预算、被点名成员各自起跑（按并行口径各计 1）；预算耗尽只停新启动，在途跑完；群主继续点名不会突破上限（`stopReason = round_cap`）
 
 ### S-95bcce76beb34494.f85dd2243a850b95 群主纠正成功或发生运行错误
 
-**群主与发言路由** · 主规格 / unblock-parallel-owner-and-refresh-external-tools (MODIFIED)
+**群主与发言路由** · 主规格
 
 - **WHEN** 群主合并轮连续 4 次返回非法 `group_route`，第 5 次合法；或群主实例不可用 / provider 错误
 - **THEN** 前四次非法调用各收到一行 is_error 结果，第五次合法调用正常收尾；外部失败时记录 failed 和可归因的 error，无路由决定、公开错误行或派发；未恢复的错误导致本次失败
 
 ### S-2be1370375630dad.c029b7843f1836bf 群主轮选空且不发言 ⇒ 自然收敛
 
-**群主与发言路由** · 主规格 / unblock-parallel-owner-and-refresh-external-tools (MODIFIED)
+**群主与发言路由** · 主规格
 
 - **WHEN** 合并轮返回 `pass=true` 且 `members=[]`，且没有在途成员，没有在途操作或未恢复失败
 - **THEN** 无成员起跑（除 mention），链以 `stopReason = all_passed` 收尾；`routingDecisions` 记 `selectedMemberIds: []`、`fallback: false`，`reason` 说明「群主判断无人需要回应」
 
-### S-ace069d91197f9d8.ede31ea1ad5b026e 群主点名后自己先发言
-
-**群主与发言路由** · 主规格
-
-- **WHEN** 合并轮 `pass=false`（有公开回复）且 `members: ["丙"]`
-- **THEN** 群主的公开回复照常落库，但**不推进触发**；「丙」按 `members` 起跑；群主自己的下一轮仍受 wave 约束（等丙终态）
-
 ### S-ace069d91197f9d8.1896e1edc7b84ce0 群主点名后自己先发言
 
-**群主与发言路由** · unblock-parallel-owner-and-refresh-external-tools (MODIFIED)
+**群主与发言路由** · 主规格
 
 - **WHEN** 合并轮 `pass=false`（有公开回复）且 `members: ["丙"]`
 - **THEN** 群主的公开回复照常落库，但**不推进触发**；「丙」按 `members` 起跑；该请求的下一波群主轮仍受 wave 约束（等丙终态）
 
 ### S-e30578f251c2c863.254299b0c0b358e1 mention 必应在群主点名之上（首个反应轮）
 
-**群主与发言路由** · 主规格 / unblock-parallel-owner-and-refresh-external-tools (MODIFIED)
+**群主与发言路由** · 主规格
 
 - **WHEN** 用户消息 `@乙`（本次发送用户文本点名）但群主 `members` 只给了「丙」
 - **THEN** 首个反应轮「乙」无条件起跑且排最前（mention 强制），「丙」按群主点名起跑；群主无权否决点名；后续反应轮不再因该次点名强制「乙」
 
 ### S-1cd962fcda029318.7256feb49e614c01 定向轮不经过群主轮
 
-**群主与发言路由** · 主规格 / unblock-parallel-owner-and-refresh-external-tools (MODIFIED)
+**群主与发言路由** · 主规格
 
 - **WHEN** 客户端带 `speaker` 点名「甲」发送（或安静态 `@mention` 定向）
 - **THEN** 不执行群主合并轮，「甲」直接起跑；`routingDecisions` 不新增记录
 
 ### S-50be2ca305993369.0bb8141e29e0162d 先转让再移除
 
-**群主与发言路由** · 主规格 / unblock-parallel-owner-and-refresh-external-tools (MODIFIED)
+**群主与发言路由** · 主规格
 
 - **WHEN** 用户直接移除群主甲，或转让与移除目标成员乙并发发生
 - **THEN** 直接移除失败且不停止原链。并发写入后始终保留一名有效群主，失败操作不改变成员、权限或上下文
 
 ### S-8dad0ede29ad5dd4.fd2a90d3a81c6d0b 换群主模板仍保留原身份历史
 
-**群主与发言路由** · 主规格 / unblock-parallel-owner-and-refresh-external-tools (MODIFIED)
+**群主与发言路由** · 主规格
 
 - **WHEN** 用户给群主「甲」换模板（或改覆盖层提示词）并保存
 - **THEN** 该编辑按既有停链级联处理，新实例按新配置执行，保留所有历史及摘要，禁止将换模板作为重新摘要的理由
 
 ### S-6e1cd155a6431ba1.7bd4704958974ab2 旧群缺少群主
 
-**群主与发言路由** · 主规格 / unblock-parallel-owner-and-refresh-external-tools (MODIFIED)
+**群主与发言路由** · 主规格
 
 - **WHEN** 旧多人群没有有效群主且收到发送请求
 - **THEN** 返回 owner_required，保留查阅和选主入口，不写入新消息、不调用模型、不授予任何成员发布权
 
 ### S-aa48719bb6f9ce03.190aaad3586f47d7 归因形状不变
 
-**群主与发言路由** · 主规格 / unblock-parallel-owner-and-refresh-external-tools (MODIFIED)
+**群主与发言路由** · 主规格
 
 - **WHEN** 捕获任意一次群主轮的 `routingDecisions` 项
 - **THEN** 键集合恰为 `{triggerSeq, ownerMemberId, selectedMemberIds, fallback, reason, model, inputTokens, outputTokens}`；`selectedMemberIds` 是过滤自点名后的有序名单；`inputTokens`/`outputTokens` 是群主合并轮增量
 
 ### S-aafcb27da5ee0bb3.95471920c1a9f1c5 外部主持不产生隐藏的选人调用
 
-**群主与发言路由** · 主规格 / unblock-parallel-owner-and-refresh-external-tools (MODIFIED)
+**群主与发言路由** · 主规格
 
 - **WHEN** A 在来源群显式指定子群 B 和 C 处理一次委托
 - **THEN** 目标链只调度 B 和 C，各自在目标群运行，A 无目标群模型请求。两人都不能以自己被点名为由获得发布或执行权限
@@ -2924,37 +2910,30 @@
 - **WHEN** 仅获授只读工具与 `run_command`（无 `write_file`/`edit_file`）的审查员、本步已有工具报错的成员、或本步已执行过 `edit_file`/`run_command` 的编码员提交 `group_react(pass=false, message="部分项尚未完成，下一轮继续")`
 - **THEN** 系统不触发早退轻拉回，直接按正常流程公开提交
 
-### S-ee6d0b90c75001e6.d5f227f519a4f245 wave 屏障——同请求内群主等本波代表说完再总结
-
-**群主与发言路由** · unblock-parallel-owner-and-refresh-external-tools (MODIFIED)
-
-- **WHEN** 同一请求内群主一轮点名 `members: ["乙", "丙"]`，乙、丙各自起跑
-- **THEN** **该请求的下一波群主轮**等乙、丙都到达任一终态 step 状态（`kReactionStepStatuses` 封闭词表，含失败 / 取消 / 各沉默形态）后才起跑；乙、丙之间互不等待；中途新的公开消息不打断这一波成员执行
-
 ### S-0ce19001cbf44c7b.488ea887e30065b3 并发群成员后台执行期间无 `@群主` 新消息立即唤醒空闲群主
 
-**并发群中旧请求在途成员不得阻塞后续请求的空闲群主** · unblock-parallel-owner-and-refresh-external-tools (ADDED)
+**并发群中旧请求在途成员不得阻塞后续请求的空闲群主** · 主规格
 
 - **WHEN** `parallelEnabled = true`、`reactionsEnabled = true` 的多人群中，请求 A 已由群主路由给成员「乙」且「乙」正持有活跃租约在后台执行，群主当前空闲，此时用户发送不带 `@群主` 的新消息（请求 B）
 - **THEN** 调度器 SHALL 立即为请求 B 派发群主合并轮（不等「乙」完成）；若群主直接回复并给出 `members: []`，请求 B 立即结算完成，同时「乙」的在途任务继续运行不受打断
 
 ### S-821846d118723566.583b0e22d4ddd087 并发群空闲群主可并行派发给其他空闲成员
 
-**并发群中旧请求在途成员不得阻塞后续请求的空闲群主** · unblock-parallel-owner-and-refresh-external-tools (ADDED)
+**并发群中旧请求在途成员不得阻塞后续请求的空闲群主** · 主规格
 
 - **WHEN** 承接上一场景，请求 B 的群主合并轮在「乙」仍在途时选择 `members: ["丙"]`（且「丙」空闲）
 - **THEN** 调度器 SHALL 立即派发「丙」，使「乙」（请求 A）与「丙」（请求 B）真正并行执行
 
 ### S-a320272f8dea1b57.f9ae5d16145880c5 并发群新群主路由到同一在途成员时安全排队不重入
 
-**并发群中旧请求在途成员不得阻塞后续请求的空闲群主** · unblock-parallel-owner-and-refresh-external-tools (ADDED)
+**并发群中旧请求在途成员不得阻塞后续请求的空闲群主** · 主规格
 
 - **WHEN** 请求 A 的成员「乙」仍在途，请求 B 的空闲群主起跑并选择 `members: ["乙"]`
 - **THEN** 调度器 MUST NOT 并发启动第二个「乙」租约，而 SHALL 将请求 B 保持待派状态，待「乙」完成请求 A 的租约后再派发请求 B 给「乙」
 
 ### S-b18a513c117a6d89.b85b9394a8281b8a 串行群中旧请求在途成员继续阻塞后续请求群主
 
-**并发群中旧请求在途成员不得阻塞后续请求的空闲群主** · unblock-parallel-owner-and-refresh-external-tools (ADDED)
+**并发群中旧请求在途成员不得阻塞后续请求的空闲群主** · 主规格
 
 - **WHEN** `parallelEnabled = false` 的串行群中，请求 A 的被选成员「乙」仍在途，用户发送不带 `@群主` 的请求 B
 - **THEN** 请求 B 的群主合并轮 MUST 继续等待请求 A 完整结束后才起跑，与原有串行语义一致

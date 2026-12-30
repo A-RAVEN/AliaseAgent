@@ -1380,7 +1380,7 @@ web 群视图的右栏（`id="group-members"` 的 `<aside>`）SHALL 在群信息
 
 **群主永远可以发言；自点名忽略**：群主的 `pass`、`message` 与可选附件决定它这一轮说不说、说什么；`members` 里**包含群主自己 ⇒ MUST 被忽略**（剔除并写一行核心日志）——群主说不说只由 `pass` 决定，MUST NOT 由「它是否把自己写进名单」决定。**群主被 `@显示名` 点名**时 SHALL 沿用 mention 强制语义：该轮必须发言（`pass=false` 且正文或合法附件非空；`pass=true` 按既有 `forced_pass` 记失败），同时照常给出 `members`。
 
-**Wave 屏障（定向屏障）**：群主一轮点名 `members` 后，**群主自己的下一轮** SHALL 等本轮所有被点名成员到达**任一终态 step 状态**（封闭词表 `kReactionStepStatuses` 的全部 7 个：`replied` / `passed` / `forced_pass` / `forced_empty` / `empty` / `failed` / `cancelled`）才起跑；成员之间 MUST NOT 互相等待；中途新公开消息 MUST NOT 打断 wave（群主下一轮装配时自然看到最新视图）；`@` 其他成员（用户 mention / `speaker` 定向点名）MUST NOT 被 wave 阻塞，照旧立即起跑。链取消 / 停链 SHALL 清空 wave 状态（不得挂死）。群主自己的公开回复 MUST NOT 推进触发（它属于本波；触发只由被点名成员的公开回复推进），否则串行会在同一轮里先跑群主回复再跑本波成员、破坏 wave。本要求是**定向屏障**，MUST NOT 实现为「所有成员每轮互等」的轮末屏障。
+**Wave 屏障（同请求定向屏障）**：在**同一请求内**，群主一轮点名 `members` 后，**该请求的下一波群主轮（`new_wave`）** SHALL 等本波所有被点名成员到达**任一终态 step 状态**（封闭词表 `kReactionStepStatuses` 的全部 7 个：`replied` / `passed` / `forced_pass` / `forced_empty` / `empty` / `failed` / `cancelled`）才起跑；成员之间 MUST NOT 互相等待；中途新公开消息 MUST NOT 打断当前波次成员的执行；`@` 其他成员（用户 mention / `speaker` 定向点名）MUST NOT 被 wave 阻塞，照旧立即起跑。链取消 / 停链 SHALL 清空 wave 状态（不得挂死）。群主自己的公开回复 MUST NOT 推进触发（它属于本波；触发只由被点名成员的公开回复推进），否则串行会在同一轮里先跑群主回复再跑本波成员、破坏 wave。本要求是**同请求定向屏障**，MUST NOT 实现为「所有成员每轮互等」的轮末屏障；在开启并行反应（`parallelEnabled = true`）的多人群中，前序请求已完成群主路由并进入后台异步执行的在途成员 MUST NOT 阻塞**后续新用户请求**启动空闲群主（见「并发群中旧请求在途成员不得阻塞后续请求的空闲群主」）。
 
 **候选收窄与优先级**：有群主时，「公开消息触发反应轮」的成员选择规则收窄为 **群主 `members` 过滤自点名后的有序集合 ∩ 既有规则**（在组、非作者、`lastReactedSeq` < 触发 seq）；「群聊并行反应模式」（`group-parallel-reactions` ADDED）① 规划的选人规则同样收窄——并行规划从本条已收窄的候选集取子集，MUST NOT 绕过群主按「空闲即起跑」全员起跑。**首个反应轮的 `@mention` 点名成员**（本次发送用户文本里被 `@显示名` 点名，与主 spec 的作用域一致：mention 强制只作用首个反应轮、消费一次即清空）SHALL 无条件并入候选且排最前——必应是硬语义，群主无权否决；后续反应轮不再因该次点名强制。`speaker` 定向轮与安静态 `@mention` 定向轮 MUST NOT 经过群主轮。串行与并行模式都适用。每条触发只跑一次群主轮（同一触发的后续规划复用同一结论）。
 
@@ -1414,15 +1414,15 @@ web 群视图的右栏（`id="group-members"` 的 `<aside>`）SHALL 在群信息
 - **WHEN** 用户消息 `@甲` 点名身为群主的「甲」
 - **THEN** 「甲」的合并轮按 mention 强制语义要求发言（`pass=false` 且正文或合法附件非空；`pass=true` 按 `forced_pass` 记失败），同时照常给出 `members`；`members` 里的其他成员照常起跑
 
-#### Scenario: wave 屏障——群主等代表说完再总结
+#### Scenario: wave 屏障——同请求内群主等本波代表说完再总结
 
-- **WHEN** 群主一轮点名 `members: ["乙", "丙"]`，乙、丙各自起跑
-- **THEN** 群主**自己的下一轮**等乙、丙都到达任一终态 step 状态（`kReactionStepStatuses` 封闭词表，含失败 / 取消 / 各沉默形态）后才起跑；乙、丙之间互不等待；中途新的公开消息不打断这一波
+- **WHEN** 同一请求内群主一轮点名 `members: ["乙", "丙"]`，乙、丙各自起跑
+- **THEN** **该请求的下一波群主轮**等乙、丙都到达任一终态 step 状态（`kReactionStepStatuses` 封闭词表，含失败 / 取消 / 各沉默形态）后才起跑；乙、丙之间互不等待；中途新的公开消息不打断这一波成员执行
 
 #### Scenario: @ 其他成员不被 wave 阻塞
 
 - **WHEN** 群主刚点名乙、丙，用户又 `@乙` 发了一条消息
-- **THEN** 「乙」立即按 mention 强制轮起跑（不等待 wave）；群主下一轮仍按 wave 收尾后再起跑
+- **THEN** 「乙」立即按 mention 强制轮起跑（不等待 wave）；原请求的下一波群主轮仍按 wave 收尾后再起跑
 
 #### Scenario: 群主轮计入预算并被上限截停
 
@@ -1442,7 +1442,7 @@ web 群视图的右栏（`id="group-members"` 的 `<aside>`）SHALL 在群信息
 #### Scenario: 群主点名后自己先发言
 
 - **WHEN** 合并轮 `pass=false`（有公开回复）且 `members: ["丙"]`
-- **THEN** 群主的公开回复照常落库，但**不推进触发**；「丙」按 `members` 起跑；群主自己的下一轮仍受 wave 约束（等丙终态）
+- **THEN** 群主的公开回复照常落库，但**不推进触发**；「丙」按 `members` 起跑；该请求的下一波群主轮仍受 wave 约束（等丙终态）
 
 #### Scenario: mention 必应在群主点名之上（首个反应轮）
 
@@ -1475,6 +1475,7 @@ web 群视图的右栏（`id="group-members"` 的 `<aside>`）SHALL 在群信息
 - **THEN** 键集合恰为 `{triggerSeq, ownerMemberId, selectedMemberIds, fallback, reason, model, inputTokens, outputTokens}`；`selectedMemberIds` 是过滤自点名后的有序名单；`inputTokens`/`outputTokens` 是群主合并轮增量
 
 #### Scenario: 外部主持不产生隐藏的选人调用
+
 - **WHEN** A 在来源群显式指定子群 B 和 C 处理一次委托
 - **THEN** 目标链只调度 B 和 C，各自在目标群运行，A 无目标群模型请求。两人都不能以自己被点名为由获得发布或执行权限
 - **AND** 多人外部主持群收到未指定接收人的普通发送时返回 recipient_required，不写入触发消息，也不回退到全员反应
@@ -2496,4 +2497,34 @@ Antigravity SHALL 共享现行群角色、任务、豁免、认领、撤权、�
 
 - **WHEN** 仅获授只读工具与 `run_command`（无 `write_file`/`edit_file`）的审查员、本步已有工具报错的成员、或本步已执行过 `edit_file`/`run_command` 的编码员提交 `group_react(pass=false, message="部分项尚未完成，下一轮继续")`
 - **THEN** 系统不触发早退轻拉回，直接按正常流程公开提交
+
+### Requirement: 并发群中旧请求在途成员不得阻塞后续请求的空闲群主
+
+在开启并行反应（`parallelEnabled = true`）且启用自发反应的多人群中，宿主调度器 SHALL 将“同请求波次结算检查（`wave_pending`）”与“跨请求群主顺序屏障（`blocks_later_owner`）”分离：仅对“自身群主路由尚未完成”的前序请求（`Routing::Waiting`，或未停止、非 `serial_failed`、非 `private_notice`、群主仍在册且具备计预算或点名资格的 `Routing::Unplanned` 请求）施加面向后续请求的 `owner_barrier`。一旦前序请求的群主合并轮完成并进入已路由状态（`Routing::Ready(...)`），其被选成员在后台异步执行期间 MUST NOT 阻塞后续新用户请求启动空闲群主（`!busy.contains(owner)`）的合并轮，无需用户显式 `@群主`。
+
+该放行 MUST 严格保持以下并发安全不变量：
+- **同请求 wave 不变**：同一请求内，只要本波次被选成员仍在途或尚待派发，该请求自身 MUST NOT 提前调用 `new_wave()` 切波次。
+- **单成员非重入**：若新请求的群主再次选中了仍持有前序请求活跃租约的成员，宿主 MUST NOT 并发双发该成员，而 SHALL 保留该待派发记录并在前序租约结束后按序派发。
+- **未完成路由 FIFO**：若前序请求自身的群主合并轮仍在途（`Routing::Waiting`）或尚未规划，后续未点名群主的请求 MUST 仍按 FIFO 顺序等待前序群主完成路由，避免群主路由乱序。
+- **串行群不变**：关闭并行反应（`parallelEnabled = false`）时，既有串行阻塞与轮末语义 MUST 逐字不变。
+
+#### Scenario: 并发群成员后台执行期间无 `@群主` 新消息立即唤醒空闲群主
+
+- **WHEN** `parallelEnabled = true`、`reactionsEnabled = true` 的多人群中，请求 A 已由群主路由给成员「乙」且「乙」正持有活跃租约在后台执行，群主当前空闲，此时用户发送不带 `@群主` 的新消息（请求 B）
+- **THEN** 调度器 SHALL 立即为请求 B 派发群主合并轮（不等「乙」完成）；若群主直接回复并给出 `members: []`，请求 B 立即结算完成，同时「乙」的在途任务继续运行不受打断
+
+#### Scenario: 并发群空闲群主可并行派发给其他空闲成员
+
+- **WHEN** 承接上一场景，请求 B 的群主合并轮在「乙」仍在途时选择 `members: ["丙"]`（且「丙」空闲）
+- **THEN** 调度器 SHALL 立即派发「丙」，使「乙」（请求 A）与「丙」（请求 B）真正并行执行
+
+#### Scenario: 并发群新群主路由到同一在途成员时安全排队不重入
+
+- **WHEN** 请求 A 的成员「乙」仍在途，请求 B 的空闲群主起跑并选择 `members: ["乙"]`
+- **THEN** 调度器 MUST NOT 并发启动第二个「乙」租约，而 SHALL 将请求 B 保持待派状态，待「乙」完成请求 A 的租约后再派发请求 B 给「乙」
+
+#### Scenario: 串行群中旧请求在途成员继续阻塞后续请求群主
+
+- **WHEN** `parallelEnabled = false` 的串行群中，请求 A 的被选成员「乙」仍在途，用户发送不带 `@群主` 的请求 B
+- **THEN** 请求 B 的群主合并轮 MUST 继续等待请求 A 完整结束后才起跑，与原有串行语义一致
 

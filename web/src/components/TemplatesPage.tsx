@@ -175,6 +175,11 @@ export function TemplatesPage({
   const [avatarDraft, setAvatarDraft] = useState<string | null | undefined>(undefined);
   const fingerprint = JSON.stringify([form, composition, avatarDraft]);
   const dirty = useRef(false);
+  // 场景素材库自身的未保存草稿/进行中状态（由子组件上报），用于拒绝被外部导航卸载。
+  const libraryState = useRef({ dirty: false, pending: false });
+  const libraryStateChanged = useCallback((state: { dirty: boolean; pending: boolean }) => {
+    libraryState.current = state;
+  }, []);
   // Only the exact result computed by the CLI action is disposable. A later
   // keystroke must never become the baseline for closing a draft.
   const selectionState=JSON.stringify([form,composition,avatarDraft,modelQuery,conflict,editingStyle]);
@@ -334,6 +339,41 @@ export function TemplatesPage({
     }
     if (!editorRequest || destination?.target !== 'templateEditor' || !list.current) return;
     if (handledSelection.current===editorRequest) return;
+    if (destination.action === 'create') {
+      // 素材库有未保存内容或进行中操作：绝不关闭或卸载。
+      if (showLibrary && (libraryState.current.dirty || libraryState.current.pending)) {
+        editorRequest.done();
+        return;
+      }
+      // 纯 CLI 新建模板：指定了不可用的 provider 就绝不静默回退，直接放弃打开。
+      const desired = destination.provider ?? providers[0];
+      if (!desired || !providers.includes(desired)) { editorRequest.done(); return; }
+      // 已在非派生的新建表单且 provider 匹配（或未指定）：只聚焦，无论是否脏都不覆盖草稿。
+      if (form && form.originalName === null && !deriveSource &&
+          (!destination.provider || form.provider === desired)) {
+        handledSelection.current = editorRequest;
+        focusEditor(destination);
+        editorRequest.done();
+        return;
+      }
+      if (!dirty.current && !busy) {
+        if (showLibrary) setShowLibrary(false);
+        formStart.current = false;
+        setError(null);
+        setAvatarDraft(undefined);
+        resetPeerNotes();
+        setToolsEdited(false);
+        setDeriveSource(undefined);
+        setComposition(undefined);
+        setShowComposition(false);
+        setFormVersion(version => version + 1);
+        setForm({ ...EMPTY_FORM, provider: desired, tools: recommendedTools(desired) });
+        // 下一渲染周期在新表单上完成 focusEditor 与 done。
+        return;
+      }
+      editorRequest.done();
+      return;
+    }
     if (destination.action==='close') {
       const selection=cliSelection.current;
       if (!busy && !editingStyle && form?.originalName===destination.id &&
@@ -359,7 +399,7 @@ export function TemplatesPage({
       }
     }
     editorRequest.done();
-  }, [editorRequest, list.current, templates, form, busy, showLibrary]);
+  }, [editorRequest, list.current, templates, form, busy, showLibrary, providers, targets, defaultTools, deriveSource]);
 
   // 列表里各模板的头像字节交给 App 层共用缓存去取（组件不自己发 attachment.read）。
   useEffect(() => {
@@ -608,13 +648,15 @@ export function TemplatesPage({
     }
   };
 
-  if (showLibrary) return <PromptLibrary client={client} onClose={closeLibrary} />;
+  if (showLibrary) return <PromptLibrary client={client} onClose={closeLibrary} onStateChange={libraryStateChanged} />;
 
   return (
     <section
       data-testid="templates-page"
       data-workspace-editor={form ? 'templateEditor' : undefined}
       data-workspace-id={form?.originalName ?? undefined}
+      data-workspace-derive={deriveSource ? 'true' : undefined}
+      data-workspace-nested={onCreated ? 'true' : undefined}
       data-model={form?.model} data-image={form?.inputModalities.includes('image')} data-confirm={!!conflict}
       data-dirty={!!form && formStart.current && (fingerprint !== pristine.current || modelQuery !== undefined || editingStyle)}
       data-pending={busy}

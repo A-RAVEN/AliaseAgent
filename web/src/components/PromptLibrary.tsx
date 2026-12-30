@@ -148,15 +148,27 @@ function ReadItem({ client, sceneId, reference, children }: {
 
 const emptyItem: Item = { id: '', revision: 0, kind: 'role', name: '', summary: '', tags: [], body: '' };
 
-export function PromptLibrary({ client, onClose }: { client: CoreClient; onClose: () => void }) {
+export function PromptLibrary({ client, onClose, onStateChange }: {
+  client: CoreClient; onClose: () => void;
+  onStateChange?: (state: { dirty: boolean; pending: boolean }) => void;
+}) {
   const [sceneId, setSceneId] = useState('');
   const [name, setName] = useState('');
   const [draft, setDraft] = useState<Item>();
-  const phoneEditing = usePhoneEditor('prompt-item-editor', draft, setDraft, undefined);
+  // 打开/替换草稿时同步基准，用来判定草稿本身是否有未保存编辑。
+  const [draftBase, setDraftBase] = useState<Item>();
+  const [tag, setTag] = useState('');
+  // 尚未点「添加标签」的输入只属于当前草稿：草稿结束（取消/关闭/保存成功）或被其他素材替换时一并清掉，
+  // 不留下无主输入让素材库继续报 dirty；进入手机端编辑时草稿未变则保留原输入。
+  const changeDraft = (next: Item | undefined) => {
+    if (next !== draft) setTag('');
+    setDraft(next);
+    setDraftBase(next);
+  };
+  const phoneEditing = usePhoneEditor('prompt-item-editor', draft, changeDraft, undefined);
   const {result: catalog, error: catalogError} = useResults(
     () => client.request<{tools:string[]}>('template.list'), [client]);
   const suggested = draft?.body.trim().split(/[。！？\n]/)[0].slice(0,80) ?? '';
-  const [tag, setTag] = useState('');
   const [tags,setTags] = useState<string[]>([]);
   const [selected, setSelected] = useState<PromptRef>();
   const [refresh, setRefresh] = useState(0);
@@ -173,7 +185,7 @@ export function PromptLibrary({ client, onClose }: { client: CoreClient; onClose
   const selectScene = (id: string) => {
     initializedScene.current = true;
     setSceneId(id);
-    setDraft(undefined);
+    changeDraft(undefined);
     setSelected(undefined);
   };
   const perform = async (action: () => Promise<void>) => {
@@ -188,10 +200,14 @@ export function PromptLibrary({ client, onClose }: { client: CoreClient; onClose
       setBusy(false);
     }
   };
+  // 未保存的新场景名、已编辑的素材草稿与进行中的写入都计入工作区状态，防止外部导航卸载本页。
+  const dirty = name.trim() !== '' || tag.trim() !== '' ||
+    (draft !== undefined && JSON.stringify(draft) !== JSON.stringify(draftBase));
+  useEffect(() => { onStateChange?.({ dirty, pending: busy }); }, [dirty, busy, onStateChange]);
   return <section aria-label="场景素材库" className="h-full space-y-3 overflow-y-auto bg-bg p-4 text-sm"
-    data-workspace-editor="promptLibrary">
+    data-workspace-editor="promptLibrary" data-dirty={dirty} data-pending={busy}>
     <header className="flex justify-between"><h2 className="text-xl font-semibold">场景素材库</h2>
-      <button type="button" className={button} onClick={phoneEditing ? () => setDraft(undefined) : onClose}>关闭</button></header>
+      <button type="button" className={button} onClick={phoneEditing ? () => changeDraft(undefined) : onClose}>关闭</button></header>
     {(error || scenesError) && <p role="alert">{error || scenesError}</p>}
     <fieldset disabled={busy} className="space-y-2">
       <label>场景<select className={field} value={sceneId} onChange={(e) => selectScene(e.target.value)}>
@@ -207,15 +223,15 @@ export function PromptLibrary({ client, onClose }: { client: CoreClient; onClose
       {sceneId && <>
         {sceneId !== shared && <button type="button" className={button} onClick={() => {
           setSelected(undefined);
-          setTag(''); setDraft(emptyItem);
+          setTag(''); changeDraft(emptyItem);
         }}>新建素材</button>}
         <Search key={sceneId} client={client} sceneId={sceneId} refresh={refresh} onTags={setTags} onPick={(item) => {
-          setDraft(undefined);
+          changeDraft(undefined);
           setSelected(refOf(item));
         }} />
         {selected && !draft && <ReadItem client={client} sceneId={sceneId} reference={selected}>{(item) => <>
           <ItemBody item={item} />
-          <button type="button" className={button} onClick={() => {setTag('');setDraft(item);}}>修订</button>
+          <button type="button" className={button} onClick={() => {setTag('');changeDraft(item);}}>修订</button>
           {sceneId !== shared && <>
             <button type="button" className={button} onClick={() => void perform(async () => {
               await client.request('prompt.publish', { sceneId, ...refOf(item) });
@@ -260,7 +276,7 @@ export function PromptLibrary({ client, onClose }: { client: CoreClient; onClose
               </fieldset>
             </>}
           </details>
-          <button type="button" className={button} onClick={() => setDraft(undefined)}>取消</button>
+          <button type="button" className={button} onClick={() => changeDraft(undefined)}>取消</button>
           <button type="button" className={button} onClick={() => void perform(async () => {
             const { id, revision, ...values } = draft;
             if (tag.trim()) values.tags = [...new Set([...values.tags,tag.trim()])];
@@ -270,7 +286,7 @@ export function PromptLibrary({ client, onClose }: { client: CoreClient; onClose
                 .map((key) => [key, (values[key] ?? []).map((entry) => entry.trim()).filter(Boolean)])),
               ...(id ? { id, baseRevision: revision } : {}),
             });
-            setDraft(undefined);
+            changeDraft(undefined);
             setSelected(refOf(item));
           })}>保存素材</button>
         </div>}

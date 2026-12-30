@@ -17,9 +17,58 @@ pub(super) fn is_editor(p: &Value) -> bool {
     )
 }
 
+const TEMPLATE_EDITOR_FIELDS: &[&str] = &[
+    "name", "model", "systemPrompt", "maxContextTokens", "toolSearch", "lastTool",
+    "memoryStyle", "videoModel",
+];
+
+fn template_provider_available(cfg: &Value, name: &str, detected: impl FnOnce(&str) -> bool) -> bool {
+    // As in template.list, a configured name takes precedence over local discovery.
+    if let Some(spec) = cfg["providers"].get(name) {
+        return spec.is_object() && spec.get("kind").is_none_or(|kind| {
+            matches!(kind.as_str(), Some("" | "codex" | "antigravity"))
+        });
+    }
+    matches!(name, "@local/codex" | "@local/antigravity")
+        && (cfg["agent_types"].as_object().is_some_and(|types| {
+            types.values().any(|template| template["provider"] == name)
+        }) || detected(name))
+}
+
+fn desktop_only_template(p: &Value) -> bool {
+    p["target"] == "templateEditor" && matches!(p["action"].as_str(), Some("create" | "close"))
+}
+
 fn validate(core: &Core, method: &str, p: &Value) -> Result<(), RpcError> {
     let invalid = || RpcError::invalid("无效的编辑器、字段或参数");
     let target = p["target"].as_str().ok_or_else(invalid)?;
+    if target == "templateEditor" && p["action"] == "create" {
+        let args = p.as_object().ok_or_else(invalid)?;
+        if method == "workspace.inspect" {
+            return if args.len() == 2 { Ok(()) } else { Err(invalid()) };
+        }
+        if method != "workspace.show"
+            || args.keys().any(|key| !matches!(key.as_str(), "target" | "action" | "provider" | "focus"))
+            || p.get("focus").is_some_and(|v| v.as_str().is_none_or(|f| !TEMPLATE_EDITOR_FIELDS.contains(&f)))
+        {
+            return Err(invalid());
+        }
+        if let Some(provider) = p.get("provider") {
+            let name = provider.as_str().filter(|s| !s.trim().is_empty()).ok_or_else(invalid)?;
+            let cfg = store::load_config(core)?;
+            if !template_provider_available(&cfg, name, |local| match local {
+                "@local/codex" => chat::external::codex_path().is_some(),
+                "@local/antigravity" => chat::external::acp::path().is_some(),
+                _ => false,
+            }) {
+                return Err(RpcError::invalid("模板 provider 未配置、类型不受支持或本机不可用"));
+            }
+        }
+        return Ok(());
+    }
+    if p.get("provider").is_some() {
+        return Err(invalid());
+    }
     if method=="group.draft.attachVideo" {
         if target!="groupComposer" || p["draftVersion"].as_str().is_none_or(|s|uuid::Uuid::parse_str(s).is_err())
             || p["id"].as_str().is_none() {return Err(invalid())}
@@ -193,15 +242,7 @@ fn validate(core: &Core, method: &str, p: &Value) -> Result<(), RpcError> {
         return Ok(());
     }
     let fields: &[&str] = match target {
-        "templateEditor" => &[
-            "name",
-            "model",
-            "systemPrompt",
-            "maxContextTokens",
-            "toolSearch",
-            "lastTool",
-            "memoryStyle","videoModel",
-        ],
+        "templateEditor" => TEMPLATE_EDITOR_FIELDS,
         "groupCreate" => &["ownerName", "commonNotes"],
         "codexAccount" | "commandSettings" | "promptLibrary" => &[],
         "groupInvite" => &["name", "template"],
@@ -389,7 +430,7 @@ pub(super) async fn editor(core: &Core, method: &str, p: &Value) -> RpcResult {
         let mut peers = core.peers.lock().unwrap();
         let mut windows = peers.iter_mut().filter_map(|(&id, peer)| {
             if (method=="group.draft.attachVideo" || p["target"] == "reference") && peer.device.is_some(){return None;}
-            if peer.device.as_ref().is_some_and(|d| matches!(p["target"].as_str(), Some("codexAccount"|"commandSettings"|"groupParticipant"|"groupChild"|"groupSettings"|"promptLibrary")) || p.get("modelId").is_some() || p["action"]=="close" && p["target"]=="templateEditor" || !core.mobile.valid(d)) {
+            if peer.device.as_ref().is_some_and(|d| matches!(p["target"].as_str(), Some("codexAccount"|"commandSettings"|"groupParticipant"|"groupChild"|"groupSettings"|"promptLibrary")) || p.get("modelId").is_some() || desktop_only_template(p) || !core.mobile.valid(d)) {
                 return None;
             }
             peer.workspace.as_mut().map(|window| (id, window))
@@ -492,6 +533,77 @@ mod tests {
         assert!(summary(&json!({"matched":true,"path":"private"})).is_err());
         drop(core);
         std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn template_create_accepts_only_desktop_show_and_inspect_parameters() {
+        let root = std::env::temp_dir().join(new_id());
+        std::fs::create_dir_all(&root).unwrap();
+        let core = fixture::core(&root);
+        let config = json!({
+            "version":1,
+            "providers":{"gateway":{"api_key":"test"},"codex":{"kind":"codex"},
+                "agy":{"kind":"antigravity"},"invalid":{"kind":"other"}},
+            "agent_types":{"c":{"provider":"@local/codex","model":""},
+                "a":{"provider":"@local/antigravity","model":""}}
+        });
+        std::fs::write(&core.config, config.to_string()).unwrap();
+        let create = json!({"target":"templateEditor","action":"create"});
+        assert!(desktop_only_template(&create));
+        for method in ["workspace.show", "workspace.inspect"] {
+            validate(&core, method, &create).unwrap();
+            assert!(rpc::check_mobile(&core, "paired", method, &create).is_err());
+        }
+        for name in ["gateway", "codex", "agy", "@local/codex", "@local/antigravity"] {
+            let mut args = create.clone();
+            args["provider"] = json!(name);
+            validate(&core, "workspace.show", &args).unwrap();
+            assert!(validate(&core, "workspace.inspect", &args).is_err());
+            args["focus"] = json!("toolSearch");
+            validate(&core, "workspace.show", &args).unwrap();
+        }
+        for field in TEMPLATE_EDITOR_FIELDS {
+            let mut args = create.clone();
+            args["focus"] = json!(field);
+            validate(&core, "workspace.show", &args).unwrap();
+            assert!(validate(&core, "workspace.inspect", &args).is_err());
+        }
+        for (key, value) in [
+            ("id", json!("c")), ("id", Value::Null), ("modelId", json!("m")),
+            ("focus", json!("script")), ("focus", Value::Null), ("extra", json!(true)),
+            ("provider", json!("absent")), ("provider", json!("invalid")),
+            ("provider", json!(" ")), ("provider", Value::Null), ("provider", json!(42)),
+        ] {
+            let mut args = create.clone();
+            args[key] = value;
+            for method in ["workspace.show", "workspace.inspect"] {
+                assert!(validate(&core, method, &args).is_err(), "{method} {args}");
+            }
+        }
+        for mut args in [
+            json!({"target":"templateEditor","id":"c"}),
+            json!({"target":"templateEditor","id":"c","action":"close"}),
+            json!({"target":"templateEditor","id":"c","modelId":"m"}),
+        ] {
+            validate(&core, "workspace.show", &args).unwrap();
+            args["provider"] = json!("gateway");
+            assert!(validate(&core, "workspace.show", &args).is_err());
+        }
+        drop(core);
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn template_create_local_provider_needs_detection_or_reference() {
+        for name in ["@local/codex", "@local/antigravity"] {
+            let mut cfg = json!({"providers":{},"agent_types":{}});
+            assert!(!template_provider_available(&cfg, name, |_| false));
+            assert!(template_provider_available(&cfg, name, |local| local == name));
+            cfg["agent_types"]["existing"] = json!({"provider":name});
+            assert!(template_provider_available(&cfg, name, |_| false));
+            cfg["providers"][name] = json!({"kind":"unsupported"});
+            assert!(!template_provider_available(&cfg, name, |_| true));
+        }
     }
 
     #[test]

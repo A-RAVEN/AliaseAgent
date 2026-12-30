@@ -6,9 +6,9 @@
 
 | 表 | 编号 | 内容 |
 | --- | --- | --- |
-| [核心与协作](core.md) | CORE-C01 起 | 运行环境、配置、CLI、网关、群、派工、外部、压缩、存储和恢复；阶段 O1 新增 CORE-O1-01–03；阶段 O2 新增 CORE-O2-01–04、10–30；阶段 P1 新增 CORE-P1-01–05；阶段 P2 新增 CORE-P2-01–05 |
+| [核心与协作](core.md) | CORE-C01 起 | 运行环境、配置、CLI、网关、群、派工、外部、压缩、存储和恢复；阶段 O1 新增 CORE-O1-01–03；阶段 O2 新增 CORE-O2-01–04、10–30；阶段 P1 新增 CORE-P1-01–06；阶段 P2 新增 CORE-P2-01–05 |
 | [工具与媒体](tools.md) | TOOLS-TO-01 等 | 工具、每种动作、动态 MCP、浏览器、搜索、作业、媒体与产物 |
-| [界面与平台](ui.md) | UI-L01 等 | 桌面、Web、客户端、管理、移动、部署、恢复和诊断；阶段 O1 新增 UI-O1-01–03；阶段 O2 新增 UI-O2-01–02、08–09；阶段 P1 新增 UI-P1-01–02；阶段 P2 新增 UI-P2-01–02 |
+| [界面与平台](ui.md) | UI-L01 等 | 桌面、Web、客户端、管理、移动、部署、恢复和诊断；阶段 O1 新增 UI-O1-01–03；阶段 O2 新增 UI-O2-01–02、08–09；阶段 P1 新增 UI-P1-01–03；阶段 P2 新增 UI-P2-01–02 |
 | [规格场景](specs.md) | S-场景标识.判据版本 | 按能力逐条查操作及判据，含主规格和未归档增量。相同场景合并，变体逐条核对 |
 | [历史来源](history.md) | HISTORY-H001 起 | 已知旧用例、真实验收、历史缺陷及被替代版本。每项对应当前用例或列明差异，不把历史研究当产品功能 |
 
@@ -71,7 +71,7 @@
 
 ## 阶段 P1（并发群空闲群主与外部工具桥同轮刷新）新增用例
 
-本次变更（`unblock-parallel-owner-and-refresh-external-tools`）在操作表新增 7 条稳定编号（核心 5 条、界面 2 条），规格场景由 `python scripts/sync_regression_cases.py` 单独同步。
+本次变更（`unblock-parallel-owner-and-refresh-external-tools`）在操作表新增 9 条稳定编号（核心 6 条、界面 3 条），规格场景由 `python scripts/sync_regression_cases.py` 单独同步。
 
 | 编号 | 表 | 覆盖 |
 | --- | --- | --- |
@@ -80,10 +80,12 @@
 | CORE-P1-03 | [core.md](core.md) | 前序路由仍 `Routing::Waiting`/`Unplanned` 时保 FIFO；`parallelEnabled = false` 串行群保持等待 |
 | CORE-P1-04 | [core.md](core.md) | `/mcp/codex` 的 `listChanged`、非敏感 `mcp-session-id`、仅在有效工具名集合变化时推送、15 秒心跳、`Lagged` 合并、满载 503 与槽位回收 |
 | CORE-P1-05 | [core.md](core.md) | 四类外部目标的 `recommendedTools` 含基础读写与命令工具，已保存模板不被改动 |
+| CORE-P1-06 | [core.md](core.md) | 方案 A：`tools/list` 静态宣告配置允许工具并标注单一待认领前缀，未勾选/撤销/失效绑定/非群主控制工具/`outcome_unknown`（含 `automated`）不泄露；认领前与撤权后硬拒 `execution_permission_required`；`claim` 后不重拉同轮直接执行；`automatic_work` 刷新移除前缀；单聊原绑定轮中撤销模板工具/MCP 断开后直接拒、重拉移除且保留工具可用；群聊原绑定同名同配置重连后旧桥（未认领/已认领）直调由桥端拒、重拉移除 |
 | UI-P1-01 | [ui.md](ui.md) | 新建外部模板默认勾选与 `TemplateToolLibrary` 更新后文案、切换目标刷新、已保存模板保留 |
 | UI-P1-02 | [ui.md](ui.md) | 并发群空闲群主新回复与在途成员行同屏、刷新后状态一致 |
+| UI-P1-03 | [ui.md](ui.md) | 纯 CLI `workspace.show { target: "templateEditor", action: "create", provider, focus }` 打开新建模板表单与 `workspace.inspect` 命中；不可用 provider 不静默回退；脏草稿保护；派生表单隔离；`toolSearch` 展开聚焦；场景素材库未保存内容/进行中操作不被卸载（干净素材库仍可替换）；仅输入未添加的标签后取消或保存成功恢复放行、保存失败保留输入并拦截；建群内嵌新建模板不换页，父/子草稿均保留 |
 
-注意事项：默认群策略下 `read_file`、`list_dir`、`glob_file`、`grep_file`、`get_current_time` 免认领，群策略可收紧，修改文件与执行命令需工作授权；自动响应以开启并行、开启自发反应、前序群主路由完成且群主空闲为前提；SSE 仅在有效工具名集合变化时推送。
+注意事项：默认群策略下 `read_file`、`list_dir`、`glob_file`、`grep_file`、`get_current_time` 免认领，群策略可收紧，修改文件与执行命令需工作授权；自动响应以开启并行、开启自发反应、前序群主路由完成且群主空闲为前提；SSE 仅在有效工具名集合变化时推送；方案 A 下 `tools/list` 只做配置宣告，执行权一律以服务端实时 `offered()` 硬校验为准（含单聊原绑定、群聊原绑定同名 MCP 重连的 binding+generation 来源核对），单聊不追加待认领标注或群控制工具；`action="create"` 仅用于桌面本机定位（移动端被拒），导航守卫会保护素材库草稿（含未添加的标签输入）与建群/添加成员里的嵌套表单。
 
 本变更新旧场景编号映射（标题变化，两版判据均保留在生成页）：`S-bf1a6dd065a96ce4.a0fbb0365cae2596`（「wave 屏障——群主等代表说完再总结」，主规格）→ `S-ee6d0b90c75001e6.d5f227f519a4f245`（「wave 屏障——同请求内群主等本波代表说完再总结」，本变更 MODIFIED）。旧版保留在 [cases/agent-group-chat.md](cases/agent-group-chat.md)，旧反例不得删除或改写；同需求其余场景标题未变，仅按新正文追加判据版本。
 

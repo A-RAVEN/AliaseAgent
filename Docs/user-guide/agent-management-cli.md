@@ -60,16 +60,27 @@ Windows 版本目录在桌面程序旁提供 Rust 管理 CLI `aliasagent.exe`。
   & .\scripts\aliasagent.cmd --profile dev call workspace.inspect
 ```
 
-| target | id | show 可选 focus |
+不传 `id` 而用 `action="create"` 可直接打开「新增模板」表单（可选指定执行方式 `provider` 与焦点，例如展开并聚焦工具搜索）：
+
+```powershell
+'{"target":"templateEditor","action":"create","provider":"@local/codex","focus":"toolSearch"}' |
+  & .\scripts\aliasagent.cmd --profile dev call workspace.show
+'{"target":"templateEditor","action":"create"}' |
+  & .\scripts\aliasagent.cmd --profile dev call workspace.inspect
+```
+
+`action="create"` 禁止传 `id`、`modelId`；`provider` 只允许 `workspace.show` 传入，且按与 `template.list` 同源的规则校验：已配置的 provider 须存在且 `kind` 省略、为空串、`codex` 或 `antigravity`（普通网关服务省略 `kind` 或留空）；`@local/codex` / `@local/antigravity` 须本机检测到可用或已有模板引用。未知或不可用的 `provider` 由核心拒绝，界面绝不静默回退到其他执行方式；省略 `provider` 时取列表首个可用执行方式。`workspace.inspect` 不接受 `focus` 或 `provider`。已在非派生的新建模板表单且省略 `provider` 或与当前执行方式相同时，请求只聚焦并保留草稿（无论草稿是否已修改）；指定不同 `provider` 时仅当草稿干净才重置为新表单并带齐其推荐工具。干净的派生或已有模板表单会被重置为新的新建模板表单，未保存的脏草稿一律不覆盖；派生表单带有 `data-workspace-derive` 标记，不会被 `workspace.inspect { target: "templateEditor", action: "create" }` 误命中。建群或添加成员里内嵌的新建模板表单标有 `data-workspace-nested`，不算独立的 `templateEditor` 目标，`workspace.show` 的模板或建群导航都不会卸载它，也不会覆盖所在页面的父级草稿。
+
+| target | id / action | show 可选 focus |
 | --- | --- | --- |
-| templateEditor | 已有模板名 | name、model、systemPrompt、maxContextTokens、toolSearch（工具搜索）、lastTool（可见工具中最后一个可勾选项） |
+| templateEditor | 已有模板名；或 `action="create"`（省略 `id`，可选 `provider`） | name、model、systemPrompt、maxContextTokens、toolSearch（工具搜索）、lastTool（可见工具中最后一个可勾选项）、memoryStyle（记忆风格）、videoModel（视频默认模型） |
 | groupCreate | 省略 | ownerName、commonNotes |
 | groupInvite | 已有群 ID | template、name |
 | groupComposer | 已有群 ID | message |
 
-`workspace.inspect` 不接受 focus。先看 `matched`，再核对实际的 `focused` 和 `fieldVisible`。异步加载期间可稍后只读查询。看不到目标时应先核对原有编辑器是否有未保存内容。原窗口断开、未就绪、存在多个已登记窗口或两秒内未响应时，查询失败，不返回历史状态。只有当前页面提供且可聚焦的字段才能取得焦点。
+`workspace.inspect` 不接受 focus，也不接受 `action="create"` 以外的 `action` 或 `provider`。先看 `matched`，再核对实际的 `focused` 和 `fieldVisible`。异步加载期间可稍后只读查询。看不到目标时应先核对原有编辑器是否有未保存内容。原窗口断开、未就绪、存在多个已登记窗口或两秒内未响应时，查询失败，不返回历史状态。只有当前页面提供且可聚焦的字段才能取得焦点。
 
-`dirty` 表示草稿已有编辑或群输入框已有内容，`pending` 表示操作尚在处理或等待核对。建群返回 `members` 人数，群输入框返回 `attachments` 数量。查询不读取草稿正文、私有提示词或附件内容。编辑器还提供 `viewportHeight` 及适用的 `saveVisible`、`cancelVisible`。`saveHeight` 和 `cancelHeight` 是对应按钮的 CSS 像素高度。可见性按视口和滚动区边界计算。系统键盘是否弹出、实际遮挡和安全区仍需结合设备截图确认。
+`dirty` 表示草稿已有编辑或群输入框已有内容，`pending` 表示操作尚在处理或等待核对。建群返回 `members` 人数，群输入框返回 `attachments` 数量。场景素材库把未保存的新场景名、已修改的素材草稿与进行中的写入计入 `dirty`/`pending`；存在这些状态时 `workspace.show` 不会关闭或替换素材库（干净素材库仍可被新建模板入口替换）。查询不读取草稿正文、私有提示词或附件内容。编辑器还提供 `viewportHeight` 及适用的 `saveVisible`、`cancelVisible`。`saveHeight` 和 `cancelHeight` 是对应按钮的 CSS 像素高度。可见性按视口和滚动区边界计算。系统键盘是否弹出、实际遮挡和安全区仍需结合设备截图确认。
 
 ```powershell
 $OutputEncoding = [System.Text.UTF8Encoding]::new($false)
@@ -483,7 +494,7 @@ $target | ConvertTo-Json | .\aliasagent.exe --profile dev call workspace.inspect
 
 - `group.child.create` 的首位成员只需指定 `templateName`。名字留空时会避开创建者和其他成员，例如从 general 改为 general2。手填重名会被拒绝。两种主持方式都给创建者读取、发送和委托权限，选择主持方式不会共享历史或工作目录。
 - `workspace.show` 支持 `groupSettings` 和 `groupChild`。前者传群 ID，后者再传 `sourceMemberId`、`templateName` 打开草稿。用 `workspace.inspect` 加目标和 ID 核对是否自动命名、有无冲突。创建仍用 `group.child.create`。
-- `templateEditor` 的 `id` 为模板名。加 `modelId` 在未编辑的草稿里选择目录项。可核对 `modelSelected`、`imageEnabled`、`needsConfirmation`。仅搜索不更改配置，保存仍使用 `template.save`。用 `compactionTemplate` 查看现有模板的整理去向。服务页显示目录上次获取情况，缓存不能证明当前连通。
+- `templateEditor` 的 `id` 为模板名；传 `action='create'` 时省略 `id` 打开新建模板表单，可配 `provider` 预选执行方式、`focus='toolSearch'` 展开并聚焦工具搜索，`workspace.inspect` 用同样的 `action='create'` 核对（不保存任何草稿，未保存的脏草稿不被覆盖，嵌套在新建群聊/添加成员里的模板表单不算独立目标）。加 `modelId` 在未编辑的草稿里选择目录项。可核对 `modelSelected`、`imageEnabled`、`needsConfirmation`。仅搜索不更改配置，保存仍使用 `template.save`。用 `compactionTemplate` 查看现有模板的整理去向。服务页显示目录上次获取情况，缓存不能证明当前连通。
 - 设置、子群和模板页的 `action='close'` 请求退出。只用于未修改的设置和草稿，或原样保留的 CLI 选择。已有手动编辑不会被此操作覆盖。
 
 ## 核对视频发送和回复

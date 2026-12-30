@@ -918,3 +918,233 @@ describe('同伴协作备注与只读草稿（阶段 P2）', () => {
     expect(requests.some((entry) => entry.method === 'template.save')).toBe(false);
   });
 });
+
+describe('纯 CLI 新建模板入口（阶段 P1）', () => {
+  const toolGroups = [
+    { id: 'files', label: '文件', tools: [
+      { name: 'read_file', summary: '读取文本' },
+      { name: 'write_file', summary: '写入文本' },
+    ] },
+    { id: 'time', label: '时间', tools: [{ name: 'get_current_time', summary: '当前时间' }] },
+  ];
+  function setup(overrides: Partial<TemplateListResult> = {}) {
+    const { client, requests } = fakeClient({
+      providers: ['gateway'],
+      localCodex: '@local/codex',
+      tools: ['read_file', 'write_file', 'get_current_time'],
+      toolGroups,
+      executionTargets: [
+        { provider: 'gateway', recommendedTools: ['read_file'] },
+        { provider: '@local/codex', recommendedTools: ['read_file', 'write_file'] },
+      ],
+      ...overrides,
+    });
+    return { client, requests };
+  }
+
+  it('workspace.show create 打开指定执行方式的新建表单并展开聚焦工具搜索，inspect 如实命中且不保存', async () => {
+    const { client, requests } = setup();
+    const props = { client, onClose: vi.fn(), onChanged: vi.fn() };
+    const done = vi.fn();
+    const editor = { target: 'templateEditor', action: 'create', provider: '@local/codex', focus: 'toolSearch' } as const;
+    const { rerender } = render(<TemplatesPage {...props} />);
+    await waitFor(() => expect(requests.some((entry) => entry.method === 'template.list')).toBe(true));
+    expect(inspectEditor({ target: 'templateEditor', action: 'create' })).toEqual({ matched: false });
+
+    rerender(<TemplatesPage {...props} editorRequest={{ editor, done }} />);
+    const search = await screen.findByRole('searchbox', { name: '搜索工具名称或用途' });
+    await waitFor(() => expect(document.activeElement).toBe(search));
+    expect(search.closest('details')?.open).toBe(true);
+    expect(screen.getByTestId<HTMLSelectElement>('template-form-provider').value).toBe('@local/codex');
+    expect(screen.getByTestId<HTMLInputElement>('template-tool-read_file').checked).toBe(true);
+    expect(screen.getByTestId<HTMLInputElement>('template-tool-write_file').checked).toBe(true);
+    expect(screen.getByTestId<HTMLInputElement>('template-tool-get_current_time').checked).toBe(false);
+    expect(screen.getByTestId<HTMLInputElement>('template-form-name').value).toBe('');
+    expect(done).toHaveBeenCalledOnce();
+    expect(inspectEditor({ target: 'templateEditor', action: 'create' })).toMatchObject({
+      matched: true, dirty: false, focused: 'toolSearch',
+    });
+    expect(screen.getByTestId('templates-page').dataset.workspaceDerive).toBeUndefined();
+    expect(requests.some((entry) => entry.method === 'template.save' || entry.method === 'template.derive')).toBe(false);
+  });
+
+  it('指定不可用的 provider 绝不静默回退到 providers[0]，inspect 保持未命中', async () => {
+    const { client, requests } = setup({ localCodex: undefined });
+    const done = vi.fn();
+    const editor = { target: 'templateEditor', action: 'create', provider: '@local/codex' } as const;
+    render(<TemplatesPage client={client} onClose={vi.fn()} onChanged={vi.fn()} editorRequest={{ editor, done }} />);
+    await waitFor(() => expect(done).toHaveBeenCalled());
+    expect(screen.queryByTestId('template-form-name')).toBeNull();
+    expect(screen.queryByTestId('template-form-provider')).toBeNull();
+    expect(screen.getByTestId('templates-page').dataset.workspaceEditor).toBeUndefined();
+    expect(inspectEditor({ target: 'templateEditor', action: 'create' })).toEqual({ matched: false });
+    expect(screen.queryByTestId('template-form-save')).toBeNull();
+    expect(requests.some((entry) => entry.method === 'template.save')).toBe(false);
+  });
+
+  it('省略 provider 时取 providers[0] 并按其推荐工具勾选', async () => {
+    const { client } = setup();
+    const done = vi.fn();
+    const editor = { target: 'templateEditor', action: 'create', focus: 'name' } as const;
+    render(<TemplatesPage client={client} onClose={vi.fn()} onChanged={vi.fn()} editorRequest={{ editor, done }} />);
+    const name = await screen.findByTestId('template-form-name');
+    await waitFor(() => expect(document.activeElement).toBe(name));
+    expect(screen.getByTestId<HTMLSelectElement>('template-form-provider').value).toBe('gateway');
+    expect(screen.getByTestId<HTMLInputElement>('template-tool-read_file').checked).toBe(true);
+    expect(screen.getByTestId<HTMLInputElement>('template-tool-write_file').checked).toBe(false);
+    expect(done).toHaveBeenCalledOnce();
+    expect(inspectEditor({ target: 'templateEditor', action: 'create' })).toMatchObject({
+      matched: true, dirty: false, focused: 'name',
+    });
+  });
+
+  it('未保存的脏草稿不被覆盖：同一新建表单只聚焦，换 provider 也不改写原稿', async () => {
+    const { client } = setup();
+    const props = { client, onClose: vi.fn(), onChanged: vi.fn() };
+    const { rerender } = render(<TemplatesPage {...props} />);
+    fireEvent.click(await screen.findByTestId('template-add'));
+    fireEvent.change(screen.getByTestId('template-form-name'), { target: { value: '手写草稿' } });
+    expect(screen.getByTestId('templates-page').dataset.dirty).toBe('true');
+
+    const done = vi.fn();
+    rerender(<TemplatesPage {...props} editorRequest={{ editor: { target: 'templateEditor', action: 'create', focus: 'name' }, done }} />);
+    await waitFor(() => expect(done).toHaveBeenCalledOnce());
+    expect(screen.getByTestId<HTMLInputElement>('template-form-name').value).toBe('手写草稿');
+    expect(document.activeElement).toBe(screen.getByTestId('template-form-name'));
+    expect(screen.getByTestId<HTMLSelectElement>('template-form-provider').value).toBe('gateway');
+    expect(screen.getByTestId('templates-page').dataset.dirty).toBe('true');
+
+    const done2 = vi.fn();
+    rerender(<TemplatesPage {...props} editorRequest={{ editor: { target: 'templateEditor', action: 'create', provider: '@local/codex', focus: 'name' }, done: done2 }} />);
+    await waitFor(() => expect(done2).toHaveBeenCalledOnce());
+    expect(screen.getByTestId<HTMLInputElement>('template-form-name').value).toBe('手写草稿');
+    expect(screen.getByTestId<HTMLSelectElement>('template-form-provider').value).toBe('gateway');
+    expect(screen.getByTestId('templates-page').dataset.dirty).toBe('true');
+  });
+
+  it('派生表单不被 inspect(action=create) 误匹配，干净的派生/已有模板表单可被安全重置为新建表单', async () => {
+    const { client, requests } = setup({
+      templates: [{ name: '实现者', provider: 'gateway', model: 'm', tools: ['read_file'] }],
+    });
+    const props = { client, onClose: vi.fn(), onChanged: vi.fn() };
+    const { rerender } = render(<TemplatesPage {...props} />);
+    fireEvent.click(await screen.findByRole('button', { name: '派生' }));
+    expect(screen.getByTestId('templates-page').dataset.workspaceDerive).toBe('true');
+    expect(inspectEditor({ target: 'templateEditor', action: 'create' })).toEqual({ matched: false });
+
+    const done = vi.fn();
+    rerender(<TemplatesPage {...props} editorRequest={{ editor: { target: 'templateEditor', action: 'create', provider: '@local/codex' }, done }} />);
+    await waitFor(() => expect(done).toHaveBeenCalledOnce());
+    await waitFor(() => expect(inspectEditor({ target: 'templateEditor', action: 'create' })).toMatchObject({ matched: true, dirty: false }));
+    expect(screen.getByTestId('templates-page').dataset.workspaceDerive).toBeUndefined();
+    expect(screen.getByTestId('templates-page').dataset.workspaceId).toBeUndefined();
+    expect(screen.getByTestId<HTMLSelectElement>('template-form-provider').value).toBe('@local/codex');
+    expect(screen.getByTestId<HTMLInputElement>('template-tool-read_file').checked).toBe(true);
+    expect(screen.getByTestId<HTMLInputElement>('template-tool-write_file').checked).toBe(true);
+    expect(screen.getByTestId<HTMLInputElement>('template-form-name').value).toBe('');
+    expect(requests.some((entry) => entry.method === 'template.derive' || entry.method === 'template.save')).toBe(false);
+  });
+
+  it('已有模板的脏草稿不被新建入口覆盖', async () => {
+    const { client } = setup({
+      templates: [{ name: '实现者', provider: 'gateway', model: 'm', tools: ['read_file'] }],
+    });
+    const props = { client, onClose: vi.fn(), onChanged: vi.fn() };
+    const { rerender } = render(<TemplatesPage {...props} />);
+    fireEvent.click(await screen.findByTestId('template-edit'));
+    fireEvent.change(screen.getByTestId('template-form-system-prompt'), { target: { value: '未保存提示词' } });
+    const done = vi.fn();
+    rerender(<TemplatesPage {...props} editorRequest={{ editor: { target: 'templateEditor', action: 'create', provider: '@local/codex' }, done }} />);
+    await waitFor(() => expect(done).toHaveBeenCalledOnce());
+    expect(screen.getByTestId<HTMLTextAreaElement>('template-form-system-prompt').value).toBe('未保存提示词');
+    expect(screen.getByTestId('templates-page').dataset.workspaceId).toBe('实现者');
+    expect(screen.getByTestId('templates-page').dataset.dirty).toBe('true');
+    expect(screen.getByTestId<HTMLSelectElement>('template-form-provider').value).toBe('gateway');
+  });
+
+  it('场景素材库打开时新建入口先关素材库再打开干净新建表单', async () => {
+    const { client } = setup();
+    const props = { client, onClose: vi.fn(), onChanged: vi.fn() };
+    const { rerender } = render(<TemplatesPage {...props} />);
+    fireEvent.click(await screen.findByRole('button', { name: '场景素材库' }));
+    await waitFor(() => expect(screen.queryByTestId('templates-page')).toBeNull());
+    expect(inspectEditor({ target: 'promptLibrary' })).toMatchObject({ matched: true, dirty: false, pending: false });
+    expect(canShowEditor({ target: 'templateEditor', action: 'create' })).toBe(true);
+
+    const done = vi.fn();
+    rerender(<TemplatesPage {...props} editorRequest={{ editor: { target: 'templateEditor', action: 'create', focus: 'name' }, done }} />);
+    const name = await screen.findByTestId('template-form-name');
+    await waitFor(() => expect(document.activeElement).toBe(name));
+    expect(done).toHaveBeenCalledOnce();
+    expect(inspectEditor({ target: 'templateEditor', action: 'create' })).toMatchObject({
+      matched: true, dirty: false, focused: 'name',
+    });
+  });
+
+  it('素材库有新场景名、素材正文或进行中操作时新建入口不关闭也不卸载素材库', async () => {
+    const { client } = setup();
+    const inner = client.request;
+    let pendingCreate = false;
+    client.request = async <T,>(method: string, params?: Record<string, unknown>) => {
+      if (method === 'scene.list') return { scenes: [{ id: 'dev', name: '开发' }] } as T;
+      if (method === 'prompt.search') return { items: [] } as T;
+      if (method === 'scene.create' && pendingCreate) return await new Promise<T>(() => {});
+      return inner<T>(method, params);
+    };
+    const props = { client, onClose: vi.fn(), onChanged: vi.fn() };
+    const { rerender } = render(<TemplatesPage {...props} />);
+    fireEvent.click(await screen.findByRole('button', { name: '场景素材库' }));
+    const sceneName = await screen.findByLabelText<HTMLInputElement>('新场景名称');
+    const library = () => screen.getByRole('heading', { name: '场景素材库' });
+
+    // ① 未保存的新场景名。
+    fireEvent.change(sceneName, { target: { value: '未保存场景' } });
+    expect(inspectEditor({ target: 'promptLibrary' })).toMatchObject({ matched: true, dirty: true });
+    expect(canShowEditor({ target: 'templateEditor', action: 'create' })).toBe(false);
+    const done1 = vi.fn();
+    rerender(<TemplatesPage {...props} editorRequest={{ editor: { target: 'templateEditor', action: 'create' }, done: done1 }} />);
+    await waitFor(() => expect(done1).toHaveBeenCalledOnce());
+    expect(library()).toBeTruthy();
+    expect(screen.getByLabelText<HTMLInputElement>('新场景名称').value).toBe('未保存场景');
+    expect(screen.queryByTestId('template-form-name')).toBeNull();
+
+    // ② 未保存的素材正文。
+    fireEvent.change(sceneName, { target: { value: '' } });
+    const addMaterial = await screen.findByRole('button', { name: '新建素材' });
+    fireEvent.click(addMaterial);
+    const body = screen.getByLabelText<HTMLTextAreaElement>('Markdown 正文');
+    fireEvent.change(body, { target: { value: '未保存正文' } });
+    expect(inspectEditor({ target: 'promptLibrary' })).toMatchObject({ matched: true, dirty: true });
+    const done2 = vi.fn();
+    rerender(<TemplatesPage {...props} editorRequest={{ editor: { target: 'templateEditor', action: 'create' }, done: done2 }} />);
+    await waitFor(() => expect(done2).toHaveBeenCalledOnce());
+    expect(library()).toBeTruthy();
+    expect(screen.getByLabelText<HTMLTextAreaElement>('Markdown 正文').value).toBe('未保存正文');
+    expect(screen.queryByTestId('template-form-name')).toBeNull();
+
+    // ③ 进行中操作（scene.create 未返回）。
+    fireEvent.click(screen.getByRole('button', { name: '取消' }));
+    expect(inspectEditor({ target: 'promptLibrary' })).toMatchObject({ matched: true, dirty: false, pending: false });
+    pendingCreate = true;
+    fireEvent.change(screen.getByLabelText('新场景名称'), { target: { value: '进行中场景' } });
+    fireEvent.click(screen.getByRole('button', { name: '创建场景' }));
+    await waitFor(() => expect(inspectEditor({ target: 'promptLibrary' })).toMatchObject({ matched: true, pending: true }));
+    expect(canShowEditor({ target: 'templateEditor', action: 'create' })).toBe(false);
+    const done3 = vi.fn();
+    rerender(<TemplatesPage {...props} editorRequest={{ editor: { target: 'templateEditor', action: 'create' }, done: done3 }} />);
+    await waitFor(() => expect(done3).toHaveBeenCalledOnce());
+    expect(library()).toBeTruthy();
+    expect(screen.queryByTestId('template-form-name')).toBeNull();
+  });
+
+  it('建群等流程内嵌的新建模板不算独立 create 目标且阻断外部导航', async () => {
+    const { client } = setup();
+    render(<TemplatesPage client={client} onClose={vi.fn()} onChanged={vi.fn()} onCreated={vi.fn()} />);
+    await screen.findByTestId('template-form-name');
+    const root = screen.getByTestId('templates-page');
+    expect(root.dataset.workspaceNested).toBe('true');
+    expect(inspectEditor({ target: 'templateEditor', action: 'create' })).toEqual({ matched: false });
+    expect(canShowEditor({ target: 'templateEditor', action: 'create' })).toBe(false);
+    expect(canShowEditor({ target: 'templateEditor', id: 'general' })).toBe(false);
+  });
+});
