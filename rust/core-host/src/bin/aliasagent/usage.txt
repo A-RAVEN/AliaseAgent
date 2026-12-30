@@ -19,6 +19,7 @@ open 的 --owner 与 --member 支持 <名称>:<模板>[:<角色预设>]；第 3 
 open 可重复传 --group-fragment <sceneId>:<itemId>:<revision>（三段均非空、修订号为正整数）为群绑定有序共享提示词片段，随 sharedFragments 提交；--no-workspace-instructions 关闭该群的工作区规则文件（AGENTS.md/CLAUDE.md）加载，默认开启且拒绝重复传入。
 dev-group 全部 6 个子命令支持显式无值开关 --auto-start-background（默认关闭）：仅在目标端口 TCP 未监听时，按严格同源布局分离拉起 AliasAgent.Desktop.exe --profile <daily|dev> --background（透传显式 --port/--config，拒绝 --profile test），等待 core.ping 核验通过（最多 30 秒）后继续；端口已有监听时绝不拉起，按原样校验身份并在不符时退出 3。
 dev-group status 的顶层 runningSteps 直接给出活跃成员步的 stepId、attemptId、memberId、memberName、correctionsUsed、gatewayAttempts、startedAt、elapsedMs 与脱敏 lastCorrectionReason；用 aliasagent call group.step.skip 只跳过该步（仅限本机，不取消其他并发成员或整个委托）。
+dev-group status 的顶层 backgroundJobs 给出在途作业的 jobId、memberId、elapsedMs、silentMs、输出字节数与 canKill。用 aliasagent call group.job.kill 传 groupId、jobId 和可选 memberId，只请求终止这一条后台命令（仅限本机）。
 先验证核心身份，再发起调用。成功向 stdout 写一个 JSON 值。
 退出码：2 输入错误，3 连接或身份错误，4 核心方法错误，5 等待超时，6 任务失败、提前停止或证据不足。任务结果写 stdout，诊断写 stderr。
 

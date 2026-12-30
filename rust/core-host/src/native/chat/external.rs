@@ -141,7 +141,7 @@ async fn finish_output(
     history: &mut Option<ExchangeHistory>,
     grace: std::time::Duration,
     mut clean: bool,
-) {
+) -> Result<(), String> {
     clean &= run.send("closeInput", json!({})).is_ok();
     let drained = tokio::time::timeout(grace + std::time::Duration::from_secs(6), async {
         while let Some(frame) = run.next().await? {
@@ -158,6 +158,14 @@ async fn finish_output(
                 .store(true, std::sync::atomic::Ordering::Release);
         }
         eprintln!("[native] external shutdown incomplete");
+    }
+    // Keep the exchange audit above independent of process-reaping evidence.
+    // next() can also return None after a local cancel or a consumed error.
+    match &run.host_terminal {
+        Some(terminal) => terminal.clone(),
+        None if drained.is_err() => Err("host_drain_timeout".into()),
+        None if matches!(drained, Ok(Err(_))) => Err("host_drain_failed".into()),
+        None => Err("host_terminal_missing".into()),
     }
 }
 
@@ -326,6 +334,27 @@ pub(super) fn emit_phase(turn: &Turn, phase: &'static str, label: &'static str) 
     turn.event("external.phase", json!({"phase": phase, "label": label}));
 }
 
+const MAX_TRANSIENT_SETUP_RETRIES: usize = 2;
+#[cfg(not(test))]
+const SETUP_BACKOFF_MS: [u64; MAX_TRANSIENT_SETUP_RETRIES] = [300, 900];
+#[cfg(test)]
+const SETUP_BACKOFF_MS: [u64; MAX_TRANSIENT_SETUP_RETRIES] = [5, 10];
+
+pub(super) fn is_transient_setup_error(err: &RpcError) -> bool {
+    let data = err.data.as_ref().unwrap_or(&Value::Null);
+    if data["codexCleanupError"].is_string()
+        || data["codexAuthFailed"] == true || data["modelListUnsupported"] == true {
+        return false;
+    }
+    data["codexRpcCode"] == -32603
+        || matches!(err.message.as_str(), "Codex 启动前退出" | "Codex App Server 已退出")
+}
+
+#[cfg(test)]
+tokio::task_local! {
+    static BACKOFF_PROBE: tokio::sync::mpsc::UnboundedSender<tokio::time::Instant>;
+}
+
 async fn setup(
     turn: &Turn,
     cfg: &model::Config,
@@ -333,14 +362,21 @@ async fn setup(
     system: &str,
     delivery: &Delivery,
 ) -> Result<(Runner, Guard, ThreadOpen), RpcError> {
+    let mut stop = turn.stop.clone();
     if cfg.provider["kind"] == "antigravity" {
         let mut guard = Guard::register(turn, cfg, defs);
-        let first = acp::setup(turn, cfg, system, delivery, &guard).await;
+        let first = tokio::select! { biased;
+            _ = stop.changed() => return Err(failed("cancelled")),
+            result = acp::setup(turn, cfg, system, delivery, &guard) => result,
+        };
         let (client, opened) = match first {
             Err(e) if turn.member().is_some() && acp::disconnected(&e) => {
                 turn.check()?;
                 guard.renew();
-                acp::setup(turn, cfg, system, delivery, &guard).await?
+                tokio::select! { biased;
+                    _ = stop.changed() => return Err(failed("cancelled")),
+                    result = acp::setup(turn, cfg, system, delivery, &guard) => result?,
+                }
             }
             result => result?,
         };
@@ -356,63 +392,91 @@ async fn setup(
         fresh: false,
         recovered: false,
     };
-    for retry in [false, true] {
+    // One provider startup budget covers all attempts, including the catalog refresh.
+    let deadline = tokio::time::Instant::now() + Server::startup_budget(&cfg.provider);
+    let mut catalog_retried = false;
+    let mut transient_retries = 0;
+    loop {
         turn.check()?;
+        if tokio::time::Instant::now() >= deadline { return Err(failed("Codex 启动超时")); }
         let guard = Guard::register(turn, cfg, defs);
         emit_phase(turn, "starting", "正在启动外部执行器…");
-        let mut server = Server::open(
-            &turn.core,
-            &cfg.provider,
-            &cfg.workspace,
-            Some((&key, &guard.token)),
-        )
-        .await?;
-        if server.trusted
-            && let Some(id) = thread.as_deref()
-            && delivery.previous.as_deref() == Some(id)
-        {
-            server.migration =
-                migration::Migration::prepare(&turn.core, &key, &turn.sid, id).await?;
-        }
-        emit_phase(turn, "thread", "正在建立外部会话…");
-        let next = open_thread(
-            &mut server,
-            cfg,
-            system,
-            thread.as_deref(),
-            delivery.retry || retry,
-            turn.member().is_some(),
-            &guard,
-        )
-        .await?;
-        opened.merge(next);
-        if turn.member().is_some() {
-            let result = server.catalog(&opened.id, turn.mode() == "owner").await;
-            if let Err(e) = result {
-                if retry
-                    || e.data
-                        .as_ref()
-                        .is_some_and(|data| data["directoryIncomplete"] == true)
-                {
-                    drop(guard);
-                    server.close().await;
-                    return Err(e);
-                }
-                // No user input has been sent. Reopen just this member, keep
-                // the same thread, and verify the new catalog before delivery.
-                eprintln!(
-                    "[native] codex group catalog unavailable, refreshing once: {}",
-                    e.message
-                );
-                thread = Some(opened.id.clone());
+        let mut refresh = false;
+        let error = match Server::open_for_turn(turn, cfg, (&key, &guard.token), deadline).await {
+            Err(error) => {
                 drop(guard);
-                server.close().await;
-                continue;
+                error
             }
+            Ok(mut server) => {
+                let result = tokio::select! { biased;
+                    _ = stop.changed() => Err(failed("cancelled")),
+                    _ = tokio::time::sleep_until(deadline) => Err(failed("Codex 启动超时")),
+                    result = async {
+                        if server.trusted && let Some(id) = thread.as_deref()
+                            && delivery.previous.as_deref() == Some(id)
+                        {
+                            server.migration =
+                                migration::Migration::prepare(&turn.core, &key, &turn.sid, id).await?;
+                        }
+                        emit_phase(turn, "thread", "正在建立外部会话…");
+                        let next = open_thread(
+                            &mut server, cfg, system, thread.as_deref(),
+                            delivery.retry || catalog_retried || !opened.id.is_empty(),
+                            turn.member().is_some(), &guard,
+                        ).await?;
+                        opened.merge(next);
+                        thread = Some(opened.id.clone());
+                        if turn.member().is_some() {
+                            refresh = true;
+                            server.catalog(&opened.id, turn.mode() == "owner").await?;
+                        }
+                        Ok::<(), RpcError>(())
+                    } => result,
+                };
+                match result {
+                    Ok(()) => return Ok((Runner::Codex(server), guard, opened)),
+                    Err(error) => {
+                        drop(guard);
+                        server.close_after_setup_error(error).await
+                    }
+                }
+            }
+        };
+        // Cancellation can arrive while the host is shutting down. Keep the
+        // original RPC and cleanup metadata even when cancellation takes priority.
+        if let Err(mut cancelled) = turn.check() {
+            cancelled.data = error.data;
+            return Err(cancelled);
         }
-        return Ok((Runner::Codex(server), guard, opened));
+        // A failed drain forbids both transient retries and catalog refresh.
+        if error.data.as_ref().is_some_and(|d| d["codexCleanupError"].is_string()) {
+            return Err(error);
+        }
+        if is_transient_setup_error(&error) {
+            if transient_retries == MAX_TRANSIENT_SETUP_RETRIES { return Err(error); }
+            let delay = std::time::Duration::from_millis(SETUP_BACKOFF_MS[transient_retries]);
+            transient_retries += 1;
+            let retry_at = tokio::time::Instant::now() + delay;
+            #[cfg(test)]
+            let retry_at = BACKOFF_PROBE.try_with(|probe| {
+                let at = tokio::time::Instant::now() + std::time::Duration::from_secs(8);
+                probe.send(at).unwrap();
+                at
+            }).unwrap_or(retry_at);
+            tokio::select! { biased;
+                _ = stop.changed() => return Err(failed("cancelled")),
+                _ = tokio::time::sleep_until(deadline) => return Err(failed("Codex 启动超时")),
+                _ = tokio::time::sleep_until(retry_at) => {}
+            }
+        } else if refresh && !catalog_retried && error.message != "cancelled"
+            && !error.data.as_ref().is_some_and(|d| d["directoryIncomplete"] == true || d["codexAuthFailed"] == true)
+        {
+            // Only a complete but incompatible catalog gets the independent refresh.
+            catalog_retried = true;
+        } else {
+            return Err(error);
+        }
     }
-    Err(failed("Codex 无法准备成员工具"))
 }
 
 fn turn_params(turn: &Turn, cfg: &model::Config, thread: &str, text: &str) -> RpcResult {
@@ -483,8 +547,17 @@ async fn turns(
     };
     let mut stop = turn.stop.clone();
     let mut first = true;
+    let mut announced = std::collections::HashSet::new();
     loop {
         turn.check()?;
+        if turn.mode() == "owner" {
+            for note in work::step_notices(turn)? {
+                if announced.insert(note.clone()) {
+                    input.push('\n');
+                    input.push_str(&note);
+                }
+            }
+        }
         let before = guard.corrections();
         let closing = guard.closing();
         guard.start();
@@ -602,13 +675,15 @@ pub(super) async fn execute(
         .lock()
         .unwrap()
         .remove(turn.member().unwrap_or(""));
-    let delivery = Delivery::load(turn, cfg, attempt)?;
-    let mut stop = turn.stop.clone();
-    let opened = tokio::select! {biased;
-        _=stop.changed()=>return Err(failed("cancelled")),
-        r=setup(turn,cfg,defs,system,&delivery)=>r?,
-    };
-    deliver(turn, cfg, meter, attempt, delivery, opened).await
+    let pending = group::pending_external_notices(turn).await;
+    let mut notices = vec![];
+    let delivery = Delivery::load(turn, cfg, attempt, &mut notices)?;
+    notices.extend(pending.iter().map(|n| n.external_text()));
+    let mut seen = std::collections::HashSet::new();
+    notices.retain(|(id,_)| seen.insert(id.clone()));
+    group::mark_external_dispatch(turn, &seen).await;
+    let opened = setup(turn, cfg, defs, system, &delivery).await?;
+    deliver(turn, cfg, meter, attempt, delivery, notices, opened).await
 }
 
 async fn deliver(
@@ -617,6 +692,7 @@ async fn deliver(
     meter: &mut Meter,
     attempt: &mut model::Attempt,
     delivery: Delivery,
+    notices: Vec<(String,String)>,
     (mut server, guard, opened): (Runner, Guard, ThreadOpen),
 ) -> Result<Reply, RpcError> {
     let ThreadOpen {
@@ -624,33 +700,47 @@ async fn deliver(
         fresh,
         recovered,
     } = opened;
-    let mut input = if fresh {
-        delivery.bootstrap.clone()
-    } else {
-        delivery.increment.clone()
-    };
-    if recovered {
-        // A normal resume never reads these rows. Only a replacement thread
-        // needs the bounded recent public context and the honest boundary note.
-        let conn = db(&turn.core)?;
-        input.push_str(&recovery_bootstrap(&conn, turn, delivery.trigger_seq)?);
-    }
-    if turn.mode() != "ordinary" {
-        let expected = if turn.mode() == "owner" {
-            "group_route"
+    let prepared = (|| -> Result<String, RpcError> {
+        let mut input = if fresh {
+            delivery.bootstrap.clone()
         } else {
-            "group_react"
+            delivery.increment.clone()
         };
-        input = if delivery.retry {
-            format!("请用 {expected} 提交本轮结果。")
-        } else {
-            format!("请用 {expected} 完成本轮提交。\n\n{input}")
-        };
-        if !delivery.retry {
-            input.push_str(&work::assignment(turn)?);
+        if recovered {
+            // A normal resume never reads these rows. Only a replacement thread
+            // needs the bounded recent public context and the honest boundary note.
+            let conn = db(&turn.core)?;
+            input.push_str(&recovery_bootstrap(&conn, turn, delivery.trigger_seq)?);
         }
-    }
-    let outcome = turns(&mut server, &guard, turn, cfg, meter, &thread, input, recovered).await;
+        if turn.mode() != "ordinary" {
+            let expected = if turn.mode() == "owner" {
+                "group_route"
+            } else {
+                "group_react"
+            };
+            input = if delivery.retry {
+                format!("请用 {expected} 提交本轮结果。")
+            } else {
+                format!("请用 {expected} 完成本轮提交。\n\n{input}")
+            };
+            if !delivery.retry {
+                input.push_str(&work::assignment(turn)?);
+            }
+        }
+        Ok(input)
+    })();
+    let mut sent_ids = Vec::new();
+    let outcome = match prepared {
+        Ok(mut input) => {
+            for (id, text) in notices {
+                input.push('\n');
+                input.push_str(&text);
+                sent_ids.push(id);
+            }
+            turns(&mut server, &guard, turn, cfg, meter, &thread, input, recovered).await
+        }
+        Err(error) => Err(error),
+    };
     attempt.recovery.had_error |= guard.had_tool_error();
     if guard.corrections() > 4 && !guard.blocked() && !turn.cancelled() {
         attempt.exhausted = true;
@@ -674,7 +764,8 @@ async fn deliver(
     }
     turn.check()?;
     let reply = outcome?;
-    delivery.save(turn, cfg, &thread)?;
+    delivery.save(turn, cfg, &thread, &sent_ids)?;
+    group::acknowledge_external_notices(turn, &sent_ids).await;
     turn.check()?;
     if let Some(import) = migration
         && import.id == thread
@@ -726,7 +817,7 @@ mod tests {
             } else {
                 db(core).unwrap().execute_batch("CREATE TRIGGER deny_watermark BEFORE UPDATE OF external_last_seq ON group_members BEGIN SELECT RAISE(ABORT,'failed watermark'); END;").unwrap();
             }
-            assert!(delivery.save(&t, &cfg, "continued").is_err());
+            assert!(delivery.save(&t, &cfg, "continued", &[]).is_err());
             let saved: (String, i64) = db(core)
                 .unwrap()
                 .query_row(
@@ -962,6 +1053,416 @@ mod tests {
             ("new", true, true)
         );
         turn.finish();
+    }
+
+    // The real execution host owns the wrapper and its child. Exercise CLI discovery,
+    // schema checking, initialize, and all app-server requests without a real account.
+    fn fake_executable(root: &std::path::Path) -> PathBuf {
+        #[cfg(windows)]
+        let (name, script) = ("fake.cmd", r#"@echo off
+if "%~1"=="--version" (
+    echo test
+    exit /b 0
+)
+if "%~2"=="generate-json-schema" (
+    mkdir "%~5\v2"
+    echo {"properties":{"environments":{}}}>"%~5\v2\TurnStartParams.json"
+    exit /b 0
+)
+"%ALIASAGENT_TEST_PROGRAM%" --exact native::chat::external::tests::fake_app_server_setup --nocapture
+exit /b %errorlevel%
+"#);
+        #[cfg(unix)]
+        let (name, script) = ("fake", r#"#!/bin/sh
+if [ "$1" = "--version" ]; then echo test; exit 0; fi
+if [ "$2" = "generate-json-schema" ]; then
+    mkdir "$5/v2"
+    echo '{"properties":{"environments":{}}}' > "$5/v2/TurnStartParams.json"
+    exit 0
+fi
+exec "$ALIASAGENT_TEST_PROGRAM" --exact native::chat::external::tests::fake_app_server_setup --nocapture
+"#);
+        let path = root.join(name);
+        std::fs::write(&path,script).unwrap();
+        #[cfg(unix)] {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&path,std::fs::Permissions::from_mode(0o700)).unwrap();
+        }
+        path
+    }
+
+    fn fake_child(plan: &Value) {
+        use std::io::{BufRead, Write};
+        let marker = PathBuf::from(plan["marker"].as_str().unwrap());
+        let mut options = std::fs::OpenOptions::new();
+        options.write(true).create_new(true);
+        #[cfg(windows)] {
+            use std::os::windows::fs::OpenOptionsExt;
+            options.share_mode(0);
+        }
+        let mut live = options.open(marker).unwrap();
+        writeln!(live,"{}",std::process::id()).unwrap();
+        for line in std::io::stdin().lock().lines() {
+            let request: Value = serde_json::from_str(&line.unwrap()).unwrap();
+            let method = request["method"].as_str().unwrap();
+            if method == "initialized" { continue; }
+            if method == "initialize" && plan["method"] == "handshake" && plan["case"] != "reap" {
+                continue;
+            }
+            if method == plan["method"] && matches!(plan["case"].as_str(),Some("cancel"|"timeout")) { continue; }
+            let inject = method == plan["method"] && (plan["attempt"] == 1 || plan["case"] == "exhaust");
+            let mut messages = vec![];
+            if inject && plan["case"] == "exit" { std::process::exit(17); }
+            if inject && matches!(plan["case"].as_str(), Some("refresh" | "refresh-blocked")) {
+                messages.push(json!({"id":request["id"],"result":{"data":[]}}));
+            } else if inject {
+                let mut error = json!({"code":-32603,"message":"fixture-private-rpc-body"});
+                if matches!(plan["case"].as_str(), Some("auth" | "auth-reap")) {
+                    error["data"] = json!({"codexErrorInfo":"unauthorized"});
+                }
+                messages.push(json!({"id":request["id"],"error":error}));
+            } else if method == "thread/resume" && plan["case"] == "recover" {
+                messages.push(json!({"id":request["id"],"error":{"message":"thread not found"}}));
+            } else {
+                let result = match method {
+                    "initialize" => json!({"userAgent":"fixture"}),
+                    "account/read" => json!({"requiresOpenaiAuth":false}),
+                    "thread/start" | "thread/resume" => json!({"thread":{"id":"thread"},"sandbox":{"type":"readOnly"}}),
+                    "mcpServerStatus/list" => json!({"data":[{"name":"aliasagent","tools":{
+                        "group_work":{"name":"group_work","inputSchema":{}},
+                        "group_react":{"name":"group_react","inputSchema":{}}
+                    }}]}),
+                    "turn/start" => json!({"turn":{"id":"reply"}}),
+                    other => panic!("unexpected {other}"),
+                };
+                messages.push(json!({"id":request["id"],"result":result}));
+                if method == "turn/start" {
+                    messages.push(json!({"method":"item/agentMessage/delta","params":{
+                        "threadId":"thread","turnId":"reply","itemId":"text","delta":"ok"}}));
+                    messages.push(json!({"method":"turn/completed","params":{
+                        "threadId":"thread","turn":{"id":"reply","status":"completed"}}}));
+                }
+            }
+            for message in messages { println!("\n{message}"); }
+            std::io::stdout().flush().unwrap();
+        }
+        if plan["case"] == "forced-close" && plan["attempt"] == 1 {
+            // Host must terminate the wrapper and child after graceful shutdown expires.
+            std::thread::sleep(std::time::Duration::from_secs(15));
+        }
+    }
+
+    async fn fake_setup_case(method: &str, case: &str) {
+        use crate::native::chat::tests::Scratch;
+        let scratch = Scratch::new();
+        let (core, mut frames) = crate::native::fixture::with_pipe(&scratch.0);
+        let sid = tracked_group(&core);
+        let mut turn = work_turn(&core,&sid,"A");
+        turn.lease["stepId"] = json!("setup");
+        turn.lease["attemptId"] = json!("test");
+        let scheduled = case == "after" || (matches!(case,"auth"|"cancel") && method == "account/read");
+        if method == "thread/resume" || case == "recover" {
+            db(&core).unwrap().execute("UPDATE group_members SET external_thread_id='thread' WHERE id='A'",[]).unwrap();
+        }
+        let mut cfg = model::Config::load(&core,&sid,Some("A")).unwrap();
+        cfg.provider = json!({"kind":"codex","command":fake_executable(&scratch.0),"testAccountRead":true,
+            "shutdown_timeout_ms":if matches!(case,"forced-close"|"lost-terminal") { 300 } else { 5000 },
+            "startup_timeout_ms":match case { "timeout" => 1500, "backoff-timeout" => 2500, _ => 10000 }});
+        let verify_notices = scheduled || (case == "retry" && method == "account/read");
+        if verify_notices {
+            turn.lease["visibilitySeq"] = json!(1);
+            group::seed_external_jobs(&turn).await;
+            assert_eq!(group::pending_external_notices(&turn).await.len(),1);
+        }
+        let mut host = crate::group_execution::test_group_host(sid.clone(), "epoch".into());
+        let mut call = |method: &str, params: Value| {
+            let response = host(&json!({"method":method,"params":params}));
+            assert!(response["error"].is_null(), "{response}");
+            response["result"].clone()
+        };
+        let members: Vec<_> = group::roster(&db(&core).unwrap(), &sid).unwrap().iter()
+            .map(|m| json!({"id":m.id,"configRevision":m.revision})).collect();
+        let admit = |request: &str| json!({"groupId":sid,"requestId":request,
+            "clientSendId":if request == "request" { "task" } else { "later-task" },
+            "userSeq":1,"visibilitySeq":1,"rosterRevision":1,"members":members,
+            "mentionedIds":["A","B"],"parallel":true,"reactionsEnabled":true,"maxRounds":8});
+        let mut peer = Value::Null;
+        if scheduled {
+            call("admit",admit("request"));
+            let first = call("next",json!({}));
+            assert_eq!(first["dispatch"].as_array().unwrap().len(),2);
+            peer = first["dispatch"][1].clone();
+            assert_eq!(peer["memberId"],"B");
+            call("complete",json!({"lease":first["dispatch"][0],"status":"passed"}));
+            let mut chain = turn.state.chain.lock().await;
+            // B's private batch has already had a wake and must not leak to A.
+            chain.take_job_wake(&json!({"requestId":"request","memberId":"B"}),true).unwrap();
+            let wake = call("next",chain.pending_work(&core,&sid).unwrap());
+            assert_eq!(wake["dispatch"].as_array().unwrap().len(),1);
+            turn.lease = wake["dispatch"][0].clone();
+            assert_eq!(turn.lease["source"],"job-settled");
+            assert_eq!(turn.lease["memberId"],"A");
+            chain.take_job_wake(&turn.lease,true).unwrap();
+        }
+        drive_fake(&mut turn,&cfg,&mut frames,&scratch.0,method,case,verify_notices).await;
+        if scheduled {
+            let status = if case == "cancel" { "cancelled" } else { "failed" };
+            call("complete",json!({"lease":turn.lease,"status":status}));
+            let pending = turn.state.chain.lock().await.pending_work(&core,&sid).unwrap();
+            let busy = call("next",pending.clone());
+            assert_eq!(busy["dispatch"],json!([]),"{busy}");
+            assert_eq!(busy["rounds"],1);
+            call("complete",json!({"lease":peer,"status":"passed"}));
+            let end = call("next",pending);
+            assert_eq!(end["dispatch"],json!([]),"{end}");
+            assert_eq!(end["idle"],true,"{end}");
+            assert_eq!(end["rounds"],1);
+            turn.finish();
+            // Use a directed ordinary step for the new send. An explicit mention
+            // would require a group_react submission from the fake provider.
+            let mut next = admit("later");
+            next["mentionedIds"] = json!([]);
+            next["speakerId"] = json!("A");
+            next["reactionsEnabled"] = json!(false);
+            call("admit",next);
+            let lease = call("next",json!({}))["dispatch"][0].clone();
+            assert_eq!(lease["memberId"],"A");
+            assert_eq!(lease["mode"],"ordinary");
+            let mut later = Turn::begin(&core,&sid,lease).unwrap();
+            drive_fake(&mut later,&cfg,&mut frames,&scratch.0,"none","redeliver",true).await;
+            assert!(group::pending_external_notices(&turn).await.is_empty());
+            later.finish();
+        } else {
+            turn.finish();
+        }
+        forget(&sid);
+    }
+
+    async fn drive_fake(
+        turn: &mut Turn, cfg: &model::Config,
+        frames: &mut tokio::sync::mpsc::Receiver<crate::native::output::Frame>,
+        root: &std::path::Path, method: &str, case: &str, verify_notices: bool,
+    ) {
+        use crate::{execution::{Context, Executions}, pipe::HostFrame};
+        let core = &turn.core;
+        let live = group::RunningStep::register(core,&turn.sid,turn).unwrap().unwrap();
+        turn.running = Some(live.clone());
+        let mut meter = Meter::default();
+        let mut attempt = model::Attempt::default();
+        let defs = json!([]);
+        let (probe, mut entered) = tokio::sync::mpsc::unbounded_channel();
+        let backoff = matches!(case, "backoff" | "backoff-timeout");
+        let mut retry_at = None;
+        let worker = async {
+            let run = execute(&turn,&cfg,&mut meter,&mut attempt,"role",&defs);
+            if backoff { BACKOFF_PROBE.scope(probe, run).await } else { run.await }
+        };
+        tokio::pin!(worker);
+        let (tx,mut events) = tokio::sync::mpsc::channel(32);
+        let mut executions = Executions::new(Some(Context::for_test(&core.generation)),tx);
+        let mut starts = 0;
+        let mut reaped = 0;
+        let mut methods = Vec::new();
+        let cancel = || { turn.state.active.lock().unwrap()["A"].send_replace(true); };
+        let result = loop {
+            let bytes = tokio::select! {
+                Some(at) = entered.recv(), if backoff => {
+                    assert_eq!((starts, reaped), (1, 1));
+                    assert!(retry_at.replace(at).is_none());
+                    if case == "backoff" { cancel(); }
+                    continue;
+                }
+                result = &mut worker => break result,
+                frame = frames.recv() => frame.unwrap(),
+                response = events.recv() => {
+                    let HostFrame::ExecutionEvent { run, sequence, mut event, .. } = response.unwrap()
+                        else { panic!("unexpected host reply") };
+                    if case == "reap" && method == "handshake" && event["kind"] == "started" {
+                        event = json!({"kind":"diagnostic"});
+                    }
+                    if matches!(event["kind"].as_str(),Some("error"|"complete")) {
+                        reaped += 1;
+                        // No process may still hold the exclusive Windows handle at completion.
+                        let marker = root.join(format!("{case}-live-{reaped}"));
+                        let pid = std::fs::read_to_string(marker).unwrap();
+                        let pid = pid.trim().parse::<u32>().unwrap();
+                        assert_ne!(pid, 0);
+                        #[cfg(windows)]
+                        {
+                            use windows_sys::Win32::{Foundation::{CloseHandle, WAIT_OBJECT_0, ERROR_INVALID_PARAMETER},
+                                System::Threading::{OpenProcess, WaitForSingleObject}};
+                            // SYNCHRONIZE only. A reaped child may already have lost its PID.
+                            let process = unsafe { OpenProcess(0x0010_0000, 0, pid) };
+                            if process.is_null() {
+                                assert_eq!(std::io::Error::last_os_error().raw_os_error(), Some(ERROR_INVALID_PARAMETER as i32));
+                            } else {
+                                let state = unsafe { WaitForSingleObject(process, 0) };
+                                unsafe { CloseHandle(process); }
+                                assert_eq!(state, WAIT_OBJECT_0, "fixture {pid} still running");
+                            }
+                        }
+                        // Inject only after the real child exited. The worker must base its
+                        // decision on the evidence it receives, not on the test's PID check.
+                        if reaped == 1 {
+                            match case {
+                                "lost-terminal" => continue,
+                                "reap" | "auth-reap" | "refresh-blocked" | "cancel-reap" => {
+                                    if case == "cancel-reap" { cancel(); }
+                                    assert_eq!(event["kind"],"complete","{event}");
+                                    let code = if method == "account/read" {
+                                        "codex_job_terminate_failed"
+                                    } else {
+                                        "codex_job_reap_timeout"
+                                    };
+                                    event = json!({"kind":"error","code":code,"message":"fixture-private-host-body"});
+                                }
+                                "forced-close" => assert_eq!(event["code"],"codex_close_timeout","{event}"),
+                                _ => {}
+                            }
+                        }
+                    }
+                    core.event(json!({"generation":core.generation,"run":run,"sequence":sequence,"event":event}));
+                    continue;
+                }
+            };
+            let mut frame: Value = serde_json::from_slice(&bytes).unwrap();
+            if frame["kind"] != "execution.command" { continue; }
+            let action = required(&frame,"action").unwrap().to_owned();
+            let mut payload = frame["payload"].take();
+            if action == "start" {
+                assert_eq!(starts,reaped);
+                starts += 1;
+                let marker = root.join(format!("{case}-live-{starts}"));
+                let plan = json!({"case":case,"method":method,"attempt":starts,"marker":marker});
+                let env = &mut payload["arguments"]["environment"];
+                env["ALIASAGENT_TEST_PROGRAM"] = json!(std::env::current_exe().unwrap());
+                env["ALIASAGENT_FAKE_SETUP"] = json!(plan.to_string());
+                if method == "handshake" && case == "cancel" {
+                    let stop = turn.state.active.lock().unwrap()["A"].stop.clone();
+                    tokio::spawn(async move {
+                        while !marker.exists() {
+                            tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+                        }
+                        stop.send_replace(true);
+                    });
+                }
+            } else if action == "write" {
+                let msg = &payload["message"];
+                let name = required(msg,"method").unwrap();
+                methods.push(name.to_owned());
+                if name == method && case == "cancel" { cancel(); }
+                if name == "turn/start" && verify_notices {
+                    let input = msg["params"]["input"][0]["text"].as_str().unwrap();
+                    assert_eq!(input.matches("operator_killed").count(),1);
+                    assert!(!input.contains("other-secret"));
+                }
+                if name == "turn/start" && case == "recover" {
+                    assert!(msg["params"]["input"][0]["text"].as_str().unwrap().contains("历史边界"));
+                }
+            }
+            executions.command(core.generation.clone(),required(&frame,"run").unwrap().into(),action,payload).unwrap();
+        };
+        assert_eq!(starts,reaped,"{method} {case}");
+        if backoff {
+            assert!(tokio::time::Instant::now() < retry_at.expect("never entered backoff"));
+        }
+        if case == "timeout" && method != "handshake" {
+            assert!(methods.iter().any(|m| m == method), "timeout before {method}");
+        }
+        if verify_notices {
+            let expected = usize::from(matches!(case,"after"|"auth"|"cancel"));
+            assert_eq!(group::pending_external_notices(turn).await.len(),expected);
+            if !turn.cancelled() {
+                let mut unsent = vec![];
+                Delivery::load(turn,cfg,&model::Attempt::default(),&mut unsent).unwrap();
+                assert_eq!(unsent.len(),expected);
+            }
+            let mut b = turn.clone();
+            b.lease["memberId"] = json!("B");
+            b.lease["requestId"] = json!("request");
+            assert_eq!(group::pending_external_notices(&b).await.len(),1);
+        }
+        let retried = matches!(case,"retry"|"recover"|"refresh"|"forced-close");
+        assert_eq!(starts,if retried { 2 } else if case == "exhaust" { 3 } else { 1 });
+        let sent = methods.iter().filter(|v| *v=="turn/start").count();
+        assert_eq!(live.gateway_attempts() as usize, sent);
+        assert_eq!(sent,usize::from(retried || matches!(case,"after"|"redeliver")));
+        if retried || case == "redeliver" {
+            assert_eq!(result.unwrap().text,"ok");
+        } else {
+            let error = result.err().unwrap();
+            match case {
+                "reap" | "lost-terminal" | "refresh-blocked" | "auth-reap" | "cancel-reap" => {
+                    assert!(!is_transient_setup_error(&error));
+                    let data = error.data.as_ref().unwrap();
+                    let reason = match (case,method) {
+                        ("lost-terminal",_) => "host_drain_timeout",
+                        (_,"account/read") => "codex_job_terminate_failed",
+                        _ => "codex_job_reap_timeout",
+                    };
+                    assert_eq!(data["codexCleanupError"],reason,"{error:?}");
+                    assert!(!format!("{error:?}").contains("fixture-private"));
+                    match (case,method) {
+                        ("refresh-blocked",_) => assert!(error.message.contains("缺少 aliasagent 服务")),
+                        ("auth-reap",_) => assert_eq!(data["codexAuthFailed"],true),
+                        (_,"handshake") => assert!(error.message.contains("握手失败")),
+                        _ => {
+                            assert_eq!(data["codexRpcCode"],-32603);
+                            assert_eq!(data["codexMethod"],method);
+                            if case == "cancel-reap" {
+                                assert_eq!(error.message, "cancelled");
+                            } else {
+                                assert!(error.message.contains(reason));
+                            }
+                            if method == "mcpServerStatus/list" {
+                                assert_eq!(data["directoryIncomplete"],true);
+                            }
+                        }
+                    }
+                }
+                "auth" => assert_eq!(error.data.unwrap()["codexAuthFailed"],true),
+                "cancel"|"backoff" => assert_eq!(error.message,"cancelled"),
+                "timeout" | "backoff-timeout" => assert!(error.message.contains("超时")),
+                "exit" => assert!(error.message.contains("退出码 17")),
+                _ => assert_eq!(error.data.unwrap()["codexRpcCode"],-32603),
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn fake_app_server_setup() {
+        if let Ok(plan) = std::env::var("ALIASAGENT_FAKE_SETUP") {
+            fake_child(&serde_json::from_str(&plan).unwrap());
+            return;
+        }
+        let methods = ["account/read","thread/resume","thread/start","mcpServerStatus/list"];
+        let mut cases = vec![("account/read","exhaust"),("account/read","recover"),
+            ("account/read","exit"),("account/read","backoff"),("turn/start","after"),
+            ("handshake","cancel"),("handshake","timeout"),("account/read","backoff-timeout"),
+            ("handshake","reap"),("account/read","auth-reap"),("account/read","forced-close"),
+            ("thread/start","lost-terminal"),("mcpServerStatus/list","refresh-blocked"),
+            ("mcpServerStatus/list","refresh"),("thread/start","cancel-reap")];
+        for method in methods {
+            for case in ["retry","auth","cancel","timeout","reap"] { cases.push((method,case)); }
+        }
+        for (method,case) in cases {
+            eprintln!("fake app-server {method} {case}");
+            tokio::time::timeout(std::time::Duration::from_secs(25),fake_setup_case(method,case)).await.unwrap();
+        }
+    }
+
+    #[test]
+    fn transient_setup_classification() {
+        for message in ["Codex 启动前退出","Codex App Server 已退出"] {
+            assert!(is_transient_setup_error(&failed(message)));
+        }
+        for message in ["cancelled","Codex thread missing","login_required","Codex App Server 退出，退出码 1"] {
+            assert!(!is_transient_setup_error(&failed(message)));
+        }
+        for data in [json!({"codexRpcCode":-32603,"codexAuthFailed":true}),
+            json!({"codexRpcCode":-32603,"modelListUnsupported":true}),json!({"codexRpcCode":-32602})] {
+            assert!(!is_transient_setup_error(&failed("rejected").with_data(data)));
+        }
     }
 
     #[tokio::test]
@@ -1214,6 +1715,7 @@ mod tests {
                     &mut Meter::default(),
                     &mut model::Attempt::default(),
                     delivery,
+                    vec![],
                     (Runner::Codex(server), guard, opened),
                 )
                 .await

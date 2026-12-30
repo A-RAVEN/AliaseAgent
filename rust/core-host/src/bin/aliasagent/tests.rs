@@ -83,6 +83,10 @@ fn offline_discovery_matches_the_frozen_public_contract() {
     }
     assert_eq!(skip["paramsExample"].as_object().unwrap().len(), 3);
     assert_eq!(skip["resultExample"]["skipped"], true);
+    let kill = catalog.iter().find(|m| m["method"] == "group.job.kill").unwrap();
+    assert_eq!(kill["required"], json!(["groupId", "jobId"]));
+    assert_eq!(kill["parameters"]["memberId"], "string");
+    assert_eq!(kill["resultExample"]["killing"], true);
     // Independent v1 wire contract frozen before retiring the previous runtime.
     let mut expected = include_str!("../../../tests/fixtures/public_methods_v1.txt")
         .lines()
@@ -1070,6 +1074,7 @@ fn dev_group_status_report_diagnostics_and_resolve_hint() {
     let chain = json!({
         "groupId": "g1", "status": "running", "rounds": 2, "triggerSeq": 9,
         "stopReason": null, "error": null, "runningMemberIds": ["m-coder"],
+        "backgroundJobs": [{"jobId":"j","kind":"command","silentMs":500,"canKill":true}],
         "runningSteps": [{
             "stepId": "S-live", "attemptId": "A-live", "memberId": "m-coder",
             "memberName": "编码员", "correctionsUsed": 2, "gatewayAttempts": 3,
@@ -1145,6 +1150,7 @@ fn dev_group_status_report_diagnostics_and_resolve_hint() {
         "成员未按约定提交本轮回复"
     );
     assert_eq!(report["runningSteps"], chain["runningSteps"]);
+    assert_eq!(report["backgroundJobs"], chain["backgroundJobs"]);
     let old_step = json!({"stepId":"S-old","attemptId":"A-old","gatewayAttempts":1});
     let old = dev_group::build_status_report(&dev_group::StatusReportInput {
         group: "g1",
@@ -1168,6 +1174,7 @@ fn dev_group_status_report_diagnostics_and_resolve_hint() {
         task: None,
     });
     assert_eq!(legacy["runningSteps"], json!([]));
+    assert_eq!(legacy["backgroundJobs"], json!([]));
     assert_eq!(report["pendingDirectOperations"], json!(["W-direct"]));
     assert_eq!(report["requestedRequestId"], "ck-1");
     assert_eq!(report["delegation"]["clientSendId"], "send-1");
@@ -1596,6 +1603,8 @@ fn usage_documents_only_the_pure_cli_surface() {
         "participant read | post | delegate | receipt | events",
         "runningSteps",
         "group.step.skip",
+        "backgroundJobs",
+        "group.job.kill",
     ] {
         assert!(text.contains(kept), "usage() 缺少「{kept}」");
     }

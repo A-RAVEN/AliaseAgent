@@ -774,6 +774,32 @@ async fn unclaimed_prompt_uses_committed_open_work_and_a_fresh_owner_step() {
 }
 
 #[tokio::test]
+async fn work_multiplayer_self_claim_notice_only_for_open_owner_publish() {
+    let scratch = Scratch::new();
+    let (core, _frames) = with_events(&scratch);
+    let sid = tracked_group(&core);
+    let mut owner = work_turn(&core, &sid, "A");
+    owner.lease["stepId"] = json!("planning");
+    let first = work_call(&owner,"plan",publish_input("plan")).unwrap();
+    assert!(work::step_notices(&owner).unwrap().is_empty());
+    owner.lease["mode"] = json!("owner");
+    assert!(work::step_notices(&owner).unwrap().join("").contains("剩余轮次预算"));
+    assert_eq!(work_call(&owner,"early",json!({"action":"claim","id":first[0]["id"]})).unwrap_err().message,"work_turn_conflict");
+    let cfg = model::Config::load(&core, &sid, Some("A")).unwrap();
+    let (mut system, mut defs) = cfg.surface(&owner);
+    work::configure(&owner, &mut system, &mut defs).unwrap();
+    work::surface(&mut owner, &cfg, &mut system, &mut defs).unwrap();
+    assert!(defs.to_string().contains("inviteMember"));
+    let second = work_call(&owner,"assign",json!({"action":"publish","tasks":[{"title":"read","inviteMember":"B"}]})).unwrap();
+    assert!(work::step_notices(&owner).unwrap().is_empty());
+    work_call(&owner,"withdraw",json!({"action":"withdraw","id":second[0]["id"]})).unwrap();
+    assert_eq!(work::step_notices(&owner).unwrap().len(),1);
+    work_call(&owner,"withdraw-first",json!({"action":"withdraw","id":first[0]["id"]})).unwrap();
+    assert!(work::step_notices(&owner).unwrap().is_empty());
+    owner.finish();
+}
+
+#[tokio::test]
 async fn work_owner_can_publish_repeatedly_even_after_a_denied_claim() {
     let scratch = Scratch::new();
     let (core, _frames) = with_events(&scratch);

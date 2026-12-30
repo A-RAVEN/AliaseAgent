@@ -5,8 +5,8 @@ use super::*;
 pub(super) struct Offer {
     id: String,
     seq: u64,
-    previous: Option<String>,
-    invited: Option<String>,
+    pub(super) previous: Option<String>,
+    pub(super) invited: Option<String>,
     #[serde(default, rename = "publishedHere")]
     pub(super) published_here: bool,
     #[serde(default)]

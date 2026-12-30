@@ -6,9 +6,9 @@
 
 | 表 | 编号 | 内容 |
 | --- | --- | --- |
-| [核心与协作](core.md) | CORE-C01 起 | 运行环境、配置、CLI、网关、群、派工、外部、压缩、存储和恢复；阶段 O1 新增 CORE-O1-01–03；阶段 O2 新增 CORE-O2-01–04、10–30；阶段 P1 新增 CORE-P1-01–06；阶段 P2 新增 CORE-P2-01–05 |
+| [核心与协作](core.md) | CORE-C01 起 | 运行环境、配置、CLI、网关、群、派工、外部、压缩、存储和恢复；阶段 O1 新增 CORE-O1-01–03；阶段 O2 新增 CORE-O2-01–04、10–30；阶段 P1 新增 CORE-P1-01–06；阶段 P2 新增 CORE-P2-01–05；阶段 Q2 新增 CORE-Q2-01–04 |
 | [工具与媒体](tools.md) | TOOLS-TO-01 等 | 工具、每种动作、动态 MCP、浏览器、搜索、作业、媒体与产物 |
-| [界面与平台](ui.md) | UI-L01 等 | 桌面、Web、客户端、管理、移动、部署、恢复和诊断；阶段 O1 新增 UI-O1-01–03；阶段 O2 新增 UI-O2-01–02、08–09；阶段 P1 新增 UI-P1-01–03；阶段 P2 新增 UI-P2-01–02 |
+| [界面与平台](ui.md) | UI-L01 等 | 桌面、Web、客户端、管理、移动、部署、恢复和诊断；阶段 O1 新增 UI-O1-01–03；阶段 O2 新增 UI-O2-01–02、08–09；阶段 P1 新增 UI-P1-01–03；阶段 P2 新增 UI-P2-01–02；阶段 Q2 新增 UI-Q2-01–02 |
 | [规格场景](specs.md) | S-场景标识.判据版本 | 按能力逐条查操作及判据，含主规格和未归档增量。相同场景合并，变体逐条核对 |
 | [历史来源](history.md) | HISTORY-H001 起 | 已知旧用例、真实验收、历史缺陷及被替代版本。每项对应当前用例或列明差异，不把历史研究当产品功能 |
 
@@ -88,6 +88,21 @@
 注意事项：默认群策略下 `read_file`、`list_dir`、`glob_file`、`grep_file`、`get_current_time` 免认领，群策略可收紧，修改文件与执行命令需工作授权；自动响应以开启并行、开启自发反应、前序群主路由完成且群主空闲为前提；SSE 仅在有效工具名集合变化时推送；方案 A 下 `tools/list` 只做配置宣告，执行权一律以服务端实时 `offered()` 硬校验为准（含单聊原绑定、群聊原绑定同名 MCP 重连的 binding+generation 来源核对），单聊不追加待认领标注或群控制工具；`action="create"` 仅用于桌面本机定位（移动端被拒），导航守卫会保护素材库草稿（含未添加的标签输入）与建群/添加成员里的嵌套表单。
 
 本变更新旧场景编号映射（标题变化，两版判据均保留在生成页）：`S-bf1a6dd065a96ce4.a0fbb0365cae2596`（「wave 屏障——群主等代表说完再总结」，主规格）→ `S-ee6d0b90c75001e6.d5f227f519a4f245`（「wave 屏障——同请求内群主等本波代表说完再总结」，本变更 MODIFIED）。旧版保留在 [cases/agent-group-chat.md](cases/agent-group-chat.md)，旧反例不得删除或改写；同需求其余场景标题未变，仅按新正文追加判据版本。
+
+## 阶段 Q2（外部瞬时重试、群主自领续轮与后台作业控制）新增用例
+
+本次变更（`harden-external-retries-owner-self-claim-and-background-jobs`）在操作表新增 6 条稳定编号（核心 4 条、界面 2 条），规格场景由 `python scripts/sync_regression_cases.py` 同步（新增 3 个群聊场景与 1 条 CLI 场景，其余 17 条群主路由场景追加了新判据版本；未发生场景标题变化，因此无旧新编号映射）。
+
+| 编号 | 表 | 覆盖 |
+| --- | --- | --- |
+| CORE-Q2-01 | [core.md](core.md) | 多人群群主无邀发布后自动安排全新 `stepId` 自领续轮、次轮不循环、同轮 `work_turn_conflict` 不变、`maxRounds` 截停与动态尾部提示口径 |
+| CORE-Q2-02 | [core.md](core.md) | 并发双成员群 `backgroundJobs` 实时无正文可见（`dev-group status`/`group.chain`/`group.task.get`）+ 本机 `group.job.kill` 单作业精准终止（`killing`/`alreadyKilling`、`operator_killed`、`terminal` 清除） |
+| CORE-Q2-03 | [core.md](core.md) | `group.job.kill` 拒绝边界（视频/取消/终态/未知/`memberId` 不匹配/归档群/配对移动端）、移动端 `canKill = false`（完整与紧凑通知）、外部成员本人 `job-settled` 私有通知隔离与老核心兼容 |
+| CORE-Q2-04 | [core.md](core.md) | Codex 投递前瞬时 `-32603` 有界重试与鉴权优先拦截、`Server::open` 失败先 `close()`、`pages()` 合并 `directoryIncomplete`、`turn/start` 后零重试与取消/超时子进程已退出（真实路径需已获准 `signedIn`，否则记受阻；工程路径用 fake app-server 生产调用链单测） |
+| UI-Q2-01 | [ui.md](ui.md) | 桌面端折叠与展开过程行都直接展示在途后台作业（成员/类型/已耗时/已静默）、仅桌面端「停止命令」按 `jobId` 防重入、移动端不渲染按钮 |
+| UI-Q2-02 | [ui.md](ui.md) | 过程行与兜底状态条跨页共享防重入、同一作业不重复展示、停止失败只提示一次、`backgroundJobs` 为空时文案与既有版本一字不差与 `tokens.test.ts` 零违规 |
+
+注意事项：`backgroundJobs`、`group.job.progress` 与 Web 界面都不得包含命令文本、参数、路径或输出正文；`OperatorKill` 不得覆盖整链 `Cancel`，自然 `done`/`failed` 不得改写为 `killed`/`operator_killed`；本次不得引入 `aliasagent mcp-server`；真实 Codex 路径以 `codex.auth.status` 核对已获准登录态为前提，未获确认时只记受阻与影响，不安排登录或真机任务。
 
 ## 执行顺序
 

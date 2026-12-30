@@ -465,6 +465,24 @@ fn missing_thread(error: &Value) -> bool {
         || text.starts_with("thread does not exist")
 }
 
+async fn startup_wait<T>(
+    stop: &mut Option<watch::Receiver<bool>>,
+    deadline: tokio::time::Instant,
+    operation: impl std::future::Future<Output = Result<T, RpcError>>,
+) -> Result<T, RpcError> {
+    tokio::select! { biased;
+        _ = async {
+            if let Some(rx) = stop {
+                if !*rx.borrow() { let _ = rx.changed().await; }
+            } else {
+                std::future::pending::<()>().await;
+            }
+        } => Err(failed("cancelled")),
+        _ = tokio::time::sleep_until(deadline) => Err(failed("Codex 启动超时")),
+        result = operation => result,
+    }
+}
+
 impl Server {
     pub(super) fn verify_location(&self, thread: &Value, fresh: bool) -> Result<(), RpcError> {
         if self.trusted {
@@ -479,7 +497,18 @@ impl Server {
         workspace: &Path,
         identity: Option<(&str, &str)>,
     ) -> Result<Self, RpcError> {
-        Self::launch(core, provider, workspace, identity, None, false).await
+        Self::launch(core, provider, workspace, identity, None, false, None).await
+    }
+
+    pub(super) fn startup_budget(provider: &Value) -> Duration {
+        Duration::from_millis(provider["startup_timeout_ms"].as_u64()
+            .filter(|v| (1000..=600000).contains(v)).unwrap_or(60000))
+    }
+
+    pub(super) async fn open_for_turn(
+        turn: &Turn, cfg: &model::Config, identity: (&str, &str), deadline: tokio::time::Instant,
+    ) -> Result<Self, RpcError> {
+        Self::launch(&turn.core, &cfg.provider, &cfg.workspace, Some(identity), None, false, Some((turn, deadline))).await
     }
 
     pub(super) async fn archive_reader(
@@ -487,7 +516,7 @@ impl Server {
         provider: &Value,
         source: &migration::Migration,
     ) -> Result<Self, RpcError> {
-        Self::launch(core, provider, &core.root, None, Some(source), false).await
+        Self::launch(core, provider, &core.root, None, Some(source), false, None).await
     }
 
     pub(super) async fn account(core: &Core) -> Result<Self, RpcError> {
@@ -497,7 +526,7 @@ impl Server {
         let official = official_codex();
         let exe =
             official.ok_or_else(|| failed("未发现可核验的官方 Codex 安装，请安装或更新桌面版"))?;
-        Self::launch(core, &json!({"command":exe}), &core.root, None, None, true).await
+        Self::launch(core, &json!({"command":exe}), &core.root, None, None, true, None).await
     }
 
     async fn launch(
@@ -507,17 +536,18 @@ impl Server {
         identity: Option<(&str, &str)>,
         archive: Option<&migration::Migration>,
         manage: bool,
+        setup: Option<(&Turn, tokio::time::Instant)>,
     ) -> Result<Self, RpcError> {
-        let start = provider["startup_timeout_ms"]
-            .as_u64()
-            .filter(|v| (1000..=600000).contains(v))
-            .unwrap_or(60000);
+        let startup = Self::startup_budget(provider);
+        let start = startup.as_millis() as u64;
         let shutdown = provider["shutdown_timeout_ms"]
             .as_u64()
             .filter(|v| (100..=60000).contains(v))
             .unwrap_or(5000);
-        let startup = Duration::from_millis(start);
-        timeout(startup,async {
+        let deadline = setup.map(|(_, deadline)| deadline)
+            .unwrap_or_else(|| tokio::time::Instant::now() + startup);
+        let mut stop = setup.map(|(turn, _)| turn.stop.clone());
+        let prepare = async {
             let lease = if manage { None } else { Some(core.codex_auth.usage.clone().try_read_owned().map_err(|_|failed("Codex 正在变更登录，请稍后再试"))?) };
             let (mut arguments,mut environment)=settings(core,identity)?;
             if manage {
@@ -548,25 +578,59 @@ impl Server {
                     arguments.extend(["-c".to_owned(),setting.to_owned()]);
                 }
             }
-            let mut run=core.start("codex.appServer",json!({"executable":executable,"workspace":workspace,"arguments":arguments,
+            // Discovery can finish on the same poll as cancellation or the deadline.
+            if let Some((turn, _)) = setup { turn.check()?; }
+            if tokio::time::Instant::now() >= deadline { return Err(failed("Codex 启动超时")); }
+            let run=core.start("codex.appServer",json!({"executable":executable,"workspace":workspace,"arguments":arguments,
                 "environment":environment,"inheritEnvironment":inherit,"accountManagement":manage,"archiveThread":archive.map(|m|&m.id),"startupTimeoutMs":start,"shutdownTimeoutMs":shutdown}))?;
-            let event=run.next().await?.ok_or_else(||failed("Codex 启动前退出"))?;
-            if event["kind"]!="started"{return Err(failed("Codex 握手失败"))}
+            Ok::<_,RpcError>(Self{run,trusted,_lease:lease,home:PathBuf::from(&environment["CODEX_HOME"]),migration:None,serial:0,buffered:VecDeque::new(),history:None,chunks:vec![],shutdown:Duration::from_millis(shutdown),startup})
+        };
+        let mut server = startup_wait(&mut stop, deadline, prepare).await?;
+        // Keep ownership outside the cancellable future, including during the handshake.
+        let initialized = startup_wait(&mut stop, deadline, async {
+            let event = server.run.next().await?.ok_or_else(||failed("Codex 启动前退出"))?;
+            if event["kind"] != "started" { return Err(failed("Codex 握手失败")); }
             eprintln!("[native] codex initialized pid={}",event["pid"]);
-            let mut server=Self{run,trusted,_lease:lease,home:PathBuf::from(&environment["CODEX_HOME"]),migration:None,serial:0,buffered:VecDeque::new(),history:None,chunks:vec![],shutdown:Duration::from_millis(shutdown),startup};
-            if trusted && archive.is_none() && identity.is_some() {
-                let account=server.request("account/read",json!({"refreshToken":false})).await?;
-                if let Err(error)=login_required(&account){
-                    server.close().await;
-                    return Err(error);
-                }
+            let check_account = server.trusted || (cfg!(test) && provider["testAccountRead"] == true);
+            if check_account && archive.is_none() && identity.is_some() {
+                let account = server.request("account/read",json!({"refreshToken":false})).await?;
+                login_required(&account)?;
             }
-            Ok(server)
-        }).await.map_err(|_|failed("Codex 启动超时"))?
+            Ok(())
+        }).await;
+        if let Err(error) = initialized {
+            return Err(server.close_after_setup_error(error).await);
+        }
+        Ok(server)
     }
 
-    pub async fn close(mut self) {
-        finish_output(&mut self.run,&mut self.history,self.shutdown,true).await;
+    async fn finish(mut self) -> Result<(), String> {
+        finish_output(&mut self.run, &mut self.history, self.shutdown, true).await
+    }
+
+    pub async fn close(self) {
+        let _ = self.finish().await;
+    }
+
+    pub(super) async fn close_after_setup_error(self, mut error: RpcError) -> RpcError {
+        let Err(code) = self.finish().await else { return error };
+        // codex_execution returns these outcomes only after cleanup and wait
+        // succeeded. A close during initialize is itself a pre-init command.
+        let reason = match code.as_str() {
+            "codex_close_timeout" | "codex_command_before_initialize" => return error,
+            "codex_job_terminate_failed" | "codex_job_reap_timeout" | "codex_job_setup_failed"
+            | "codex_job_process_handle_failed" | "codex_job_query_failed" | "codex_job_members_limit"
+            | "codex_reap_timeout" | "codex_wait_failed" | "codex_stdout_drain_timeout"
+            | "host_drain_timeout" | "host_drain_failed" | "host_terminal_missing" => code.as_str(),
+            _ => "host_error",
+        };
+        // Retain RPC metadata and never include raw host output in diagnostics.
+        let mut data = error.data.take().filter(Value::is_object).unwrap_or_else(|| json!({}));
+        data["codexCleanupError"] = json!(reason);
+        if error.message != "cancelled" && data["codexAuthFailed"] != true && error.message != code {
+            error.message.push_str(&format!("（未确认 Codex 进程回收：{reason}）"));
+        }
+        error.with_data(data)
     }
 
     async fn read(&mut self) -> RpcResult {
@@ -668,16 +732,18 @@ impl Server {
                 let mut msg = self.read().await?;
                 if msg["id"] == id {
                     if !msg["result"].is_object() {
-                        if method == "account/read" &&
-                            (msg["error"]["code"] == 401 || msg["error"]["data"]["codexErrorInfo"] == "unauthorized") {
-                            return Err(failed("Codex 授权已失效，请重新登录"));
-                        }
-                        if matches!(method, "model/list" | "mcpServerStatus/list")
-                            && (matches!(msg["error"]["code"].as_i64(), Some(401 | 403))
-                                || msg["error"]["data"]["codexErrorInfo"] == "unauthorized")
+                        let code = msg["error"]["code"].as_i64();
+                        let info = &msg["error"]["data"]["codexErrorInfo"];
+                        if matches!(code, Some(401 | 403)) || info == "unauthorized" || info == "login_required"
+                            || msg["error"]["message"] == "login_required"
                         {
-                            return Err(failed("当前授权无法读取 Codex 目录，已停止刷新")
-                                .with_data(json!({"directoryIncomplete":true})));
+                            if matches!(method, "model/list" | "mcpServerStatus/list") {
+                                return Err(failed("当前授权无法读取 Codex 目录，已停止刷新")
+                                    .with_data(json!({"directoryIncomplete":true,"codexAuthFailed":true})));
+                            }
+                            let mut data = json!({"codexAuthFailed":true});
+                            if method != "account/read" { data["codexMethod"] = json!(method); }
+                            return Err(failed("Codex 授权已失效，请重新登录").with_data(data));
                         }
                         if method == "model/list" && msg["error"]["code"] == -32601 {
                             return Err(failed("当前 Codex 不支持 model/list")
@@ -688,8 +754,8 @@ impl Server {
                         }
                         return Err(failed(format!(
                             "Codex {method} rejected (code={})",
-                            msg["error"]["code"].as_i64().unwrap_or_default()
-                        )));
+                            code.unwrap_or_default()
+                        )).with_data(json!({"codexRpcCode":code,"codexMethod":method})));
                     }
                     return Ok(msg["result"].take());
                 }
@@ -723,7 +789,11 @@ impl Server {
         let mut seen = HashSet::new();
         // Only an explicit method-not-found on the first model/list request
         // allows legacy cache fallback. Even a first-page stall is a failed refresh.
-        let incomplete = |e: RpcError| e.with_data(json!({"directoryIncomplete":true}));
+        let incomplete = |mut e: RpcError| {
+            let mut data = e.data.take().filter(Value::is_object).unwrap_or_else(|| json!({}));
+            data["directoryIncomplete"] = json!(true);
+            e.with_data(data)
+        };
         loop {
             let mut page = self.request(method, params.clone()).await.map_err(|e| {
                 if seen.is_empty() && method == "model/list"
@@ -778,6 +848,50 @@ impl Server {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn setup_close_requires_host_evidence_even_after_next_returns_none() {
+        let fixture = crate::native::chat::tests::SingleDisplay::new().await;
+        for (event, expected) in [
+            (json!({"kind":"complete"}), Value::Null),
+            (json!({"kind":"error","code":"codex_job_reap_timeout"}), json!("codex_job_reap_timeout")),
+            (Value::Null, json!("host_terminal_missing")),
+        ] {
+            let mut core = fixture.turn.core.clone();
+            let (tx, mut rx) = tokio::sync::mpsc::channel(24);
+            core.tx = tx;
+            let mut server = Server::protocol_test(&core);
+            let started: Value = serde_json::from_slice(&rx.recv().await.unwrap()).unwrap();
+            if event.is_null() {
+                server.run.cancel();
+            } else {
+                core.event(json!({"generation":core.generation,"run":started["run"],
+                    "sequence":1,"event":event}));
+            }
+            let error = server.read().await.unwrap_err();
+            assert!(server.run.next().await.unwrap().is_none());
+            let error = server.close_after_setup_error(error).await;
+            assert_eq!(is_transient_setup_error(&error), expected.is_null());
+            assert_eq!(error.data.unwrap_or(Value::Null)["codexCleanupError"], expected);
+        }
+    }
+
+    #[tokio::test]
+    async fn forced_cleanup_still_fails_exchange_tail_audit() {
+        let fixture = crate::native::chat::tests::SingleDisplay::new().await;
+        let mut core = fixture.turn.core.clone();
+        let (tx, mut rx) = tokio::sync::mpsc::channel(24);
+        core.tx = tx;
+        let mut server = Server::protocol_test(&core);
+        let history = ExchangeHistory::new(&fixture.turn, "thread", 1, false);
+        let failed = history.tail_failed.clone();
+        server.history = Some(history);
+        let started: Value = serde_json::from_slice(&rx.recv().await.unwrap()).unwrap();
+        core.event(json!({"generation":core.generation,"run":started["run"],
+            "sequence":1,"event":{"kind":"error","code":"codex_close_timeout"}}));
+        server.close().await;
+        assert!(failed.load(std::sync::atomic::Ordering::Acquire));
+    }
 
     #[tokio::test]
     async fn failed_turn_write_does_not_count() {

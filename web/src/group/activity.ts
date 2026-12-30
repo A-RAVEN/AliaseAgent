@@ -1,6 +1,7 @@
 import type { WorkEvent } from './WorkEvents';
 import type { GroupTimelineItem } from './model';
 import type { RunningStep } from '../protocol';
+import { readBackgroundJob, type BackgroundJob } from '../protocol';
 
 export const activityStatusText = {
   executing: '执行中',
@@ -260,6 +261,83 @@ export function orphanRunningSteps(
   showInProcessRow: ReadonlySet<string>,
 ): RunningStep[] {
   return steps.filter((step) => !step.clientSendId || !showInProcessRow.has(step.clientSendId));
+}
+
+/**
+ * 同 `jobId` 两份后台作业快照的合并（阶段 Q2 / 审查 9971 P2）：
+ *   - `progressSeq` 更高的一方权威接管全部字段（请求期间的快照也能生效）；
+ *   - 同序号只允许**撤销** `canKill`（true → false），其余字段一律取先到的本地记录，
+ *     所以同序或更旧的迟到包都不能把已撤销的「停止命令」按钮恢复；
+ *   - 更低序号一律丢弃（迟到旧包不回退新状态）。
+ */
+function mergeBackgroundJob(prior: BackgroundJob, job: BackgroundJob): BackgroundJob {
+  if (job.progressSeq > prior.progressSeq) return job;
+  if (job.progressSeq < prior.progressSeq) return prior;
+  if (prior.canKill && !job.canKill) return { ...prior, canKill: false };
+  return prior;
+}
+
+/**
+ * 后台作业的单调合并（阶段 Q2 / D3）：按 `jobId` 应用 `progressSeq` 规则（见
+ * `mergeBackgroundJob`）；终态清除事件不走这里（由 `App.tsx` 立即移除并记入失效集）。
+ */
+export function mergeBackgroundJobs(
+  previous: BackgroundJob[],
+  incoming: readonly unknown[] = [],
+): BackgroundJob[] {
+  const next = new Map(previous.map((job) => [job.jobId, job]));
+  for (const value of incoming) {
+    const job = readBackgroundJob(value);
+    if (!job || job.terminal) continue;
+    const prior = next.get(job.jobId);
+    next.set(job.jobId, prior ? mergeBackgroundJob(prior, job) : job);
+  }
+  return [...next.values()];
+}
+
+/** 该后台作业事件是否真的推进了进度（用于快照缺项保护与失效集判定）。 */
+export function backgroundJobAdvanced(prior: BackgroundJob, next: BackgroundJob): boolean {
+  return next.progressSeq > prior.progressSeq
+    || next.stdoutBytes > prior.stdoutBytes
+    || next.stderrBytes > prior.stderrBytes
+    || next.lastOutputAt > prior.lastOutputAt;
+}
+
+/**
+ * `group.chain` 快照与本地实时后台作业的协调（阶段 Q2 / D3 / 审查 9971 P2）：
+ *   - 同一 `jobId` 一律按 `progressSeq` 合并（快照序号更高就生效；同序只撤销
+ *     `canKill`；更旧的不覆盖本地）；
+ *   - `fresh`（请求期间被实时事件推进过的作业）只用于**缺项保护**：权威快照里没有它时
+ *     也不得清除，绝不因它丢弃快照里更新的同一作业；
+ *   - `partial`（老核心缺 `backgroundJobs` 字段，或快照含不可信项）只做正向增量合并。
+ */
+export function reconcileBackgroundJobs(
+  snapshot: readonly unknown[] | undefined,
+  local: readonly BackgroundJob[],
+  fresh: ReadonlySet<string>,
+  partial = false,
+): BackgroundJob[] {
+  const incoming = (snapshot ?? []).map(readBackgroundJob)
+    .filter((job): job is BackgroundJob => !!job && !job.terminal);
+  const merged = mergeBackgroundJobs([...local], incoming);
+  if (partial) return merged;
+  const inSnapshot = new Set(incoming.map((job) => job.jobId));
+  return merged.filter((job) => fresh.has(job.jobId) || inSnapshot.has(job.jobId));
+}
+
+/** 某个 `clientSendId` 的全部在途后台作业（同一发送可并行多名成员）。 */
+export function backgroundJobsOfSend(
+  jobs: readonly BackgroundJob[], clientSendId: string,
+): BackgroundJob[] {
+  return jobs.filter((job) => job.clientSendId === clientSendId);
+}
+
+/** 未落在当前分页且没有对应过程行的在途后台作业（用可见兑底状态条展示）。 */
+export function orphanBackgroundJobs(
+  jobs: readonly BackgroundJob[],
+  showInProcessRow: ReadonlySet<string>,
+): BackgroundJob[] {
+  return jobs.filter((job) => !job.clientSendId || !showInProcessRow.has(job.clientSendId));
 }
 
 export type WorkRecord = WorkEvent & {

@@ -1226,6 +1226,90 @@ export interface RunningStep {
   lastActivityAt?: number;
 }
 
+/**
+ * 在途后台作业的无正文公共元数据（change
+ * `harden-external-retries-owner-self-claim-and-background-jobs` 阶段 Q2 / D3）。
+ *
+ * 来源：`group.job.progress` 通知的 `data`（单作业对象，终态清除事件另带
+ * `terminal: true`）、`group.chain.backgroundJobs`、`group.task.get.backgroundJobs` 与
+ * `dev-group status.backgroundJobs`。字段恒为标识、计数与时间戳，严禁携带命令文本、
+ * 参数、路径或输出正文；配对移动端连接统一收到 `canKill: false`（不渲染点击必被拒的按钮）。
+ */
+export interface BackgroundJob {
+  groupId?: string;
+  clientSendId?: string | null;
+  jobId: string;
+  /** 作业类型：`command`（后台命令）或 `video`（后台视频生成监听）。 */
+  kind: string;
+  memberId: string;
+  memberName: string;
+  /** 命令启动时刻核心时钟的毫秒时间戳（耗时以它为准，防时钟回拨）。 */
+  startedAt: number;
+  elapsedMs: number;
+  /** 最近一次输出增长时核心时钟的毫秒时间戳（静默时长以它为准）。 */
+  lastOutputAt: number;
+  silentMs: number;
+  stdoutBytes: number;
+  stderrBytes: number;
+  /** 单调递增进度序号：同 `jobId` 内以它判定权威先后。 */
+  progressSeq: number;
+  /** 本机可停止；配对移动端恒为 false。 */
+  canKill: boolean;
+  /** 仅终态清除事件携带：true = 该作业已退出，界面立即移除。 */
+  terminal?: boolean;
+}
+
+/** `group.job.kill` 的结果（仅本机控制；在途重复提交幂等）。 */
+export interface GroupJobKillResult {
+  ok: true;
+  killing?: true;
+  alreadyKilling?: true;
+  jobId: string;
+  memberId: string;
+}
+
+/**
+ * 单个后台作业的解析（阶段 Q2 / D3）：缺标识或非对象直接丢弃（不伪造进度）。
+ * 数值字段只接受非负安全整数，其余一律收敛为 0；`canKill` 必须是显式 `true`。
+ */
+export function readBackgroundJob(value: unknown): BackgroundJob | null {
+  if (!value || typeof value !== 'object') return null;
+  const raw = value as Partial<BackgroundJob>;
+  if (typeof raw.jobId !== 'string' || raw.jobId.length === 0) return null;
+  if (typeof raw.memberId !== 'string' || raw.memberId.length === 0) return null;
+  if (typeof raw.kind !== 'string' || raw.kind.length === 0) return null;
+  if (typeof raw.startedAt !== 'number' || !Number.isFinite(raw.startedAt)) return null;
+  const count = (item: unknown) =>
+    typeof item === 'number' && Number.isSafeInteger(item) && item >= 0 ? item : 0;
+  const stamp = (item: unknown, fallback: number) =>
+    typeof item === 'number' && Number.isFinite(item) ? item : fallback;
+  return {
+    groupId: typeof raw.groupId === 'string' ? raw.groupId : undefined,
+    clientSendId: typeof raw.clientSendId === 'string' ? raw.clientSendId : null,
+    jobId: raw.jobId,
+    kind: raw.kind,
+    memberId: raw.memberId,
+    memberName: typeof raw.memberName === 'string' && raw.memberName ? raw.memberName : raw.memberId,
+    startedAt: raw.startedAt,
+    elapsedMs: count(raw.elapsedMs),
+    lastOutputAt: stamp(raw.lastOutputAt, raw.startedAt),
+    silentMs: count(raw.silentMs),
+    stdoutBytes: count(raw.stdoutBytes),
+    stderrBytes: count(raw.stderrBytes),
+    progressSeq: count(raw.progressSeq),
+    canKill: raw.canKill === true,
+    ...(raw.terminal === true ? { terminal: true } : {}),
+  };
+}
+
+/** `group.chain`/`group.task.get` 的 `backgroundJobs` 数组解析（缺字段或老核心回退 `[]`）。 */
+export function readBackgroundJobs(value: unknown): BackgroundJob[] {
+  if (!Array.isArray(value)) return [];
+  return value
+    .map(readBackgroundJob)
+    .filter((job): job is BackgroundJob => job !== null);
+}
+
 /** `group.step.skip` 的结果（仅本机控制；重复跳过幂等）。 */
 export interface GroupStepSkipResult {
   ok: true;
@@ -1342,6 +1426,12 @@ export interface GroupChainResult {
    */
   runningSteps?: RunningStep[];
   /**
+   * 在途后台作业的无正文元数据（change
+   * `harden-external-retries-owner-self-claim-and-background-jobs` 阶段 Q2 / D3）。
+   * 老核心没有该键 ⇒ `undefined`（按「没有在途后台作业」处理）。
+   */
+  backgroundJobs?: BackgroundJob[];
+  /**
    * 本次链的群主路由决策（change `group-smart-routing` D7；additive 字段）。
    *
    * 无路由时为 `[]`；老核心没有该键 ⇒ `undefined`（界面按"没有路由记录"处理，不假装
@@ -1387,7 +1477,7 @@ export interface GroupCancelResult {
   memberId?: string | null;
 }
 
-/** 群聊 RPC 方法名（与核心 `rpc.rs` 路由的 33 个群聊方法一一对应）。 */
+/** 群聊 RPC 方法名（与核心 `rpc.rs` 路由的 34 个群聊方法一一对应）。 */
 export const GROUP_RPC_METHODS = [
   'group.create',
   'group.create.status',
@@ -1397,6 +1487,7 @@ export const GROUP_RPC_METHODS = [
   'group.step.retry',
   'group.step.end',
   'group.step.skip',
+  'group.job.kill',
   'group.list',
   'group.delete',
   'group.archive',

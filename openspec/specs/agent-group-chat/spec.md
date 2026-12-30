@@ -1382,9 +1382,9 @@ web 群视图的右栏（`id="group-members"` 的 `<aside>`）SHALL 在群信息
 
 **Wave 屏障（同请求定向屏障）**：在**同一请求内**，群主一轮点名 `members` 后，**该请求的下一波群主轮（`new_wave`）** SHALL 等本波所有被点名成员到达**任一终态 step 状态**（封闭词表 `kReactionStepStatuses` 的全部 7 个：`replied` / `passed` / `forced_pass` / `forced_empty` / `empty` / `failed` / `cancelled`）才起跑；成员之间 MUST NOT 互相等待；中途新公开消息 MUST NOT 打断当前波次成员的执行；`@` 其他成员（用户 mention / `speaker` 定向点名）MUST NOT 被 wave 阻塞，照旧立即起跑。链取消 / 停链 SHALL 清空 wave 状态（不得挂死）。群主自己的公开回复 MUST NOT 推进触发（它属于本波；触发只由被点名成员的公开回复推进），否则串行会在同一轮里先跑群主回复再跑本波成员、破坏 wave。本要求是**同请求定向屏障**，MUST NOT 实现为「所有成员每轮互等」的轮末屏障；在开启并行反应（`parallelEnabled = true`）的多人群中，前序请求已完成群主路由并进入后台异步执行的在途成员 MUST NOT 阻塞**后续新用户请求**启动空闲群主（见「并发群中旧请求在途成员不得阻塞后续请求的空闲群主」）。
 
-**候选收窄与优先级**：有群主时，「公开消息触发反应轮」的成员选择规则收窄为 **群主 `members` 过滤自点名后的有序集合 ∩ 既有规则**（在组、非作者、`lastReactedSeq` < 触发 seq）；「群聊并行反应模式」（`group-parallel-reactions` ADDED）① 规划的选人规则同样收窄——并行规划从本条已收窄的候选集取子集，MUST NOT 绕过群主按「空闲即起跑」全员起跑。**首个反应轮的 `@mention` 点名成员**（本次发送用户文本里被 `@显示名` 点名，与主 spec 的作用域一致：mention 强制只作用首个反应轮、消费一次即清空）SHALL 无条件并入候选且排最前——必应是硬语义，群主无权否决；后续反应轮不再因该次点名强制。`speaker` 定向轮与安静态 `@mention` 定向轮 MUST NOT 经过群主轮。串行与并行模式都适用。每条触发只跑一次群主轮（同一触发的后续规划复用同一结论）。
+**候选收窄与优先级**：有群主时，「公开消息触发反应轮」的成员选择规则收窄为 **群主 `members` 过滤自点名后的有序集合 ∩ 既有规则**（在组、非作者、`lastReactedSeq` < 触发 seq）；「群聊并行反应模式」（`group-parallel-reactions` ADDED）① 规划的选人规则同样收窄——并行规划从本条已收窄的候选集取子集，MUST NOT 绕过群主按「空闲即起跑」全员起跑。**首个反应轮的 `@mention` 点名成员**（本次发送用户文本里被 `@显示名` 点名，与主 spec 的作用域一致：mention 强制只作用首个反应轮、消费一次即清空）SHALL 无条件并入候选且排最前——必应是硬语义，群主无权否决；后续反应轮不再因该次点名强制。`speaker` 定向轮与安静态 `@mention` 定向轮 MUST NOT 经过群主轮。串行与并行模式都适用。每条触发只跑一次群主轮（同一触发的后续规划复用同一结论），**唯一受控例外**为：在保持同调度步 `publish`/`claim` 互斥（`work_turn_conflict`）不变的前提下，任意成员数（含多人群）的群主在本群主步显式发布了至少一项仍开放、未指定 `inviteMember`（且无前任 `previous` 归属、未被 `unavailable` 阻断）的新工作，且经 `route_work` 解析后未路由任何其他成员（`selected.is_empty()`）时，在未取消且满足 `maxRounds` 预算条件下 SHALL 自动推进新波次（`wave += 1`）为该群主安排一次全新 `stepId` 的自领调度步；若群主在该自领步未再发布新工作即结束，则不再续轮。
 
-**收敛**：群主一轮 `pass=true` 且 `members=[]`（过滤后）且无在途成员、在途操作和未恢复失败 ⇒ 群主判断「无人需要回应」：无候选、链以 `all_passed` 收尾，决策记 `selectedMemberIds: []` + `fallback: false` + 说明选空的 `reason`（MUST NOT 当成失败）。若 `pass=false` 且有公开回复，该公开回复**不推进触发**（见 Wave 条款）；触发只由被点名成员的公开回复推进。满足「群聊自动等待和收尾」且无需选人时不强求空路由。宿主没有收到选人决定时不得伪造 routingDecisions、模型用量或成员发言。
+**收敛**：群主一轮 `pass=true` 且 `members=[]`（过滤后）且无在途成员、在途操作、未恢复失败与上述群主本步无邀发布自领续轮条件 ⇒ 群主判断「无人需要回应」：无候选、链以 `all_passed` 收尾，决策记 `selectedMemberIds: []` + `fallback: false` + 说明选空的 `reason`（MUST NOT 当成失败）。若 `pass=false` 且有公开回复，该公开回复**不推进触发**（见 Wave 条款）；触发只由被点名成员的公开回复推进。满足「群聊自动等待和收尾」且无需选人时不强求空路由。宿主没有收到选人决定时不得伪造 routingDecisions、模型用量或成员发言。
 
 群主仍需交卷却仅返回正文时 SHALL 使用「请以 group_route 收尾。」作为私有提醒。多次调用、形状错误或点到无效成员时，SHALL 向每个被拒调用回送匹配 id 的极简错误结果，含原因、名单和修正建议。两条路径共用步骤纠正预算。耗尽时记录为可手动处理的步骤失败，本次不派发。**群主实例不可用**（悬空 / `createMember` 失败 / 模型调用硬失败 / 轮前装配失败）⇒ 仍记 failed 步骤、零接话、不记 `routingDecisions`；失败 MUST NOT 写公开错误行、不加告警条；未恢复的执行错误须在派工和发送结果中反映，下一条触发可重试。**取消不是失败**：链被取消时在途群主轮一并取消，该触发 MUST NOT 记 `routingDecisions`，链按 `cancelled` 收尾。
 
@@ -1436,8 +1436,13 @@ web 群视图的右栏（`id="group-members"` 的 `<aside>`）SHALL 在群信息
 
 #### Scenario: 群主轮选空且不发言 ⇒ 自然收敛
 
-- **WHEN** 合并轮返回 `pass=true` 且 `members=[]`，且没有在途成员，没有在途操作或未恢复失败
+- **WHEN** 合并轮返回 `pass=true` 且 `members=[]`，且没有在途成员，没有在途操作、未恢复失败或本步无邀发布自领续轮条件
 - **THEN** 无成员起跑（除 mention），链以 `stopReason = all_passed` 收尾；`routingDecisions` 记 `selectedMemberIds: []`、`fallback: false`，`reason` 说明「群主判断无人需要回应」
+
+#### Scenario: 多人群群主无邀发布工作后自动安排下一自领步且不循环
+
+- **WHEN** 多人群（成员数 >= 2）内群主在步骤 1 调用 `group_work(publish)` 发布至少一项未指定 `inviteMember` 的开放工作，且未通过 `inviteMember` 或 `group_route` 有效路由任何其他成员（`route_work` 后 `selected` 为空），在剩余 `maxRounds` 预算内结束步骤 1
+- **THEN** 同步骤内尝试 `claim` 仍严格返回 `work_turn_conflict`；步骤 1 结束后调度器自动推进新波次并为群主安排全新 `stepId` 的步骤 2，群主可在步骤 2 合法 `claim` 并执行受限工具；若群主在步骤 2 未再发布新工作即结束，链立即收敛不循环；若步骤 1 同时包含有效其他成员派工（`selected` 非空）或仅发布了指向不可用成员的邀请（无无邀工作），则不误触发自领续轮
 
 #### Scenario: 群主点名后自己先发言
 
@@ -2543,4 +2548,16 @@ Antigravity SHALL 共享现行群角色、任务、豁免、认领、撤权、�
 
 - **WHEN** 非群主群成员在活跃工单期间调用 `group_work(action="complete")` 或 `group_work(action="withdraw")`
 - **THEN** 服务端拒绝执行并返回包含 `work_role_denied` 与「仅群主可执行 complete/withdraw，请直接用 group_react 汇报结果，由群主核实结单」指引的错误，工单状态不被修改
+
+### Requirement: 群后台作业无正文实时可见性与仅本机单作业精准终止
+
+群聊运行时 SHALL 在群槽位（`Slot::jobs`）为每个在途后台作业（`run_command` 后台作业及 `generate_video` 监听）维护无正文公共元数据 `backgroundJobs`（单作业结构：`groupId`、`clientSendId`、`jobId`、`kind`、`memberId`、`memberName`、`startedAt`、`elapsedMs`、`lastOutputAt`、`silentMs`、`stdoutBytes`、`stderrBytes`、`progressSeq`、`canKill`，终态清除事件附 `terminal: true`；`startedAt` 自命令启动时刻起算，严禁包含命令文本、参数、路径或输出正文），在 `group.chain`、按 `clientSendId` 过滤的 `group.task.get` 与走 `terminal_notification` 控制通道预算的单作业瞬态事件 `group.job.progress` 中实时透出；配对移动端在完整通知、紧凑通知及 RPC 响应中收到的 `backgroundJobs` 与 `group.job.progress` MUST 强制将 `canKill` 置为 `false`。系统 SHALL 提供仅限本机的控制 RPC `group.job.kill`（`device.is_none()`，接入桌面路由与回复控制预算，拒绝配对移动端与已归档群），按单调状态机 `Running < OperatorKill < Cancel` 仅受理在途未终态 `kind = "command"` 作业的终止请求而不取消其他并发成员或整条群链；当命令实际以 `killed` 结束且在锁内复核为 `OperatorKill`（非自然 `done`/`failed`、非整链 `Cancel`、非成员自杀、非授权失效）时，保留原有取消/失败审计语义，在 `job-settled` 私有通知与 `command.settled` 事件持久化 `reason = "operator_killed"`，并在归属请求仍存活且授权有效时将成员入队 `job_ready`（受既有并发/忙碌/`maxRounds` 调度约束）。Web 端过程进度条（折叠态与展开态，哪怕 `runningSteps` 为空）SHALL 基于单调 `progressSeq`、快照代次与终态通知展示在途后台作业的已耗时/静默时长，并在桌面端 `canKill = true` 时提供按 `jobId` 防重入的「停止命令」按钮（移动端不渲染）。
+
+#### Scenario: 后台长命令静默运行期间实时可见且可单点精准终止
+- **WHEN** 并发群内成员 A 的 `run_command` 转入后台持续静默运行而成员 B 并行处理另一任务，本机通过 `group.chain` / 按 `clientSendId` 过滤的 `group.task.get` 或桌面端折叠/展开过程条观察后调用 `group.job.kill` 终止成员 A 的该 `jobId`
+- **THEN** 终止前 `backgroundJobs` 实时返回该 `jobId`、`memberName`、`elapsedMs`、`silentMs`、`stdoutBytes`/`stderrBytes` 且不含命令串或输出正文；首次调用 `group.job.kill` 立即返回 `{ ok: true, killing: true, jobId, memberId }`，在作业尚未进入终态收尾前重复调用幂等返回 `{ ok: true, alreadyKilling: true, jobId, memberId }`；仅杀掉成员 A 的该后台进程，保留取消/失败审计并在 `job-settled` 与 `command.settled` 记录 `reason = "operator_killed"`，在符合既有调度约束时唤醒成员 A（含内置与外部成员）继续后续工作，成员 B 与整链不受连坐取消；作业退出后发出 `terminal: true` 清除事件并从 `Slot::jobs` 按实例指针精准注销（不影响新链）
+
+#### Scenario: 自然退出竞态、取消态、视频作业、已归档群与配对移动端保护
+- **WHEN** 命令在 `group.job.kill` 瞬间自然退出（`done`/`failed`），或对已进入 `Cancel`/终态收尾/不存在的 `jobId`、`memberId` 不匹配的作业、`kind = "video"` 的后台视频作业、已归档群，或在配对移动端连接上调用 `group.job.kill`
+- **THEN** 自然退出保留原 `done`/`failed` 终态与正常唤醒绝不误贴 `operator_killed`；已取消/已终态/未知/`memberId` 不匹配/视频作业返回明确 `-32602`，已归档群返回归档拒绝，配对移动端返回 `-32601`；配对移动端在完整与紧凑通知及 RPC 读回中始终满足 `canKill = false` 且 Web 移动端不渲染「停止命令」按钮
 

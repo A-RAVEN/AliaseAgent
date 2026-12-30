@@ -659,6 +659,7 @@ pub(super) fn task(core: &Core, p: &Value) -> RpcResult {
     let sid = required(p, "groupId")?;
     let client = required(p, "clientSendId")?;
     out["runningSteps"] = json!(running_step_values(sid, Some(client), true));
+    out["backgroundJobs"] = json!(group::background_job_values(sid, Some(client), true));
     Ok(out)
 }
 

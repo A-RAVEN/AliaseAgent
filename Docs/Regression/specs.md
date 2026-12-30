@@ -6,10 +6,10 @@
 | --- | ---: | ---: | ---: |
 | [agent-config](cases/agent-config.md) | 48 | 0 | 48 |
 | [agent-conversation-history](cases/agent-conversation-history.md) | 5 | 0 | 5 |
-| [agent-group-chat](cases/agent-group-chat.md) | 419 | 0 | 419 |
+| [agent-group-chat](cases/agent-group-chat.md) | 422 | 0 | 422 |
 | [agent-image-generation](cases/agent-image-generation.md) | 12 | 0 | 12 |
 | [agent-instance-overrides](cases/agent-instance-overrides.md) | 22 | 0 | 22 |
-| [agent-management-cli](cases/agent-management-cli.md) | 68 | 0 | 68 |
+| [agent-management-cli](cases/agent-management-cli.md) | 69 | 0 | 69 |
 | [agent-runtime](cases/agent-runtime.md) | 68 | 0 | 68 |
 | [agent-template-management](cases/agent-template-management.md) | 85 | 0 | 85 |
 | [agent-video-generation](cases/agent-video-generation.md) | 18 | 0 | 18 |
@@ -44,7 +44,7 @@
 | [desktop-build](cases/desktop-build.md) | 14 | 0 | 14 |
 | [desktop-shell](cases/desktop-shell.md) | 55 | 0 | 55 |
 | [extended-thinking](cases/extended-thinking.md) | 22 | 0 | 22 |
-| [external-harness-agent](cases/external-harness-agent.md) | 95 | 0 | 95 |
+| [external-harness-agent](cases/external-harness-agent.md) | 99 | 0 | 99 |
 | [fake-sidecar](cases/fake-sidecar.md) | 8 | 0 | 8 |
 | [ffi-bridge](cases/ffi-bridge.md) | 50 | 0 | 50 |
 | [ffi-tracing](cases/ffi-tracing.md) | 13 | 0 | 13 |
@@ -111,4 +111,4 @@
 | [widget-interaction-tests](cases/widget-interaction-tests.md) | 7 | 0 | 7 |
 | [widget-ui-tests](cases/widget-ui-tests.md) | 8 | 0 | 8 |
 | [windows-release-directory](cases/windows-release-directory.md) | 20 | 0 | 20 |
-| **合计** | 3004 | 10 | 3014 |
+| **合计** | 3012 | 10 | 3022 |

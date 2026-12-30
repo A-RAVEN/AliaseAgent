@@ -13,8 +13,12 @@ import {
   GROUP_RPC_METHODS,
   RpcClient,
   RpcNotSentError,
+  readBackgroundJob,
+  readBackgroundJobs,
+  type BackgroundJob,
   type ConnectionStatus,
   type GroupChainResult,
+  type GroupJobKillResult,
   type GroupListResult,
   type GroupSendResult,
   type GroupSendStepSource,
@@ -380,7 +384,7 @@ describe('断线期间的请求', () => {
 // ---------------------------------------------------------------------------
 
 describe('群聊协议形状', () => {
-  it('群聊方法名在客户端清单里齐备（与核心 rpc.rs 路由的 33 个群聊方法同步）', () => {
+  it('群聊方法名在客户端清单里齐备（与核心 rpc.rs 路由的 34 个群聊方法同步）', () => {
     expect([...GROUP_RPC_METHODS]).toEqual([
       'group.create',
       'group.create.status',
@@ -390,6 +394,7 @@ describe('群聊协议形状', () => {
       'group.step.retry',
       'group.step.end',
       'group.step.skip',
+      'group.job.kill',
       'group.list',
       'group.delete',
       'group.archive',
@@ -416,6 +421,51 @@ describe('群聊协议形状', () => {
       'group.delegation.get',
       'group.draft.attachVideo',
     ]);
+  });
+
+  it('后台作业元数据解析只保留无正文计数与标识（阶段 Q2）', () => {
+    const parsed = readBackgroundJob({
+      groupId: 'g-1', clientSendId: 'send-1', jobId: 'j-1', kind: 'command', memberId: 'm-1',
+      memberName: '甲', startedAt: 1000, elapsedMs: 2500, lastOutputAt: 2000, silentMs: 1500,
+      stdoutBytes: 12, stderrBytes: 3, progressSeq: 7, canKill: true,
+    });
+    expect(parsed).toMatchObject({ jobId: 'j-1', progressSeq: 7, canKill: true, silentMs: 1500 });
+    // 命令正文、参数与输出正文不属于公共形状：多余字段被丢弃。
+    const withText = readBackgroundJob({
+      jobId: 'j-2', kind: 'command', memberId: 'm-1', startedAt: 1000, canKill: true,
+      command: 'rm -rf /', output: 'secret', args: ['--token=abc'],
+    });
+    expect(withText && JSON.stringify(withText)).not.toContain('rm -rf');
+    expect(withText && JSON.stringify(withText)).not.toContain('secret');
+    expect(withText && JSON.stringify(withText)).not.toContain('token');
+    // 缺标识或非对象一律丢弃（不伪造进度）。
+    for (const bad of [null, 42, 'job', {}, { jobId: 'j' },
+      { jobId: 'j', kind: 'command', memberId: 'm' }, { jobId: 'j', memberId: 'm', startedAt: 1 }]) {
+      expect(readBackgroundJob(bad)).toBeNull();
+    }
+    // 计数字段只接受非负安全整数；canKill 必须是显式 true；terminal 只透传显式 true。
+    const dirty = readBackgroundJob({
+      jobId: 'j-3', kind: 'video', memberId: 'm-2', startedAt: 1000,
+      elapsedMs: -5, lastOutputAt: 'now', silentMs: 1.5, stdoutBytes: -1, stderrBytes: '3',
+      progressSeq: Number.MAX_SAFE_INTEGER + 1, canKill: 'yes', terminal: 'yes',
+    });
+    expect(dirty).toMatchObject({
+      elapsedMs: 0, lastOutputAt: 1000, silentMs: 0, stdoutBytes: 0, stderrBytes: 0,
+      progressSeq: 0, canKill: false, memberName: 'm-2', kind: 'video',
+    });
+    expect(dirty?.terminal).toBeUndefined();
+    expect(readBackgroundJob({ jobId: 'j-4', kind: 'command', memberId: 'm-1', startedAt: 1,
+      canKill: true, terminal: true })?.terminal).toBe(true);
+    // 老核心缺字段或非数组时回退空数组。
+    expect(readBackgroundJobs(undefined)).toEqual([]);
+    expect(readBackgroundJobs({ jobId: 'j-1' })).toEqual([]);
+    const list: BackgroundJob[] = readBackgroundJobs([
+      { jobId: 'j-1', kind: 'command', memberId: 'm-1', startedAt: 1 },
+      { jobId: '', kind: 'command', memberId: 'm-1', startedAt: 1 },
+    ]);
+    expect(list.map((job) => job.jobId)).toEqual(['j-1']);
+    const kill: GroupJobKillResult = { ok: true, killing: true, jobId: 'j-1', memberId: 'm-1' };
+    expect(kill.killing).toBe(true);
   });
 
   it('RpcClient.request 支持可选 timeoutMs，超时后拒绝并清理 pending 条目', async () => {

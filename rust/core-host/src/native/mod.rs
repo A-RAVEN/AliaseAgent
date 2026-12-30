@@ -110,6 +110,7 @@ fn terminal_notification(method: &str, params: &Value) -> bool {
                 | "turn.cancelled"
                 | "group.chain.completed"
                 | "group.step.progress"
+                | "group.job.progress"
                 | "command.settled"
                 | "session.activity"
         )
@@ -228,14 +229,18 @@ impl Core {
         let peers = self.peers.lock().unwrap();
         let desktop_params;
         let mobile_params;
-        let (desktop_view, mobile_view) = if is_step_progress {
+        let is_job_progress = method == "agent.event" && params["type"] == "group.job.progress";
+        let (desktop_view, mobile_view) = if is_step_progress || is_job_progress {
+            let capability = if is_job_progress { "canKill" } else { "canSkip" };
+            let enabled = !is_job_progress || (params["data"]["kind"] == "command"
+                && params["data"]["canKill"] == true && params["data"]["terminal"] != true);
             let mut d = params.clone();
             if let Some(data) = d["data"].as_object_mut() {
-                data.insert("canSkip".into(), json!(true));
+                data.insert(capability.into(), json!(enabled));
             }
             let mut m = params.clone();
             if let Some(data) = m["data"].as_object_mut() {
-                data.insert("canSkip".into(), json!(false));
+                data.insert(capability.into(), json!(false));
             }
             desktop_params = d;
             mobile_params = m;
@@ -290,7 +295,7 @@ impl Core {
                     continue;
                 }
             }
-            let text = if is_mobile && (is_activity_notice || is_step_progress) {
+            let text = if is_mobile && (is_activity_notice || is_step_progress || is_job_progress) {
                 if peer.compact {
                     mobile_compact
                         .get_or_insert_with(|| {
@@ -411,6 +416,7 @@ impl Core {
             id,
             rx,
             sequence: 0,
+            host_terminal: None,
             ended: AtomicBool::new(false),
         })
     }
@@ -438,6 +444,9 @@ pub struct Run {
     id: String,
     rx: mpsc::Receiver<Reply>,
     sequence: u64,
+    // Local cancellation also sets ended. Only a sequenced host event proves
+    // how the execution finished, even if next() already consumed that event.
+    host_terminal: Option<Result<(), String>>,
     ended: AtomicBool,
 }
 impl Run {
@@ -460,10 +469,11 @@ impl Run {
                 self.ended.store(true, Ordering::Release);
                 self.core.runs.lock().unwrap().by_id.remove(&self.id);
                 if event["kind"] == "error" {
-                    Err(RpcError::internal(
-                        event["code"].as_str().unwrap_or("execution_failed"),
-                    ))
+                    let code = event["code"].as_str().unwrap_or("execution_failed");
+                    self.host_terminal = Some(Err(code.to_owned()));
+                    Err(RpcError::internal(code))
                 } else {
+                    self.host_terminal = Some(Ok(()));
                     Ok(None)
                 }
             }
@@ -746,6 +756,7 @@ mod tests {
             "turn.cancelled",
             "group.chain.completed",
             "group.step.progress",
+            "group.job.progress",
             "command.settled",
         ] {
             assert!(terminal_notification("agent.event", &json!({"type": kind})));
@@ -799,6 +810,23 @@ mod tests {
         assert_eq!(desktop["params"]["data"]["canSkip"], true);
         assert_eq!(mobile["params"]["data"]["canSkip"], false);
         assert_eq!(mobile["params"]["data"]["correctionsUsed"], 1);
+        for compact in [false, true] {
+            core.peers.lock().unwrap().get_mut(&8).unwrap().compact = compact;
+            for kind in ["command","video"] {
+                core.notify("agent.event",json!({"sessionId":"g","groupId":"g","type":"group.job.progress",
+                    "data":{"groupId":"g","jobId":"j","kind":kind,"canKill":true,"progressSeq":3}}));
+                let mut seen = vec![];
+                while let Ok(raw) = frames.try_recv() {
+                    let frame: Value = serde_json::from_slice(&raw).unwrap();
+                    let message: Value = serde_json::from_str(frame["text"].as_str().unwrap()).unwrap();
+                    assert_eq!(message["params"]["data"]["canKill"], frame["id"] == 7 && kind == "command");
+                    assert_eq!(message["params"]["data"]["jobId"], "j");
+                    seen.push(frame["id"].as_u64().unwrap());
+                }
+                seen.sort();
+                assert_eq!(seen, [7,8]);
+            }
+        }
         drop(core);
         fs::remove_dir_all(root).unwrap();
     }

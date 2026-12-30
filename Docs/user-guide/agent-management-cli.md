@@ -288,7 +288,7 @@ $sendId = [guid]::NewGuid().ToString()
 
 `task status` 读取一次。暂时查不到会返回 `unknown`，进程退出 0。`task wait` 默认等待 60 秒，会继续查询尚未落库的回执。任务正常结束时退出 0；全员 pass 时公开交付为空。退出 5 表示到期，可凭原 ID 续查。退出 6 表示任务失败、取消、中断、尚未起跑就被下一次触发取代，或旧回执缺少判断本次任务所需的证据。部分成员失败时，响应保留其他成员的公开交付。退出 2、3、4 分别表示输入、连接或身份、RPC 错误；旧核心缺少新方法时可在错误里看到方法名。
 
-从结果中的 `routingDecisions`、`steps`、`toolSummaries` 和 `publicMessages` 核对实际交付。如果 `nextCursor` 有值，将它作为 `cursor` 与原群 ID、发送 ID 一起传给 `call group.task.get` 读取下一页。成员步骤明确支持重试时，调用 `group.step.retry` 后可用原发送 ID 再次等待。任务查询的 `runningSteps` 列出当前活跃成员步（`stepId`/`attemptId`/`memberName`/`correctionsUsed`/`gatewayAttempts`/`elapsedMs`/脱敏 `lastCorrectionReason`/`canSkip`），并带无正文的阶段与工具进度（`progressSeq` 单调递增序号、`phase`/`phaseLabel`、`activeTool`、`toolCallsCompleted`、`lastActivityAt`；老核心不返回这六项）；卡住的单个成员步可用本机 `call group.step.skip {groupId, stepId, attemptId}` 跳过，只取消那一步，其他成员继续，已发布的公开过程发言与最终回复保留，尚无汇报且无在途或结果未知审计（`work_audit` 的 `started`/`unknown`）的独占正式工作退回 `open`。结束暂停步前，从 `group.chain.steps` 核对同一 `attemptId` 的 `reasonCode=protocol_corrections_exhausted` 和 `canEnd=true`，再用 `group.step.end`。配对移动端只能查看。原发送回执可用 `send.status` 查询。
+从结果中的 `routingDecisions`、`steps`、`toolSummaries` 和 `publicMessages` 核对实际交付。如果 `nextCursor` 有值，将它作为 `cursor` 与原群 ID、发送 ID 一起传给 `call group.task.get` 读取下一页。成员步骤明确支持重试时，调用 `group.step.retry` 后可用原发送 ID 再次等待。任务查询的 `runningSteps` 列出当前活跃成员步（`stepId`/`attemptId`/`memberName`/`correctionsUsed`/`gatewayAttempts`/`elapsedMs`/脱敏 `lastCorrectionReason`/`canSkip`），并带无正文的阶段与工具进度（`progressSeq` 单调递增序号、`phase`/`phaseLabel`、`activeTool`、`toolCallsCompleted`、`lastActivityAt`；老核心不返回这六项）；卡住的单个成员步可用本机 `call group.step.skip {groupId, stepId, attemptId}` 跳过，只取消那一步，其他成员继续，已发布的公开过程发言与最终回复保留，尚无汇报且无在途或结果未知审计（`work_audit` 的 `started`/`unknown`）的独占正式工作退回 `open`。任务查询的 `backgroundJobs` 列出该发送当前在途的后台作业（`jobId`/`kind`/`memberId`/`memberName`/`startedAt`/`elapsedMs`/`lastOutputAt`/`silentMs`/`stdoutBytes`/`stderrBytes`/`progressSeq`/`canKill`，零命令正文与输出正文；老核心缺该字段时按空数组处理），`group.chain` 与 `dev-group status` 顶层同样透出 `backgroundJobs`；单个卡住的后台命令可用本机 `call group.job.kill {groupId, jobId, memberId}` 终止，只终止该后台命令，不取消其他并发成员或整条链，已归档群与配对移动端被拒。结束暂停步前，从 `group.chain.steps` 核对同一 `attemptId` 的 `reasonCode=protocol_corrections_exhausted` 和 `canEnd=true`，再用 `group.step.end`。配对移动端只能查看。原发送回执可用 `send.status` 查询。
 
 重放跳过请求时保留原 `groupId`、`stepId` 和 `attemptId`。即使新链已经开始，原步骤的跳过记录仍会返回 `alreadySkipped=true`。只传成员标识会定位该成员当前的步骤。若回执报告清理失败，请排除故障，在归档前调用 `group.work.list` 重试。隔离成功时，正常结束的成员保留正式认领。隔离登记也失败时，若能确认原执行已终止，仅该工作失败，其他成员和请求继续。无法确认终止时群内调度停止，结算前逐一撤销或停用受影响的旧授权。无需重启，排除故障后再次查询清单即可重试撤销。已取消的自动工作保留取消原因，失败工作不自动重开。若公开回复已落库但确认失败，先核对原件及回执，避免重复发送。若 `group.work.resolve` 返回 `work_cleanup_pending`，先查清单完成清理，核实原操作已停止后再核销。重复查询不会释放后来认领的工作。归档期间查询只读，旧版遗留记录需恢复群后再处理。
 
@@ -605,6 +605,9 @@ $OutputEncoding = [System.Text.UTF8Encoding]::new($false)
 # 从 report.runningSteps 的同一项取两个标识，只跳过本次尝试
 @{groupId=$groupId; stepId='<stepId>'; attemptId='<attemptId>'} | ConvertTo-Json -Compress |
   & .\scripts\aliasagent.cmd --profile dev call group.step.skip
+# 从 report.backgroundJobs 的同一项取 jobId，只终止该后台命令（不取消其他成员）
+@{groupId=$groupId; jobId='<jobId>'; memberId='<memberId>'} | ConvertTo-Json -Compress |
+  & .\scripts\aliasagent.cmd --profile dev call group.job.kill
 ```
 
 - 完整用法、`dev-group status` 输出示例与无人值守协作约定见 [外部编程 Agent 协作流](external-dev-workflow.md)。

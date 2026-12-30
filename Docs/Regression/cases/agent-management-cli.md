@@ -478,3 +478,10 @@
 
 - **WHEN** 开发者执行 `aliasagent call template.peerNotes.draft` 获取草稿后，人工审定并通过 `aliasagent call template.patch` 写入模板 `peerNotes`，或通过 `aliasagent call group.member.update` 设置成员 `overrides.peerNotes`
 - **THEN** 草稿查询返回只读统计与建议文本且不落盘；保存后 `template.list` 与 `group.list` 返回对应生效值，传入空串可清除
+
+### S-6825a10cf2f76092.ee06234d3edce7bb `dev-group status` 透传 `backgroundJobs` 并配合 `call group.job.kill` 止损
+
+**纯 CLI 暴露运行中后台作业元数据与 `group.job.kill` 控制方法** · 主规格
+
+- **WHEN** 群内存在在途后台命令时调用 `aliasagent --profile dev dev-group status`，随后使用其返回的 `jobId` 调用 `aliasagent --profile dev call group.job.kill`
+- **THEN** `dev-group status` 顶层直接返回含 `jobId`、`kind`、`memberId`、`memberName`、`startedAt`、`elapsedMs`、`lastOutputAt`、`silentMs`、`stdoutBytes`、`stderrBytes`、`progressSeq`、`canKill` 的 `backgroundJobs`（零命令正文与输出正文），老核心缺省该字段时返回 `[]`；`call group.job.kill` 仅受理该后台命令终止而不取消整个委托或并发成员

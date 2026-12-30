@@ -3,7 +3,11 @@
 use super::*;
 use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU64, AtomicUsize, Ordering};
 mod commands;
-pub(super) use commands::{watch_job, watch_video, attach_notices, acknowledge_notices};
+#[cfg(test)]
+pub(super) use commands::seed_external_jobs;
+use commands::{BackgroundJobHandle, JobStop};
+pub(super) use commands::{BackgroundJobEntry, background_job_values, pending_external_notices, mark_external_dispatch, acknowledge_external_notices};
+pub(super) use commands::{watch_job, watch_video, attach_notices, acknowledge_notices, request_member_stop};
 
 /// Fallback public reason when a correction prompt is not on the whitelist.
 /// Raw prompts, member rosters and model text never leave the core.
@@ -316,7 +320,7 @@ struct Pause {
 
 #[derive(Default)]
 pub(super) struct Chain {
-    job_stops: HashMap<String, (String, String, watch::Sender<bool>)>,
+    job_stops: HashMap<String, BackgroundJobHandle>,
     job_ready: HashMap<String, std::collections::BTreeMap<String, Vec<commands::Notice>>>,
     pub(super) floor: Arc<AsyncMutex<()>>,
     answered: std::collections::HashSet<(String, i64)>,
@@ -399,6 +403,7 @@ impl Chain {
         json!({"groupId":sid,"sessionId":sid,"status":if self.status.is_empty(){"idle"}else{self.status.as_str()},
             "rounds":self.rounds,"triggerSeq":self.trigger,"stopReason":self.reason,"error":self.error,
             "runningMemberIds":running(sid),"runningSteps":running_step_values(sid,None,true),
+            "backgroundJobs":background_job_values(sid,None,true),
             "steps":steps,"routingDecisions":self.routes})
     }
 
@@ -646,8 +651,8 @@ impl Chain {
             "[rust-worker] group={} epoch={} phase=dispatch error={}",
             sid, self.epoch, err
         );
-        for (_, _, stop) in self.job_stops.values() {
-            let _ = stop.send(true);
+        for job in self.job_stops.values() {
+            job.send_stop(JobStop::Cancel);
         }
         self.status = "failed".into();
         self.reason = Some("failed".into());
@@ -679,9 +684,9 @@ impl Chain {
     /// Stop and forget every background job listener this member owns in one
     /// request. Other members' listeners and other requests stay untouched.
     fn release_jobs(&mut self, request: &str, member: &str) {
-        self.job_stops.retain(|_, (target, actor, stop)| {
-            if target == request && actor == member {
-                let _ = stop.send(true);
+        self.job_stops.retain(|_, job| {
+            if job.request_id == request && job.member_id == member {
+                job.send_stop(JobStop::Cancel);
                 false
             } else {
                 true
@@ -694,7 +699,23 @@ impl Chain {
             }
         }
     }
-    fn pending_work(&self, core: &Core, sid: &str) -> RpcResult {
+    // Scheduling consumes the wake, not the private delivery receipt. A later
+    // settlement appends a fresh notice even if this batch failed to deliver.
+    pub(super) fn take_job_wake(&mut self, lease: &Value, external: bool) -> Result<(), RpcError> {
+        let member = required(lease, "memberId")?;
+        if let Some(members) = self.job_ready.get_mut(required(lease, "requestId")?) {
+            if external {
+                if let Some(batch) = members.get_mut(member) {
+                    for notice in batch { notice.scheduled = true; }
+                }
+            } else {
+                members.remove(member);
+            }
+        }
+        Ok(())
+    }
+
+    pub(super) fn pending_work(&self, core: &Core, sid: &str) -> RpcResult {
         let conn = db(core)?;
         let mut pending = work::pending(&conn, sid)?;
         let through: i64 = conn.query_row("SELECT coalesce(max(seq),0) FROM messages WHERE session_id=?", [sid], |r|r.get(0))?;
@@ -704,20 +725,21 @@ impl Chain {
                 .is_some_and(|r| !r.settled && r.experiment.is_empty())
         });
         let mut jobs = HashMap::<String, Vec<String>>::new();
-        for (request, _, _) in self.job_stops.values() {
-            jobs.entry(request.clone()).or_default();
+        for job in self.job_stops.values() {
+            jobs.entry(job.request_id.clone()).or_default();
         }
         for (id, ready) in &self.job_ready {
-            if !ready.is_empty() {
-                // Fetch all results for this member together. Other members
-                // and unrelated sends need not wait for the slower sibling.
-                jobs.insert(id.clone(), ready.keys().filter(|member|
-                    !self.job_stops.values().any(|(request,actor,_)|request==id && actor==*member)
-                ).cloned().collect());
+            for (member, batch) in ready {
+                // An empty list means a running job, so never insert one for receipts alone.
+                if batch.iter().any(|n| !n.scheduled)
+                    && !self.job_stops.values().any(|job| &job.request_id == id && &job.member_id == member)
+                {
+                    jobs.entry(id.clone()).or_default().push(member.clone());
+                }
             }
         }
         Ok(json!({"workThroughSeq":through,"pendingWork":pending,"commandJobs":jobs,
-            "commandRunning":self.job_stops.values().map(|(id,_,_)| id).collect::<Vec<_>>()}))
+            "commandRunning":self.job_stops.values().map(|job| &job.request_id).collect::<Vec<_>>()}))
     }
 
     async fn next_batch(&mut self, core: &Core, sid: &str) -> RpcResult {
@@ -747,10 +769,9 @@ impl Chain {
             .as_array()
             .ok_or_else(|| failed("invalid_group_dispatch"))?
         {
-            if lease["source"] == "job-settled"
-                && let Some(members) = self.job_ready.get_mut(required(lease, "requestId")?)
-            {
-                members.remove(required(lease, "memberId")?);
+            if lease["source"] == "job-settled" {
+                let external = model::Config::load(core, sid, lease["memberId"].as_str())?.external();
+                self.take_job_wake(lease, external)?;
             }
             self.launch(core, sid, lease.clone(), None)?;
         }
@@ -1164,8 +1185,9 @@ impl Chain {
             "group.step.changed",
             json!({}),
         );
-        let waiting=self.job_stops.values().any(|(r,m,_)|r==req && Some(m.as_str())==turn.member())
-            || self.job_ready.get(req).is_some_and(|ms|ms.contains_key(turn.member().unwrap_or_default()));
+        let waiting=self.job_stops.values().any(|job|job.request_id==req && Some(job.member_id.as_str())==turn.member())
+            || self.job_ready.get(req).and_then(|ms| ms.get(turn.member().unwrap_or_default()))
+                .is_some_and(|batch| batch.iter().any(|n| !n.scheduled));
         if !waiting && !skipped
             && let Some(err) = work::finish_grant(turn, false)?
         {
@@ -1777,7 +1799,7 @@ mod tests {
         forget(&sid);
     }
 
-    fn tracked_chain() -> Chain {
+    pub(super) fn tracked_chain() -> Chain {
         let mut chain = Chain::default();
         chain.requests.insert(
             "request".into(),
@@ -3238,19 +3260,15 @@ mod tests {
         work_call(&b, "claim-one", json!({"action":"claim","id":work_one})).unwrap();
         // Background job listeners of other members and requests stay alive.
         let mut chain = tracked_chain();
-        let (stop_b, rx_b) = watch::channel(false);
-        let (stop_a, _rx_a) = watch::channel(false);
-        chain
-            .job_stops
-            .insert("job-b".into(), ("request".into(), "B".into(), stop_b));
-        chain
-            .job_stops
-            .insert("job-a".into(), ("other".into(), "A".into(), stop_a));
+        let (job_b, rx_b) = BackgroundJobHandle::fixture(&b,"request","B","job-b");
+        let (job_a, _rx_a) = BackgroundJobHandle::fixture(&b,"other","A","job-a");
+        chain.job_stops.insert("job-b".into(), job_b);
+        chain.job_stops.insert("job-a".into(), job_a);
         let ready = chain.job_ready.entry("request".into()).or_default();
         ready.insert("B".into(), vec![]);
         ready.insert("A".into(), vec![]);
         chain.release_jobs("request", "B");
-        assert!(*rx_b.borrow());
+        assert_eq!(*rx_b.borrow(), JobStop::Cancel);
         assert!(!chain.job_stops.contains_key("job-b"));
         assert!(chain.job_stops.contains_key("job-a"));
         assert!(!chain.job_ready.get("request").unwrap().contains_key("B"));
@@ -4116,7 +4134,7 @@ mod tests {
         let exec_b = claimed["executionId"].as_str().unwrap().to_owned();
         turn_b.work_execution = Some(exec_b.clone());
         assert!(chain.job_stops.is_empty() && chain.job_ready.is_empty());
-        let (stop, listener) = watch::channel(false);
+        let (stop, listener) = BackgroundJobHandle::fixture(&turn_b,"second","C","c-job");
         let concurrent = if local {
             let client = Receipt {client:"task-c".into(),fingerprint:"second".into(),kind:"group"};
             let seq = ledger::accept(&core,&sid,Some("second"),&[],false,Some(&client),ledger::Target::Group).unwrap();
@@ -4134,7 +4152,7 @@ mod tests {
             let lease = &next["dispatch"][0];
             assert_eq!(lease["memberId"], "C");
             assert_eq!(lease["requestId"], "second");
-            chain.job_stops.insert("c-job".into(),("second".into(),"C".into(),stop));
+            chain.job_stops.insert("c-job".into(),stop);
             Some(Turn::begin(&core,&sid,lease.clone()).unwrap())
         } else { None };
         let only_a = if local || fault == CleanupFault::Unsafe || ack { "WHEN OLD.member='A'" } else { "" };
@@ -4248,8 +4266,8 @@ mod tests {
             return;
         }
         if let Some(c) = &concurrent {
-            assert!(!turn_b.cancelled() && !c.cancelled() && !*listener.borrow(),
-                "B stopped={}, C stopped={}, listener stopped={}, B grant={:?}, C receipt={}",
+            assert!(!turn_b.cancelled() && !c.cancelled() && *listener.borrow() == JobStop::Running,
+                "B stopped={}, C stopped={}, listener stopped={:?}, B grant={:?}, C receipt={}",
                 turn_b.cancelled(),c.cancelled(),*listener.borrow(),grant(&exec_b),status("task-c")["status"]);
             assert_eq!(grant(&exec_b), ("active".into(), true));
             work::recheck(&turn_b, "run_command").unwrap();
@@ -4290,7 +4308,7 @@ mod tests {
         chain.finish_execution(&turn_b, completed_b, true).await;
         if let (Some(c), Some(lease)) = (concurrent, queued) {
             let queued_b = Turn::begin(&core,&sid,lease).unwrap();
-            assert!(!*listener.borrow());
+            assert!(*listener.borrow() == JobStop::Running);
             chain.job_stops.remove("c-job").unwrap();
             for turn in [&queued_b, &c] {
                 assert!(!turn.cancelled());
@@ -4654,6 +4672,16 @@ pub(super) fn archive_idle(sid: &str) -> Result<(), RpcError> {
     Ok(())
 }
 
+fn kill_job(chain: &Chain, p: &Value) -> RpcResult {
+    let id = required(p, "jobId")?;
+    let job = chain.job_stops.get(id).ok_or_else(|| invalid("未知作业或作业已结束"))?;
+    if job.kind != "command" { return Err(invalid("只可终止后台命令")); }
+    if opt(p,"memberId")?.is_some_and(|member| member != job.member_id) {
+        return Err(invalid("作业不属于指定成员"));
+    }
+    job.kill()
+}
+
 pub(super) async fn handle(core: &Core, method: &str, p: &Value) -> RpcResult {
     let sid = required(p, "groupId")?;
     if !is_group(&*db(core)?, sid)? {
@@ -4661,7 +4689,7 @@ pub(super) async fn handle(core: &Core, method: &str, p: &Value) -> RpcResult {
     }
     if matches!(
         method,
-        "group.send" | "group.step.retry" | "group.step.end" | "group.step.skip"
+        "group.send" | "group.step.retry" | "group.step.end" | "group.step.skip" | "group.job.kill"
     ) {
         store::require_active(&*db(core)?, sid)?;
     }
@@ -4672,6 +4700,7 @@ pub(super) async fn handle(core: &Core, method: &str, p: &Value) -> RpcResult {
         "group.chain" => Ok(chain.snapshot(sid)),
         "group.send" => send(core, sid, p, &mut chain, false, None).await,
         "group.step.skip" => skip(core, sid, p, &mut chain),
+        "group.job.kill" => kill_job(&chain, p),
         _ => {
             if owner(&*db(core)?, sid)?.is_none() {
                 return Err(invalid("owner_required"));
@@ -4705,8 +4734,8 @@ pub(super) async fn cancel(core: &Core, sid: &str, member: Option<&str>) -> RpcR
         json!({"cancelled":false,"reactionChainStopped":false})
     };
     if response["reactionChainStopped"] == true {
-        for (_, _, stop) in chain.job_stops.values() {
-            let _ = stop.send(true);
+        for job in chain.job_stops.values() {
+            job.send_stop(JobStop::Cancel);
         }
         chain.job_ready.clear();
         if state.active.lock().unwrap().is_empty() && chain.job_stops.is_empty() {
@@ -5067,9 +5096,9 @@ impl Chain {
     async fn stop_one(&mut self, core: &Core, sid: &str, id: &str) -> Result<(), RpcError> {
         let response = self.call("cancel", json!({"requestId":id})).await?;
         self.job_ready.remove(id);
-        for (request, _, stop) in self.job_stops.values() {
-            if request == id {
-                let _ = stop.send(true);
+        for job in self.job_stops.values() {
+            if job.request_id == id {
+                job.send_stop(JobStop::Cancel);
             }
         }
         let state = slot(sid);

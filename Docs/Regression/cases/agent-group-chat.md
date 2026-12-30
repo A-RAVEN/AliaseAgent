@@ -1640,12 +1640,19 @@
 - **WHEN** 群主合并轮连续 4 次返回非法 `group_route`，第 5 次合法；或群主实例不可用 / provider 错误
 - **THEN** 前四次非法调用各收到一行 is_error 结果，第五次合法调用正常收尾；外部失败时记录 failed 和可归因的 error，无路由决定、公开错误行或派发；未恢复的错误导致本次失败
 
-### S-2be1370375630dad.c029b7843f1836bf 群主轮选空且不发言 ⇒ 自然收敛
+### S-2be1370375630dad.074fdaf9a674800d 群主轮选空且不发言 ⇒ 自然收敛
 
 **群主与发言路由** · 主规格
 
-- **WHEN** 合并轮返回 `pass=true` 且 `members=[]`，且没有在途成员，没有在途操作或未恢复失败
+- **WHEN** 合并轮返回 `pass=true` 且 `members=[]`，且没有在途成员，没有在途操作、未恢复失败或本步无邀发布自领续轮条件
 - **THEN** 无成员起跑（除 mention），链以 `stopReason = all_passed` 收尾；`routingDecisions` 记 `selectedMemberIds: []`、`fallback: false`，`reason` 说明「群主判断无人需要回应」
+
+### S-7e57991dd4d73d47.0aa356c66d93bd6a 多人群群主无邀发布工作后自动安排下一自领步且不循环
+
+**群主与发言路由** · 主规格
+
+- **WHEN** 多人群（成员数 >= 2）内群主在步骤 1 调用 `group_work(publish)` 发布至少一项未指定 `inviteMember` 的开放工作，且未通过 `inviteMember` 或 `group_route` 有效路由任何其他成员（`route_work` 后 `selected` 为空），在剩余 `maxRounds` 预算内结束步骤 1
+- **THEN** 同步骤内尝试 `claim` 仍严格返回 `work_turn_conflict`；步骤 1 结束后调度器自动推进新波次并为群主安排全新 `stepId` 的步骤 2，群主可在步骤 2 合法 `claim` 并执行受限工具；若群主在步骤 2 未再发布新工作即结束，链立即收敛不循环；若步骤 1 同时包含有效其他成员派工（`selected` 非空）或仅发布了指向不可用成员的邀请（无无邀工作），则不误触发自领续轮
 
 ### S-ace069d91197f9d8.1896e1edc7b84ce0 群主点名后自己先发言
 
@@ -2951,3 +2958,17 @@
 
 - **WHEN** 非群主群成员在活跃工单期间调用 `group_work(action="complete")` 或 `group_work(action="withdraw")`
 - **THEN** 服务端拒绝执行并返回包含 `work_role_denied` 与「仅群主可执行 complete/withdraw，请直接用 group_react 汇报结果，由群主核实结单」指引的错误，工单状态不被修改
+
+### S-ebde9c90ca084409.db78d780eb66d372 后台长命令静默运行期间实时可见且可单点精准终止
+
+**群后台作业无正文实时可见性与仅本机单作业精准终止** · 主规格
+
+- **WHEN** 并发群内成员 A 的 `run_command` 转入后台持续静默运行而成员 B 并行处理另一任务，本机通过 `group.chain` / 按 `clientSendId` 过滤的 `group.task.get` 或桌面端折叠/展开过程条观察后调用 `group.job.kill` 终止成员 A 的该 `jobId`
+- **THEN** 终止前 `backgroundJobs` 实时返回该 `jobId`、`memberName`、`elapsedMs`、`silentMs`、`stdoutBytes`/`stderrBytes` 且不含命令串或输出正文；首次调用 `group.job.kill` 立即返回 `{ ok: true, killing: true, jobId, memberId }`，在作业尚未进入终态收尾前重复调用幂等返回 `{ ok: true, alreadyKilling: true, jobId, memberId }`；仅杀掉成员 A 的该后台进程，保留取消/失败审计并在 `job-settled` 与 `command.settled` 记录 `reason = "operator_killed"`，在符合既有调度约束时唤醒成员 A（含内置与外部成员）继续后续工作，成员 B 与整链不受连坐取消；作业退出后发出 `terminal: true` 清除事件并从 `Slot::jobs` 按实例指针精准注销（不影响新链）
+
+### S-89cd4886f520a2f2.ba6649c7579577b7 自然退出竞态、取消态、视频作业、已归档群与配对移动端保护
+
+**群后台作业无正文实时可见性与仅本机单作业精准终止** · 主规格
+
+- **WHEN** 命令在 `group.job.kill` 瞬间自然退出（`done`/`failed`），或对已进入 `Cancel`/终态收尾/不存在的 `jobId`、`memberId` 不匹配的作业、`kind = "video"` 的后台视频作业、已归档群，或在配对移动端连接上调用 `group.job.kill`
+- **THEN** 自然退出保留原 `done`/`failed` 终态与正常唤醒绝不误贴 `operator_killed`；已取消/已终态/未知/`memberId` 不匹配/视频作业返回明确 `-32602`，已归档群返回归档拒绝，配对移动端返回 `-32601`；配对移动端在完整与紧凑通知及 RPC 读回中始终满足 `canKill = false` 且 Web 移动端不渲染「停止命令」按钮

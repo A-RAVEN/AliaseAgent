@@ -553,7 +553,16 @@ impl Binding {
                 Err(e) => return Ok(text(&e.message, true)),
             }
         }
-        Ok(text(&continuation::bridge(&turn,&self.cfg,&call,model::body(&result))?, error))
+        let mut response = text(&continuation::bridge(&turn,&self.cfg,&call,model::body(&result))?, error);
+        if !error && turn.mode() == "owner" && name == "group_work"
+            && matches!(input["action"].as_str(), Some("publish" | "withdraw"))
+        {
+            // Keep the first block parseable by recovery and structured callers.
+            for note in work::step_notices(&turn)? {
+                response["content"].as_array_mut().unwrap().push(json!({"type":"text","text":note}));
+            }
+        }
+        Ok(response)
     }
     async fn dispatch(&self, id: &Value, message: &Value) -> RpcResult {
         let params = &message["params"];
@@ -781,6 +790,59 @@ mod tests {
         assert!(!result["content"][0]["text"].as_str().unwrap().contains("视频 1.mp4"));
         drop(guard);
         crate::native::chat::forget(&sid);
+    }
+
+    #[tokio::test]
+    async fn owner_publish_notices_precede_direct_route_and_follow_live_offers() {
+        use crate::native::chat::tests::{Scratch,tracked_group,work_turn,publish_input,work_call};
+        for scenario in ["direct", "mixed", "busy", "withdraw"] {
+            let scratch = Scratch::new();
+            let core = crate::native::fixture::core(&scratch.0);
+            let sid = tracked_group(&core);
+            let mut turn = work_turn(&core,&sid,"A");
+            turn.lease["mode"] = json!("owner");
+            turn.lease["stepId"] = json!("host");
+            if scenario == "busy" {
+                let mut previous = turn.clone();
+                previous.lease["stepId"] = json!("earlier");
+                let job = work_call(&previous,"first",publish_input("ongoing")).unwrap();
+                let b = work_turn(&core,&sid,"B");
+                work_call(&b,"take",json!({"action":"claim","id":job[0]["id"]})).unwrap();
+                b.finish();
+            }
+            let cfg = model::Config::load(&core,&sid,Some("A")).unwrap();
+            let (mut system,mut defs) = cfg.surface(&turn);
+            work::configure(&turn,&mut system,&mut defs).unwrap();
+            assert!(!system.contains("剩余轮次预算"));
+            let guard = Guard::register(&turn,&cfg,&defs);
+            guard.start();
+            let invoke = async |i:i32,name:&str,args:Value| {
+                let v = guard.binding.call(&json!(i),&json!({"name":name,"arguments":args})).await.unwrap();
+                assert_ne!(v["isError"],true,"{scenario}: {v}");
+                v
+            };
+            let mut input = publish_input("unassigned");
+            if matches!(scenario,"mixed"|"busy") {
+                input["tasks"].as_array_mut().unwrap().push(json!({"title":"invited","inviteMember":"B"}));
+            }
+            let result = invoke(1,"group_work",input).await;
+            let rows: Value = serde_json::from_str(result["content"][0]["text"].as_str().unwrap()).unwrap();
+            assert!(rows[0]["id"].is_string());
+            assert_eq!(result.to_string().contains("剩余轮次预算"),scenario != "mixed","{scenario}: {result}");
+            if scenario == "withdraw" {
+                let removed = invoke(2,"group_work",json!({"action":"withdraw","id":rows[0]["id"]})).await;
+                assert!(!removed.to_string().contains("剩余轮次预算"));
+                assert!(work::step_notices(&turn).unwrap().is_empty());
+            }
+            if scenario == "direct" {
+                invoke(3,"group_route",json!({"pass":true,"message":"","members":[]})).await;
+                assert!(guard.decision().is_some());
+                assert_eq!(guard.corrections(),0);
+            }
+            drop(guard);
+            turn.finish();
+            crate::native::chat::forget(&sid);
+        }
     }
 
     #[tokio::test]

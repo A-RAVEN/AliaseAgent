@@ -1700,6 +1700,7 @@ pub(super) fn build_status_report(input: &StatusReportInput<'_>) -> Value {
         "groupId": input.group,
         "chain": chain,
         "runningSteps": running_steps,
+        "backgroundJobs": input.chain.get("backgroundJobs").and_then(Value::as_array).cloned().unwrap_or_default(),
         "works": work_rows,
         "pendingDirectOperations": input
             .work_list

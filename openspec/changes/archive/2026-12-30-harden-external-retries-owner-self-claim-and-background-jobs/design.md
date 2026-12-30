@@ -70,7 +70,7 @@
   - Web：`web/src/{protocol.ts,protocol.test.ts,App.tsx,App.runningSteps.test.tsx}`、`web/src/group/{activity.ts,GroupView.tsx,GroupView.test.tsx,GroupProcessRow.tsx,GroupProcessRow.test.tsx}`
 - **关键细节**：
   1. **结构化后台作业表（`chat.rs` `Slot::jobs`）与精确计时口径**：
-     - 定义单调枚举 `#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)] pub(super) enum JobStop { Running = 0, OperatorKill = 1, Cancel = 2 }`；
+     - 定义状态枚举 `#[derive(Clone, Copy, PartialEq, Eq)] pub(super) enum JobStop { Running, OperatorKill, Cancel, MemberKill }`（`OperatorKill`/`MemberKill` 先到先得且 `Cancel` 总可抢占，`OperatorKill` 绝不覆盖 `Cancel` 或 `MemberKill`）；
      - 在 `chat.rs` `Slot`（L135–146，紧邻 `running`）新增 `jobs: Mutex<HashMap<String, Arc<BackgroundJobEntry>>>`；旧链 watcher 注销时按 **`Arc::ptr_eq`** 校验（只移除自己登记的那条记录，绝不影响新链同名作业）；
      - **`startedAt` 与 `silentMs` 精确定义**：`model.rs` 在实际调用 `run_command` 时记录 `launched_at = now_ms()` 并透传给 `watch_job` 作为 `startedAt`（准确反映命令从启动以来的总耗时，包含进入后台前的宽限期）；`lastOutputAt` 初始为 `startedAt`（若转后台首帧已有非零 `stdoutBytes + stderrBytes` 则更新为注册时刻 `now_ms()`），每次 `stdoutBytes + stderrBytes` 严格递增时更新 `lastOutputAt = now_ms()`；`elapsedMs = (now_ms() - started_at).max(0)`、`silentMs = (now_ms() - last_output_at).max(0)`；无 `spill` 对象时字节数回退 `v["stdout"].as_str().map(str::len)` / `v["stderr"].as_str().map(str::len)`；
      - `BackgroundJobEntry` 含 `settling: AtomicBool`（一旦 `watch_job` 观测到终态即置 `true`，此后不再接受新的 `group.job.kill`）及单调 `progress_seq: AtomicU64`；

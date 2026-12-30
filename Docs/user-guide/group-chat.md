@@ -221,7 +221,8 @@
 - 若核销提示 `work_cleanup_pending`，先查询工作清单完成清理，再核对原操作确已停止并核销。核销不会代替撤销旧授权。
 - 若归档提示工作授权待清理，请先查询工作清单，确认恢复后再归档。重启后也可能需要此步骤。已归档的群只允许读取清单，若旧版留下待清理工作，请先恢复群再查询。
 - 已被自动纠正暂停的步骤仍用上面的「重试此步骤 / 结束此步骤」处理，不提供跳过；已正常完成的步骤不会被跳过改动，重发时请使用原群、步骤和尝试标识。即使同群已经开始新一轮，精确重放也只会确认原步骤已跳过。
-- 配对移动端只可观察进度，不提供跳过按钮，也不能调用 `group.step.skip`。
+- 命令转入后台长时间运行时，过程行（折叠与展开都直接展示，即使当时没有运行中的成员步）会列出在途后台作业的成员、作业类型（后台命令 / 后台视频）、已耗时与已静默时长；只有已耗时与静默计时，不包含命令文本、参数、路径或输出正文。桌面端在可停止的作业旁提供「停止命令」，只终止这一个后台命令，不取消其他并发成员或整条链；命令若恰好自然结束则保留原来的成功/失败终态，不会误记为被终止。被本机停止的命令仍记为取消审计。
+- 配对移动端只可观察进度，不提供跳过按钮与「停止命令」按钮，也不能调用 `group.step.skip` 与 `group.job.kill`（读回的后台作业一律 `canKill = false`）。
 - 跳过不会给模型增加任何自动重试上限设置，也不改变自动纠正的计数规则。
 
 > **关闭自发反应时，只选 speaker、没有 `@` 的定向轮不注入 `group_react`**：此时 speaker 定向轮是普通轮，不做 PASS 判定；在提示词里要求它调用 `group_react` 会因本轮工具清单里没有它而被拒绝，这是规格内的正常结果，不是群聊故障。需要结构化交卷时请开启自发反应；定向轮可直接用公开回复交付。
@@ -247,11 +248,12 @@
 **多人群的主持流程**
 - 每条公开消息触发时，群主在**自己的成员实例**上跑**一轮**（与普通成员同一份上下文、同一套逐成员投影与压缩）。这一轮是「判断 + 发言」同体：它用 `group_route` 工具同时决定**自己这一轮说不说、说什么**（`pass` / `message`）和**下一波谁接话**（`members`，有序，可以空）。
 - **群主每一轮都可以自己发言**：`pass=false` + 非空 `message` ⇒ 它这一轮像普通成员一样产生一条公开回复；`pass=true` ⇒ 这一轮沉默（`message` 被忽略）。说与不说只由它自己这一轮的 `pass` 决定。
-- **它安排谁接话**：`members` 是下一波要接话的成员显示名（有序 = 起跑优先级，`[]` = 无人需要接话）。名单里的成员仍要过既有规则（在组、非作者、未对这条反应过）。
+- **它安排谁接话**：`members` 是下一波要接话的成员显示名（有序 = 起跑优先级；`[]` = 群主这次没有显式点名任何成员，实际接话人还要看本步工作的派工结果，见下）。名单里的成员仍要过既有规则（在组、非作者、未对这条反应过）。
 - **它把自己写进名单不会生效**：`members` 里的群主名字会被忽略（核心日志留一行）——它说不说只看 `pass`。
 - **被 `@显示名` 点名的成员仍然必应**，而且排在**首个反应轮**最前面——群主无权否决点名；**只作用首个反应轮**（后续轮不再因这次点名强制）。群主自己被 `@` 时也必应（`pass=true` 记「被点名却没有回应」）。
 - **点名 / 定向不经过群主**：`speaker` 定向轮与关闭自发反应时的 `@mention` 定向轮直接跑成员，不做编排。
-- **无人需要接话 + 群主也不发言**（`members=[]` 且 `pass=true`）：没有成员起跑，无剩余工作时链自然收敛（`all_passed`），界面不额外提示。
+- **群主本轮未显式点名，且本轮不发言**（`members=[]` 且 `pass=true`）：`pass=true` 只表示群主这一轮不发言；实际接话人按下面顺序确定。① **有效派工优先**：本步已发布工作里带 `inviteMember` 的有效邀请，以及空闲前任（`previous`）的继续派工，会被追加进实际接话名单，先由这些成员接话；② 没有其他成员被有效派到时，若符合下一行的「自领例外」（仍有开放的无邀工作，且未取消、轮次预算足够），系统会给群主安排一个全新步骤让它下一步自己认领；③ 上述都不成立、并且满足普通收敛条件（无在途成员、无在途操作等）时，链以 `all_passed` 结束，界面不额外提示。
+- **群主本步无邀发布后的预算内自领例外**：若群主在本步显式发布了至少一项仍开放、未指定 `inviteMember`（且无前任 `previous` 归属、未被 `unavailable` 阻断）的新工作，又最终没派给任何其他成员（路由后 `selected` 为空，包括同批邀请都指向不可用成员的情况），只要未取消且还在反应轮数预算内，系统会推进新波次并给群主安排一个全新步骤，让它下一步自己认领执行；同一步里先发布再认领仍按同轮互斥返回 `work_turn_conflict`。若同批已有效派给其他成员（`selected` 非空）先执行已派工成员、不触发自领；若只发布了指向不可用成员的邀请（无无邀工作）也不触发，照原规则收敛；下一步没有新发布只表示不再重复触发这个例外，链是否收敛仍按其他普通条件判断。
 
 **Wave（等这一波代表说完，群主再总结）**：
 - 群主点名 `members` 后，**群主自己的下一轮**要等这一波被点名的成员**都到达终态**（成功发言、沉默、被点名沉默、失败、取消都算完）才开始；**成员之间不互相等待**（并行照旧）。
@@ -366,11 +368,12 @@
 | `group.create` | `owner: {name, templateName}` / `members?` / `clientRequestId?` / `title?` / `workspace?` / `commonNotes?` / `reactionsEnabled?` / `maxRounds?` / `parallelEnabled?` | 原子创建群、群主和同伴，非空同伴列表必须带请求标识，返回 `group.ownerMemberId`。无有效模板或缺少 owner 会拒绝创建。 |
 | `group.setWorkspace` | `groupId` / `workspace` | 切换组的共享工作路径：校验（绝对 / 存在 / 是目录）→ 组上下文生效 → 落库（核对恰好一行）→ **传播到所有在册成员实例** → 返回 `{group}`（含 `workspace`）。非法路径 / 单聊 id ⇒ `-32602`；反应链或任一成员运行中 ⇒ 可归因 busy（不排队、不改值） |
 | `group.update` | `groupId` / `reactionsEnabled?` / `maxRounds?` / `parallelEnabled?` / `ownerMemberId?` / `commonNotes?` | `commonNotes` 更新群公告，省略保留，空串清空。只改公告可在链运行中保存。改组的运行设置（至少给一个字段）；`maxRounds` 显式「null」 = 恢复默认（与**字段缺席**不同：缺席 = 不改）；`ownerMemberId` 必须是该组**未移除成员**的 id（原子条件写入，写入时复核），显式「null」会被拒绝，字段缺席 = 不改；缺字段 / 类型不对 / 越界 / 目标成员已被移除 ⇒ `-32602`；链运行中修改运行设置 ⇒ 可归因 busy |
-| `group.task.get` | `{groupId, clientSendId, cursor?, pageSize?}` | 按发送 ID 读取该次派工的进度、成员尝试和公开交付。返回的 nextCursor 可用于继续读取。顶层 `runningSteps` 是该发送当前活跃的成员步实时进度。 |
+| `group.task.get` | `{groupId, clientSendId, cursor?, pageSize?}` | 按发送 ID 读取该次派工的进度、成员尝试和公开交付。返回的 nextCursor 可用于继续读取。顶层 `runningSteps` 是该发送当前活跃的成员步实时进度，`backgroundJobs` 是该发送当前在途的后台作业（无正文元数据）。 |
 | `group.step.retry` | `{groupId, stepId, attemptId}` | 从原成员的暂停步骤继续，返回最新群反应链快照。重复提交同一尝试只执行一次。 |
 | `group.step.end` | `{groupId, stepId, attemptId}` | 结束本次纠正并返回最新群反应链快照，保留其他成员的结果。 |
 | `group.step.skip` | `{groupId, stepId?, memberId?, attemptId?}` | **仅本机**控制：跳过单个运行中的成员步（`stepId` 与 `memberId` 至少传其一），立刻返回 `{ok: true, skipped: true, stepId, attemptId, memberId}`。跳过仅针对目标步，其他并发成员继续。若撤销和隔离登记都失败，核心仅终止相应工作，失败工作不会自动重开。无法确认安全终止时停止整链并报错。授权清理成功后，该步尚无汇报且没有在途或结果未知审计（`work_audit` 的 `started`/`unknown`）的独占正式工作退回「待认领」；已发布的公开过程发言与最终回复保留，跳过不改写也不删除公开原件；步骤记 `status = "cancelled"`、`reasonCode = "user_skipped"`。已暂停步引导改用 `group.step.end`；跨链重放须提供原 `groupId`、`stepId`、`attemptId`，命中已跳过记录返回 `alreadySkipped: true`；已完成步不篡改；归档群与配对移动端被拒 |
-| `group.chain` | `groupId` | 当前 / 最近一条链的只读状态：`groupId` / `sessionId` / `status` / `triggerSeq` / `rounds` / `stopReason` / `error` / `runningMemberIds` / `runningSteps` / `steps` / `routingDecisions`。`status ∈ {idle, running, completed, cancelled, failed}`；`stopReason ∈ {all_passed, round_cap, cancelled, failed, no_members, work_failed, member_failed, user_skipped}`（运行中为 null；`user_skipped` = 活跃步均由用户跳过）；`error` 为字符串或 null（`failed` 时非空且含可归因文本，`completed` / `cancelled` 为 null）；`runningMemberIds` 是当前在途成员 id 数组（并行组可多个、空数组 = 无人在跑）；`runningSteps` 是活跃成员步实时进度数组（`stepId`/`attemptId`/`memberId`/`memberName`/`startedAt`/`elapsedMs`/`correctionsUsed`/`gatewayAttempts`/脱敏 `lastCorrectionReason`/`canSkip`，以及无正文的 `progressSeq`/`phase`/`phaseLabel`/`activeTool`/`toolCallsCompleted`/`lastActivityAt`；配对移动端 `canSkip` 恒为 false）；`routingDecisions` 是本次链的群主路由决策数组（未走路由 = 空数组，每项 `{triggerSeq, ownerMemberId, selectedMemberIds, fallback, reason, model, inputTokens, outputTokens}`）；核心重启后为 `idle` |
+| `group.job.kill` | `{groupId, jobId, memberId?}` | **仅本机**控制：只终止一个在途未终态的后台命令（`kind = "command"`），不取消其他并发成员或整链。首次受理返回 `{ok: true, killing: true, jobId, memberId}`（已受理并通知底层进程树终止，不声称已同步退出）；仍在终止中重复提交幂等返回 `{ok: true, alreadyKilling: true, jobId, memberId}`；已取消 / 已进入终态收尾 / 未知 `jobId` / `memberId` 不匹配 / 后台视频作业 ⇒ `-32602`；已归档群与配对移动端（`-32601`）被拒。被终止命令仍记取消审计，实际以 `killed` 结束且确认为本机终止时在 `job-settled` 通知与 `command.settled` 中记录 `reason = "operator_killed"`，并在调度允许时唤醒该成员继续后续工作 |
+| `group.chain` | `groupId` | 当前 / 最近一条链的只读状态：`groupId` / `sessionId` / `status` / `triggerSeq` / `rounds` / `stopReason` / `error` / `runningMemberIds` / `runningSteps` / `backgroundJobs` / `steps` / `routingDecisions`。`status ∈ {idle, running, completed, cancelled, failed}`；`stopReason ∈ {all_passed, round_cap, cancelled, failed, no_members, work_failed, member_failed, user_skipped}`（运行中为 null；`user_skipped` = 活跃步均由用户跳过）；`error` 为字符串或 null（`failed` 时非空且含可归因文本，`completed` / `cancelled` 为 null）；`runningMemberIds` 是当前在途成员 id 数组（并行组可多个、空数组 = 无人在跑）；`runningSteps` 是活跃成员步实时进度数组（`stepId`/`attemptId`/`memberId`/`memberName`/`startedAt`/`elapsedMs`/`correctionsUsed`/`gatewayAttempts`/脱敏 `lastCorrectionReason`/`canSkip`，以及无正文的 `progressSeq`/`phase`/`phaseLabel`/`activeTool`/`toolCallsCompleted`/`lastActivityAt`；配对移动端 `canSkip` 恒为 false）；`routingDecisions` 是本次链的群主路由决策数组（未走路由 = 空数组，每项 `{triggerSeq, ownerMemberId, selectedMemberIds, fallback, reason, model, inputTokens, outputTokens}`）；`backgroundJobs` 是在途后台作业的无正文元数据数组（`groupId`/`clientSendId`/`jobId`/`kind`/`memberId`/`memberName`/`startedAt`/`elapsedMs`/`lastOutputAt`/`silentMs`/`stdoutBytes`/`stderrBytes`/`progressSeq`/`canKill`，不含命令文本、参数、路径或输出正文；配对移动端 `canKill` 恒为 false）；核心重启后为 `idle` |
 | `group.list` | — | 全部组 + 每组成员清单（id / 显示名 / 模板 / `removedAt` / 「overrides」 / 「effective」）；组项另带 `commonNotes`（群公告）、`reactionsEnabled`、`maxRounds`、`parallelEnabled`、`ownerMemberId`（群主成员 id 或 null）、`busy`（布尔）、`runningMemberId`（`runningMemberIds` 首元素或 null）、`runningMemberIds`（在途成员 id 数组）与 `workspace`（组的工作路径设置值，字符串或 null） |
 | `group.delete` | `groupId` | 删组：成员 / 消息 / 摘要随外键级联删除（先停反应链、再取消并销毁成员实例） |
 | `group.member.add` | `groupId` / 「name」 / `templateName` / `overrides?` | 加成员（重名或空名可归因拒绝） |
@@ -411,7 +414,7 @@
 - 群主能看自己入群后有权读取的公开消息和分工记录，看不到他人的私有工具记录。用户可以在原问题旁的「查看过程」核对分工，无需成员再次发言。
 - **群主轮会占用群主自己的上下文窗口**：每次触发多一轮群主实例的请求，长群聊里群主的上下文增长比别的成员快；由既有的成员级压缩兜底（压缩摘要也占它的窗口）。
 - **并行组里群主自己的下一轮要等两件事**：先等它自己这一轮收尾（同一实例同一时刻只跑一轮），再等本波被点名成员全部终态；这只会推迟**新起跑**，不打断在途成员，也不会被当成失败。
-- **`[]` + 不发言 = 无人需要回应 ⇒ 链自然收敛**：群主一轮 `pass=true` 且 `members=[]` 时，没有成员起跑，无剩余工作时链以 `all_passed` 收尾；它不是失败，也不会兜底全员。
+- **群主未显式点名且本轮不发言时的走向**：群主一轮 `pass=true` 且 `members=[]` 时，`pass=true` 只表示它本轮不发言，接话人按以下顺序确定：先看有效派工——带 `inviteMember` 的有效邀请或空闲前任的继续派工会把成员追加进实际接话名单，他们照常接话；没有被有效派给其他成员时，若本步还有仍开放的无邀工作且未取消、轮次预算足够，系统会安排群主下一步自己认领（见「群主怎么主持」里的自领例外）；两者都不成立、并且满足普通收敛条件（无在途成员、无在途操作等）时，链才以 `all_passed` 收尾，它不是失败，也不会兜底全员。群主在下一步没再发布新工作只意味着不再触发这个例外，其余收敛条件照常适用。
 - **群主只认显示名**：群主轮的成员名单里不带模板名 / 角色名（与成员身份锚的口径一致），所以"谁负责  什么"必须靠**可见对话**说明；成员的分工若只写在各自模板里，群主看不到。
 
 - **群主可能话多**：说不说由它自己每一轮的 `pass` 决定，产品不限制「每几轮才许说话」；反应轮数上限仍是可靠兜底。

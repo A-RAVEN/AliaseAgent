@@ -129,7 +129,7 @@ pub(super) fn incoming(core: &Core, mut frame: Value) {
                     if device.as_ref().is_none_or(|d| core.mobile.valid(d))
                         && core.peers.lock().unwrap().contains_key(&id)
                     {
-                        let control=matches!(method, "agent.cancel"|"core.ping"|"core.shutdown"|"group.work.cancel"|"group.step.end"|"group.step.skip");
+                        let control=matches!(method, "agent.cancel"|"core.ping"|"core.shutdown"|"group.work.cancel"|"group.step.end"|"group.step.skip"|"group.job.kill");
                         core.reply(id, key, &body.to_string(),control).await;
                     }
                 }
@@ -599,6 +599,13 @@ fn strip_internal(value: &mut Value) {
             map.remove("createdByCallerId");
             map.remove("archivedById");
             // A paired device can read live progress but never skip a step.
+            if let Some(Value::Array(items)) = map.get_mut("backgroundJobs") {
+                for item in items {
+                    if let Some(entry) = item.as_object_mut() {
+                        entry.insert("canKill".into(), json!(false));
+                    }
+                }
+            }
             if let Some(Value::Array(items)) = map.get_mut("runningSteps") {
                 for item in items {
                     if let Some(entry) = item.as_object_mut() {
@@ -681,11 +688,13 @@ mod cross_access {
             },
             "members": [{"id":"m","createdByCallerId":"caller-secret","archivedById":"caller-secret"}],
             "runningSteps": [{"stepId":"s","memberId":"m","canSkip":true}],
+            "backgroundJobs": [{"jobId":"j","canKill":true}],
             "groups": [{"id":"g2","createdByCallerId":"caller-secret"}]
         });
         strip_internal(&mut data);
         assert!(!data.to_string().contains("caller-secret"));
         assert_eq!(data["runningSteps"][0]["canSkip"], false);
+        assert_eq!(data["backgroundJobs"][0]["canKill"], false);
         // The readable display name and the archive state stay visible.
         assert_eq!(data["group"]["createdByCallerName"], "Codex");
         assert_eq!(data["group"]["archivedByKind"], "caller");
@@ -772,6 +781,7 @@ mod cross_access {
             "context.usage.list",
             "group.external.send",
             "group.step.skip",
+            "group.job.kill",
             "mcp.register",
             "mcp.unregister",
         ] {

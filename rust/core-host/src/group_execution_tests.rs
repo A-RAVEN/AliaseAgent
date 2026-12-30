@@ -902,6 +902,48 @@ fn explicit_self_route_gets_one_fresh_step_without_fabricated_speech() {
 }
 
 #[test]
+fn multiplayer_self_claim_respects_routing_and_budget() {
+    for parallel in [true, false] {
+        for (free, invited, busy, cap, expected) in [
+            (true, false, false, 8, Some("owner")),
+            (true, true, false, 8, Some("reader")),
+            (true, true, true, 8, Some("owner")),
+            (false, true, true, 8, None),
+            (true, false, false, 1, None),
+        ] {
+            let mut g = group();
+            admit(&mut g,"req",Some(5),Some("owner"),&[],parallel,true,cap);
+            let first = leases(&g.next())[0].clone();
+            let mut offers = vec![];
+            if free {
+                offers.push(json!({"id":"w1","seq":6,"publishedHere":true}));
+            }
+            if invited {
+                let blocked = if busy { json!({"reader":"busy"}) } else { json!({}) };
+                offers.push(json!({"id":"w2","seq":7,"publishedHere":true,
+                    "invited":"reader","unavailable":blocked}));
+            }
+            g.complete(json!({"lease":first,"status":"passed","routeIds":[],"offers":offers})).unwrap();
+            let pending = json!({"pendingWork":{"req":{"w1":"open","w2":"open"}}});
+            let next = g.handle("next",pending.clone()).unwrap();
+            assert_eq!(leases(&next).first().and_then(|l|l["memberId"].as_str()), expected, "{next}");
+            if let Some(second) = leases(&next).first() {
+                assert_ne!(first["stepId"],second["stepId"]);
+                if expected == Some("owner") {
+                    for offer in &mut offers { offer["publishedHere"] = json!(false); }
+                    g.complete(json!({"lease":second,"status":"passed","routeIds":[],"offers":offers})).unwrap();
+                    let end = g.handle("next",pending).unwrap();
+                    assert!(leases(&end).is_empty() && end["idle"] == true, "{end}");
+                }
+            } else {
+                assert_eq!(next["idle"],true);
+                if cap == 1 { assert_eq!(next["reason"],"round_cap"); }
+            }
+        }
+    }
+}
+
+#[test]
 fn solo_owner_explicit_publish_schedules_self_claim_step_without_looping() {
     let mut g = group();
     g.admit(json!({

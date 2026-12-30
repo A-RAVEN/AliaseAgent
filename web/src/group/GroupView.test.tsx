@@ -162,6 +162,7 @@ function renderGroup(options: {
   workEvents?: GroupViewProps['workEvents'];
   chain?: GroupViewProps['chain'];
   runningSteps?: GroupViewProps['runningSteps'];
+  backgroundJobs?: GroupViewProps['backgroundJobs'];
   hasEarlier?: boolean;
   earlierCursor?:number;
   onLoadEarlier?: () => void;
@@ -200,6 +201,7 @@ function renderGroup(options: {
       chain={options.chain ?? null}
       chainCompletedTick={0}
       runningSteps={options.runningSteps}
+      backgroundJobs={options.backgroundJobs}
       earlierCursor={options.earlierCursor}
       hasEarlier={options.hasEarlier ?? false}
       loadingEarlier={false}
@@ -2534,4 +2536,86 @@ it('跳过失败只在对应尝试提示一次，跨入口重试后与终态时�
   update({ runningSteps: [] });
   expect(screen.queryByRole('alert')).toBeNull();
   expect(screen.getAllByTestId('group-process')).toHaveLength(3);
+});
+
+const backgroundJob = {
+  groupId: 'g-1', clientSendId: 'send-x', jobId: 'j-x', kind: 'command', memberId: 'a', memberName: '甲',
+  startedAt: Date.now() - 4000, elapsedMs: 4000, lastOutputAt: Date.now() - 2000, silentMs: 2000,
+  stdoutBytes: 0, stderrBytes: 0, progressSeq: 1, canKill: true,
+};
+
+it('后台作业跨页共享停止防重入：过程行卸载后兑底条接管且仍禁用，全程只发一次 group.job.kill', async () => {
+  const members = [member('a', '甲')];
+  let release: (() => void) | undefined;
+  const request = vi.fn(async (method: string) => {
+    if (method === 'group.job.kill') {
+      await new Promise<void>((resolve) => { release = resolve; });
+      return { ok: true, killing: true, jobId: 'j-x', memberId: 'a' };
+    }
+    if (method === 'group.task.get') {
+      return { groupId: 'g-1', clientSendId: 'send-x', nextCursor: null, workEvents: [], toolSummaries: [], steps: [], publicMessages: [], routingDecisions: [] };
+    }
+    return {};
+  });
+  const { update } = renderGroup({
+    members,
+    client: { request } as unknown as CoreClient,
+    timeline: [{ seq: 1, role: 'user', author: null, authorName: null, content: '请核对', clientSendId: 'send-x' }],
+    backgroundJobs: [backgroundJob],
+  });
+  expect(screen.getByTestId('group-process')).toBeTruthy();
+  expect(screen.queryByTestId('group-running-steps-bar')).toBeNull();
+  await act(async () => { fireEvent.click(screen.getByRole('button', { name: '停止命令' })); });
+  expect(request.mock.calls.filter(call => call[0] === 'group.job.kill')).toHaveLength(1);
+  // 用户消息离开当前页：过程行卸载、兑底条接管，共享的防重入保持禁用。
+  update({ timeline: [] });
+  expect(screen.queryByTestId('group-process')).toBeNull();
+  const bar = await screen.findByTestId('group-running-steps-bar');
+  const stop = within(bar).getByRole('button', { name: '停止命令' }) as HTMLButtonElement;
+  expect(stop.disabled).toBe(true);
+  fireEvent.click(stop);
+  expect(request.mock.calls.filter(call => call[0] === 'group.job.kill')).toHaveLength(1);
+  await act(async () => { release?.(); });
+});
+
+it('后台作业按发送分组：本页过程行只展示本发送的，其余由兑底条展示且不重复', () => {
+  const members = [member('a', '甲')];
+  renderGroup({
+    members,
+    timeline: [{ seq: 1, role: 'user', author: null, authorName: null, content: '请核对', clientSendId: 'send-x' }],
+    backgroundJobs: [backgroundJob, { ...backgroundJob, jobId: 'j-old', clientSendId: 'send-old' }],
+  });
+  const jobs = screen.getByTestId('group-process-jobs');
+  expect(jobs.querySelectorAll('[data-background-job]')).toHaveLength(1);
+  expect(jobs.textContent).toContain('已耗时');
+  const bar = screen.getByTestId('group-running-steps-bar');
+  expect(bar.querySelectorAll('[data-background-job]')).toHaveLength(1);
+  expect(bar.textContent).toContain('后台命令');
+  // 两个作业各有自己的停止入口，不互相抵消。
+  expect(screen.getAllByRole('button', { name: '停止命令' })).toHaveLength(2);
+});
+
+it('用户消息不在本页但工具事件已建过程行时，后台作业只出现在过程行', () => {
+  const members = [member('a', '甲')];
+  renderGroup({
+    members,
+    activities: [{ id: 'call-1', clientSendId: 'send-x', memberId: 'a', runId: 'r', toolName: 'run_command', afterSeq: 1, order: 1, status: 'executing' }],
+    backgroundJobs: [backgroundJob],
+  });
+  expect(screen.getByTestId('group-process')).toBeTruthy();
+  expect(screen.queryByTestId('group-running-steps-bar')).toBeNull();
+  expect(screen.getAllByRole('button', { name: '停止命令' })).toHaveLength(1);
+});
+
+it('配对移动端不渲染「停止命令」按钮（桌面端仍可见）', () => {
+  const members = [member('a', '甲')];
+  const { update } = renderGroup({
+    members,
+    timeline: [{ seq: 1, role: 'user', author: null, authorName: null, content: '请核对', clientSendId: 'send-x' }],
+    backgroundJobs: [backgroundJob],
+  });
+  expect(screen.getByRole('button', { name: '停止命令' })).toBeTruthy();
+  update({ remote: true });
+  expect(screen.getByTestId('group-process-jobs').textContent).toContain('已静默');
+  expect(screen.queryByRole('button', { name: '停止命令' })).toBeNull();
 });

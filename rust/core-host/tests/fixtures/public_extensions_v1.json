@@ -153,6 +153,13 @@
     ]
   },
   {
+    "anchor": "group.step.skip",
+    "after": true,
+    "methods": [
+      "group.job.kill"
+    ]
+  },
+  {
     "anchor": "template.derive",
     "after": true,
     "methods": [

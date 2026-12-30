@@ -395,6 +395,30 @@ pub(in crate::native::chat) fn step_notices(turn: &Turn) -> Result<Vec<String>, 
             )?;
             if member_count == 1 {
                 notes.push("本步骤已发布工作，同一步不能认领；请先结束本步骤（如调用 group_route 传 pass=true），系统会立即安排下一步供你认领并解锁工具。".to_owned());
+            } else if turn.mode() == "owner" {
+                // Match the scheduler's current opening, including busy or removed invitees.
+                drop(c);
+                let offers = handoff::offers(turn)?;
+                let c = db(&turn.core)?;
+                let mut unassigned = false;
+                let mut routed = false;
+                for offer in offers.iter().filter(|o| o["publishedHere"] == true) {
+                    if let Some(id) = offer["invited"].as_str() {
+                        routed |= id != member && offer["unavailable"][id].is_null();
+                    } else if offer["previous"].is_null() && offer["unavailable"][member].is_null() {
+                        unassigned |= c.query_row(
+                            "SELECT EXISTS(SELECT 1 FROM group_work w JOIN messages m
+                             ON m.session_id=w.sid AND m.seq=w.published_seq
+                             WHERE w.sid=? AND w.id=? AND w.state='open' AND m.visibility='work-event'
+                             AND m.author=? AND json_extract(m.content,'$.action')='publish'
+                             AND json_extract(m.content,'$.stepId')=? AND json_extract(m.content,'$.invited') IS NULL)",
+                            params![sid, offer["id"].as_str(), member, step], |r| r.get::<_,bool>(0),
+                        )?;
+                    }
+                }
+                if unassigned && !routed {
+                    notes.push("本步骤已发布未指派他人的开放工作，同一步不能认领；若要派给其他成员请在 group_route 选择对应成员，若要亲自认领执行请不选其他成员结束本步骤（在剩余轮次预算内系统会安排下一步供认领）。".to_owned());
+                }
             }
         }
     }

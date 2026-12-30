@@ -666,3 +666,31 @@
 
 - **WHEN** 外部 Codex 成员起跑并依次经历 `starting`/`thread`/`sending`（或 `recovered`）阶段、通过 MCP 桥执行 `group_work(claim)` 与 `run_command`，随后先调用 `group_react` 合法交卷再尝试调用 `group_work`
 - **THEN** `runningSteps` 与 `group.step.progress` 实时反映阶段、`activeTool` 与递增的 `toolCallsCompleted`（不含任何工具参数或私有正文；重建首轮 `recovered` 不被 `"sending"` 覆写），工具结束即清空 `activeTool`；交卷后的重复 `group_work` 调用返回包含 `本轮已提交` 与明确收尾引导的错误文本且不修改工单状态
+
+### S-dd873f81f1c55495.6b99396b7eab5274 `account/read` 或投递前 RPC 瞬时 `-32603` 自动退避恢复
+
+**Codex 投递前瞬时 RPC 错误有界退避重试** · 主规格
+
+- **WHEN** 群聊或单聊成员启动 Codex `Server` 时，`account/read`、`thread/resume`、`thread/start` 或 `mcpServerStatus/list` 首次返回不含 `unauthorized` 标记的 JSON-RPC `-32603`（或投递前子进程瞬断 EOF），第二次启动返回正常结果
+- **THEN** 核心关闭失败的 Codex 子进程并退避重试（最多 2 次），在第二次成功建立会话并正常完成本轮投递与回复，不因单次瞬时抖动中断整条反应链，`gatewayAttempts` 仍准确计为 1 次实际 `turn/start`，且 `Server::open` 重试不破坏首次 `open_thread` 的缺失 thread 重建恢复
+
+### S-ac465c3ac60164c0.8324966c9d510138 鉴权失效（含 `-32603 + unauthorized`）、未登录、参数错误、明确退出码与已投递后错误绝不重试
+
+**Codex 投递前瞬时 RPC 错误有界退避重试** · 主规格
+
+- **WHEN** 投递前任一 RPC（含 `account/read`、`thread/resume`、`thread/start`、`model/list`、`mcpServerStatus/list`）返回 `401` / `403` 或 `codexErrorInfo == "unauthorized"`（即使同时携带 `code = -32603`），或返回 `login_required`、`-32601`（`modelListUnsupported`）、`-32602`、带明确退出码的子进程退出（`Codex App Server 退出，退出码 ...`）、`Codex thread missing`、`cancelled`，或 `turn/start` 发出后发生任意 RPC/流式错误
+- **THEN** 核心立即按原有语义处理（`Codex thread missing` 走既有重建恢复路径；其余直接返回对应错误），MUST NOT 触发瞬时退避重试，MUST NOT 重复投递 `turn/start`
+
+### S-6f1d60465cf1092a.aef8cced7210e3d6 退避休眠或启动阶段收到取消或超时立即回收子进程
+
+**Codex 投递前瞬时 RPC 错误有界退避重试** · 主规格
+
+- **WHEN** 外部成员在启动握手、`account/read`、`open_thread`、`catalog` 或瞬时错误退避等待窗口内收到整链取消、`group.step.skip` 或外层超时
+- **THEN** 等待立即中断并返回 `cancelled`/超时错误，已完成启动的 Codex 子进程树被显式关闭回收，不再发起后续重试也不残留孤儿进程
+
+### S-799b846de2490907.3072cfca831e1b78 外部成员后台命令被终止后收到本人 `operator_killed` 通知且与他员严格隔离
+
+**外部成员接收本人后台作业私有终态通知** · 主规格
+
+- **WHEN** 外部 Codex 成员 A 的后台命令经 `group.job.kill` 终止生成带 `reason = "operator_killed"` 的本人 `job-settled` 私有通知，且同群成员 B 存在自己的私有工具调用与通知
+- **THEN** 成员 A 下一轮外部输入收到自己的 `job-settled`（含 `operator_killed`）通知且不含成员 B 的任何私有内容；本轮成功完成后对应待投递条目被确认消费不再重复投递，若本轮在完成前失败则保留供下轮重送

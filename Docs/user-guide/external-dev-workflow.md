@@ -141,6 +141,7 @@ $OutputEncoding = [System.Text.UTF8Encoding]::new($false)
 
 - 纯只读聚合命令（`--group G [--request-id K] [--send-id S]`），零写入、不放宽重启安全边界：依次调用 `group.chain`（链状态/轮数/触发序号/停止原因/运行中成员/`runningSteps`/步骤计数）、`group.work.list`（全量工单与 `pendingDirectOperations[]`）、仅对含 `operations.started > 0` 或 `operations.unknown > 0` 的工单按需调用 `group.work.get`、可选的 `group.delegation.get`（`--request-id` 先按 `requestId` 查，未命中再以 `{"sourceGroupId":"@caller","clientRequestId":K}` 回退并在客户端按 `groupId` 筛选，设置了 `ALIASAGENT_CALLER` 时优先匹配 `callerId`）与按 `nextCursor` 翻页的 `group.task.get`（`pageSize: 100`，安全上限 20 页，达上限时在 `task.truncated` 标 `true`）。
 - **顶层 `report.runningSteps`**：直接从 `group.chain.runningSteps` 透出当前活跃成员步（`stepId`/`attemptId`/`memberId`/`memberName`/`correctionsUsed`/`gatewayAttempts`/`startedAt`/`elapsedMs`/脱敏 `lastCorrectionReason`/`canSkip`，以及无正文的 `progressSeq`/`phase`/`phaseLabel`/`activeTool`/`toolCallsCompleted`/`lastActivityAt`），无需另查 `group.list` 即可定位卡顿步骤并用返回的 `stepId` 调用 `aliasagent call group.step.skip`。旧核心没有该字段时输出空数组，缺新六项时按老格式输出。
+- **顶层 `report.backgroundJobs`**：直接从 `group.chain.backgroundJobs` 透出当前在途后台作业（`jobId`/`kind`/`memberId`/`memberName`/`startedAt`/`elapsedMs`/`lastOutputAt`/`silentMs`/`stdoutBytes`/`stderrBytes`/`progressSeq`/`canKill`，零命令正文与输出正文），旧核心回退为空数组 `[]`。拿到 `jobId` 后用 `aliasagent call group.job.kill` 精准终止那一个后台命令，不取消其他并发成员或整条委托。
 - 返回结构化 JSON：
 
 ```json
@@ -221,6 +222,9 @@ $OutputEncoding = [System.Text.UTF8Encoding]::new($false)
 **跳过运行中的单个成员步**
 
 - 本机从 `report.runningSteps` 的同一项取 `stepId` 和 `attemptId`，连同 `groupId` 传给 `call group.step.skip`。确认后仅取消该步，其他并发成员继续，已发出的公开原件保留。按原三项标识精确重放，即使已有新链也会返回 `alreadySkipped: true`。归档群与配对移动端拒绝此操作。此操作不增加自动重试上限。
+**终止运行中的单个后台命令**
+
+- 本机从 `report.backgroundJobs`（或 `group.chain.backgroundJobs` / `group.task.get.backgroundJobs`）的同一项取 `jobId` 与 `memberId`，连同 `groupId` 传给 `call group.job.kill`。首次受理返回 `{ok: true, killing: true, jobId, memberId}`（已受理终止并通知底层进程树终止，底层等待上限 5000ms，不声称已同步退出）；终止尚未收尾前重复提交幂等返回 `alreadyKilling: true`。拒绝分三类：配对移动端连接不提供该方法（`-32601`）；本机对非法作业目标（未知或已结束的 `jobId`、后台视频作业、已取消或已进入终态收尾、`memberId` 不匹配）返回 `-32602`；已归档群按归档规则拒（同样是 `-32602`，消息为「该群已归档，恢复后方可继续操作」，需先恢复群）。仅终止该后台命令，其他并发成员与整条链继续；被终止命令仍记取消审计，实际以 `killed` 结束且确认为本机终止时在 `job-settled` 私有通知与 `command.settled` 记录 `reason = "operator_killed"`，并在调度允许时唤醒该成员继续后续工作。
 - 结束暂停步前，用 `group.chain.steps` 核对当前 `attemptId`、`reasonCode = "protocol_corrections_exhausted"` 和 `canEnd = true`，然后调用 `group.step.end`。重试产生新 `attemptId`。链的 `stopReason` 无法判定单步权限。`group.task.get.steps` 是历史记录，不含动态 `canEnd`，`publicOnly` 还会过滤暂停原因。
 - 跳过成员的独占工作仅在无汇报且无 `started` 或 `unknown` 审计时退回 `open`。若授权撤销失败且隔离已提交，对应工作进入 `stopping`，旧授权不可用。并发成员仍能提交正常回复并保留正式认领。等其他成员结束后，核对原任务及 `send.status` 的失败回执。
 - 如果隔离登记也失败，核心会尝试只终止原群、原请求中对应成员的那次工作执行。确认终止已落库后，该工作为 `failed`，原回执保留撤销和登记错误，其他成员和请求继续。若无法确认终止，核心会报告终止错误并停止群内调度，在结算前逐一撤销或停用受影响的旧授权。解除故障后，查询未归档群的工作清单即可重试，无需重启。已经取消的自动工作保留原取消原因。

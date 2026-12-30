@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { ChevronDown, ChevronRight } from 'lucide-react';
-import type { CoreClient, GroupSendStep, RunningStep } from '../protocol';
+import type { BackgroundJob, CoreClient, GroupSendStep, RunningStep } from '../protocol';
 import { WorkEvents } from './WorkEvents';
 import { currentJobs, activityStatusText, mergeGroupActivities, mergeWorkEvents, type ProcessRow } from './activity';
 
@@ -37,6 +37,11 @@ const steps: Record<GroupSendStep['status'], string> = {
 /** 耗时向下取整到秒，时钟回拨时钳到 0（不显示负数）。 */
 function elapsedSeconds(startedAt: number, now: number) {
   return Math.floor(Math.max(0, now - startedAt) / 1000);
+}
+
+/** 后台作业静默时长（自 `lastOutputAt` 起算），时钟回拨时钳到 0。 */
+function silentSeconds(lastOutputAt: number, now: number) {
+  return Math.max(0, Math.floor(Math.max(0, now - lastOutputAt) / 1000));
 }
 
 /**
@@ -102,6 +107,79 @@ export function useStepSkip(groupId: string, client: CoreClient, active: Running
   return { skip, disabled, problemFor };
 }
 
+/**
+ * 按 `jobId` 防重入的单作业停止（阶段 Q2 / D3；只发一次 `group.job.kill`，成功后保持
+ * 禁用直到该作业消失）。与 `useStepSkip` 同构：状态提升到群视图，过程行与兑底条
+ * 共享同一份防重入，跨页两个入口、虚拟列表卸载重挂都不会各发一次。
+ */
+export interface JobKillControl {
+  kill: (job: BackgroundJob) => Promise<void>;
+  disabled: (job: BackgroundJob) => boolean;
+  problemFor: (jobs: BackgroundJob[]) => string;
+}
+
+export function useJobKill(
+  groupId: string, client: CoreClient, active: BackgroundJob[],
+): JobKillControl {
+  const [requested, setRequested] = useState<string[]>([]);
+  const [pending, setPending] = useState<string[]>([]);
+  const [failed, setFailed] = useState('');
+  const busy = useRef<Set<string>>(new Set());
+  const keyOf = (job: BackgroundJob) => JSON.stringify([groupId, job.jobId]);
+  const problemFor = (jobs: BackgroundJob[]) => failed && jobs.some(job => keyOf(job) === failed)
+    ? '未能停止该后台命令，请查看刷新后的作业状态。' : '';
+  useEffect(() => {
+    if (failed && !problemFor(active)) setFailed('');
+  }, [failed, active, groupId]);
+  const kill = async (job: BackgroundJob) => {
+    const key = keyOf(job);
+    if (busy.current.has(key)) return;
+    busy.current.add(key);
+    setPending((previous) => (previous.includes(key) ? previous : [...previous, key]));
+    setFailed(previous => previous === key ? '' : previous);
+    try {
+      await client.request('group.job.kill', { groupId, jobId: job.jobId, memberId: job.memberId });
+      setRequested((previous) => (previous.includes(key) ? previous : [...previous, key]));
+    } catch {
+      setFailed(key);
+    } finally {
+      busy.current.delete(key);
+      setPending((previous) => previous.filter((item) => item !== key));
+    }
+  };
+  const disabled = (job: BackgroundJob) => {
+    const key = keyOf(job);
+    return pending.includes(key) || requested.includes(key);
+  };
+  return { kill, disabled, problemFor };
+}
+
+/**
+ * 在途后台作业的一行：只展示无正文元数据（成员、作业类型、已耗时、已静默），
+ * 本机且 `canKill` 时提供「停止命令」按钮，配对移动端不渲染该按钮。
+ */
+function BackgroundJobLine({ job, name, now, remote, kill, disabled, testId }: {
+  job: BackgroundJob;
+  name: string;
+  now: number;
+  remote?: boolean;
+  kill: (job: BackgroundJob) => Promise<void>;
+  disabled: boolean;
+  testId?: boolean;
+}) {
+  const kind = job.kind === 'video' ? '后台视频' : '后台命令';
+  return <span data-background-job={job.jobId} className="flex flex-wrap items-center gap-2">
+    <span>
+      {name} · {kind} · 已耗时 {elapsedSeconds(job.startedAt, now)}s · 已静默 {silentSeconds(job.lastOutputAt, now)}s
+    </span>
+    {!remote && job.canKill && <button type="button"
+      data-testid={testId ? `group-job-kill-${job.jobId}` : undefined}
+      disabled={disabled} onClick={() => void kill(job)}
+      title={`停止 ${name} 的后台命令，其他成员继续`}
+      className="min-h-8 rounded-card border border-line px-2 text-xs disabled:opacity-50">停止命令</button>}
+  </span>;
+}
+
 function progressText(corrections: number, elapsed: number, step?: RunningStep) {
   return [
     step ? completedToolsText(step) : '',
@@ -133,19 +211,25 @@ function stepActivityText(step: RunningStep): string {
  * 无 `clientSendId` 或未落在当前分页的活跃成员步（阶段 O2）：保证它们在群聊里
  * 有可见的状态入口与本机跳过出口，不因缺少过程行而静默丢失进度。
  */
-export function GroupRunningStepsBar({ steps, groupId, client, memberName, remote, skipControl }: {
+export function GroupRunningStepsBar({ steps, jobs = [], groupId, client, memberName, remote, skipControl, jobKill }: {
   steps: RunningStep[];
+  /** 未落在任何过程行的在途后台作业（阶段 Q2 / D3）；为空时行为与旧版一致。 */
+  jobs?: BackgroundJob[];
   groupId: string;
   client: CoreClient;
   memberName: (id: string) => string;
   remote?: boolean;
   skipControl?: StepSkipControl;
+  jobKill?: JobKillControl;
 }) {
-  const now = useSecondTick(steps.length > 0);
+  const now = useSecondTick(steps.length > 0 || jobs.length > 0);
   const local = useStepSkip(groupId, client, steps);
   const { skip, disabled, problemFor } = skipControl ?? local;
+  const localJobs = useJobKill(groupId, client, jobs);
+  const jobControl = jobKill ?? localJobs;
   const problem = problemFor(steps);
-  if (!steps.length) return null;
+  const jobProblem = jobControl.problemFor(jobs);
+  if (!steps.length && !jobs.length) return null;
   return <div data-testid="group-running-steps-bar"
     className="my-2 flex flex-wrap items-center gap-2 rounded-card border border-line bg-surface px-2 py-1 text-xs text-muted">
     {steps.map((step) => {
@@ -167,11 +251,15 @@ export function GroupRunningStepsBar({ steps, groupId, client, memberName, remot
           className="min-h-8 rounded-card border border-line px-2 text-xs disabled:opacity-50">跳过该成员</button>}
       </span>;
     })}
+    {jobs.map((job) => <BackgroundJobLine key={job.jobId} job={job} now={now} remote={remote}
+      name={job.memberName || memberName(job.memberId)}
+      kill={jobControl.kill} disabled={jobControl.disabled(job)} />)}
     {problem && <span role="alert" className="text-danger">{problem}</span>}
+    {jobProblem && <span role="alert" data-testid="group-job-problem" className="text-danger">{jobProblem}</span>}
   </div>;
 }
 
-export function GroupProcessRow({ row, videoDetail, groupId, client, memberName, reading, reveal, revision, renderMessage, ensureHistory, jumpTo, runningSteps, remote, skipControl }: {
+export function GroupProcessRow({ row, videoDetail, groupId, client, memberName, reading, reveal, revision, renderMessage, ensureHistory, jumpTo, runningSteps, backgroundJobs = [], remote, skipControl, jobKill }: {
   row: ProcessRow;
   videoDetail?: ReactNode;
   groupId: string;
@@ -185,10 +273,14 @@ export function GroupProcessRow({ row, videoDetail, groupId, client, memberName,
   revision?: string;
   /** 该发送当前活跃的成员步（阶段 O2；同一发送可并行多名成员）。 */
   runningSteps?: RunningStep[];
+  /** 该发送当前在途的后台作业（阶段 Q2 / D3；无正文元数据）。 */
+  backgroundJobs?: BackgroundJob[];
   /** 配对移动端视图：只可观察，不渲染跳过按钮。 */
   remote?: boolean;
   /** 群视图共享的防重入控制器（审查发现 3）；单独挂载时退回本地状态。 */
   skipControl?: StepSkipControl;
+  /** 群视图共享的按 `jobId` 防重入停止控制器（阶段 Q2）；单独挂载时退回本地状态。 */
+  jobKill?: JobKillControl;
 }) {
   const [open, setOpen] = useState(reading[row.key] ?? false);
   const [pages, setPages] = useState<ProcessPage[]>([]);
@@ -197,10 +289,14 @@ export function GroupProcessRow({ row, videoDetail, groupId, client, memberName,
   const send = row.clientSendId;
   const button = useRef<HTMLButtonElement>(null);
   const active = runningSteps ?? [];
-  const now = useSecondTick(active.length > 0);
+  const activeJobs = backgroundJobs;
+  const now = useSecondTick(active.length > 0 || activeJobs.length > 0);
   const local = useStepSkip(groupId, client, active);
   const { skip, disabled, problemFor } = skipControl ?? local;
+  const localJobs = useJobKill(groupId, client, activeJobs);
+  const jobControl = jobKill ?? localJobs;
   const problem = problemFor(active);
+  const jobProblem = jobControl.problemFor(activeJobs);
   useEffect(() => {
     if (!reveal) return;
     const expanded = reveal.expanded ?? true;
@@ -333,6 +429,12 @@ export function GroupProcessRow({ row, videoDetail, groupId, client, memberName,
         className="min-h-8 rounded-card border border-line px-2 hover:bg-surface-2 disabled:opacity-50">跳过该成员</button>}
     </div>
     {problem && <p role="alert" className="text-xs text-danger">{problem}</p>}
+    {jobProblem && <p role="alert" data-testid="group-job-problem" className="text-xs text-danger">{jobProblem}</p>}
+    {activeJobs.length > 0 && <ul aria-label="在途后台作业" data-testid="group-process-jobs" className="flex flex-wrap items-center gap-2 text-xs text-muted">
+      {activeJobs.map((job) => <li key={job.jobId}><BackgroundJobLine job={job} now={now} remote={remote} testId
+        name={job.memberName || memberName(job.memberId)}
+        kill={jobControl.kill} disabled={jobControl.disabled(job)} /></li>)}
+    </ul>}
     {open && <div className="space-y-2 rounded-card border border-line bg-surface p-2 [overflow-wrap:anywhere]">
       {videoDetail}
       {active.length > 0 && <ul aria-label="运行中的成员步骤" data-testid="group-running-steps" className="space-y-1">

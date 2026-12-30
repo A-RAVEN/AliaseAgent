@@ -2,9 +2,9 @@
 // 群聊过程行实时进度与本机跳过出口（change `improve-member-retry-visibility-and-skip` 阶段 O2）。
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
-import type { CoreClient, RunningStep } from '../protocol';
+import type { BackgroundJob, CoreClient, RunningStep } from '../protocol';
 import type { ProcessRow } from './activity';
-import { mergeRunningSteps, orphanRunningSteps, readRunningStep, reconcileRunningSteps, runningProgressAdvanced, runningStepsOfSend } from './activity';
+import { backgroundJobAdvanced, backgroundJobsOfSend, mergeBackgroundJobs, mergeRunningSteps, orphanBackgroundJobs, orphanRunningSteps, readRunningStep, reconcileBackgroundJobs, reconcileRunningSteps, runningProgressAdvanced, runningStepsOfSend } from './activity';
 import { GroupProcessRow, GroupRunningStepsBar } from './GroupProcessRow';
 
 afterEach(() => {
@@ -32,8 +32,19 @@ function stepOf(overrides: Partial<RunningStep> = {}): RunningStep {
   };
 }
 
+function jobOf(overrides: Partial<BackgroundJob> = {}): BackgroundJob {
+  return {
+    groupId: 'g-1', clientSendId: 'send-1', jobId: 'j-1', kind: 'command',
+    memberId: 'm-1', memberName: '甲', startedAt: 1_000_000, elapsedMs: 0,
+    lastOutputAt: 1_000_000, silentMs: 0, stdoutBytes: 0, stderrBytes: 0,
+    progressSeq: 1, canKill: true,
+    ...overrides,
+  };
+}
+
 function renderRow(options: {
   runningSteps?: RunningStep[];
+  backgroundJobs?: BackgroundJob[];
   remote?: boolean;
   client?: CoreClient;
   calls?: ProcessRow['calls'];
@@ -41,7 +52,8 @@ function renderRow(options: {
   const client = options.client ?? ({ request: vi.fn(async () => ({})) } as unknown as CoreClient);
   const view = render(<ul>
     <GroupProcessRow row={rowOf('send-1', options.calls ?? [])} groupId="g-1" client={client} reading={{}}
-      memberName={(id) => ({ 'm-1': '甲', 'm-2': '乙' }[id] ?? id)} runningSteps={options.runningSteps} remote={options.remote} />
+      memberName={(id) => ({ 'm-1': '甲', 'm-2': '乙' }[id] ?? id)} runningSteps={options.runningSteps}
+      backgroundJobs={options.backgroundJobs} remote={options.remote} />
   </ul>);
   return { client, view };
 }
@@ -421,6 +433,150 @@ it('无新字段时状态条与过程行保持原有精确文案；只有基底�
   view.rerender(<GroupRunningStepsBar steps={[phased]} groupId="g-1"
     client={{ request: vi.fn(async () => ({})) } as unknown as CoreClient} memberName={(id) => id} />);
   expect(screen.getByTestId('group-running-steps-bar').textContent).toContain('甲 · 正在建立外部会话… · 已耗时 5s');
+});
+
+it('backgroundJobs 为空时过程行保持既有文案，不渲染作业区与停止按钮', () => {
+  renderRow({ runningSteps: [] });
+  expect(screen.getByTestId('group-process')).toBeTruthy();
+  expect(screen.queryByTestId('group-process-jobs')).toBeNull();
+  expect(screen.queryByRole('button', { name: '停止命令' })).toBeNull();
+  cleanup();
+  // 状态条：既无活跃步也无后台作业时不渲染。
+  render(<GroupRunningStepsBar steps={[]} jobs={[]} groupId="g-1"
+    client={{ request: vi.fn(async () => ({})) } as unknown as CoreClient} memberName={(id) => id} />);
+  expect(screen.queryByTestId('group-running-steps-bar')).toBeNull();
+});
+
+it('折叠态与展开态在 backgroundJobs 非空时均直接展示，哪怕 runningSteps 为空', () => {
+  vi.useFakeTimers();
+  vi.setSystemTime(1_020_000);
+  const job = jobOf({ startedAt: 1_000_000, lastOutputAt: 1_012_000 });
+  renderRow({ runningSteps: [], backgroundJobs: [job] });
+  const jobs = screen.getByTestId('group-process-jobs');
+  expect(jobs.textContent).toContain('甲 · 后台命令 · 已耗时 20s · 已静默 8s');
+  // 未展开就已有展示与可点停止按钮。
+  expect(screen.getByRole('button', { name: '停止命令' })).toBeTruthy();
+  fireEvent.click(screen.getByRole('button', { name: /查看过程/ }));
+  expect(screen.getByTestId('group-process-jobs').textContent).toContain('已静默 8s');
+  expect(screen.getAllByRole('button', { name: '停止命令' })).toHaveLength(1);
+});
+
+it('点「停止命令」只发一次 group.job.kill 且按 jobId 防重入，移动端与视频作业不渲染按钮', async () => {
+  const request = vi.fn(async () => ({ ok: true, killing: true, jobId: 'j-1', memberId: 'm-1' }));
+  const job = jobOf({ jobId: 'j-1', memberId: 'm-1', startedAt: Date.now() - 5000, lastOutputAt: Date.now() - 2000 });
+  const { view } = renderRow({ client: { request } as unknown as CoreClient, backgroundJobs: [job] });
+  const stop = screen.getByTestId('group-job-kill-j-1') as HTMLButtonElement;
+  expect(stop.textContent).toBe('停止命令');
+  await act(async () => { fireEvent.click(stop); await Promise.resolve(); await Promise.resolve(); });
+  expect(request).toHaveBeenCalledTimes(1);
+  expect(request).toHaveBeenCalledWith('group.job.kill', { groupId: 'g-1', jobId: 'j-1', memberId: 'm-1' });
+  expect(stop.disabled).toBe(true);
+  await act(async () => { fireEvent.click(stop); });
+  expect(request).toHaveBeenCalledTimes(1);
+  // 配对移动端不渲染停止按钮（即使 core 未强制 canKill = false）。
+  view.rerender(<ul>
+    <GroupProcessRow row={rowOf('send-1')} groupId="g-1" client={{ request } as unknown as CoreClient}
+      reading={{}} memberName={(id) => id} backgroundJobs={[job]} remote />
+  </ul>);
+  expect(screen.queryByRole('button', { name: '停止命令' })).toBeNull();
+  // 视频作业 canKill = false：桌面端也不渲染死按钮。
+  view.rerender(<ul>
+    <GroupProcessRow row={rowOf('send-1')} groupId="g-1" client={{ request } as unknown as CoreClient}
+      reading={{}} memberName={(id) => id} backgroundJobs={[jobOf({ jobId: 'j-2', kind: 'video', canKill: false })]} />
+  </ul>);
+  expect(screen.getByTestId('group-process-jobs').textContent).toContain('后台视频');
+  expect(screen.queryByRole('button', { name: '停止命令' })).toBeNull();
+});
+
+it('停止失败只在对应作业提示一次，作业消失后清除', async () => {
+  let calls = 0;
+  const request = vi.fn(async () => {
+    if (++calls === 1) throw new Error('拒绝');
+    return { ok: true, killing: true, jobId: 'j-1', memberId: 'm-1' };
+  });
+  const job = jobOf();
+  const { view } = renderRow({ client: { request } as unknown as CoreClient, backgroundJobs: [job] });
+  await act(async () => { fireEvent.click(screen.getByTestId('group-job-kill-j-1')); await Promise.resolve(); });
+  expect(screen.getAllByRole('alert')).toHaveLength(1);
+  expect(screen.getByTestId('group-job-problem').textContent).toContain('未能停止该后台命令');
+  // 同一作业可重试，成功后不再报错且按钮保持禁用。
+  await act(async () => { fireEvent.click(screen.getByTestId('group-job-kill-j-1')); await Promise.resolve(); await Promise.resolve(); });
+  expect(calls).toBe(2);
+  expect(screen.queryByTestId('group-job-problem')).toBeNull();
+  expect((screen.getByTestId('group-job-kill-j-1') as HTMLButtonElement).disabled).toBe(true);
+  view.unmount();
+});
+
+it('无活跃步但存在在途后台作业时兑底状态条照常展示并共享停止入口', async () => {
+  const request = vi.fn(async () => ({ ok: true, killing: true, jobId: 'j-9', memberId: 'm-1' }));
+  const job = jobOf({ jobId: 'j-9', clientSendId: null, startedAt: Date.now() - 4000, lastOutputAt: Date.now() - 1000 });
+  const client = { request } as unknown as CoreClient;
+  const view = render(<GroupRunningStepsBar steps={[]} jobs={[job]} groupId="g-1"
+    client={client} memberName={(id) => id} />);
+  const bar = screen.getByTestId('group-running-steps-bar');
+  expect(bar.textContent).toContain('甲 · 后台命令 · 已耗时');
+  expect(bar.textContent).toContain('已静默');
+  await act(async () => { fireEvent.click(screen.getByRole('button', { name: '停止命令' })); await Promise.resolve(); });
+  expect(request).toHaveBeenCalledWith('group.job.kill', { groupId: 'g-1', jobId: 'j-9', memberId: 'm-1' });
+  view.rerender(<GroupRunningStepsBar steps={[]} jobs={[job]} groupId="g-1" client={client} memberName={(id) => id} remote />);
+  expect(screen.queryByRole('button', { name: '停止命令' })).toBeNull();
+});
+
+it('mergeBackgroundJobs 按 progressSeq 单调合并，reconcileBackgroundJobs 只清确认结束的作业', () => {
+  const newer = jobOf({ progressSeq: 8, stdoutBytes: 40, lastOutputAt: 2000, silentMs: 0 });
+  const stale = jobOf({ progressSeq: 5, stdoutBytes: 10, lastOutputAt: 1000, silentMs: 900 });
+  const kept = mergeBackgroundJobs([newer], [stale]);
+  expect(kept).toHaveLength(1);
+  expect(kept[0]).toMatchObject({ progressSeq: 8, stdoutBytes: 40, lastOutputAt: 2000 });
+  expect(backgroundJobAdvanced(newer, kept[0])).toBe(false);
+  expect(backgroundJobAdvanced(stale, newer)).toBe(true);
+  // 终态清除事件不走合并（由 App 立即移除）。
+  expect(mergeBackgroundJobs([newer], [{ ...jobOf(), progressSeq: 9, terminal: true }])[0].progressSeq).toBe(8);
+  // 未推进（等序号）的那份不覆写先到的本地记录。
+  const tampered = jobOf({ progressSeq: 8, stdoutBytes: 99 });
+  expect(mergeBackgroundJobs([newer], [tampered])[0].stdoutBytes).toBe(40);
+  // 快照缺项：请求期间推进过的作业保留，其余确认结束而移除。
+  const a = jobOf({ jobId: 'j-a', progressSeq: 2 });
+  const bNew = jobOf({ jobId: 'j-b', progressSeq: 4 });
+  const reconciled = reconcileBackgroundJobs([a], [a, bNew], new Set(['j-b']));
+  expect(reconciled.map((job) => job.jobId)).toEqual(['j-a', 'j-b']);
+  expect(reconciled.find((job) => job.jobId === 'j-b')?.progressSeq).toBe(4);
+  expect(reconcileBackgroundJobs([], [bNew], new Set(['j-b']))).toHaveLength(1);
+  expect(reconcileBackgroundJobs([], [bNew], new Set())).toHaveLength(0);
+  // partial（老核心缺 backgroundJobs 字段）：只做正向增量，不因缺项清除。
+  expect(reconcileBackgroundJobs([], [bNew], new Set(), true)).toHaveLength(1);
+  // 分发送与兜底过滤。
+  expect(backgroundJobsOfSend([a, jobOf({ jobId: 'j-c', clientSendId: 'send-2' })], 'send-1').map((job) => job.jobId)).toEqual(['j-a']);
+  expect(orphanBackgroundJobs([a], new Set(['send-1']))).toHaveLength(0);
+  expect(orphanBackgroundJobs([a], new Set())).toHaveLength(1);
+});
+
+it('后台作业合并不丢弃更新的快照：同序只撤销 canKill，旧包与同序真值不恢复按钮（审查 9971 P2）', () => {
+  const local = jobOf({ jobId: 'j-1', progressSeq: 4, canKill: true, memberName: '甲新', stdoutBytes: 40 });
+  const newer = jobOf({ jobId: 'j-1', progressSeq: 5, canKill: true, memberName: '甲快照' });
+  // 请求期间已推进到序号 4，快照带序号 5：快照必须生效（fresh 只保护缺项）。
+  const applied = reconcileBackgroundJobs([newer], [local], new Set(['j-1']));
+  expect(applied).toHaveLength(1);
+  expect(applied[0]).toMatchObject({ progressSeq: 5, memberName: '甲快照' });
+  // 更旧快照不回退本地新状态。
+  const stale = jobOf({ jobId: 'j-1', progressSeq: 3, memberName: '甲旧' });
+  expect(reconcileBackgroundJobs([stale], [local], new Set(['j-1']))[0])
+    .toMatchObject({ progressSeq: 4, memberName: '甲新' });
+  // 同序号：只允许撤销 canKill，其余字段不倒退。
+  const revoked = jobOf({ jobId: 'j-1', progressSeq: 4, canKill: false, memberName: '甲旧', stdoutBytes: 1 });
+  const merged = mergeBackgroundJobs([local], [revoked]);
+  expect(merged[0]).toMatchObject({ canKill: false, memberName: '甲新', stdoutBytes: 40, progressSeq: 4 });
+  // 同序 true 与更旧包（序号更低）带 canKill=true 都不能恢复按钮。
+  expect(mergeBackgroundJobs(merged, [jobOf({ jobId: 'j-1', progressSeq: 4, canKill: true })])[0].canKill).toBe(false);
+  expect(mergeBackgroundJobs(merged, [jobOf({ jobId: 'j-1', progressSeq: 2, canKill: true })])[0].canKill).toBe(false);
+  // 同序快照带 canKill=true 同样不恢复。
+  expect(reconcileBackgroundJobs([jobOf({ jobId: 'j-1', progressSeq: 4, canKill: true })], merged, new Set())[0].canKill)
+    .toBe(false);
+  // fresh 只保护缺项：快照缺项时保留，快照里出现同一作业时按序号合并。
+  expect(reconcileBackgroundJobs([], [local], new Set(['j-1']))).toHaveLength(1);
+  expect(reconcileBackgroundJobs([newer], [local], new Set(['j-1']))[0].progressSeq).toBe(5);
+  // 序号更高的真实推进仍可重新开启（只看序号，不锁死能力位）。
+  expect(mergeBackgroundJobs(merged, [jobOf({ jobId: 'j-1', progressSeq: 6, canKill: true })])[0].canKill).toBe(true);
 });
 
 it('runningSteps 解析丢弃缺字段记录，乱序旧事件不回退计数与开始时间', () => {

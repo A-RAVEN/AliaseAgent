@@ -95,7 +95,7 @@ async fn codex_storage_guarded_delivery_and_archive_counts() {
                 let delivery = Delivery { previous:Some(id.clone()), watermark:Some(11), thread:Some(id.clone()),
                     retry:false, bootstrap:"full".into(), increment:"delta".into(), trigger_seq: None };
                 let outcome = deliver(&turn, &cfg, &mut Meter::default(), &mut model::Attempt::default(),
-                    delivery, (Runner::Codex(server), guard, ThreadOpen{ id: id.clone(), fresh: false, recovered: false })).await;
+                    delivery, vec![], (Runner::Codex(server), guard, ThreadOpen{ id: id.clone(), fresh: false, recovered: false })).await;
                 assert!(outcome.is_err());
                 if failure == "watermark" {
                     assert!(outcome.err().unwrap().message.contains("watermark"));

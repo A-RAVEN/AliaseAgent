@@ -159,6 +159,12 @@ pub async fn execute_scoped(
     } else {
         contexts::enter(core, session, member, false)?
     };
+    // For a group command the watcher is the sole DLL kill writer. The
+    // member request has already been arbitrated and waits for its scoped result.
+    if name == "job_kill" && member.is_some() {
+        request["wait"] = json!(true);
+        return invoke(core, workspace, lease, "job_status", request).await;
+    }
     invoke(core, workspace, lease, name, request).await
 }
 

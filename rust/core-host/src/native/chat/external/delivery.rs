@@ -52,6 +52,7 @@ impl Delivery {
         turn: &Turn,
         cfg: &model::Config,
         attempt: &model::Attempt,
+        notices: &mut Vec<(String, String)>,
     ) -> Result<Self, RpcError> {
         let conn = db(&turn.core)?;
         turn.validate(&conn)?;
@@ -73,6 +74,22 @@ impl Delivery {
         };
         let bound=previous.as_deref().and_then(|id|unbind(cfg,id));
         let last=bound.as_ref().and(last);
+        if let Some(author) = member {
+            // A job can finish above the lease's frozen public visibilitySeq.
+            // Keep individual receipts so this cannot advance or skip public input.
+            let mut stmt = conn.prepare(
+                "SELECT id,content FROM messages m WHERE session_id=?1
+                 AND visibility='private-to-author' AND author=?2 AND id LIKE 'job-settled-%'
+                 AND seq > coalesce(?3,0)
+                 AND seq > coalesce((SELECT history_after_seq FROM group_members
+                                     WHERE group_session_id=?1 AND id=?2),-1)
+                 AND NOT EXISTS(SELECT 1 FROM history_events h WHERE h.session_id=?1
+                    AND h.owner=?2 AND h.kind='external.job.delivered' AND h.call_id=m.id)
+                 ORDER BY seq")?;
+            for row in stmt.query_map(params![sid,author,last], |r| Ok((r.get(0)?,r.get(1)?)))? {
+                notices.push(row?);
+            }
+        }
         if let Some(saved) = attempt.messages.first()
             && let Some(thread)=unbind(cfg,required(saved,"externalThreadId")?) {
             return Ok(Self {
@@ -167,7 +184,7 @@ impl Delivery {
             trigger_seq,
         })
     }
-    pub fn save(&self, turn: &Turn, cfg: &model::Config, thread: &str) -> Result<(), RpcError> {
+    pub fn save(&self, turn: &Turn, cfg: &model::Config, thread: &str, sent_ids: &[String]) -> Result<(), RpcError> {
         let thread=bind(cfg,thread);
         let mut conn = db(&turn.core)?;
         let tx = conn.transaction()?;
@@ -192,6 +209,11 @@ impl Delivery {
         if count != 1 {
             return Err(failed("外部会话已更新，拒绝迟到的线程状态"));
         }
+        for id in sent_ids {
+            history::Origin::for_action(turn).put(&tx, "external.job.delivered", Some(id),
+                &serde_json::to_vec(&json!({"id":id}))?)?;
+        }
+        turn.check()?;
         tx.commit()?;
         Ok(())
     }
@@ -349,7 +371,7 @@ mod tests {
         }
         let turn = work_turn(&core, &sid, "A");
         let cfg = model::Config::load(&core, &sid, turn.member()).unwrap();
-        let live = Delivery::load(&turn, &cfg, &model::Attempt::default()).unwrap();
+        let live = Delivery::load(&turn, &cfg, &model::Attempt::default(), &mut Vec::new()).unwrap();
         let c = db(&core).unwrap();
         let history = model::projection::history_at(&c, &sid, turn.member(), None).unwrap();
         let recovered = recovery_bootstrap(&c, &turn, None).unwrap();

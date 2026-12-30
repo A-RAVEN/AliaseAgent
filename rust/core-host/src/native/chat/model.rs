@@ -1527,6 +1527,7 @@ async fn admitted_tool(mut task: Turn, cfg: Config, call: Value) -> RpcResult {
         template["_videoRun"]=json!(task.run_id);
         template["_videoExecution"]=json!(task.work_execution);
         let check=||video_authorized(&task,&cfg,"generate_video");
+        let launched_at = now_ms();
         let result=wait_for_tool(&task,"generate_video",crate::native::video_jobs::generate(
             &task.core,&task.sid,task.member().unwrap(),&template,required(&call,"id")?,&call["input"],check
         )).await;
@@ -1534,7 +1535,7 @@ async fn admitted_tool(mut task: Turn, cfg: Config, call: Value) -> RpcResult {
             let _=crate::native::video_jobs::abandoned(&task.core,&task.sid,task.task().unwrap(),required(&call,"id")?,&task.run_id);
         }
         if let Ok(v)=&result && v["status"]==crate::native::video_jobs::ACCEPTED {
-            group::watch_video(task,admission,required(v,"job_id")?.to_string(),cfg).await?;
+            group::watch_video(task,admission,required(v,"job_id")?.to_string(),cfg,launched_at).await?;
         }else{
             admission.settle(work::proof::outcome("generate_video",&result),None,work::proof::artifact("generate_video",&result))?;
         }
@@ -1546,6 +1547,7 @@ async fn admitted_tool(mut task: Turn, cfg: Config, call: Value) -> RpcResult {
         cfg.template["_job"] = json!(id);
         let scope = principal.work_execution.clone().unwrap_or_default();
         cfg.template["_jobScope"] = json!(scope);
+        let launched_at = now_ms();
         let mut result = {
             let dispatch = dispatch(&task, &cfg, &call);
             tokio::pin!(dispatch);
@@ -1570,7 +1572,8 @@ async fn admitted_tool(mut task: Turn, cfg: Config, call: Value) -> RpcResult {
         };
         if result.as_ref().is_ok_and(|v| v["status"]=="running") {
             if task.member().is_some() && task.delegated_by.is_none() {
-                group::watch_job(task,admission,id,required(&call,"id")?.to_string(),scope).await;
+                group::watch_job(task,admission,id,required(&call,"id")?.to_string(),scope,
+                    launched_at,result.as_ref().unwrap()).await;
                 return result;
             }
             // A legacy delegated session has no independent group scheduler.
@@ -1693,6 +1696,9 @@ async fn dispatch(turn: &Turn, cfg: &Config, call: &Value) -> RpcResult {
         committed(turn, move |task| async move {
             let call_id = required(&call, "id")?;
             let name = required(&call, "name")?;
+            if name == "job_kill" && task.member().is_some() {
+                group::request_member_stop(&task, required(&call["input"], "job_id")?).await?;
+            }
             let result = wait_for_tool(&task, name, tools::execute_scoped(
                 &task.core,
                 &workspace,

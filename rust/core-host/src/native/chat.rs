@@ -146,6 +146,7 @@ struct Slot {
     single: Mutex<Option<Pending>>,
     prefixes: Mutex<HashMap<String, fold::Prefix>>,
     running: Mutex<HashMap<String, Arc<group::RunningStep>>>,
+    jobs: Mutex<HashMap<String, Arc<group::BackgroundJobEntry>>>,
     chain: AsyncMutex<group::Chain>,
 }
 impl Slot {
@@ -850,7 +851,7 @@ pub async fn handle(core: &Core, method: &str, params: &Value) -> Option<RpcResu
         name if name.starts_with("group.work.") => work::rpc(core, name, params),
         "group.task.get" => ledger::task(core, params),
         "group.chain" | "group.send" | "group.step.retry" | "group.step.end"
-        | "group.step.skip" => group::handle(core, method, params).await,
+        | "group.step.skip" | "group.job.kill" => group::handle(core, method, params).await,
         "context.usage.list" => usage::list(core, params),
         "context.detail" => ledger::detail(core, params, true),
         "context.history" => history::read(core,params),

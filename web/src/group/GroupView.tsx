@@ -30,6 +30,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import { Settings } from 'lucide-react';
 
 import type {
+  BackgroundJob,
   CoreClient,
   GroupChainResult,
   GroupMemberSummary,
@@ -41,10 +42,10 @@ import type { GroupLane, GroupTimelineItem, MemberSnapshotState } from './model'
 import { memberPrivateSegments, type MemberLiveTool } from './memberPrivate';
 import {History} from "./History";
 import { BriefAnswer, useGroupReading } from './GroupReading';
-import { GroupProcessRow, GroupRunningStepsBar, useStepSkip } from './GroupProcessRow';
+import { GroupProcessRow, GroupRunningStepsBar, useJobKill, useStepSkip } from './GroupProcessRow';
 import { VideoProgress, VideoProcessDetail, useVideoProgress } from './videoProgress';
 import { VideoGenerationJobs, GroupVideoHistory } from '../components/VideoGenerationJobs';
-import { currentJobs, groupTimelineRows, orphanRunningSteps, runningStepsOfSend, type GroupActivity, type WorkRecord } from './activity';
+import { backgroundJobsOfSend, currentJobs, groupTimelineRows, orphanBackgroundJobs, orphanRunningSteps, runningStepsOfSend, type GroupActivity, type WorkRecord } from './activity';
 import { GroupActivityRow } from './GroupActivityRow';
 import { GroupCorrectionNotice } from './GroupCorrectionNotice';
 import { ThinkingCard } from '../components/ThinkingCard';
@@ -175,6 +176,11 @@ export interface GroupViewProps {
    */
   runningSteps?: RunningStep[];
   /**
+   * 当前群的在途后台作业（阶段 Q2 / D3）：App 从 `group.job.progress` 实时维护，
+   * 并在 `group.chain` 快照/切群/重连时协调。无正文元数据。
+   */
+  backgroundJobs?: BackgroundJob[];
+  /**
    * `group.chain.completed` 事件计数。界面只在**事件**到达时提示一次
    * `round_cap` / `forced_pass`（刷新后不再显示，因为历史里没有这些提示）。
    */
@@ -224,6 +230,7 @@ export function GroupView({
   chain,
   chainCompletedTick,
   runningSteps = [],
+  backgroundJobs = [],
   earlierCursor,
   hasEarlier,
   earlierError,
@@ -316,9 +323,11 @@ export function GroupView({
   const hasVideoHistory = !remote && !!group.hasVideoJobs;
   const progress = useVideoProgress(client,group.id,loadedSends,videoRevision,!!remote || !videoSource,historyOpen);
   const videoSends = JSON.stringify([...progress.bySend.keys()]);
-  // 活跃成员步的发送集合（阶段 O2：无工具调用/纯文本重试时也要挂载过程行）。
-  const runningSendIds = JSON.stringify([...new Set(runningSteps
-    .flatMap(step => step.clientSendId ? [step.clientSendId] : []))]);
+  // 活跃成员步与在途后台作业的发送集合（阶段 O2/Q2：无工具调用/纯文本重试时也要挂载过程行）。
+  const runningSendIds = JSON.stringify([...new Set([
+    ...runningSteps.flatMap(step => step.clientSendId ? [step.clientSendId] : []),
+    ...backgroundJobs.flatMap(job => job.clientSendId ? [job.clientSendId] : []),
+  ])]);
   const publicRows = useMemo(() => {
     const withVideo = new Set<string>(JSON.parse(videoSends));
     for (const sendId of JSON.parse(runningSendIds) as string[]) withVideo.add(sendId);
@@ -331,8 +340,11 @@ export function GroupView({
   const processRowSends = new Set(publicRows.flatMap(row =>
     row.kind === 'process' && row.clientSendId ? [row.clientSendId] : []));
   const orphanSteps = orphanRunningSteps(runningSteps, processRowSends);
-  // 跳过防重入状态提升到群视图，过程行与兑底条共享同一份（审查发现 3）。
+  // 未落在任何过程行的在途后台作业走同一兑底状态条（阶段 Q2）。
+  const orphanJobs = orphanBackgroundJobs(backgroundJobs, processRowSends);
+  // 跳过/停止防重入状态提升到群视图，过程行与兑底条共享同一份（审查发现 3）。
   const skipControl = useStepSkip(group.id, client, runningSteps);
+  const jobKill = useJobKill(group.id, client, backgroundJobs);
 
   function openVideoHistory(id:string | undefined, trigger:HTMLElement) {
     setVideoFocus(id ? {id,expanded:true} : undefined);
@@ -1680,8 +1692,10 @@ export function GroupView({
                       step.clientSendId === row.clientSendId).map(step => [step.attemptId,step.status,step.resolution])])}
                     key={group.id + row.key} row={row} groupId={group.id}
                     runningSteps={row.clientSendId ? runningStepsOfSend(runningSteps, row.clientSendId) : []}
+                    backgroundJobs={row.clientSendId ? backgroundJobsOfSend(backgroundJobs, row.clientSendId) : []}
                     remote={remote}
                     skipControl={skipControl}
+                    jobKill={jobKill}
                     client={client} reading={reading.activities} memberName={id =>
                       members.find(member => member.id === id)?.name ??
                       group.externalParticipants?.find(member => member.id === id)?.name ?? '未知成员'} />;
@@ -1725,8 +1739,8 @@ export function GroupView({
             })()}
             {progress.error && <p className="text-xs text-warn" role="alert">暂时无法核实视频生成状态。
               <button type="button" onClick={progress.refresh}>重新查询</button></p>}
-            <GroupRunningStepsBar steps={orphanSteps} groupId={group.id} client={client} remote={remote}
-              skipControl={skipControl}
+            <GroupRunningStepsBar steps={orphanSteps} jobs={orphanJobs} groupId={group.id} client={client} remote={remote}
+              skipControl={skipControl} jobKill={jobKill}
               memberName={id => members.find(member => member.id === id)?.name ??
                 group.externalParticipants?.find(member => member.id === id)?.name ?? '未知成员'} />
             {tab === 'chat' && noticesBySend.get('')}

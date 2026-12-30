@@ -60,7 +60,7 @@ import { UserAvatarBlock } from './components/UserAvatarBlock';
 import type { AvatarData } from './components/Avatar';
 import { GroupView, type GroupComposerDraft } from './group/GroupView';
 import { mergeMemberToolEvent, removePersistedMemberTools, type MemberLiveTool } from './group/memberPrivate';
-import { currentJobs, mergeGroupActivities, mergeRunningSteps, mergeWorkEvents, readRunningStep, reconcileRunningSteps, runningProgressAdvanced, type GroupActivity, type WorkRecord } from './group/activity';
+import { backgroundJobAdvanced, currentJobs, mergeBackgroundJobs, mergeGroupActivities, mergeRunningSteps, mergeWorkEvents, readRunningStep, reconcileBackgroundJobs, reconcileRunningSteps, runningProgressAdvanced, type GroupActivity, type WorkRecord } from './group/activity';
 import { RefreshLane, SnapshotQueue, invalidateRunning } from './group/refresh';
 import {
   splitGroupMessages,
@@ -76,7 +76,9 @@ import { parseAgentSwitchError, type AgentSwitchFailure } from './manage/logic';
 import { resolveAvatar } from './avatars/resolve';
 import {
   RpcClient,
+  readBackgroundJob,
   type AgentEvent,
+  type BackgroundJob,
   type ConfigGetResult,
   type ConnectionStatus,
   type Profile,
@@ -434,6 +436,47 @@ export default function App() {
     runningSeen.current.clear();
     setGroupRunningSteps([]);
   }, []);
+  // 当前群的在途后台作业（阶段 Q2 / D3）：无正文元数据，独立于 `runningSteps` 协调。
+  // `group.job.progress` 实时维护，`group.chain.backgroundJobs` 快照按代次协调，
+  // 终态清除事件（`terminal: true`）与链终态立即移除并记入失效集，迟到事件不得复活。
+  const [groupBackgroundJobs, setGroupBackgroundJobs] = useState<BackgroundJob[]>([]);
+  const jobCounter = useRef(0);
+  const jobActive = useRef<BackgroundJob[]>([]);
+  const jobRetired = useRef<Set<string>>(new Set());
+  const jobSeen = useRef<Map<string, number>>(new Map());
+  const commitBackgroundJobs = useCallback((next: BackgroundJob[]) => {
+    const keep = new Set(next.map((job) => job.jobId));
+    for (const job of jobActive.current) {
+      if (!keep.has(job.jobId)) {
+        jobRetired.current.add(job.jobId);
+        jobSeen.current.delete(job.jobId);
+      }
+    }
+    jobActive.current = next;
+    setGroupBackgroundJobs(next);
+  }, []);
+  /**
+   * 单个后台作业终态的唯一清除出口（阶段 Q2）：
+   * `group.job.progress` 的 `terminal: true` 与 `command.settled` 共用。
+   * 即使该作业还没有过活跃行（终态先于首帧）也记入失效集，
+   * 使迟到的 `group.job.progress` 与旧 `group.chain` 快照都不得让它复活；
+   * 只影响传入的 `jobId`，不碰其他并发作业。
+   */
+  const retireBackgroundJob = useCallback((jobId: string) => {
+    jobRetired.current.add(jobId);
+    jobSeen.current.delete(jobId);
+    if (!jobActive.current.some((job) => job.jobId === jobId)) return;
+    const next = jobActive.current.filter((job) => job.jobId !== jobId);
+    jobActive.current = next;
+    setGroupBackgroundJobs(next);
+  }, []);
+  // 仅在切群/重连/重置组视图时调用（连失效集一起清）。
+  const clearBackgroundJobs = useCallback(() => {
+    jobActive.current = [];
+    jobRetired.current.clear();
+    jobSeen.current.clear();
+    setGroupBackgroundJobs([]);
+  }, []);
   const [runningUnknown, setRunningUnknown] = useState(false);
   const resetGroupReads = useCallback(() => {
     loadGenerationRef.current++;
@@ -446,10 +489,11 @@ export default function App() {
     setGroupSummary(invalidateRunning);
     setGroupChain(null);
     clearRunningSteps();
+    clearBackgroundJobs();
     setGroupStreamingMembers([]);
     setGroupMemberPhases({});
     setRunningUnknown(true);
-  }, [clearRunningSteps]);
+  }, [clearRunningSteps, clearBackgroundJobs]);
   const requestedAttachments = useRef<Set<string>>(new Set());
   // 单聊发送与停止（change `improve-chat-tool-experience` 4.1）：
   //   - 在途发送按会话各一份；回执按提交快照与会话核对，跨会话不串；
@@ -847,6 +891,7 @@ export default function App() {
           const requestEpoch = runningEpoch.current;
           try {
             const chainRequestSeq = runningCounter.current;
+            const chainJobSeq = jobCounter.current;
             const chainRequestId = chainRequest.current + 1;
             chainRequest.current = chainRequestId;
             const chain = await client.request<GroupChainResult>('group.chain', {
@@ -859,6 +904,19 @@ export default function App() {
             }
             const chainRunning = chain.status === 'running' || chain.status === 'queued';
             if (chain.groupId && chain.groupId !== sessionId) return false;
+            // 后台作业独立协调（阶段 Q2 / D3）：不受下面 `runningSteps` 的
+            // `partial && incoming.length === 0` 早退影响。老核心缺 `backgroundJobs`
+            // 字段时只做正向增量合并；显式带字段且属最新代次的快照才清除缺项。
+            const declaredJobs = Array.isArray(chain.backgroundJobs) ? chain.backgroundJobs : null;
+            const rawJobs = declaredJobs ?? [];
+            const incomingJobs = rawJobs.map(readBackgroundJob).filter((job): job is BackgroundJob =>
+              !!job && !job.terminal && (!job.groupId || job.groupId === sessionId)
+              && !jobRetired.current.has(job.jobId));
+            const jobsPartial = declaredJobs === null || incomingJobs.length !== rawJobs.length;
+            const freshJobs = new Set(jobActive.current
+              .filter((job) => (jobSeen.current.get(job.jobId) ?? 0) > chainJobSeq)
+              .map((job) => job.jobId));
+            commitBackgroundJobs(reconcileBackgroundJobs(incomingJobs, jobActive.current, freshJobs, jobsPartial));
             const rawSteps = chainRunning ? (chain.runningSteps ?? []) : [];
             const incoming = rawSteps.filter((step) =>
               (!step.groupId || step.groupId === sessionId) && !runningRetired.current.has(runningKey(step)));
@@ -973,6 +1031,7 @@ export default function App() {
       setGroupMemberPhases({});
       setGroupChain(null);
       clearRunningSteps();
+      clearBackgroundJobs();
       setGroupSummary(null);
       setGroupLiveTools({});
       setWorkEvents([]);
@@ -998,7 +1057,7 @@ export default function App() {
         }
       }
     },
-    [client, loadGroup, loadLatestPage, resetGroupReads, updateSessionReadState],
+    [client, clearBackgroundJobs, clearRunningSteps, loadGroup, loadLatestPage, resetGroupReads, updateSessionReadState],
   );
 
   /**
@@ -1335,6 +1394,33 @@ export default function App() {
         }
         return;
       }
+      if (event.type === 'group.job.progress') {
+        // 在途后台作业的实时元数据（阶段 Q2 / D3）：单作业对象，无正文。
+        const job = readBackgroundJob(event.data);
+        if (job) {
+          const currentGroup = currentSessionIdRef.current;
+          const groupKey = job.groupId ?? event.groupId ?? currentGroup ?? '';
+          // 只接受当前会话的群；切群后另一个群的迟到进度直接丢弃。
+          if (!currentGroup || groupKey !== currentGroup) return;
+          if (job.terminal) {
+            // 终态清除事件：立即移除并记入失效集（即使此前从未展示过），
+            // 迟到进度与旧快照不得把它复活。
+            retireBackgroundJob(job.jobId);
+            return;
+          }
+          if (jobRetired.current.has(job.jobId)) return;
+          const prior = jobActive.current.find((item) => item.jobId === job.jobId);
+          const next = mergeBackgroundJobs(jobActive.current, [job]);
+          const merged = next.find((item) => item.jobId === job.jobId);
+          if (!merged) return;
+          if (!prior || backgroundJobAdvanced(prior, merged)) {
+            jobCounter.current += 1;
+            jobSeen.current.set(job.jobId, jobCounter.current);
+          }
+          commitBackgroundJobs(next);
+        }
+        return;
+      }
       if (event.type === 'group.chain.completed') {
         setGroupMemberPhases({});
         const terminalGroup = event.groupId ?? currentSessionIdRef.current ?? '';
@@ -1342,6 +1428,8 @@ export default function App() {
         // 快照不能使它们复活，但撤销记录必须保留，所以这里不用 clearRunningSteps。
         if (terminalGroup && terminalGroup === currentSessionIdRef.current) {
           commitRunningSteps([]);
+          // 链终态即无在途操作：同时清掉在途后台作业（迟到事件不得复活）。
+          commitBackgroundJobs([]);
         }
         // 链进入终态：重拉组数据 + `group.chain`（steps 在后者里），并让组视图给
         // 一次性提示（`round_cap` / `forced_pass`）。refresh 之后再 bump tick，
@@ -1356,6 +1444,19 @@ export default function App() {
           }
         })();
         return;
+      }
+      if (event.type === 'command.settled') {
+        // 单个后台作业结算（commands.rs）：作业号在 `data.job.job_id`，
+        // 顶层 `data.id` 是工具调用号（视频作业两处同为作业号）。
+        // 当前群内立即单独移除该作业并记入失效集，不依赖随后的 `loadGroup`：
+        // 刷新失败或回包过期时也不会留下已结束作业的「停止命令」按钮。
+        const settledJob = data.job && typeof data.job === 'object'
+          ? (data.job as { job_id?: unknown }).job_id : undefined;
+        const settledGroup = event.groupId ?? currentSessionIdRef.current ?? '';
+        if (typeof settledJob === 'string' && settledJob
+          && settledGroup === currentSessionIdRef.current) {
+          retireBackgroundJob(settledJob);
+        }
       }
       if (
         event.type === 'group.step.changed' ||
@@ -1448,6 +1549,8 @@ export default function App() {
         setGroupStreamingMembers([]);
         setGroupMemberPhases({});
         clearRunningSteps();
+        // 重连后不残留断线前在途后台作业；由重拉的 `group.chain` 快照恢复。
+        clearBackgroundJobs();
         await loadGroup(sessionId, { preserveLoadedContent: true });
         return;
       }
@@ -2333,6 +2436,7 @@ export default function App() {
             chain={groupChain}
             chainCompletedTick={groupChainCompletedTick}
             runningSteps={groupRunningSteps}
+            backgroundJobs={groupBackgroundJobs}
             error={error}
             onReload={() => loadGroup(groupSummary.id, { preserveLoadedContent: true })}
             onRestore={() => void handleRestoreGroup(groupSummary.id)}
