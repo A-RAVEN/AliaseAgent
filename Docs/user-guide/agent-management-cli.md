@@ -673,3 +673,27 @@ $OutputEncoding = [System.Text.UTF8Encoding]::new($false)
   - `'{"target":"group","id":"<群 ID>","memberId":"<成员 ID>"}'` 调 `workspace.show` —— 成员视图的「已加载规则来源（L0–L4）」气泡区。
 - 窗口比例截断：L0+L1 合计超过模型上下文窗口 10% 时按 UTF-8 边界截断并附 `read_file` 路径提示，元数据标「已截断」。
 
+
+
+## 群级隔离工作区（Git Worktree）
+
+普通群默认共享工作区；仅在需要多群并行改动同一 Git 仓库（要求本机 Git ≥ 2.17）时显式开启群级隔离工作区：
+
+```powershell
+# 1. 创建绑定独立同级 Worktree 的开发群（同级 <repo>-worktrees/<slug>，分支 aliasagent/<slug>）
+& .\scripts\aliasagent.cmd --profile dev dev-group open `
+  --title "并行任务A" --workspace "E:\Projects\demo-repo" `
+  --isolate git-worktree --base-ref main --branch feat/task-a `
+  --owner "群主:general:dev-owner" --member "编码员:general:dev-coder" `
+  --caller-id $env:ALIASAGENT_CALLER
+
+# 2. 只读查看该隔离群分支领先/落后提交、已提交 diffStat 与未提交脏文件（绝不自动 merge）
+& .\scripts\aliasagent.cmd --profile dev dev-group workspace-status --group $groupId
+
+# 3. 人工/父群合并后，在群空闲且工作树干净时安全回收 Worktree（永久保留聊天与工单原件）
+& .\scripts\aliasagent.cmd --profile dev dev-group workspace-reclaim --group $groupId --delete-branch --archive
+```
+
+- 活跃隔离群禁止直接删除（`group.delete` / `session.delete`）或直接切换目录（`group.setWorkspace` / `session.setWorkspace`），防止孤儿 Worktree 与未提交代码丢失。
+- 回收后群变为只读历史态（`state = "reclaimed"`），聊天记录、`group.view` 与 `prompt.layers.inspect`（L1 降级为 `workspace_unavailable`）均保持完整可读；发新消息会被拦截，如需恢复可写可通过 `group.setWorkspace` 重新绑定可用目录。
+- 底层等价 RPC 为 `group.create` / `group.child.create`（传 `workspaceIsolation: { mode: "git_worktree", baseRef?, branch? }`）、`group.workspace.status` 与 `group.workspace.reclaim`（配对移动端仅只读放行 `group.workspace.status` 并剥离主机绝对路径）。

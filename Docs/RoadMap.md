@@ -261,6 +261,7 @@
 > - **G1a（已出工件，待前审实施）**：[add-group-workspace-isolation](../openspec/changes/add-group-workspace-isolation/proposal.md) — 后端中性 `group_workspaces` 元数据、同级 Git Worktree 生命周期（创建/只读状态/安全回收、永久不删聊天）、修复 `prompt.layers.inspect`/`group.view` 回收后优雅降级、纯 CLI 与极简 Web 入口；
 > - **G1b（已出工件，紧接 G1a）**：[add-coordinator-group-workspace-workflow](../openspec/changes/add-coordinator-group-workspace-workflow/proposal.md) — 多职能「统筹群」显式开关（默认关闭）、`group_create_child` 扩展 `git_worktree`、成员 `writablePaths` 物理写白名单、受控 `group_workspace_status`/`merge`/`reclaim` 工具与全员无 `run_command` 统筹群预设（`coordinator-owner`/`coordinator-planner`/`coordinator-reviewer`）；
 > - **G1c（待定稿，紧接 G1b）**：**工作流接入指南 / 建群 Skill（`workflow-onboarding`）**——内核保持对具体 Spec 框架中立，沉淀一份教 Agent 如何把 OpenSpec、Spec Kit、团队 RFC 或非代码审校流程改编并一键装配为「AliasAgent 统筹群 + L2 共享片段（`sharedFragments`）+ `writablePaths` 硬边界 + 隔离子群并行切片」的指南与技能包。
+> - **独立安全护栏（待立项，G1 后顺手补齐）**：**仅人类用户有权主动关闭 AliasAgent**——在 `native/rpc.rs` 对 `profile == "daily"` 或桌面壳托管实例（`core.desktop.upgrade().is_some()`）硬拒绝外部 RPC `core.shutdown`（仅保留给 `-Headless` / `--profile test` 测试夹具），并在 `aliasagent guide external-agent` 明确禁止任何外部 Agent 关闭或重启用户运行中的 AliasAgent。
 
 - **核心抽象（群级工作区隔离，底层不与 Git 强绑定）**：
   - 隔离粒度绑定到**群**而非单个成员：一个父群或子群拥有一个独立工作空间（目录/基线/交付回传接口），同群内的群主、执行者与审查员共享该群的同一工作空间，避免按成员隔离带来的二次合并摩擦；

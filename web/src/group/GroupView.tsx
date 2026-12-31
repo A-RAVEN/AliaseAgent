@@ -23,7 +23,7 @@ import { ReferencePreview } from '../components/ReferencePreview';
 import { usePhonePages, useReadingState } from '../layout/phoneNavigation';
 import {AudioReply} from '../components/AudioReply';
 import { ChatMarkdown } from '../components/ChatMarkdown';
-import { AddMemberDialog, AnnouncementEditor, GroupAssemblySettings, GroupSettingsDialog, MemberToolSubset, projectMemberToolSubset, templateMemberTools } from './GroupEditors';
+import { AddMemberDialog, AnnouncementEditor, GroupAssemblySettings, GroupSettingsDialog, GroupWorkspaceSettings, MemberToolSubset, projectMemberToolSubset, templateMemberTools } from './GroupEditors';
 import { ContextSources, KeepMessage, gatewayMember } from './ContextSources';
 import { PromptLayerSources, SavedPrompt } from '../components/PromptLibrary';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
@@ -274,7 +274,10 @@ export function GroupView({
    * 禁发/禁写，只保留只读历史与过程查看。核心层对归档态的写入同样拒绝。
    */
   const archived = Boolean(group.archivedAt);
-  const writesBlocked = sendBlocked || archived;
+  const isolation = group.workspaceIsolation ?? null;
+  const isolationActive = isolation?.state === 'active';
+  const isolationReclaimed = isolation?.state === 'reclaimed';
+  const writesBlocked = sendBlocked || archived || isolationReclaimed;
   const archiveSource =
     group.archivedByKind === 'caller'
       ? group.createdByCallerName ?? '应用外调用者'
@@ -560,7 +563,10 @@ export function GroupView({
 
   const applyWorkspace = async (path: string): Promise<string | null> => {
     // 已归档群禁写：Web 界面守卫拦截工作区切换，核心层拦截发送/派工/续跑/子群写入口。
-    if (writesBlocked) return '该群已归档，恢复后方可继续操作';
+    if (sendBlocked || archived) return '该群已归档，恢复后方可继续操作';
+    // 活跃隔离工作区禁止直接换绑（与核心 workspace_isolation_active 拦截一致）；
+    // 已回收群允许通过重新绑定解锁恢复写入。
+    if (isolationActive) return '该群使用隔离工作区，请先在群设置中安全回收后再重新绑定目录';
     try {
       await client.request('group.setWorkspace', {
         groupId: group.id,
@@ -1574,6 +1580,26 @@ export function GroupView({
                 {directRevoked ? '已撤销' : directOnline ? '在线' : '离线'}
               </span>
             )}
+            {isolation && (
+              <span
+                data-testid="group-isolation-badge"
+                data-state={isolation.state}
+                title={
+                  isolationReclaimed
+                    ? '隔离工作区已回收，该群仅保留只读历史'
+                    : isolation.branch ? `隔离工作区分支：${isolation.branch}` : '隔离工作区'
+                }
+                className={
+                  isolationReclaimed
+                    ? 'inline-flex shrink-0 items-center rounded-card border border-warn/40 bg-warn/10 px-2 py-1 text-xs text-warn'
+                    : 'inline-flex shrink-0 items-center rounded-card border border-line bg-surface px-2 py-1 text-xs text-muted'
+                }
+              >
+                {isolationReclaimed
+                  ? '工作区已回收（只读历史）'
+                  : isolation.branch ? `隔离分支 · ${isolation.branch}` : '隔离工作区（活跃）'}
+              </span>
+            )}
             </div>
           </div>
           <div className="flex min-w-0 max-w-group-actions items-center gap-2 max-sm:contents">
@@ -1921,10 +1947,10 @@ export function GroupView({
         >
           <div className="mb-2 flex items-center justify-between gap-1 text-xs">
             <span>{autoReplyMeaning}</span>
-            {(!owner || hasVideoHistory || progress.hasJobs || (activeMembers.length > 1 && !externalOwner)) &&
+            {(!owner || hasVideoHistory || progress.hasJobs || (activeMembers.length > 1 && !externalOwner) || Boolean(isolation)) &&
               <button type="button" data-testid="group-settings" onClick={event => openEditor('settings', event.currentTarget)}
                 className="group-settings-trigger shrink-0 rounded-card border border-line px-2 py-1 text-muted hover:text-fg">
-                {owner ? hasVideoHistory || progress.hasJobs ? '群设置' : '回复设置' : '补设群主'}
+                {owner ? hasVideoHistory || progress.hasJobs || Boolean(isolation) ? '群设置' : '回复设置' : '补设群主'}
               </button>}
           </div>
           <div
@@ -1938,14 +1964,16 @@ export function GroupView({
               <button
                 type="button"
                 data-testid="group-workspace-edit"
-                disabled={chainRunning || archived}
-                aria-disabled={chainRunning || archived ? 'true' : undefined}
+                disabled={chainRunning || archived || isolationActive}
+                aria-disabled={chainRunning || archived || isolationActive ? 'true' : undefined}
                 title={
                   archived
                     ? '该群已归档，恢复后方可切换工作路径'
-                    : chainRunning
-                      ? '链运行中：不能切换工作路径（先取消，或等链结束）'
-                      : '打开文件夹选择框'
+                    : isolationActive
+                      ? '该群使用隔离工作区，请先在群设置中安全回收后再切换目录'
+                      : chainRunning
+                        ? '链运行中：不能切换工作路径（先取消，或等链结束）'
+                        : '打开文件夹选择框'
                 }
                 onClick={openWorkspace}
                 className="min-h-6 shrink-0 rounded-card border border-line px-2 py-1 text-xs text-muted hover:text-fg disabled:opacity-40"
@@ -2551,6 +2579,9 @@ export function GroupView({
               <button type="button" disabled={writesBlocked || chainRunning || savingRoundCap} onClick={() => void saveRoundCap()}>保存轮数</button>
             </details>
         </div>}
+          {group.workspaceIsolation && (
+            <GroupWorkspaceSettings client={client} group={group} remote={remote} onReload={onReload} />
+          )}
           <GroupAssemblySettings client={client} groupId={group.id}
             fragments={group.sharedFragments ?? []} loadWorkspace={group.loadWorkspaceInstructions ?? true}
             disabled={writesBlocked} onDirtyChange={setAssemblyDirty} onSaved={onReload} />

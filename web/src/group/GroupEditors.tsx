@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { userErrorMessage } from '../chat/userError';
-import type { CoreClient, GroupSummary, InstanceOverrides, SharedFragmentRef, TemplateListResult, TemplateSummary } from '../protocol';
+import type { CoreClient, GroupSummary, GroupWorkspaceReclaimResult, GroupWorkspaceStatus, InstanceOverrides, SharedFragmentRef, TemplateListResult, TemplateSummary } from '../protocol';
 import { TemplatesPage } from '../components/TemplatesPage';
 import { permissionSummary, suggestName } from '../components/memberChoice';
 import { RpcNotSentError } from '../protocol';
@@ -134,6 +134,130 @@ export function GroupSettingsDialog({ groupId, dirty, onClose, children }: { gro
       <button type="button" data-testid="group-settings-close" className={secondary} onClick={onClose}>关闭</button>
     </div>
   </dialog>;
+}
+
+/**
+ * 群设置里的「隔离工作区」区块（change `add-group-workspace-isolation` G1a）。
+ *
+ * 桌面本机可读取只读分支状态并安全回收隔离工作区（脏树需勾选二次确认才传 `force: true`）；
+ * 配对移动端仅展示只读分支/回收状态与「仅电脑端可管理」提示，不渲染回收按钮。
+ */
+export function GroupWorkspaceSettings({ client, group, remote, onReload }: {
+  client: CoreClient;
+  group: GroupSummary;
+  remote?: boolean;
+  onReload?: () => Promise<unknown> | void;
+}) {
+  const isolation = group.workspaceIsolation ?? null;
+  const [status, setStatus] = useState<GroupWorkspaceStatus | null>(null);
+  const [loading, setLoading] = useState(false);
+  const [reclaiming, setReclaiming] = useState(false);
+  const [error, setError] = useState('');
+  const [archiveGroup, setArchiveGroup] = useState(false);
+  const [deleteBranch, setDeleteBranch] = useState(false);
+  const [forceConfirm, setForceConfirm] = useState(false);
+  const [result, setResult] = useState<GroupWorkspaceReclaimResult | null>(null);
+  if (!isolation) return null;
+  const reclaimed = isolation.state === 'reclaimed';
+  const active = isolation.state === 'active';
+  const dirty = status?.dirty === true;
+  const loadStatus = async () => {
+    if (loading) return;
+    setLoading(true);
+    setError('');
+    try {
+      const next = await client.request<GroupWorkspaceStatus>('group.workspace.status', { groupId: group.id });
+      setStatus(next);
+      if (!next.dirty) setForceConfirm(false);
+    } catch (failure) {
+      setError('读取分支状态失败：' + userErrorMessage(failure));
+    } finally {
+      setLoading(false);
+    }
+  };
+  const reclaim = async () => {
+    if (remote || reclaiming || !active) return;
+    if (dirty && !forceConfirm) return;
+    setReclaiming(true);
+    setError('');
+    try {
+      const next = await client.request<GroupWorkspaceReclaimResult>('group.workspace.reclaim', {
+        groupId: group.id,
+        force: dirty && forceConfirm,
+        deleteBranch,
+        archiveGroup,
+      });
+      setResult(next);
+      setForceConfirm(false);
+      try {
+        await onReload?.();
+      } catch (reloadFailure) {
+        setError('工作区已回收，但刷新群数据失败：' + userErrorMessage(reloadFailure));
+      }
+    } catch (failure) {
+      setError('回收工作区失败：' + userErrorMessage(failure));
+    } finally {
+      setReclaiming(false);
+    }
+  };
+  return <section data-testid="group-workspace-isolation" data-state={isolation.state}
+    className="mt-3 space-y-2 rounded-panel border border-line bg-surface p-3">
+    <h3 className="text-sm font-semibold">隔离工作区</h3>
+    <p className="text-xs text-muted" data-testid="workspace-isolation-summary">
+      {reclaimed
+        ? '工作区已回收（只读历史）'
+        : isolation.branch
+          ? `隔离分支 · ${isolation.branch}`
+          : '隔离工作区（活跃）'}
+    </p>
+    <button type="button" data-testid="workspace-status-refresh" className={secondary}
+      disabled={loading} onClick={() => void loadStatus()}>
+      {loading ? '正在读取分支状态…' : '查看分支状态'}
+    </button>
+    {status && <div data-testid="workspace-status" className="space-y-1 rounded-card border border-line bg-bg p-2 text-xs">
+      <p>当前分支：{status.currentBranch ?? status.branch ?? '（未知）'}{status.exists ? '' : ' · 工作区目录已不存在'}</p>
+      <p>领先 {status.ahead} 个提交 · 落后 {status.behind} 个提交</p>
+      {status.branchDiffStat && <pre data-testid="workspace-branch-diff" className="whitespace-pre-wrap text-muted">{status.branchDiffStat}</pre>}
+      <p data-testid="workspace-dirty-summary">未提交改动：{status.dirtyCount} 个文件{status.dirty ? '（存在未提交或未跟踪改动）' : '（工作树干净）'}</p>
+      {status.dirtyFiles.length > 0 && <ul data-testid="workspace-dirty-files" className="space-y-1 text-warn">
+        {status.dirtyFiles.map(file => <li key={file} className="truncate" title={file}>{file}</li>)}
+      </ul>}
+    </div>}
+    {remote
+      ? <p className="text-xs text-muted" data-testid="workspace-isolation-remote">移动端仅只读查看分支与回收状态，仅电脑端可管理。</p>
+      : active
+        ? <div className="space-y-2 border-t border-line pt-2" data-testid="workspace-reclaim-controls">
+          <label className="flex flex-wrap items-center gap-2 text-xs text-muted">
+            <input type="checkbox" data-testid="workspace-reclaim-archive" checked={archiveGroup}
+              disabled={reclaiming} onChange={event => setArchiveGroup(event.target.checked)} />
+            同时归档此群（保留聊天与历史）
+          </label>
+          <label className="flex flex-wrap items-center gap-2 text-xs text-muted">
+            <input type="checkbox" data-testid="workspace-reclaim-delete-branch" checked={deleteBranch}
+              disabled={reclaiming} onChange={event => setDeleteBranch(event.target.checked)} />
+            删除已合并分支
+          </label>
+          {status?.dirty && <div data-testid="workspace-dirty-warning" className="space-y-1 rounded-card border border-warn/40 bg-warn/10 px-2 py-1 text-xs text-warn">
+            <p>存在 {status.dirtyCount} 个未提交改动，回收会永久丢弃这些改动。请先提交或清理；如确需放弃，请勾选下方确认。</p>
+            <label className="flex flex-wrap items-center gap-2">
+              <input type="checkbox" data-testid="workspace-force-confirm" checked={forceConfirm}
+                disabled={reclaiming} onChange={event => setForceConfirm(event.target.checked)} />
+              确认放弃未提交改动并强制回收
+            </label>
+          </div>}
+          <button type="button" data-testid="workspace-reclaim" className={secondary + ' text-danger'}
+            disabled={reclaiming || (dirty && !forceConfirm)} onClick={() => void reclaim()}>
+            {reclaiming ? '正在回收工作区…' : '安全回收工作区'}
+          </button>
+          <p className="text-xs text-muted">回收后移除工作区目录，聊天记录与历史完整保留；该群变为只读，可重新绑定工作目录恢复写入。</p>
+        </div>
+        : <p className="text-xs text-muted" data-testid="workspace-isolation-reclaimed-note">工作区已回收，当前仅保留只读历史；如需继续，请在工作目录点击「切换」重新绑定可用目录。</p>}
+    {result && <div data-testid="workspace-reclaim-result" className="space-y-1 text-xs text-muted">
+      <p>{result.alreadyReclaimed ? '工作区此前已回收。' : '工作区已回收，聊天与历史完整保留。'}{result.archived ? ' 群已同时归档。' : ''}{result.branchDeleted ? ' 已删除分支。' : ''}</p>
+      {result.branchDeleteWarning && <p role="status" data-testid="workspace-branch-warning" className="text-warn">{result.branchDeleteWarning}</p>}
+    </div>}
+    {error && <p role="alert" data-testid="workspace-isolation-error" className="text-danger">{error}</p>}
+  </section>;
 }
 
 /**

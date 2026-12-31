@@ -178,5 +178,13 @@
       "feedback.prepare",
       "feedback.submit"
     ]
+  },
+  {
+    "anchor": "group.setWorkspace",
+    "after": true,
+    "methods": [
+      "group.workspace.status",
+      "group.workspace.reclaim"
+    ]
   }
 ]

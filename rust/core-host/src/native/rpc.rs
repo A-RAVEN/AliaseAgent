@@ -196,6 +196,7 @@ pub(super) fn check_mobile(core: &Core, device: &str, method: &str, params: &Val
             | "group.update"
             | "group.view"
             | "group.reading"
+            | "group.workspace.status"
             | "group.workspaceDirectories"
             | "videoAnalysis.setDefault"
             | "videoGeneration.setDefault"
@@ -245,6 +246,9 @@ pub(super) fn check_mobile(core: &Core, device: &str, method: &str, params: &Val
         | "group.setWorkspace"
         | "workspace.listDirs"
         | "group.workspaceDirectories" => {
+            if method == "group.create" && !params["workspaceIsolation"].is_null() {
+                return Err(RpcError::invalid("移动端不支持创建隔离工作区，请在电脑端操作"));
+            }
             let field = if method.ends_with("Dirs") || method.ends_with("Directories") {
                 "path"
             } else {
@@ -367,6 +371,8 @@ pub(crate) async fn route(core: &Core, id: u64, device: Option<&str>, method: &s
         }
         "caller.register"|"caller.list"|"caller.revoke"|"caller.policy.set"|"caller.direct.open" if device.is_none()=>chat::independent::admin(core,method,p),
         "group.archive"|"group.restore" if device.is_none()=>store::handle(core,method,p).await.ok_or_else(unknown)?,
+        "group.workspace.status" => store::group_workspace_status(core, p, device.is_some()),
+        "group.workspace.reclaim" if device.is_none() => store::reclaim_group_workspace(core, p, false),
         "group.reading" => chat::brief::rpc(core, permit, p).await,
         "group.list" if device.is_none()=>{
             let mut page=store::handle(core,method,p).await.ok_or_else(unknown)??;
@@ -648,6 +654,13 @@ pub(crate) fn strip_internal(value: &mut Value) {
             map.remove("callerId");
             map.remove("createdByCallerId");
             map.remove("archivedById");
+            if let Some(iso) = map
+                .get_mut("workspaceIsolation")
+                .and_then(Value::as_object_mut)
+            {
+                iso.remove("sourceRoot");
+                iso.remove("workspacePath");
+            }
             // A paired device can read live progress but never skip a step.
             if let Some(Value::Array(items)) = map.get_mut("backgroundJobs") {
                 for item in items {
@@ -686,6 +699,7 @@ fn filter_group_links(rows: &mut Value) {
         .collect();
     let allowed = |v: &Value| v.as_str().is_some_and(|id| visible.contains(id));
     for group in groups {
+        store::redact_mobile_workspace_isolation(group);
         if !allowed(&group["parentGroupId"]) {
             group["parentGroupId"] = Value::Null;
         }

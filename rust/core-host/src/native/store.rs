@@ -21,9 +21,16 @@ mod sessions;
 mod templates;
 mod video_tools;
 pub(super) use video_tools::resolve as resolved_tools;
+pub(super) mod workspace_isolation;
 // Shared with the restricted caller channel (`participant templates`/`create`/`archive`).
 pub(crate) use sessions::{archive_ready, archive_write, archived_at, create_in, group_view};
 pub(crate) use templates::{caller_summary, effective_peer_notes, role_presets};
+pub(crate) use workspace_isolation::{
+    reclaim as reclaim_group_workspace,
+    redact_mobile_value as redact_mobile_workspace_isolation,
+    require_not_reclaimed as require_workspace_not_reclaimed,
+    status as group_workspace_status,
+};
 
 pub use database::open;
 pub use legacy_images::native_image_candidates;

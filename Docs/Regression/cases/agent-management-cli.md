@@ -611,3 +611,17 @@
 
 - **WHEN** 离线执行 `aliasagent --help`、`aliasagent guide external-agent` 或查询 `caller.direct.open` 帮助
 - **THEN** 输出均包含 `participant listen` 与 `caller.direct.open` 的纯 CLI 用法，且不提及已移除的 `mcp-server`
+
+### S-2744dfc82e85c864.d53f760aeed401be 纯 CLI 端到端创建、查看并安全回收隔离开发群
+
+**`dev-group` 群级隔离工作区纯 CLI 创建、状态查询与回收** · 主规格
+
+- **WHEN** 外部 Agent 运行 `aliasagent dev-group open --title "<t>" --workspace "<repo>" --isolate git-worktree ...`，随后运行 `dev-group workspace-status --group <id>` 与 `dev-group workspace-reclaim --group <id>`
+- **THEN** `dev-group open` 返回新群 ID、同级 Worktree 目录路径与新建分支名；`workspace-status` 返回准确的分支、领先提交与脏文件摘要；`workspace-reclaim` 在干净态成功移除 Worktree 并返回 `state: "reclaimed"`；缺失 `--workspace` 调用 `--isolate git-worktree` 时直接以退出码 `2` 报错。
+
+### S-ebc266395bed8090.4aec156391f13ba0 纯 CLI 创建多职能统筹群并执行受控合并
+
+**统筹群工作流与受控合并纯 CLI 支持** · add-coordinator-group-workspace-workflow (ADDED)
+
+- **WHEN** 外部调用方运行 `aliasagent dev-group open --title "<t>" --workspace "<repo>" --allow-worktree-children --owner "统筹群主:<模板>:coordinator-owner" --member "规划员:<模板>:coordinator-planner" --member "审查员:<模板>:coordinator-reviewer" --member-writable-paths "规划员:rfc/**,docs/**"`，并在隔离子群提交改动后运行 `aliasagent dev-group workspace-merge --group <childId>`
+- **THEN** 统筹群正确启用 `workspaceIsolationEnabled: true`，三名成员各自应用无 `run_command` 权限且「规划员」应用指定的 `writablePaths`（未传该选项时采用默认白名单）；`workspace-merge` 干净合入分支并返回 `merged: true` 与 `mergeCommit`，遇冲突时自动回滚主仓并返回冲突文件清单。

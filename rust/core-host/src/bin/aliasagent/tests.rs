@@ -1840,10 +1840,14 @@ fn dev_group_resume_argument_parsing_and_help_sync() {
 
     let help = usage();
     assert!(help.contains("dev-group resume"));
-    assert!(help.contains("全部 7 个子命令"));
+    assert!(help.contains("dev-group workspace-status"));
+    assert!(help.contains("dev-group workspace-reclaim"));
+    assert!(help.contains("全部 9 个子命令"));
     assert!(!help.contains("mcp-server"));
     let guide = crate::external_guide::render_external_agent_prompt("1.8.9", "dev");
     assert!(guide.contains("dev-group resume"));
+    assert!(guide.contains("dev-group workspace-status"));
+    assert!(guide.contains("dev-group workspace-reclaim"));
     assert!(!guide.contains("mcp-server"));
 }
 
@@ -2569,4 +2573,46 @@ fn participant_listen_args_help_and_external_guide() {
         !prompt.to_ascii_lowercase().contains("mcp-server"),
         "guide must never reference retired mcp-server"
     );
+}
+
+
+#[test]
+fn dev_group_workspace_isolation_args_and_create_params() {
+    let parsed = dev_group::parse_open_args(&args(
+        "--title 隔离开发 --workspace E:/repo --isolate git-worktree --base-ref main --branch feat/a --owner 群主:general:dev-owner",
+    ))
+    .unwrap();
+    assert_eq!(parsed.isolate.as_deref(), Some("git_worktree"));
+    assert_eq!(parsed.base_ref.as_deref(), Some("main"));
+    assert_eq!(parsed.branch.as_deref(), Some("feat/a"));
+    let create = dev_group::build_create_params(&parsed);
+    assert_eq!(
+        create["workspaceIsolation"],
+        json!({"mode": "git_worktree", "baseRef": "main", "branch": "feat/a"})
+    );
+
+    // Missing --workspace or invalid --isolate or stray --branch without --isolate -> input error
+    for bad in [
+        "--title t --isolate git-worktree --owner a:general",
+        "--title t --workspace E:/repo --isolate bogus --owner a:general",
+        "--title t --workspace E:/repo --branch feat/a --owner a:general",
+        "--title t --workspace E:/repo --base-ref main --owner a:general",
+    ] {
+        assert!(dev_group::parse_open_args(&args(bad)).is_err(), "{bad}");
+    }
+
+    let st = dev_group::parse_workspace_status_args(&args("--group g-1 --auto-start-background"))
+        .unwrap();
+    assert_eq!(st.group, "g-1");
+    assert!(st.auto_start_background);
+    assert!(dev_group::parse_workspace_status_args(&args("")).is_err());
+
+    let rc = dev_group::parse_workspace_reclaim_args(&args(
+        "--group g-1 --force --delete-branch --archive --auto-start-background",
+    ))
+    .unwrap();
+    assert_eq!(rc.group, "g-1");
+    assert!(rc.force && rc.delete_branch && rc.archive && rc.auto_start_background);
+    assert!(dev_group::parse_workspace_reclaim_args(&args("--group g-1 --force --force")).is_err());
+    assert!(dev_group::parse_workspace_reclaim_args(&args("")).is_err());
 }

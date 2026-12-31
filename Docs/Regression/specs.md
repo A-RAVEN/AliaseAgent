@@ -8,8 +8,8 @@
 | [agent-conversation-history](cases/agent-conversation-history.md) | 5 | 0 | 5 |
 | [agent-group-chat](cases/agent-group-chat.md) | 426 | 0 | 426 |
 | [agent-image-generation](cases/agent-image-generation.md) | 12 | 0 | 12 |
-| [agent-instance-overrides](cases/agent-instance-overrides.md) | 22 | 0 | 22 |
-| [agent-management-cli](cases/agent-management-cli.md) | 87 | 0 | 87 |
+| [agent-instance-overrides](cases/agent-instance-overrides.md) | 22 | 1 | 23 |
+| [agent-management-cli](cases/agent-management-cli.md) | 88 | 1 | 89 |
 | [agent-runtime](cases/agent-runtime.md) | 68 | 0 | 68 |
 | [agent-template-management](cases/agent-template-management.md) | 85 | 0 | 85 |
 | [agent-video-generation](cases/agent-video-generation.md) | 18 | 0 | 18 |
@@ -34,10 +34,11 @@
 | [context-handle](cases/context-handle.md) | 28 | 0 | 28 |
 | [context-occupancy-ring](cases/context-occupancy-ring.md) | 28 | 0 | 28 |
 | [context-source-recall](cases/context-source-recall.md) | 6 | 0 | 6 |
+| [coordinator-group-workspace-workflow](cases/coordinator-group-workspace-workflow.md) | 0 | 3 | 3 |
 | [core-health-monitoring](cases/core-health-monitoring.md) | 22 | 0 | 22 |
 | [core-migration-compatibility](cases/core-migration-compatibility.md) | 12 | 0 | 12 |
 | [crash-diagnostics](cases/crash-diagnostics.md) | 10 | 0 | 10 |
-| [cross-group-collaboration](cases/cross-group-collaboration.md) | 22 | 0 | 22 |
+| [cross-group-collaboration](cases/cross-group-collaboration.md) | 23 | 1 | 24 |
 | [debug-logging](cases/debug-logging.md) | 12 | 0 | 12 |
 | [deepseek-search-provider](cases/deepseek-search-provider.md) | 20 | 0 | 20 |
 | [deepseek-search-provider-tests](cases/deepseek-search-provider-tests.md) | 9 | 0 | 9 |
@@ -57,6 +58,7 @@
 | [group-memory-evaluation](cases/group-memory-evaluation.md) | 4 | 0 | 4 |
 | [group-task-authorization](cases/group-task-authorization.md) | 38 | 0 | 38 |
 | [group-video-attachments](cases/group-video-attachments.md) | 10 | 0 | 10 |
+| [group-workspace-isolation](cases/group-workspace-isolation.md) | 4 | 0 | 4 |
 | [http-client-tests](cases/http-client-tests.md) | 11 | 0 | 11 |
 | [image-budget](cases/image-budget.md) | 11 | 0 | 11 |
 | [image-input](cases/image-input.md) | 13 | 0 | 13 |
@@ -81,7 +83,7 @@
 | [runtime-capacity](cases/runtime-capacity.md) | 6 | 0 | 6 |
 | [runtime-environments](cases/runtime-environments.md) | 7 | 0 | 7 |
 | [rust-core-transport](cases/rust-core-transport.md) | 30 | 0 | 30 |
-| [scenario-prompt-library](cases/scenario-prompt-library.md) | 8 | 0 | 8 |
+| [scenario-prompt-library](cases/scenario-prompt-library.md) | 9 | 0 | 9 |
 | [session-persistence](cases/session-persistence.md) | 103 | 0 | 103 |
 | [setup-dialog-tests](cases/setup-dialog-tests.md) | 8 | 0 | 8 |
 | [sidecar-interface](cases/sidecar-interface.md) | 4 | 0 | 4 |
@@ -111,4 +113,4 @@
 | [widget-interaction-tests](cases/widget-interaction-tests.md) | 7 | 0 | 7 |
 | [widget-ui-tests](cases/widget-ui-tests.md) | 8 | 0 | 8 |
 | [windows-release-directory](cases/windows-release-directory.md) | 24 | 0 | 24 |
-| **合计** | 3060 | 10 | 3070 |
+| **合计** | 3067 | 16 | 3083 |

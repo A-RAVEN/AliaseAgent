@@ -46,7 +46,7 @@ pub(crate) fn prompt_layers_for(
     member: Option<&str>,
     conn: &Connection,
 ) -> Result<(Vec<Value>, String), RpcError> {
-    let cfg = model::Config::load_with(core, sid, member, conn)?;
+    let cfg = model::Config::load_readonly(core, sid, member, conn)?;
     Ok((cfg.prompt_layers.clone(), cfg.prompt_layers_hash.clone()))
 }
 /// Draft previews reuse the live window and executor kind when the instance
@@ -57,7 +57,7 @@ pub(crate) fn prompt_scope(
     member: Option<&str>,
     conn: &Connection,
 ) -> Option<(i64, bool)> {
-    let cfg = model::Config::load_with(core, sid, member, conn).ok()?;
+    let cfg = model::Config::load_readonly(core, sid, member, conn).ok()?;
     Some((cfg.window, cfg.external()))
 }
 pub(crate) fn link_path(raw: &str, workspace: &std::path::Path) -> Option<PathBuf> {

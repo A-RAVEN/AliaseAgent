@@ -260,8 +260,11 @@ web 客户端本身是独立子项目，回退到最少形态就是恢复 `web/s
 | `videoAnalysis.setDefault` | `{target:{provider_id,model}}` 或 `{target:null}` | 本机显式授权或关闭视觉委托 |
 | `attachment.upload` | `{filename, base64}` | `{path, bytes, format, mediaType, width, height}`；单张上限与文件头魔数校验见管理屏文档 |
 | `attachment.read` | `{path}` | `{path, bytes, base64, mediaType}`；只读附件目录内文件 |
-| `group.create` | `{owner, members?, clientRequestId?, title?, workspace?, commonNotes?, reactionsEnabled?, parallelEnabled?, maxRounds?}` | `{group, initialMemberIds?, replayed?}`。提供同伴时须带 `clientRequestId`，全员一次提交。同一授权下的相同请求重放返回当前群和最初成员 ID，标记 `replayed: true`。工作目录缺省或空白时使用默认目录，指定时先校验。自发反应和并行反应默认开启。`maxRounds` 省略或显式 null 使用默认 100，整数范围 1..100，越界或非整数返回 `-32602`。 |
-| `group.setWorkspace` | `{groupId, workspace}` | `{group}`；切换组的共享工作路径：校验（绝对 / 存在 / 是目录）→ 组上下文生效 → 落库（核对恰好一行）→ **传播到所有在册成员实例** → 重读返回。非法路径 / 单聊 id（指明改用 `session.setWorkspace`）/ 组不存在 ⇒ `-32602`；反应链或任一成员运行中 ⇒ 可归因 busy（不排队、不改值）；成员实例即时更新失败 ⇒ 可归因错误并点名成员（组与库已切换，成员轮开始会对齐） |
+| `group.create` | `{owner, members?, clientRequestId?, title?, workspace?, workspaceIsolation?, commonNotes?, reactionsEnabled?, parallelEnabled?, maxRounds?}` | `{group, initialMemberIds?, replayed?}`。提供同伴时须带 `clientRequestId`，全员一次提交。同一授权下的相同请求重放返回当前群和最初成员 ID，标记 `replayed: true`。工作目录缺省或空白时使用默认目录，指定时先校验。可选 `workspaceIsolation: {mode: "git_worktree", baseRef?, branch?}`（仅本机可用，配对移动端拒绝；须同时提供有效 Git 仓 `workspace`）在源仓同级 `<repo>-worktrees/<slug>` 自动创建独立分支 Worktree 作为本群工作区，并在 `group.workspaceIsolation` 返回摘要。自发反应和并行反应默认开启。`maxRounds` 省略或显式 null 使用默认 100，整数范围 1..100，越界或非整数返回 `-32602`。 |
+| `group.child.create` | `{parentGroupId, sourceMemberId, clientRequestId, members, title?, ownerKind?, workspace?, workspaceIsolation?, maxRounds?}` | `{group, requestId}`（仅本机，配对移动端拒绝）。基于父群指定成员创建关联子群；传 `workspaceIsolation: {mode: "git_worktree", baseRef?, branch?}` 时继承父群 `sourceRoot`（若父群本身为隔离工作区则回溯其源仓，绝不嵌套子目录）在源仓同级 `<repo>-worktrees/<slug>` 创建独立分支 Worktree。 |
+| `group.setWorkspace` | `{groupId, workspace}` | `{group}`；切换组的共享工作路径：校验（绝对 / 存在 / 是目录）→ 组上下文生效 → 落库（核对恰好一行）→ **传播到所有在册成员实例** → 重读返回。非法路径 / 单聊 id（指明改用 `session.setWorkspace`）/ 组不存在 ⇒ `-32602`；反应链或任一成员运行中 ⇒ 可归因 busy（不排队、不改值）；活跃隔离工作区群禁止直接换绑（须先回收）；已回收隔离群重新绑定后同事务解除只读限制 |
+| `group.workspace.status` | `{groupId}` | 只读查询群级隔离工作区的元数据（`mode`/`state`/`branch`/`baseRef`/`sourceRoot`/`workspacePath`/`reclaimedAt`）与实时 Git 状态（`exists`/`currentBranch`/`ahead`/`behind`/`branchDiffStat`/`dirty`/`dirtyCount`/`dirtyFiles`/`diffStat`），绝不静默执行 `git merge`；目录被外部删除时正常返回 `exists: false`；配对移动端自动剥离主机绝对路径 |
+| `group.workspace.reclaim` | `{groupId, force?, deleteBranch?, archiveGroup?}` | **仅本机**（配对移动端 `-32601`）。校验群空闲与工作树干净（仅 `force: true` 允许丢弃未提交改动；`archiveGroup: true` 先预检 `archive_ready` 再删目录），执行 `git worktree remove`（或目录已删时 `worktree prune`）并立即落盘 `state = "reclaimed"`（同事务可选归档），可选安全删分支失败时保留分支返回 `branchDeleteWarning`；推送 `group.settings.changed`（联动归档同时推送 `session.list.changed`）；**永久保留全部聊天、工具、摘要与工单原件** |
 | `group.update` | `{groupId, reactionsEnabled?, maxRounds?}` | `{group}`；改组的运行设置（**至少给一个字段**）。`reactionsEnabled` 必须布尔；`maxRounds` 必须是 1..100 的整数或**显式 null**（恢复默认；字段缺席 = 不改）。缺字段 / 类型不对 / 越界 ⇒ `-32602`（指明字段）；组不存在 ⇒ 带 `groupId` 的可归因错误；反应链运行中 ⇒ 可归因 busy（不排队、值不变） |
 | `group.step.retry` | `{groupId, stepId, attemptId}` | 继续原成员的暂停步骤，返回最新群反应链快照。重复操作使用同一尝试标识。 |
 | `group.step.end` | `{groupId, stepId, attemptId}` | 结束本次纠正并返回最新快照；其他成员的结果保留。 |
@@ -414,7 +417,7 @@ npm --prefix web test
 
 系统提示词由单一事实源按 L0 → L1 → L2 → L3 → L4 拼装：L0 为 `{dataRoot}/AGENTS.md`，L1 为从最近 Git 仓根逐级向下到工作区的 `AGENTS.md`（同级缺失回退 `CLAUDE.md`），L2 为群共享片段（`prompt_group_fragments`，群级有序），L3 为模板/成员快照与公告，L4 为不可覆盖的运行时协议。当 L0+L1 合计超过模型上下文窗口的 10% 时按 UTF-8 边界截断并在元数据标「已截断」。
 
-- `prompt.layers.inspect`：只读检查已存会话的 L0–L4，返回 `layers` 与 `promptLayersHash`（本机回正文与绝对路径；配对移动端只给文件名）。
+- `prompt.layers.inspect`：只读检查已存会话的 L0–L4，返回 `layers` 与 `promptLayersHash`（本机回正文与绝对路径；配对移动端只给文件名）。当隔离工作区已回收或目录不存在时，只读诊断优雅降级返回 `L1: skipped (workspace_unavailable)` 并保留 L0/L2/L3/L4 层信息，不再报 `-32602`。
 - `prompt.preview`：五层草稿预览（本机可带草稿 `workspace`；配对移动端禁传且响应无主机路径）。
 - `group.view` / `group.list` / `group.create` / `group.update`：读回 `promptLayers`（**摘要**：无 `text`、`path` 仅文件名）、`promptLayersHash`、`sharedFragments`、`loadWorkspaceInstructions`。
 - `prompt.snapshot` 只冻结 L3；L0/L1/L2/L4 每次装配时现算，不会双份注入。

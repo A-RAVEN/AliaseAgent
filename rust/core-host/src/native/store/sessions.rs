@@ -8,6 +8,7 @@ pub(super) async fn delete(core: &Core, method: &str, p: &Value) -> RpcResult {
         let db = core.db.lock().map_err(|_| internal("数据库锁不可用"))?;
         let session = get(&db, id)?;
         cross::check_delete(&db, id)?;
+        workspace_isolation::require_not_active_for_delete(&db, id)?;
         if group && session["kind"] != "group" {
             return Err(invalid(format!("group_not_found: {id} 不是组会话")));
         }
@@ -211,6 +212,7 @@ pub(super) fn handle(core: &Core, method: &str, p: &Value) -> RpcResult {
         "session.delete" | "group.delete" => {
             busy()?;
             cross::check_delete(&db, id)?;
+            workspace_isolation::require_not_active_for_delete(&db, id)?;
             if db.execute("DELETE FROM sessions WHERE id=?", [id])? != 1 {
                 return Err(invalid("删除会话失败"));
             }
@@ -239,16 +241,33 @@ pub(super) fn handle(core: &Core, method: &str, p: &Value) -> RpcResult {
             }
             let path =
                 workspace(text(p, "workspace")?)?.ok_or_else(|| invalid("工作路径不能为空"))?;
+            workspace_isolation::require_not_active_for_rebind(&db, id)?;
             busy()?;
             let commit = || {
-                if db.execute(
-                    "UPDATE sessions SET workspace=? WHERE id=?",
-                    params![path, id],
-                )? != 1
-                {
-                    return Err(invalid("未更新到唯一工作路径"));
+                db.execute_batch("SAVEPOINT set_workspace_rebind")?;
+                let res = (|| -> Result<(), RpcError> {
+                    if db.execute(
+                        "UPDATE sessions SET workspace=? WHERE id=?",
+                        params![path, id],
+                    )? != 1
+                    {
+                        return Err(invalid("未更新到唯一工作路径"));
+                    }
+                    workspace_isolation::clear_reclaimed_on_rebind(&db, id)?;
+                    Ok(())
+                })();
+                match res {
+                    Ok(()) => {
+                        db.execute_batch("RELEASE SAVEPOINT set_workspace_rebind")?;
+                        Ok(())
+                    }
+                    Err(err) => {
+                        let _ = db.execute_batch(
+                            "ROLLBACK TO SAVEPOINT set_workspace_rebind; RELEASE SAVEPOINT set_workspace_rebind",
+                        );
+                        Err(err)
+                    }
                 }
-                Ok(())
             };
             if group && session["workspace"] != path {
                 chat::change_workspace(core, id, commit)?;
@@ -437,6 +456,7 @@ pub(super) fn handle(core: &Core, method: &str, p: &Value) -> RpcResult {
             out["sharedFragments"] = shared_fragments(&db, id)?;
             out["loadWorkspaceInstructions"] =
                 json!(super::prompts::load_workspace_instructions(&db, id)?);
+            workspace_isolation::decorate_view(&db, id, &mut out)?;
             if m["removedAt"].is_null() {
                 // Every unremoved member, including the external executor branch,
                 // reports the layers it loads. A load failure never breaks the view.
@@ -464,7 +484,7 @@ pub(super) fn handle(core: &Core, method: &str, p: &Value) -> RpcResult {
     }
 }
 
-fn check_stopping(db: &Connection, id: &str) -> Result<(), RpcError> {
+pub(super) fn check_stopping(db: &Connection, id: &str) -> Result<(), RpcError> {
     if db.query_row(
         "SELECT EXISTS(SELECT 1 FROM group_work w JOIN work_grants g ON w.id=g.work WHERE w.sid=? AND (g.live=1 OR EXISTS(SELECT 1 FROM work_audit a WHERE a.execution=g.execution AND decision IN ('started','unknown'))))",
         [id],
@@ -634,6 +654,7 @@ pub(super) fn get(db: &Connection, id: &str) -> RpcResult {
         .optional()?
         .ok_or_else(|| invalid(format!("会话 \"{id}\" 不存在")))?;
     cross::decorate(db, &mut v)?;
+    workspace_isolation::decorate(db, &mut v)?;
     Ok(v)
 }
 
@@ -787,6 +808,7 @@ fn list(core: &Core, db: &Connection, cfg: &Value, groups: bool, p: &Value) -> R
 
     for g in &mut items {
         cross::decorate(db, g)?;
+        workspace_isolation::decorate(db, g)?;
         let id = field(g, "id").to_owned();
         let is_grp = g["kind"] == "group";
         let busy = core.is_busy(&id);
@@ -932,20 +954,91 @@ fn create(
         }
         return Ok(json!({"found":false}));
     }
-    let mut result = create_in(&tx, cfg, p, group)?;
-    if let (Some(key), Some(hash)) = (request, digest) {
-        let row = &result["group"];
-        let ids: Vec<_> = row["members"]
-            .as_array()
-            .ok_or_else(|| internal("建群结果缺少成员名单"))?
-            .iter()
-            .map(|m| field(m, "id"))
-            .collect();
-        tx.execute("INSERT INTO group_create_receipts(scope,request_id,digest,group_id,member_ids) VALUES(?,?,?,?,?)",
-            params![scope,key,hash,field(row,"id"),json!(ids).to_string()])?;
-        result["initialMemberIds"] = json!(ids);
-    }
-    tx.commit()?;
+    let prepared = if group && !p["workspaceIsolation"].is_null() {
+        let iso_req = workspace_isolation::parse_request(&p["workspaceIsolation"])?;
+        if let Some(req) = iso_req {
+            let source_path = workspace(optional(p, "workspace")?.unwrap_or(""))?.ok_or_else(
+                || invalid("workspace_required: 创建隔离工作区需要指定源仓库工作路径"),
+            )?;
+            let title_hint = optional(p, "title")?
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .unwrap_or("group");
+            Some(workspace_isolation::prepare_git_worktree(
+                &source_path,
+                title_hint,
+                &req,
+            )?)
+        } else {
+            None
+        }
+    } else {
+        None
+    };
+    let effective_p = if let Some(ref wt) = prepared {
+        let mut cloned = p.clone();
+        cloned["workspace"] = json!(wt.workspace_path);
+        cloned
+    } else {
+        p.clone()
+    };
+    let create_res: Result<Value, RpcError> = (|| {
+        let mut result = create_in(&tx, cfg, &effective_p, group)?;
+        if let Some(ref wt) = prepared {
+            let group_id = field(&result["group"], "id").to_owned();
+            wt.insert(&tx, &group_id)?;
+            result["group"]["workspaceIsolation"] = json!({
+                "mode": wt.mode,
+                "state": "active",
+                "branch": wt.branch,
+                "baseRef": wt.base_ref,
+                "sourceRoot": wt.source_root,
+                "workspacePath": wt.workspace_path,
+                "createdAt": wt.created_at,
+                "reclaimedAt": null,
+            });
+        }
+        if let (Some(key), Some(hash)) = (request, digest) {
+            let row = &result["group"];
+            let ids: Vec<_> = row["members"]
+                .as_array()
+                .ok_or_else(|| internal("建群结果缺少成员名单"))?
+                .iter()
+                .map(|m| field(m, "id"))
+                .collect();
+            tx.execute("INSERT INTO group_create_receipts(scope,request_id,digest,group_id,member_ids) VALUES(?,?,?,?,?)",
+                params![scope,key,hash,field(row,"id"),json!(ids).to_string()])?;
+            result["initialMemberIds"] = json!(ids);
+        }
+        Ok(result)
+    })();
+    let result = match create_res {
+        Ok(res) => match tx.commit() {
+            Ok(()) => res,
+            Err(err) => {
+                if let Some(ref wt) = prepared {
+                    if let Err(residual) = wt.rollback() {
+                        return Err(internal(format!(
+                            "{err}（自动回滚清理未完全成功：{residual}）"
+                        )));
+                    }
+                }
+                return Err(err.into());
+            }
+        },
+        Err(err) => {
+            drop(tx);
+            if let Some(ref wt) = prepared {
+                if let Err(residual) = wt.rollback() {
+                    return Err(RpcError::new(
+                        err.code,
+                        format!("{}（自动回滚清理未完全成功：{residual}）", err.message),
+                    ));
+                }
+            }
+            return Err(err);
+        }
+    };
     event(
         core,
         field(&result[if group { "group" } else { "session" }], "id"),

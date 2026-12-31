@@ -434,33 +434,85 @@ pub(crate) fn create(c: &Connection, cfg: &Value, p: &Value) -> RpcResult {
                 entry["name"]=json!(name);
             }
         }
-        let created = sessions::create_in(
-            c,
-            cfg,
-            &json!({"title":p["title"],"owner":list[0],"workspace":p["workspace"],"maxRounds":p["maxRounds"]}),
-            true,
-        )?;
-        let id = text(&created["group"], "id")?.to_owned();
-        for m in &list[1..] {
-            members::modify_in(c, cfg, &created["group"], "group.member.add", m)?;
+        let prepared = if !p["workspaceIsolation"].is_null() {
+            let iso_req = workspace_isolation::parse_request(&p["workspaceIsolation"])?;
+            if let Some(req) = iso_req {
+                let source_path = match optional(p, "workspace")?
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                {
+                    Some(explicit_ws) => sessions::workspace(explicit_ws)?.ok_or_else(|| {
+                        invalid("workspace_required: 创建隔离工作区需要指定源仓库工作路径")
+                    })?,
+                    None => workspace_isolation::parent_source_root(c, src)?.ok_or_else(|| {
+                        invalid("workspace_required: 父群未绑定工作路径，无法创建隔离工作区")
+                    })?,
+                };
+                let title_hint = optional(p, "title")?
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .unwrap_or("child");
+                Some(workspace_isolation::prepare_git_worktree(
+                    &source_path,
+                    title_hint,
+                    &req,
+                )?)
+            } else {
+                None
+            }
+        } else {
+            None
+        };
+        let child_workspace = match &prepared {
+            Some(wt) => json!(wt.workspace_path),
+            None => p["workspace"].clone(),
+        };
+        let inner_res: Result<(String, String), RpcError> = (|| {
+            let created = sessions::create_in(
+                c,
+                cfg,
+                &json!({"title":p["title"],"owner":list[0],"workspace":child_workspace,"maxRounds":p["maxRounds"]}),
+                true,
+            )?;
+            let id = text(&created["group"], "id")?.to_owned();
+            if let Some(ref wt) = prepared {
+                wt.insert(c, &id)?;
+            }
+            for m in &list[1..] {
+                members::modify_in(c, cfg, &created["group"], "group.member.add", m)?;
+            }
+            c.execute(
+                "UPDATE sessions SET parent_group_id=? WHERE id=?",
+                [src, &id],
+            )?;
+            let participant = grant(
+                c,
+                &id,
+                src,
+                member,
+                &json!({"send":true,"read":true,"delegate":true}),
+            )?;
+            if kind == "external" {
+                transfer(c, &id, &participant)?;
+            }
+            let request = new_id();
+            c.execute("INSERT INTO delegations(id,source,member,source_send,execution,client_key,fingerprint,operation,target,participant,status,created) VALUES(?,?,?,?,?,?,?,'create',?,?,'completed',?)",params![request,src,member,p["sourceClientSendId"].as_str(),p["executionId"].as_str(),client,fp,id,participant,now_ms()])?;
+            Ok((id, request))
+        })();
+        match inner_res {
+            Ok(pair) => pair,
+            Err(err) => {
+                if let Some(ref wt) = prepared {
+                    if let Err(residual) = wt.rollback() {
+                        return Err(RpcError::new(
+                            err.code,
+                            format!("{}（自动回滚清理未完全成功：{residual}）", err.message),
+                        ));
+                    }
+                }
+                return Err(err);
+            }
         }
-        c.execute(
-            "UPDATE sessions SET parent_group_id=? WHERE id=?",
-            [src, &id],
-        )?;
-        let participant = grant(
-            c,
-            &id,
-            src,
-            member,
-            &json!({"send":true,"read":true,"delegate":true}),
-        )?;
-        if kind == "external" {
-            transfer(c, &id, &participant)?;
-        }
-        let request = new_id();
-        c.execute("INSERT INTO delegations(id,source,member,source_send,execution,client_key,fingerprint,operation,target,participant,status,created) VALUES(?,?,?,?,?,?,?,'create',?,?,'completed',?)",params![request,src,member,p["sourceClientSendId"].as_str(),p["executionId"].as_str(),client,fp,id,participant,now_ms()])?;
-        (id, request)
     };
     let mut row = group(c, &id)?;
     row["members"] = members::list(c, cfg, &id)?;

@@ -137,6 +137,17 @@ CREATE TABLE IF NOT EXISTS automatic_artifacts (
   execution TEXT NOT NULL REFERENCES automatic_work(execution) ON DELETE CASCADE,
   attachment TEXT NOT NULL, PRIMARY KEY(execution,attachment)
 );
+CREATE TABLE IF NOT EXISTS group_workspaces (
+  session_id TEXT PRIMARY KEY REFERENCES sessions(id) ON DELETE CASCADE,
+  mode TEXT NOT NULL,
+  source_root TEXT NOT NULL,
+  workspace_path TEXT NOT NULL,
+  branch TEXT,
+  base_ref TEXT,
+  state TEXT NOT NULL,
+  created_at INTEGER NOT NULL,
+  reclaimed_at INTEGER
+);
 ")?;
     // Older pending records came exclusively from user skips. A normal
     // completion must never reopen an unreported formal assignment.

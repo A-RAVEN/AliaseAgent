@@ -21,6 +21,7 @@ export function GroupLinks({ editorRequest, group, sessions = [], remote, onNavi
   const [memberName,setMemberName] = useState<string>();
   const [choice,setChoice] = useState('');
   const [creator, setCreator] = useState('');
+  const [workspaceMode, setWorkspaceMode] = useState<'default' | 'share' | 'worktree'>('default');
   const eligible = group.members.filter(m=>!m.removedAt);
   const selected = creator ? eligible.find(m=>m.id===creator) : eligible[0];
   const template = choice ? templates.includes(choice) ? choice : '' : templates[0] ?? '';
@@ -41,6 +42,7 @@ export function GroupLinks({ editorRequest, group, sessions = [], remote, onNavi
       } else if(target.templateName && templates.includes(target.templateName) &&
           group.members.some(m=>m.id===target.sourceMemberId && !m.removedAt)) {
         setCreator(target.sourceMemberId!);setChoice(target.templateName);setMemberName(undefined);setTitle(undefined);
+        setWorkspaceMode('default');
         key.current='';setIntent('child');
         if(disclosure.current)disclosure.current.open=true;
       }
@@ -98,7 +100,7 @@ export function GroupLinks({ editorRequest, group, sessions = [], remote, onNavi
           {([['child','建子群'],['move','移动群'],['grant','外部授权']] as const).map(([action,label]) =>
             <button type="button" key={action} className={control} aria-expanded={intent===action}
               onClick={() => {key.current=''; if(action==='child' && intent!=='child'){
-                setCreator(selected?.id ?? creator); setChoice(template || choice);
+                setCreator(selected?.id ?? creator); setChoice(template || choice); setWorkspaceMode('default');
               }
               setIntent(intent===action ? undefined : action);}}>{label}</button>)}
         </div>
@@ -113,7 +115,8 @@ export function GroupLinks({ editorRequest, group, sessions = [], remote, onNavi
           void update('group.child.create', {parentGroupId:groupId, sourceMemberId:selected.id,
             clientRequestId:key.current, title:f.get('title'), ownerKind:f.get('kind'),
             members:[{name:naming.name.trim(),templateName:template}],
-            workspace:f.has('share') ? group.workspace : null});
+            workspace: group.workspace && workspaceMode === 'share' ? group.workspace : null,
+            ...(group.workspace && workspaceMode === 'worktree' ? { workspaceIsolation: { mode: 'git_worktree' } } : {})});
         }}>
           <strong>新子群</strong>
           <input className={control} aria-label="子群名称" name="title" required value={title ?? group.title + ' · ' + template} onChange={e=>setTitle(e.target.value)}/>
@@ -130,9 +133,16 @@ export function GroupLinks({ editorRequest, group, sessions = [], remote, onNavi
             {!template && <option disabled value="">请重新选择模板</option>}
             {templates.map(t => <option key={t}>{t}</option>)}</select>
           {(!selected || !template) && <p role="alert">创建者或模板已不可用，请重新选择。</p>}
-          {group.workspace && <label><input name="share" type="checkbox"/>共享 {group.workspace}</label>}
+          {group.workspace && <div role="radiogroup" aria-label="子群工作目录" className="flex flex-wrap items-center gap-2 text-muted">
+            {([['default','应用默认目录'],['share','共享当前目录'],['worktree','新建隔离工作区（Git Worktree）']] as const).map(([value,label]) =>
+              <label key={value} className="flex items-center gap-1" title={value==='share' ? group.workspace ?? undefined : undefined}>
+                <input type="radio" name="workspaceMode" value={value} checked={workspaceMode===value}
+                  onChange={() => setWorkspaceMode(value)} />{label}</label>)}
+          </div>}
           <button className={control} disabled={busy || naming.conflict || !selected || !template}>创建子群</button>
-          <p className="w-full text-muted">创建者可读、发言和委托。未共享时使用应用默认目录，可能与其他群共用。聊天记录与公告独立。</p>
+          <p className="w-full text-muted">{group.workspace
+            ? '创建者可读、发言和委托。新建隔离工作区会在当前仓库同级创建独立分支与目录，不共享当前目录文件。聊天记录与公告独立。'
+            : '创建者可读、发言和委托。未共享时使用应用默认目录，可能与其他群共用。聊天记录与公告独立。'}</p>
         </form>}
         {intent === 'move' && <form className="flex flex-wrap items-center gap-2" onSubmit={e => {
           e.preventDefault();

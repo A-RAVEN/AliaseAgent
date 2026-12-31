@@ -57,3 +57,10 @@
 
 - **WHEN** 本机调用 `prompt.layers.inspect` 检查已绑定工作区与共享片段的群成员，以及配对移动端调用 `prompt.layers.inspect` / `prompt.preview`
 - **THEN** 本机调用返回有序的 `layers` 清单与 `promptLayersHash`（含 `layer`、`source`、`status`、`path` 或 `(sceneId, id, revision)`、`sha256` 与估算体积）；移动端按已存在会话查询时剥离所有本机绝对路径（仅保留相对路径/文件名），自由传入草稿 `workspace` 路径探测主机磁盘时被拒绝。
+
+### S-4c4c662c080eb73e.7c581a0b5fc930c4 回收 Worktree 后调用 prompt.layers.inspect 与 group.view 保持可读
+
+**已回收或缺失工作区下的五层诊断优雅降级** · 主规格
+
+- **WHEN** 群级隔离工作区通过 `group.workspace.reclaim` 回收（或目录被外部删除）后，分别调用 `prompt.layers.inspect` 与 `group.view` 检查该群开启工作区规则的内部成员
+- **THEN** 两者均成功返回（不报 `-32602`），结果中 L0、L2、L3、L4 保持完整准确，L1 返回 `status: "skipped"` 且 `reason: "workspace_unavailable"`，且 `group.view` 与历史消息读取零报错、零 `desktop.alert`。

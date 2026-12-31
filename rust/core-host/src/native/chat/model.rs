@@ -46,7 +46,7 @@ pub(in crate::native::chat) fn history_range(
                 })
             })
         })
-        && !Config::load_from(&turn.core, &turn.sid, Some(mid), Some(conn))?
+        && !Config::load_from(&turn.core, &turn.sid, Some(mid), Some(conn), true)?
             .names
             .iter()
             .any(|s| s == "read_context_source")
@@ -253,7 +253,7 @@ impl Config {
         )
     }
     pub fn load(core: &Core, sid: &str, member: Option<&str>) -> Result<Self, RpcError> {
-        Self::load_from(core, sid, member, None)
+        Self::load_from(core, sid, member, None, true)
     }
     pub(super) fn load_with(
         core: &Core,
@@ -261,13 +261,22 @@ impl Config {
         member: Option<&str>,
         conn: &Connection,
     ) -> Result<Self, RpcError> {
-        Self::load_from(core, sid, member, Some(conn))
+        Self::load_from(core, sid, member, Some(conn), true)
+    }
+    pub(super) fn load_readonly(
+        core: &Core,
+        sid: &str,
+        member: Option<&str>,
+        conn: &Connection,
+    ) -> Result<Self, RpcError> {
+        Self::load_from(core, sid, member, Some(conn), false)
     }
     fn load_from(
         core: &Core,
         sid: &str,
         member: Option<&str>,
         existing: Option<&Connection>,
+        require_workspace_dir: bool,
     ) -> Result<Self, RpcError> {
         let (template_name, workspace, overrides, session_overrides, snap, common, mut members, child, fragments) = {
             let guard;
@@ -328,7 +337,7 @@ impl Config {
                 path
             }
         };
-        if !workspace.is_absolute() || !workspace.is_dir() {
+        if require_workspace_dir && (!workspace.is_absolute() || !workspace.is_dir()) {
             return Err(invalid(format!("工作路径不可用：{}", workspace.display())));
         }
         let global = store::load_config(core)?;

@@ -384,7 +384,7 @@ describe('断线期间的请求', () => {
 // ---------------------------------------------------------------------------
 
 describe('群聊协议形状', () => {
-  it('群聊方法名在客户端清单里齐备（与核心 rpc.rs 路由的 34 个群聊方法同步）', () => {
+  it('群聊方法名在客户端清单里齐备（与核心 rpc.rs 路由的 36 个群聊方法同步）', () => {
     expect([...GROUP_RPC_METHODS]).toEqual([
       'group.create',
       'group.create.status',
@@ -407,6 +407,8 @@ describe('群聊协议形状', () => {
       'group.reading',
       'group.setWorkspace',
       'group.workspaceDirectories',
+      'group.workspace.status',
+      'group.workspace.reclaim',
       'group.work.list',
       'group.work.get',
       'group.work.cancel',

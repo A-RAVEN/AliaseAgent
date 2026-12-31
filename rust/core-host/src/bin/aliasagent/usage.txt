@@ -4,13 +4,15 @@ aliasagent [--profile daily|dev|test] [--port N] [--config PATH] call NAME [--em
 aliasagent [环境选项] mobile status|probe|enable|apply|disable|pair|revoke [--empty]
 aliasagent [环境选项] task status --group G --send-id K
 aliasagent [环境选项] task wait --group G --send-id K [--timeout 秒]
-aliasagent [环境选项] dev-group open --title T --owner 名称:模板[:角色预设] [--member 名称:模板[:角色预设]]... [--workspace 目录] [--group-fragment 场景:片段:修订]... [--no-workspace-instructions] [--caller-id ID] [--client-request-id K] [--auto-start-background]
+aliasagent [环境选项] dev-group open --title T --owner 名称:模板[:角色预设] [--member 名称:模板[:角色预设]]... [--workspace 目录] [--isolate git-worktree [--base-ref 引用] [--branch 分支名]] [--group-fragment 场景:片段:修订]... [--no-workspace-instructions] [--caller-id ID] [--client-request-id K] [--auto-start-background]
 aliasagent [环境选项] dev-group list [--workspace 目录] [--limit N] [--auto-start-background]
 aliasagent [环境选项] dev-group delegate-wait --group G (--text 内容 | --text - | --text-file 路径) [--request-id K] [--caller-id ID] [--timeout-ms 毫秒] [--auto-start-background]
 aliasagent [环境选项] dev-group wait --group G --request-id K [--caller-id ID] [--timeout-ms 毫秒] [--auto-start-background]
 aliasagent [环境选项] dev-group status --group G [--request-id K] [--send-id S] [--auto-start-background]
 aliasagent [环境选项] dev-group summary --group G [--request-id K] [--send-id S] [--limit N] [--auto-start-background]
 aliasagent [环境选项] dev-group resume --group G [--caller-id ID] [--request-id K] [--previous-request-id P] [--note 说明] [--timeout-ms 毫秒] [--dry-run] [--auto-start-background]
+aliasagent [环境选项] dev-group workspace-status --group G [--auto-start-background]
+aliasagent [环境选项] dev-group workspace-reclaim --group G [--force] [--delete-branch] [--archive] [--auto-start-background]
 aliasagent [环境选项] guide external-agent [--json]
 aliasagent [环境选项] feedback prepare --title 标题 (--body 内容 | --body - | --body-file 路径) [--category bug|enhancement|external-agent] [--no-diagnostics]
 aliasagent [环境选项] feedback submit --title 标题 (--body 内容 | --body - | --body-file 路径) [--category bug|enhancement|external-agent] [--no-diagnostics] [--dry-run]
@@ -20,8 +22,9 @@ call 从标准输入读取 UTF-8 JSON 对象至 EOF。空输入或 --empty 表�
 mobile 使用同一核心的本机管理入口。enable/apply 和 revoke 从标准输入读取 JSON。
 dev-group 组合本机管理 RPC 与应用外参与者通道，用于外部编程 Agent 建开发群、按工作区列群（list）、按外部作者身份委托并等待交付（delegate-wait，正文用 --text 内容、--text -（标准输入）或 --text-file 路径三选一且严格互斥，先剥离可选 UTF-8 BOM 再判非空，文件/标准输入失败一律输入错误退出码 2；默认超时 60000 毫秒）、只读续等既有委托（wait，--request-id 传原 clientRequestId 或服务端 requestId，不重发）、只读查看进度与重启阻塞诊断（status，可传 --request-id 或 --send-id）、读取工作汇总（summary）与失败/中断后一键安全续跑（resume，自动汇总未结单工作与上次链错误交回群主，运行中/在途后台作业或重启阻塞时向 stderr 退 4 拒绝，无待续项幂等返回 resumed:false，--dry-run 仅预览不发送）。
 open 的 --owner 与 --member 支持 <名称>:<模板>[:<角色预设>]；第 3 段可选，角色预设名取自 template.list 的 rolePresets，内置 dev-owner / dev-coder / dev-reviewer。指定预设时先调用一次 template.list 校验预设名与模板名（未知预设、缺失模板、非数组 tools 均报错且不建群），再按 preset.tools ∩ 模板 tools 只收紧不越权地生成 overrides.toolsSubset（并附 preset.systemPrompt 为 overrides.systemPromptAppend）随 group.create 原子提交；模板未开放而跳过的预设工具记入 omittedTools。对 codex/antigravity 外部执行器模板如出现 omittedTools，额外在 appliedPresets 给出 providerKind 与沙箱桥接补勾 hint（并向 stderr 提示）。返回 JSON 额外带 appliedPresets（仅含指定预设的成员，每项 name/templateName/rolePreset/toolsSubset/omittedTools）。未指定任何预设时不额外调用 template.list，输出与旧版本完全一致。
-open 可重复传 --group-fragment <sceneId>:<itemId>:<revision>（三段均非空、修订号为正整数）为群绑定有序共享提示词片段，随 sharedFragments 提交；--no-workspace-instructions 关闭该群的工作区规则文件（AGENTS.md/CLAUDE.md）加载，默认开启且拒绝重复传入。
-dev-group 全部 7 个子命令支持显式无值开关 --auto-start-background（默认关闭）：仅在目标端口 TCP 未监听时，按严格同源布局分离拉起 AliasAgent.Desktop.exe --profile <daily|dev> --background（Windows 优先携带 CREATE_BREAKAWAY_FROM_JOB 脱离父 Job Object，受限时回退常规启动并在 stderr 提示；透传显式 --port/--config，拒绝 --profile test），等待 core.ping 核验通过（最多 30 秒）后继续；端口已有监听时绝不拉起，按原样校验身份并在不符时退出 3。
+open 可重复传 --group-fragment <sceneId>:<itemId>:<revision>（三段均非空、修订号为正整数）为群绑定有序共享提示词片段，随 sharedFragments 提交；--no-workspace-instructions 关闭该群的工作区规则文件（AGENTS.md/CLAUDE.md）加载，默认开启且拒绝重复传入；--isolate git-worktree（须配合有效 Git 仓 --workspace，可选 --base-ref 与 --branch）自动在同级 <repo>-worktrees/<slug> 创建独立分支 Worktree 作为群隔离工作区。
+workspace-status 只读查询隔离工作区的分支、领先/落后、已提交 branchDiffStat 与脏树文件列表；workspace-reclaim 在群空闲且工作树干净（或显式 --force）时安全移除 Worktree 目录并切为只读历史态（可选 --delete-branch 安全删分支、--archive 同事务归档），永久保留全部聊天、工具与工单原件。
+dev-group 全部 9 个子命令支持显式无值开关 --auto-start-background（默认关闭）：仅在目标端口 TCP 未监听时，按严格同源布局分离拉起 AliasAgent.Desktop.exe --profile <daily|dev> --background（Windows 优先携带 CREATE_BREAKAWAY_FROM_JOB 脱离父 Job Object，受限时回退常规启动并在 stderr 提示；透传显式 --port/--config，拒绝 --profile test），等待 core.ping 核验通过（最多 30 秒）后继续；端口已有监听时绝不拉起，按原样校验身份并在不符时退出 3。
 dev-group status 的顶层 runningSteps 直接给出活跃成员步的 stepId、attemptId、memberId、memberName、correctionsUsed、gatewayAttempts、startedAt、elapsedMs 与脱敏 lastCorrectionReason；用 aliasagent call group.step.skip 只跳过该步（仅限本机，不取消其他并发成员或整个委托）。
 dev-group status 的顶层 backgroundJobs 给出在途作业的 jobId、memberId、elapsedMs、silentMs、输出字节数与 canKill。用 aliasagent call group.job.kill 传 groupId、jobId 和可选 memberId，只请求终止这一条后台命令（仅限本机）。
 先验证核心身份，再发起调用。成功向 stdout 写一个 JSON 值。

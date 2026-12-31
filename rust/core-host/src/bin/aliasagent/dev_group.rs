@@ -74,6 +74,9 @@ pub(super) struct PresetOverrides {
 pub(super) struct OpenArgs {
     pub title: String,
     pub workspace: Option<String>,
+    pub isolate: Option<String>,
+    pub base_ref: Option<String>,
+    pub branch: Option<String>,
     pub owner: MemberSpec,
     pub members: Vec<MemberSpec>,
     pub caller_id: Option<String>,
@@ -81,6 +84,21 @@ pub(super) struct OpenArgs {
     pub common_notes: Option<String>,
     pub group_fragments: Vec<FragmentSpec>,
     pub load_workspace_instructions: bool,
+    pub auto_start_background: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) struct WorkspaceStatusArgs {
+    pub group: String,
+    pub auto_start_background: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) struct WorkspaceReclaimArgs {
+    pub group: String,
+    pub force: bool,
+    pub delete_branch: bool,
+    pub archive: bool,
     pub auto_start_background: bool,
 }
 
@@ -281,6 +299,9 @@ fn parse_fragment_spec(raw: &str, flag: &str) -> Result<FragmentSpec> {
 pub(super) fn parse_open_args(args: &[String]) -> Result<OpenArgs> {
     let mut title = None;
     let mut workspace = None;
+    let mut isolate = None;
+    let mut base_ref = None;
+    let mut branch = None;
     let mut owner = None;
     let mut members = Vec::new();
     let mut caller_id = None;
@@ -326,6 +347,29 @@ pub(super) fn parse_open_args(args: &[String]) -> Result<OpenArgs> {
                     return Err(Error::Input("重复选项 --workspace".into()));
                 }
             }
+            "--isolate" => {
+                let normalized = match val.trim() {
+                    "git-worktree" | "git_worktree" => "git_worktree".to_owned(),
+                    other => {
+                        return Err(Error::Input(format!(
+                            "不支持的 --isolate 模式：{other}（当前支持 git-worktree）"
+                        )));
+                    }
+                };
+                if isolate.replace(normalized).is_some() {
+                    return Err(Error::Input("重复选项 --isolate".into()));
+                }
+            }
+            "--base-ref" => {
+                if base_ref.replace(val.trim().to_owned()).is_some() {
+                    return Err(Error::Input("重复选项 --base-ref".into()));
+                }
+            }
+            "--branch" => {
+                if branch.replace(val.trim().to_owned()).is_some() {
+                    return Err(Error::Input("重复选项 --branch".into()));
+                }
+            }
             "--owner" => {
                 if owner.replace(parse_member_spec(val, "--owner")?).is_some() {
                     return Err(Error::Input("重复选项 --owner".into()));
@@ -355,9 +399,18 @@ pub(super) fn parse_open_args(args: &[String]) -> Result<OpenArgs> {
         }
         i += 2;
     }
+    if (base_ref.is_some() || branch.is_some()) && isolate.is_none() {
+        return Err(Error::Input("--base-ref / --branch 必须与 --isolate git-worktree 同时使用".into()));
+    }
+    if isolate.is_some() && workspace.is_none() {
+        return Err(Error::Input("--isolate git-worktree 必须同时提供 --workspace <源仓库目录>".into()));
+    }
     Ok(OpenArgs {
         title: title.ok_or_else(|| Error::Input("dev-group open 需要 --title".into()))?,
         workspace,
+        isolate,
+        base_ref,
+        branch,
         owner: owner
             .ok_or_else(|| Error::Input("dev-group open 需要 --owner <名称>:<模板>[:<角色预设>]".into()))?,
         members,
@@ -366,6 +419,108 @@ pub(super) fn parse_open_args(args: &[String]) -> Result<OpenArgs> {
         common_notes,
         group_fragments,
         load_workspace_instructions: !no_workspace_instructions,
+        auto_start_background,
+    })
+}
+
+pub(super) fn parse_workspace_status_args(args: &[String]) -> Result<WorkspaceStatusArgs> {
+    let mut group = None;
+    let mut auto_start_background = false;
+    let mut i = 0;
+    while i < args.len() {
+        let key = args[i].as_str();
+        if key == "--auto-start-background" {
+            if auto_start_background {
+                return Err(Error::Input("重复选项 --auto-start-background".into()));
+            }
+            auto_start_background = true;
+            i += 1;
+            continue;
+        }
+        let val = args
+            .get(i + 1)
+            .ok_or_else(|| Error::Input(format!("选项 {key} 缺少参数")))?;
+        if val.trim().is_empty() {
+            return Err(Error::Input(format!("选项 {key} 参数不能为空")));
+        }
+        match key {
+            "--group" => {
+                if group.replace(val.clone()).is_some() {
+                    return Err(Error::Input("重复选项 --group".into()));
+                }
+            }
+            _ => return Err(Error::Input(format!("未知选项：{key}"))),
+        }
+        i += 2;
+    }
+    Ok(WorkspaceStatusArgs {
+        group: group.ok_or_else(|| Error::Input("dev-group workspace-status 需要 --group <groupId>".into()))?,
+        auto_start_background,
+    })
+}
+
+pub(super) fn parse_workspace_reclaim_args(args: &[String]) -> Result<WorkspaceReclaimArgs> {
+    let mut group = None;
+    let mut force = false;
+    let mut delete_branch = false;
+    let mut archive = false;
+    let mut auto_start_background = false;
+    let mut i = 0;
+    while i < args.len() {
+        let key = args[i].as_str();
+        match key {
+            "--force" => {
+                if force {
+                    return Err(Error::Input("重复选项 --force".into()));
+                }
+                force = true;
+                i += 1;
+                continue;
+            }
+            "--delete-branch" => {
+                if delete_branch {
+                    return Err(Error::Input("重复选项 --delete-branch".into()));
+                }
+                delete_branch = true;
+                i += 1;
+                continue;
+            }
+            "--archive" => {
+                if archive {
+                    return Err(Error::Input("重复选项 --archive".into()));
+                }
+                archive = true;
+                i += 1;
+                continue;
+            }
+            "--auto-start-background" => {
+                if auto_start_background {
+                    return Err(Error::Input("重复选项 --auto-start-background".into()));
+                }
+                auto_start_background = true;
+                i += 1;
+                continue;
+            }
+            "--group" => {
+                let val = args
+                    .get(i + 1)
+                    .ok_or_else(|| Error::Input("选项 --group 缺少参数".into()))?;
+                if val.trim().is_empty() {
+                    return Err(Error::Input("选项 --group 参数不能为空".into()));
+                }
+                if group.replace(val.clone()).is_some() {
+                    return Err(Error::Input("重复选项 --group".into()));
+                }
+                i += 2;
+            }
+            _ => return Err(Error::Input(format!("未知选项：{key}"))),
+        }
+    }
+    Ok(WorkspaceReclaimArgs {
+        group: group.ok_or_else(|| Error::Input("dev-group workspace-reclaim 需要 --group <groupId>".into()))?,
+        force,
+        delete_branch,
+        archive,
         auto_start_background,
     })
 }
@@ -1202,6 +1357,16 @@ pub(super) fn build_create_params_with_presets(args: &OpenArgs, applied: &[Appli
     if let Some(ws) = &args.workspace {
         params["workspace"] = json!(ws);
     }
+    if let Some(mode) = &args.isolate {
+        let mut iso = json!({"mode": mode});
+        if let Some(base) = &args.base_ref {
+            iso["baseRef"] = json!(base);
+        }
+        if let Some(branch) = &args.branch {
+            iso["branch"] = json!(branch);
+        }
+        params["workspaceIsolation"] = iso;
+    }
     if let Some(notes) = &args.common_notes {
         params["commonNotes"] = json!(notes);
     }
@@ -1288,6 +1453,11 @@ pub(super) async fn run_open(endpoint: &Endpoint, args: OpenArgs) -> Result<Valu
         "participantId": participant_id,
         "clientRequestId": args.client_request_id,
     });
+    if let Some(iso) = created["group"].get("workspaceIsolation")
+        && !iso.is_null()
+    {
+        out["workspaceIsolation"] = iso.clone();
+    }
     if !applied.is_empty() {
         for preset in &applied {
             if preset.hint.is_some() {
@@ -2434,6 +2604,39 @@ pub(super) async fn run_resume(endpoint: &Endpoint, args: ResumeArgs) -> Result<
     Ok((code, out))
 }
 
+pub(super) async fn run_workspace_status(
+    endpoint: &Endpoint,
+    args: WorkspaceStatusArgs,
+) -> Result<Value> {
+    ensure_background_ready(endpoint, args.auto_start_background).await?;
+    call(
+        endpoint,
+        "group.workspace.status",
+        &json!({"groupId": args.group}),
+        false,
+    )
+    .await
+}
+
+pub(super) async fn run_workspace_reclaim(
+    endpoint: &Endpoint,
+    args: WorkspaceReclaimArgs,
+) -> Result<Value> {
+    ensure_background_ready(endpoint, args.auto_start_background).await?;
+    call(
+        endpoint,
+        "group.workspace.reclaim",
+        &json!({
+            "groupId": args.group,
+            "force": args.force,
+            "deleteBranch": args.delete_branch,
+            "archiveGroup": args.archive,
+        }),
+        false,
+    )
+    .await
+}
+
 pub(super) async fn execute(endpoint: &Endpoint, args: &[String]) -> Result<u8> {
     let sub = args.first().map(String::as_str).unwrap_or("");
     let rest = args.get(1..).unwrap_or(&[]);
@@ -2480,8 +2683,20 @@ pub(super) async fn execute(endpoint: &Endpoint, args: &[String]) -> Result<u8> 
             println!("{value}");
             Ok(code)
         }
+        "workspace-status" => {
+            let parsed = parse_workspace_status_args(rest)?;
+            let value = run_workspace_status(endpoint, parsed).await?;
+            println!("{value}");
+            Ok(0)
+        }
+        "workspace-reclaim" => {
+            let parsed = parse_workspace_reclaim_args(rest)?;
+            let value = run_workspace_reclaim(endpoint, parsed).await?;
+            println!("{value}");
+            Ok(0)
+        }
         _ => Err(Error::Input(
-            "dev-group open | list | delegate-wait | wait | status | summary | resume。详见 --help。"
+            "dev-group open | list | delegate-wait | wait | status | summary | resume | workspace-status | workspace-reclaim。详见 --help。"
                 .into(),
         )),
     }

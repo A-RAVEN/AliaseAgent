@@ -329,6 +329,56 @@ export interface SharedFragmentRef {
   name?: string;
 }
 
+/**
+ * 群级隔离工作区摘要（change `add-group-workspace-isolation` G1a）：`group.list` /
+ * `group.view` / 建群结果里的可选字段。普通共享目录群不返回该字段。
+ *
+ * 配对移动端由核心剥离 `sourceRoot` / `workspacePath` 本机绝对路径，客户端不假定其存在。
+ */
+export interface GroupWorkspaceIsolation {
+  mode: 'git_worktree' | 'isolated_dir' | string;
+  state: 'active' | 'reclaimed';
+  branch?: string | null;
+  baseRef?: string | null;
+  sourceRoot?: string | null;
+  workspacePath?: string | null;
+  createdAt?: number;
+  reclaimedAt?: number | null;
+}
+
+/** `group.workspace.status` 的只读结果：隔离元数据 + 实时 Git 只读状态。 */
+export interface GroupWorkspaceStatus {
+  groupId: string;
+  mode: string;
+  state: 'active' | 'reclaimed';
+  sourceRoot?: string | null;
+  workspacePath?: string | null;
+  branch?: string | null;
+  baseRef?: string | null;
+  createdAt: number;
+  reclaimedAt?: number | null;
+  exists: boolean;
+  currentBranch?: string | null;
+  ahead: number;
+  behind: number;
+  dirty: boolean;
+  dirtyCount: number;
+  dirtyFiles: string[];
+  diffStat: string;
+  branchDiffStat: string;
+}
+
+/** `group.workspace.reclaim` 的结果（仅本机桌面端可用；重复调用幂等）。 */
+export interface GroupWorkspaceReclaimResult {
+  groupId: string;
+  state: 'reclaimed';
+  reclaimedAt: number;
+  alreadyReclaimed: boolean;
+  archived: boolean;
+  branchDeleted: boolean;
+  branchDeleteWarning?: string;
+}
+
 /** 群级提示词组装相关字段（`group.create` / `group.update` / `group.list` / `group.view` 读回）。 */
 export interface GroupPromptLayersFields {
   sharedFragments?: SharedFragmentRef[];
@@ -1160,6 +1210,8 @@ export interface GroupDelegation {
   previousRequestId: string | null; triggerSeq: number; status: string; reason?: string | null;
 }
 export interface GroupSummary extends Session, GroupPromptLayersFields {
+  /** 群级隔离工作区摘要（可选；普通共享目录群缺席或为 null）。 */
+  workspaceIsolation?: GroupWorkspaceIsolation | null;
   hasVideoJobs?: boolean;
   availableCallers?: {callerId:string;name:string}[];
   commonNotes?: string | null;
@@ -1487,6 +1539,8 @@ export interface GroupChainResult {
 
 /** `group.view` 的结果形状：没有已保存的上下文时 `snapshot` 为 null。 */
 export interface GroupViewResult extends GroupPromptLayersFields {
+  /** 群级隔离工作区摘要（与 `group.list` 同形；移动端已剥离本机绝对路径）。 */
+  workspaceIsolation?: GroupWorkspaceIsolation | null;
   compactionWarning?: string;
   compactionLastError?: {
     attemptId?: string;
@@ -1544,6 +1598,8 @@ export const GROUP_RPC_METHODS = [
   'group.reading',
   'group.setWorkspace',
   'group.workspaceDirectories',
+  'group.workspace.status',
+  'group.workspace.reclaim',
   'group.work.list',
   'group.work.get',
   'group.work.cancel',

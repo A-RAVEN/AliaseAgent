@@ -1480,6 +1480,7 @@ async fn send(
     // model launch from any entry: `group.send`, the single-member `agent.send`
     // path, `participant delegate` and `group_external_send` all land here.
     store::require_active(&*db(core)?, sid)?;
+    store::require_workspace_not_reclaimed(&*db(core)?, sid)?;
     if external.is_none()
         && [
             "participantId","callerId","sourceKind","notifyParticipantId","authorId",
@@ -4873,6 +4874,9 @@ pub(super) async fn handle(core: &Core, method: &str, p: &Value) -> RpcResult {
         "group.send" | "group.step.retry" | "group.step.end" | "group.step.skip" | "group.job.kill"
     ) {
         store::require_active(&*db(core)?, sid)?;
+        if method == "group.send" {
+            store::require_workspace_not_reclaimed(&*db(core)?, sid)?;
+        }
     }
     let state = slot(sid);
     let _writing = state.enter()?;
@@ -5204,6 +5208,7 @@ pub(super) async fn independent_send(core:&Core,id:&str,action:&str,p:&Value)->R
  let sid=required(p,"groupId")?;
  // `participant post` and `participant delegate` never write into an archived group.
  store::require_active(&*db(core)?,sid)?;
+ store::require_workspace_not_reclaimed(&*db(core)?,sid)?;
  let state=slot(sid);
  let _writing=state.enter()?;
  // A retry only needs the durable receipt, even while the first reply owns the floor.

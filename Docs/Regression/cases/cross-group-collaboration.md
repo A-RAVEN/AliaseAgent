@@ -161,3 +161,17 @@
 
 - **WHEN** 上一条用户提问已答复，来源空闲且没有新用户请求，收到一条有效跨群点名
 - **THEN** 仅向指定成员发起一次私有处理，收尾不触发公开回复或新反应轮。成员仍可主动使用公开发言工具，原始输出按权限保留
+
+### S-d19882562d56a817.d9bc19b0f69e0de7 父群创建独立 Worktree 子群且嵌套子群仍平铺到同级目录
+
+**子群创建支持基于父群仓库一键隔离工作区** · 主规格
+
+- **WHEN** 父群（自身绑定主仓或已绑定一个 Worktree）通过 `group.child.create` 传入 `workspaceIsolation: { mode: "git_worktree" }` 创建子群
+- **THEN** 新子群自动基于源仓库根在同级 `<repo>-worktrees/<slug>` 获得独立分支与 Worktree，父群与子群的 `workspace` 互不重叠、互不为父子目录，且子群在 `group.list` 中带有独立的 `workspaceIsolation` 摘要；Web `GroupLinks` 选择“新建隔离工作区”提交时发送对应的 `workspaceIsolation` 参数。
+
+### S-a52f557560d15f16.a578c8e41d72d4df 统筹群成员调用 `group_create_child` 拉起具备开发权限的独立 Worktree 子群并留痕
+
+**`group_create_child` Agent 工具支持显式拉起隔离 Worktree 子群** · add-coordinator-group-workspace-workflow (ADDED)
+
+- **WHEN** 已开启 `workspaceIsolationEnabled` 的统筹群中无写权限的 `coordinator-owner` 调用 `group_create_child`，传入 `workspaceMode: "git_worktree"` 及带 `rolePreset: "dev-coder"` 的子群成员配置
+- **THEN** 核心在源仓库同级目录创建独立分支与 Git Worktree，新建子群编码员获得其模板与 `dev-coder` 求交后的正常读写与命令权限（不受统筹群主零写子集限制），同统筹群的审查员自动获得只读 `can_read` 参与权限，返回 `groupId`、`workspace` 与 `branch` 且 `delegation_audit` 记为 `allowed`；若传入与 `shareWorkspace: true` 冲突的 `workspaceMode: "git_worktree"`、普通非隔离建子群传入非 `name` 字段、或父群未开启开关，则调用被拒且不创建目录。
