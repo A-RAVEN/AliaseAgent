@@ -229,6 +229,13 @@
 
 > **状态**：**已完成全部实现、全仓 Rust 6-crate `-D warnings` 0 警告单测（CLI 38/38、Core 642/642、音频/音乐 14/14）、唯一开发版真实路径/双实窗截图验收与独立后审（`b41de19c` `VERDICT: PASS`）并归档**（[2026-12-31-add-code-symbol-lookup-and-dev-group-resume](../openspec/changes/archive/2026-12-31-add-code-symbol-lookup-and-dev-group-resume/execution.md)，前审 `86f59d2e`）。唯一开发版原群 `阶段S·符号定位与续跑实测`（`cd179266-bb1f-43fb-89f1-556a4e8233f2`）实证真实 `deepseek/deepseek-flash` 同轮并行调用 `find_symbol` 查 `resolve_output` 定义（`model.rs:228`）与 `symbols.rs` 单文件大纲（`seq=10196..10197`），以及 `dev-group resume` 空闲幂等零写入、`--dry-run` 零写入与真实续跑交付（`requestId=f8e78541`，`seq=10200`），双实窗截图 `stage-s-find-symbol-accept.png` / `stage-s-resume-accept.png`，`desktop.alert = 0`，端口 `16706` 释放。
 
+### 候选方向 · 免 PAT 浏览器一键授权与本地外部服务连接器（未立项，2026-12-31 用户拍板记入 RoadMap）
+
+> **状态**：**候选方向（未立项，不阻塞当前 Issue #1 修复与外部 Agent 零成员直聊房）**。
+> **为什么记入**：当前统一反馈设施采用 Fine-grained PAT 写入 Windows 凭据管理器，虽然安全无明文，但用户仍需手动去 GitHub 创建与粘贴令牌。借鉴插件式 OAuth 一键登录体验，可在不自建服务端的前提下显著降低接入摩擦：
+> - **第一阶段（GitHub 免 PAT 授权）**：基于公开 **GitHub App + OAuth Device Flow**（与 `gh auth login` / VS Code 同机制，零 Client Secret、支持单仓 `Issues` 细粒度最小权限），在 AliasAgent 桌面设置提供「连接 GitHub」一键流程（复制短码打开浏览器授权，令牌自动入系统凭据管理器并支持刷新与撤销），并在本机已登录 `gh` CLI 时支持优先复用。
+> - **第二阶段（通用本地 Connector 连接器）**：抽象本地 **OAuth Device Flow / Loopback PKCE** 授权层 + 系统凭据托管 + 核心受控代理调用，让模型和外部 Agent 在**完全不接触明文 token** 的前提下按授权调用 GitHub、Notion、Linear 等外部服务；各平台 Client ID 随公开配置或用户自定义提供。
+
 ### 阶段 M · 已完成、独立后审 PASS 并归档（2026-12-28，全部 5/5 改动类任务由 AliasAgent 开发群执行）：彻底移除 `aliasagent mcp-server`，回归纯 CLI 外部协作与无人值守委派规范
 
 > **状态**：**已完成、独立后审 `9e7cd930` `VERDICT: PASS` 并归档**（[2026-12-28-remove-cli-mcp-server-and-add-unattended-cli-skill](../openspec/changes/archive/2026-12-28-remove-cli-mcp-server-and-add-unattended-cli-skill/execution.md)，独立前审 `f7d881e9` `PASS`）。全部 5/5 改动类任务（Tasks `1.1–1.3` 与 `2.1–2.2`）均经纯 CLI 委派至唯一开发版 AliasAgent 开发群 `40ffb576-89a6-4145-88ef-7a9ea3e5c880`（`dev-owner`/`dev-coder`/`dev-reviewer` + 网关模型 `deepseek/deepseek-flash`，工单 `W10d34fd7`/`W6675aa23`、`Wbdf2d147`/`W29284cc9` 均 `done`）完成编码与群内只读审查；全量 Rust 6-crate `cargo test --workspace` **542 passed / 0 failed / 0 warnings**（含 CLI 28/28、MCP 客户端与 `/mcp/codex` 内部桥零改动全绿）、双端 Skill 逐字节一致（`unattended-long-task` `SHA256=C378327F...`、`openspec-apply-change` `SHA256=FCBB57AD...`）、归档前后巡检严格归零、主规格 `106/106` 校验通过、回归手册 `2,949` 条同步通过、`check_native_sources.py` `4,757` 文件通过；唯一开发版原地重编新 `aliasagent.exe`（`SHA256=42A6B4F6...`）完成 `--help` 与 `mcp-server` / `mcp-server --participant-only` 退出码 `2` 实测、Phase A 冷端口 `--auto-start-background`（`1141ms`、`VISIBLE_WINDOWS=0`、`PORT_16706=0`）与 Phase B 实时 stderr 监听实窗验收（`ALERTS=0`、`call mcp.status --empty` 正常、新二进制纯 CLI 建群 `dd0bcbdf` 并委派真实网关回复 `STAGE-M-PURE-CLI-OK`、`group.view` 核对、截图 `build/history-review/stage-m-dev-accept.png`）。

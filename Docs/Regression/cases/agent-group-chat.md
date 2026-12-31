@@ -2972,3 +2972,31 @@
 
 - **WHEN** 命令在 `group.job.kill` 瞬间自然退出（`done`/`failed`），或对已进入 `Cancel`/终态收尾/不存在的 `jobId`、`memberId` 不匹配的作业、`kind = "video"` 的后台视频作业、已归档群，或在配对移动端连接上调用 `group.job.kill`
 - **THEN** 自然退出保留原 `done`/`failed` 终态与正常唤醒绝不误贴 `operator_killed`；已取消/已终态/未知/`memberId` 不匹配/视频作业返回明确 `-32602`，已归档群返回归档拒绝，配对移动端返回 `-32601`；配对移动端在完整与紧凑通知及 RPC 读回中始终满足 `canKill = false` 且 Web 移动端不渲染「停止命令」按钮
+
+### S-33e9f81f08047607.b487a34d4186d6bd 普通群用户仅 `@外部Agent` 时不惊动内部成员
+
+**普通多人群支持 `@外部参与者` 定向唤醒与仅外部点名短路** · add-external-agent-presence-and-direct-chat (ADDED)
+
+- **WHEN** 普通多人群存在未撤销且具 `can_read` 权限的应用外参与者 `Antigravity` 与至少一名内部成员，用户发送 `"@Antigravity 帮我看下这个报错"` 且未指定 `speaker`
+- **THEN** 消息正常落库并为 `Antigravity` 写入 `mention` 事件且唤醒其监听连接，本次发送直接结单，不启动内部群链、不产生任何内部模型请求
+
+### S-395819d2b87f5b0f.3bf001c70dd5a751 普通群用户同时 `@外部Agent` 与内部成员时双边均生效
+
+**普通多人群支持 `@外部参与者` 定向唤醒与仅外部点名短路** · add-external-agent-presence-and-direct-chat (ADDED)
+
+- **WHEN** 用户在普通多人群发送 `"@Antigravity @评审员 一起看下这段改动"`
+- **THEN** 系统为 `Antigravity` 写入 `mention` 事件并唤醒其监听连接，同时按常规群聊流程启动内部群链调度 `评审员` 回复
+
+### S-62fe868eec1ea489.7e7a06bde73952c2 桌面端查看直聊房在线态变化并无阻碍发送消息
+
+**Web 群界面与侧栏支持零内部成员直聊房、实时在线点与 `@外部` 补全** · add-external-agent-presence-and-direct-chat (ADDED)
+
+- **WHEN** 用户打开与某外部调用者的直聊房，该调用者依次上线、收到用户消息、回复消息再下线
+- **THEN** 顶栏与侧栏状态随 `caller.presence` 实时切换「在线」与「离线」；无论在线或离线均可直接发送文本与附件且不出现「请指定群主」或「请指定发言者」错误；对方回复后实时显示在聊天流中
+
+### S-495be64ebbb06a9e.1cbc40abbcb15e70 普通群 `@` 补全可选中外部参与者
+
+**Web 群界面与侧栏支持零内部成员直聊房、实时在线点与 `@外部` 补全** · add-external-agent-presence-and-direct-chat (ADDED)
+
+- **WHEN** 用户在包含 `can_read` 应用外参与者的普通多人群输入框键入 `@` 或点击 `@` 按钮
+- **THEN** 候选列表展示该应用外参与者名称、「应用外」标识及实时在线状态，选择后在输入框插入 `@<名称> `

@@ -158,3 +158,52 @@
 
 - **WHEN** 调用者尝试通过 `participant archive` 归档用户自建群、其他外部调用者建的群、正在运行或处于暂停重试/活跃工单态的自建群，或仍存在未归档子群的自建群
 - **THEN** 核心一律拒绝归档，保持原群活跃状态不变，且对非本人归属的群返回统一无授权错误不泄露群存在性
+
+### S-fff2f5cf95057d94.cbbf9e944861346b 外部调用者启动统一监听后即时上线并毫秒级接收跨群事件
+
+**独立调用者支持统一长连接监听与实时在线状态广播** · add-external-agent-presence-and-direct-chat (ADDED)
+
+- **WHEN** 已登记的独立调用者通过 `?chat=participant` 完成 `participant.hello` 与 `participant.invoke(action="listen")` 验签并进入持续监听，随后其已授权的直聊房或群写入新的 `participation_events`
+- **THEN** 核心将该调用者标记为在线并广播 `caller.presence(online=true)`，同时在同一 WebSocket 连接上即时推送包含 `groupId`、`groupTitle`、`directExternal`、`event`、`ref` 与更新后调用者级 `cursor` 的无正文事件批次，无需轮询重连
+
+### S-0ba5e9c26c2e9e9f.52b4a2b8ffc60220 同一调用者多连接并存、全部断开或被撤销时准确切回离线
+
+**独立调用者支持统一长连接监听与实时在线状态广播** · add-external-agent-presence-and-direct-chat (ADDED)
+
+- **WHEN** 同一调用者先建立两条活跃监听连接，断开其中一条后再断开最后一条，或在监听中由管理员执行 `caller.revoke`
+- **THEN** 断开首条连接时在线状态保持 `online=true`；最后一条连接断开或执行 `caller.revoke` 主动断连时，核心立即将在线状态切为 `online=false` 并广播 `caller.presence(online=false)`
+
+### S-218caae85e410d64.b1469e51f14939bb 单次阻塞等待模式在有事件或超时后干净返回
+
+**独立调用者支持统一长连接监听与实时在线状态广播** · add-external-agent-presence-and-direct-chat (ADDED)
+
+- **WHEN** 独立调用者携带正整数 `maxWaitMs` 调用 `participant listen`
+- **THEN** 若窗口内产生新事件则立即返回 `{ events, cursor, timedOut: false }` 并结束连接；若超时仍无新事件则返回 `{ events: [], cursor, timedOut: true }` 并结束连接
+
+### S-0b7905007b28aaef.4b87316819e47816 幂等打开直聊房并在用户发消息时零模型调用唤醒外部调用者
+
+**零内部成员 1 对 1 外部直聊房** · add-external-agent-presence-and-direct-chat (ADDED)
+
+- **WHEN** 用户或本地 CLI 对未撤销调用者连续两次调用 `caller.direct.open`，随后用户在返回的直聊房发送文本或图片/文件附件消息
+- **THEN** 两次 `caller.direct.open` 返回同一活跃直聊房（首次 `created=true`、次次 `created=false`）；发送消息直接落库并自动写入对应外部参与者的 `mention` 事件且即时唤醒其监听连接，不启动内部群链或模型请求
+
+### S-c19ee4e3acea9fee.a304343690acc91c 直聊房固定参与者边界与调用者撤销后只读保护
+
+**零内部成员 1 对 1 外部直聊房** · add-external-agent-presence-and-direct-chat (ADDED)
+
+- **WHEN** 尝试对直聊房调用 `group.member.add`、`group.participant.grant`、`group.participant.revoke` 或 `participant delegate`，或管理员执行 `caller.revoke` 后再向该直聊房发送消息
+- **THEN** 核心拒绝上述破坏直聊边界或向已撤销调用者写入的请求并返回明确错误；调用者撤销后，该直聊房历史消息仍可完整读取
+
+### S-f1b39612aae39c7d.6407a859bd6f5962 读取包含图片或文件附件的用户消息
+
+**独立调用者 `participant read` 支持纯附件公开消息与只读附件元数据** · add-external-agent-presence-and-direct-chat (ADDED)
+
+- **WHEN** 用户在直聊房或授权群发送仅含附件（无正文）或正文加附件的消息，具 `can_read` 权限的独立调用者执行 `participant read`
+- **THEN** 返回的 `messages` 包含该条消息，且 `attachments` 数组包含可读的附件路径、文件名、MIME 与字节大小元数据
+
+### S-22bed4ea2c7d426b.e41c6b456caee4a0 外部调用者主动发消息更新未读并通知桌面端
+
+**独立调用者 `participant post` 主动发言触发无正文桌面完成通知** · add-external-agent-presence-and-direct-chat (ADDED)
+
+- **WHEN** 独立调用者通过 `participant post` 向活跃直聊房或群发送消息
+- **THEN** 桌面端与已配对移动端实时收到 `user.message` 与 `session.activity(latestPublicSeq)`；桌面端额外收到不含正文与路径的 `completionNotice(kind="external_message")`，已配对移动端不接收 `completionNotice`
