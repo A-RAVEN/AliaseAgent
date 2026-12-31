@@ -22,7 +22,7 @@
 - **同源与安全边界**：
   - 仅支持 `daily` 或 `dev`，拒绝 `--profile test`（退出码 `2`）；外部编程 Agent 无人值守规范下仍不得擅自对 `--profile daily` 启用。
   - 先做目标端口 TCP 探测：端口已有监听时**绝不拉起新进程**，直接走既有 `core.ping` 身份/数据根校验（不符时保持退出码 `3`）。
-  - 仅在 TCP 不可达时按严格同源布局定位 `AliasAgent.Desktop.exe`（发布目录须与 `release-manifest.json` 同目录；开发版仅使用同仓 `shell/dist/AliasAgent.Desktop.exe`），以分离进程启动 `--profile <daily|dev> --background` 并原样透传显式 `--port`/`--config`（不传 `--exit-stdin`），轮询 `core.ping` 最多 30 秒核验通过后继续原操作。
+  - 仅在 TCP 不可达时按严格同源布局定位 `AliasAgent.Desktop.exe`（发布目录须与 `release-manifest.json` 同目录；开发版仅使用同仓 `shell/dist/AliasAgent.Desktop.exe`），在 Windows 优先以 `CREATE_BREAKAWAY_FROM_JOB | CREATE_NEW_PROCESS_GROUP | CREATE_NO_WINDOW | DETACHED_PROCESS` 脱离父 Job Object 启动 `--profile <daily|dev> --background`（若父作业禁止 breakaway 则自动回退常规后台启动并在 stderr 给出提示），原样透传显式 `--port`/`--config`（不传 `--exit-stdin`），轮询 `core.ping` 最多 30 秒核验通过后继续原操作。
 
 ## 1. 登记外部调用者身份
 
@@ -59,7 +59,7 @@ $env:ALIASAGENT_CALLER = "<登记返回的 callerId>"
 - 自动先核验核心 `atomicGroupCreate` 能力，携带 `clientRequestId` 原子建群，再调用 `group.participant.grant` 授予 `read` / `send` / `delegate` 权限。
 - **角色预设（第 3 段，可选）**取自 `template.list` 的只读 `rolePresets`：`dev-owner`、`dev-coder`、`dev-reviewer`。
   - 只要有一位成员指定了预设，CLI 会在 `group.create` 之前调用一次 `template.list`：未知预设名、缺失模板、或命中对象的 `tools` 不是数组时直接返回退出码 `2` 的输入错误（错误文案列出可用预设名），**不会**发出 `group.create`，也不会留下半成品群。
-  - 工具集取 `preset.tools ∩ 模板 tools`（保持预设顺序、去除重复、只收紧不越权）：`dev-owner` / `dev-reviewer` 仅保留只读与命令类工具（**不含** `write_file` / `edit_file`），`dev-coder` 保留完整编码工具（含 `write_file` / `edit_file`）。模板未开放而跳过的预设工具记入 `omittedTools`；若交集为空（如目标为受限/外部模板），仍如实写入 `toolsSubset: []` 并在 `omittedTools` 中列全部未命中项，不静默隐瞒。
+  - 工具集取 `preset.tools ∩ 模板 tools`（保持预设顺序、去除重复、只收紧不越权）：`dev-owner` / `dev-reviewer` 仅保留只读与命令类工具（**不含** `write_file` / `edit_file`），`dev-coder` 保留完整编码工具（含 `write_file` / `edit_file`）。模板未开放而跳过的预设工具记入 `omittedTools`；若目标为 `codex` / `antigravity` 外部执行器模板且 `omittedTools` 非空，会在 `appliedPresets` 额外给出 `providerKind` 与可读 `hint`（同步 stderr 提示），说明群聊只读沙箱依赖模板勾选的 AliasAgent 工具桥并指引通过模板编辑或 `template.save` 补勾。
   - 预设的 `systemPrompt` 作为 `overrides.systemPromptAppend`，与 `overrides.toolsSubset` 一并嵌入同一次 `group.create`，不新增任何写 RPC，`clientRequestId` 幂等语义不变。
   - 未指定任何预设时，行为与旧版本完全一致（零额外 `template.list` 调用，输出字段不变）。
 - stdout 返回单个 JSON 对象，包含 `groupId`、`ownerMemberId`、`members`、`callerId`、`participantId` 和 `clientRequestId`；指定了预设时额外带 `appliedPresets`（按 `owner` 优先、其余按 `members` 传入顺序，仅含指定预设的成员）：
@@ -117,7 +117,7 @@ $OutputEncoding = [System.Text.UTF8Encoding]::new($false)
 
 - 默认等待超时为 `60000` 毫秒（与 `task wait` 的 60 秒默认口径一致），可通过 `--timeout-ms` 调整。
 - 使用 `ALIASAGENT_CALLER`（或 `--caller-id`）通过受限参与者通道提交 `participant delegate`，内部静默轮询无正文的 `participant events`（CLI 等待全程至多在 stderr 打印 1 次等待提示，不随轮询重复刷屏），最后调用显式 `participant receipt`（持 `can_read` 时附带只读公开 `delivery.{publicSeqs, works}` 摘要）和 `participant read` 组装单个结构化 JSON 返回；输出的 `clientRequestId` 与 `requestId` 均为回执中的规范值。
-- 退出码保持统一口径：`0` 完成、`2` 输入错误、`3` 连接或身份错误、`4` RPC 拒绝、`5` 等待超时、`6` 任务失败/取消。
+- 退出码保持统一口径：`0` 完成且无未结单工单、`2` 输入错误、`3` 连接或身份错误、`4` RPC 拒绝、`5` 等待超时、`6` 任务失败/取消、`7` 委托已收尾但仍有未结单工单（如群主仅留 `open` 工单未派活，stdout 含 `incompleteWorks: true`、`unfinishedWorks` 与 `hint`，`dev-group resume` 还会对原待续工单 ID 执行一次只读 `group.work.list` 跨轮复核防漏报）。
 
 ### 失败或中断后一键安全续跑（`dev-group resume`）
 

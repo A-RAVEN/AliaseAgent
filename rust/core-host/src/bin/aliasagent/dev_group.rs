@@ -26,6 +26,9 @@ pub(super) enum PresetSlot {
     Member(usize),
 }
 
+const EXTERNAL_PRESET_BRIDGE_HINT: &str = "群聊中外部执行器运行于只读沙箱且禁用原生命令，所有读写/命令依赖模板勾选的 AliasAgent 工具桥；当前模板缺少以上预设工具，如为旧模板请通过模板编辑或 template.save 补勾（新建推荐模板默认已含全部基础工具）。";
+const INCOMPLETE_WORKS_HINT: &str = "本轮委托已收尾，但仍有未结单工单，请通过 dev-group resume 或后续 delegate-wait 明确要求群主派工并验收结单";
+
 /// One role preset resolved against `template.list`, ready to be embedded atomically.
 #[derive(Debug, Clone, PartialEq)]
 pub(super) struct AppliedPreset {
@@ -33,28 +36,37 @@ pub(super) struct AppliedPreset {
     pub name: String,
     pub template_name: String,
     pub role_preset: String,
+    pub provider_kind: String,
     pub tools_subset: Vec<String>,
     pub omitted_tools: Vec<String>,
+    pub hint: Option<String>,
     pub overrides: Value,
 }
 
 impl AppliedPreset {
     pub(super) fn to_json(&self) -> Value {
-        json!({
+        let mut obj = json!({
             "name": self.name,
             "templateName": self.template_name,
             "rolePreset": self.role_preset,
             "toolsSubset": self.tools_subset,
             "omittedTools": self.omitted_tools,
-        })
+        });
+        if let Some(hint) = &self.hint {
+            obj["providerKind"] = json!(self.provider_kind);
+            obj["hint"] = json!(hint);
+        }
+        obj
     }
 }
 
 /// The narrow-only override derived from one `rolePresets` entry.
 #[derive(Debug, Clone, PartialEq)]
 pub(super) struct PresetOverrides {
+    pub provider_kind: String,
     pub tools_subset: Vec<String>,
     pub omitted_tools: Vec<String>,
+    pub hint: Option<String>,
     pub overrides: Value,
 }
 
@@ -758,37 +770,49 @@ pub(super) fn quote_windows_arg(arg: &str) -> String {
 }
 
 #[cfg(windows)]
-fn spawn_detached_desktop(desktop_exe: &Path, launch_args: &[OsString]) -> Result<()> {
+pub(super) fn spawn_windows_process<F>(
+    exe: &Path,
+    launch_args: &[OsString],
+    on_breakaway_fallback: F,
+) -> Result<u32>
+where
+    F: FnOnce(),
+{
     use std::os::windows::ffi::OsStrExt;
-    use windows_sys::Win32::Foundation::CloseHandle;
+    use windows_sys::Win32::Foundation::{CloseHandle, ERROR_ACCESS_DENIED};
     use windows_sys::Win32::System::Threading::{
-        CREATE_NEW_PROCESS_GROUP, CREATE_NO_WINDOW, CreateProcessW, DETACHED_PROCESS,
-        PROCESS_INFORMATION, STARTUPINFOW,
+        CREATE_BREAKAWAY_FROM_JOB, CREATE_NEW_PROCESS_GROUP, CREATE_NO_WINDOW, CreateProcessW,
+        DETACHED_PROCESS, PROCESS_INFORMATION, STARTUPINFOW,
     };
 
-    let exe_str = desktop_exe.to_string_lossy();
+    const BASE_FLAGS: u32 = CREATE_NEW_PROCESS_GROUP | CREATE_NO_WINDOW | DETACHED_PROCESS;
+
+    let exe_str = exe.to_string_lossy();
     let mut cmdline = quote_windows_arg(&exe_str);
     for arg in launch_args {
         cmdline.push(' ');
         cmdline.push_str(&quote_windows_arg(&arg.to_string_lossy()));
     }
-    let app_wide: Vec<u16> = desktop_exe
+    let app_wide: Vec<u16> = exe
         .as_os_str()
         .encode_wide()
         .chain(std::iter::once(0))
         .collect();
-    let mut cmd_wide: Vec<u16> = OsString::from(cmdline)
+    let cmd_template: Vec<u16> = OsString::from(cmdline)
         .encode_wide()
         .chain(std::iter::once(0))
         .collect();
 
     let mut si: STARTUPINFOW = unsafe { std::mem::zeroed() };
     si.cb = std::mem::size_of::<STARTUPINFOW>() as u32;
-    let mut pi: PROCESS_INFORMATION = unsafe { std::mem::zeroed() };
 
     // bInheritHandles = 0 (FALSE): never inherit parent stdout/stderr pipes, so shells
     // capturing `aliasagent dev-group ... --auto-start-background` receive EOF immediately
     // when the CLI exits while the desktop shell keeps running in the tray.
+    // Prefer CREATE_BREAKAWAY_FROM_JOB so a parent runner's KILL_ON_JOB_CLOSE Job Object
+    // does not terminate the background core when the CLI exits (e.g., on timeout exit 5).
+    let mut cmd_wide = cmd_template.clone();
+    let mut pi: PROCESS_INFORMATION = unsafe { std::mem::zeroed() };
     let ok = unsafe {
         CreateProcessW(
             app_wide.as_ptr(),
@@ -796,24 +820,69 @@ fn spawn_detached_desktop(desktop_exe: &Path, launch_args: &[OsString]) -> Resul
             std::ptr::null(),
             std::ptr::null(),
             0,
-            CREATE_NEW_PROCESS_GROUP | CREATE_NO_WINDOW | DETACHED_PROCESS,
+            BASE_FLAGS | CREATE_BREAKAWAY_FROM_JOB,
             std::ptr::null(),
             std::ptr::null(),
             &si,
             &mut pi,
         )
     };
+    let (ok, err, fell_back) = if ok != 0 {
+        (ok, None, false)
+    } else {
+        let first_err = std::io::Error::last_os_error();
+        if first_err.raw_os_error() == Some(ERROR_ACCESS_DENIED as i32) {
+            // Fresh command buffer and PROCESS_INFORMATION: Win32 may mutate lpCommandLine in place.
+            let mut retry_cmd = cmd_template.clone();
+            pi = unsafe { std::mem::zeroed() };
+            let retry_ok = unsafe {
+                CreateProcessW(
+                    app_wide.as_ptr(),
+                    retry_cmd.as_mut_ptr(),
+                    std::ptr::null(),
+                    std::ptr::null(),
+                    0,
+                    BASE_FLAGS,
+                    std::ptr::null(),
+                    std::ptr::null(),
+                    &si,
+                    &mut pi,
+                )
+            };
+            if retry_ok != 0 {
+                (retry_ok, None, true)
+            } else {
+                (0, Some(std::io::Error::last_os_error()), false)
+            }
+        } else {
+            (0, Some(first_err), false)
+        }
+    };
     if ok == 0 {
-        let err = std::io::Error::last_os_error();
+        let err = err.unwrap_or_else(std::io::Error::last_os_error);
         return Err(connection(format!(
             "后台启动桌面壳失败（{}）：{err}",
-            desktop_exe.display()
+            exe.display()
         )));
     }
+    let pid = pi.dwProcessId;
     unsafe {
         let _ = CloseHandle(pi.hThread);
         let _ = CloseHandle(pi.hProcess);
     }
+    if fell_back {
+        on_breakaway_fallback();
+    }
+    Ok(pid)
+}
+
+#[cfg(windows)]
+fn spawn_detached_desktop(desktop_exe: &Path, launch_args: &[OsString]) -> Result<()> {
+    let _ = spawn_windows_process(desktop_exe, launch_args, || {
+        eprintln!(
+            "提示：当前父环境禁止子进程脱离作业控制（Job Object），已回退常规后台启动；若本命令提前退出，后台核心可能随之终止，建议先独立启动桌面端。"
+        );
+    })?;
     Ok(())
 }
 
@@ -1051,6 +1120,10 @@ pub(super) fn resolve_preset_overrides(
         .iter()
         .find(|row| row["name"].as_str() == Some(template_name))
         .ok_or_else(|| Error::Input(format!("模板 {template_name} 不存在")))?;
+    let provider_kind = template["providerKind"]
+        .as_str()
+        .unwrap_or("gateway")
+        .to_owned();
     let template_tools = tool_names(&template["tools"], &format!("模板 {template_name} 的 tools"))?;
     let mut tools_subset = Vec::new();
     let mut omitted_tools = Vec::new();
@@ -1067,9 +1140,16 @@ pub(super) fn resolve_preset_overrides(
     if let Some(prompt) = preset["systemPrompt"].as_str().map(str::trim).filter(|s| !s.is_empty()) {
         overrides["systemPromptAppend"] = json!(prompt);
     }
+    let hint = if matches!(provider_kind.as_str(), "codex" | "antigravity") && !omitted_tools.is_empty() {
+        Some(EXTERNAL_PRESET_BRIDGE_HINT.to_owned())
+    } else {
+        None
+    };
     Ok(PresetOverrides {
+        provider_kind,
         tools_subset,
         omitted_tools,
+        hint,
         overrides,
     })
 }
@@ -1094,8 +1174,10 @@ pub(super) fn resolve_open_presets(args: &OpenArgs, listing: &Value) -> Result<V
             name: member.name.clone(),
             template_name: member.template_name.clone(),
             role_preset: role_preset.to_owned(),
+            provider_kind: resolved.provider_kind,
             tools_subset: resolved.tools_subset,
             omitted_tools: resolved.omitted_tools,
+            hint: resolved.hint,
             overrides: resolved.overrides,
         });
     }
@@ -1207,6 +1289,18 @@ pub(super) async fn run_open(endpoint: &Endpoint, args: OpenArgs) -> Result<Valu
         "clientRequestId": args.client_request_id,
     });
     if !applied.is_empty() {
+        for preset in &applied {
+            if preset.hint.is_some() {
+                eprintln!(
+                    "提示：成员「{}」使用的外部执行器模板「{}」（{}）未勾选预设工具 {}；{}",
+                    preset.name,
+                    preset.template_name,
+                    preset.provider_kind,
+                    preset.omitted_tools.join("、"),
+                    EXTERNAL_PRESET_BRIDGE_HINT
+                );
+            }
+        }
         out["appliedPresets"] = json!(
             applied
                 .iter()
@@ -1215,6 +1309,43 @@ pub(super) async fn run_open(endpoint: &Endpoint, args: OpenArgs) -> Result<Valu
         );
     }
     Ok(out)
+}
+
+fn extract_unfinished_works(works: &Value) -> Vec<Value> {
+    works
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|work| {
+            work["state"]
+                .as_str()
+                .is_some_and(|state| !TERMINAL_WORK_STATES.contains(&state))
+        })
+        .cloned()
+        .collect()
+}
+
+fn apply_incomplete_works(out: &mut Value, unfinished: Vec<Value>) {
+    if let Some(obj) = out.as_object_mut() {
+        obj.insert("incompleteWorks".into(), json!(true));
+        obj.insert("unfinishedWorks".into(), json!(unfinished));
+        obj.insert("hint".into(), json!(INCOMPLETE_WORKS_HINT));
+    }
+}
+
+fn emit_incomplete_works_stderr(out: &Value) {
+    let works = out["unfinishedWorks"].as_array();
+    let count = works.map(Vec::len).unwrap_or(0);
+    let states = works
+        .into_iter()
+        .flatten()
+        .filter_map(|w| w["state"].as_str())
+        .collect::<Vec<_>>()
+        .join("/");
+    eprintln!(
+        "本轮委托已收尾，但仍有 {count} 个未结单工单（{}），退出码 7；可运行 dev-group resume 继续推进",
+        if states.is_empty() { "unfinished" } else { &states }
+    );
 }
 
 fn delegation_exit_code(status: &str) -> Option<u8> {
@@ -1413,7 +1544,18 @@ where
     if !messages.is_null() {
         out["messages"] = messages;
     }
-    Ok((code, out))
+    let final_code = if code == 0 {
+        let unfinished = extract_unfinished_works(&latest["delivery"]["works"]);
+        if unfinished.is_empty() {
+            0
+        } else {
+            apply_incomplete_works(&mut out, unfinished);
+            7
+        }
+    } else {
+        code
+    };
+    Ok((final_code, out))
 }
 
 async fn run_delegate_wait(
@@ -1442,7 +1584,7 @@ async fn run_delegate_wait(
         client_request_id: Some(args.client_request_id.clone()),
         request_id: None,
     };
-    wait_for_delegation_with(
+    let (code, out) = wait_for_delegation_with(
         &args.group,
         &caller_id,
         &key,
@@ -1454,7 +1596,11 @@ async fn run_delegate_wait(
             async move { participant::invoke_action_quiet(endpoint, &caller, action, input).await }
         },
     )
-    .await
+    .await?;
+    if code == 7 {
+        emit_incomplete_works_stderr(&out);
+    }
+    Ok((code, out))
 }
 
 pub(super) async fn run_wait(endpoint: &Endpoint, args: WaitArgs) -> Result<(u8, Value)> {
@@ -1463,7 +1609,7 @@ pub(super) async fn run_wait(endpoint: &Endpoint, args: WaitArgs) -> Result<(u8,
     })?;
     ensure_background_ready(endpoint, args.auto_start_background).await?;
     let caller_owned = caller_id.clone();
-    wait_for_delegation_with(
+    let (code, out) = wait_for_delegation_with(
         &args.group,
         &caller_id,
         &args.key,
@@ -1475,7 +1621,11 @@ pub(super) async fn run_wait(endpoint: &Endpoint, args: WaitArgs) -> Result<(u8,
             async move { participant::invoke_action_quiet(endpoint, &caller, action, input).await }
         },
     )
-    .await
+    .await?;
+    if code == 7 {
+        emit_incomplete_works_stderr(&out);
+    }
+    Ok((code, out))
 }
 
 pub(super) const STATUS_TASK_PAGE_SIZE: u64 = 100;
@@ -2198,7 +2348,7 @@ where
                 client_request_id: Some(args.client_request_id.clone()),
                 request_id: None,
             };
-            let (code, mut out) = wait_for_delegation_with(
+            let (mut code, mut out) = wait_for_delegation_with(
                 &group,
                 caller_id,
                 &key,
@@ -2208,6 +2358,45 @@ where
                 &mut part_invoke,
             )
             .await?;
+            // Cross-round guard: when the resumed delegation completes with an empty
+            // delivery.works (e.g. nobody claimed the prior round's open work item),
+            // re-check the original pending work IDs via read-only group.work.list.
+            if code == 0 && !pending_works.is_empty() {
+                let target_ids: std::collections::HashSet<&str> = pending_works
+                    .iter()
+                    .filter_map(|w| w["id"].as_str())
+                    .collect();
+                if !target_ids.is_empty() {
+                    let latest_works = rpc_invoke("group.work.list", json!({"groupId": group})).await?;
+                    let work_rows = latest_works
+                        .get("work")
+                        .or_else(|| latest_works.get("works"))
+                        .and_then(Value::as_array);
+                    let remaining: Vec<Value> = work_rows
+                        .into_iter()
+                        .flatten()
+                        .filter(|w| {
+                            w["id"]
+                                .as_str()
+                                .is_some_and(|id| target_ids.contains(id))
+                                && w["state"]
+                                    .as_str()
+                                    .is_some_and(|s| !TERMINAL_WORK_STATES.contains(&s))
+                        })
+                        .map(|w| {
+                            json!({
+                                "id": w["id"],
+                                "state": w["state"],
+                                "title": w["title"],
+                            })
+                        })
+                        .collect();
+                    if !remaining.is_empty() {
+                        apply_incomplete_works(&mut out, remaining);
+                        code = 7;
+                    }
+                }
+            }
             if let Some(obj) = out.as_object_mut() {
                 obj.insert("resumed".into(), json!(true));
                 obj.insert("resumePrompt".into(), json!(prompt));
@@ -2227,7 +2416,7 @@ pub(super) async fn run_resume(endpoint: &Endpoint, args: ResumeArgs) -> Result<
     }
     ensure_background_ready(endpoint, args.auto_start_background).await?;
     let caller_owned = args.caller_id.clone().unwrap_or_default();
-    run_resume_with(
+    let (code, out) = run_resume_with(
         &args,
         |method: &'static str, params: Value| async move {
             call(endpoint, method, &params, false).await
@@ -2238,7 +2427,11 @@ pub(super) async fn run_resume(endpoint: &Endpoint, args: ResumeArgs) -> Result<
         },
         || eprintln!("正在等待续跑委托完成，按 Ctrl+C 可停止等待"),
     )
-    .await
+    .await?;
+    if code == 7 {
+        emit_incomplete_works_stderr(&out);
+    }
+    Ok((code, out))
 }
 
 pub(super) async fn execute(endpoint: &Endpoint, args: &[String]) -> Result<u8> {

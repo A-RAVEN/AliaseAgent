@@ -2022,7 +2022,7 @@ async fn dev_group_resume_dry_run_and_delegation_flow() {
     assert_eq!(out["pendingWorks"].as_array().unwrap().len(), 1);
     assert!(out["prompt"].as_str().unwrap().contains("W-act"));
 
-    // 2. Formal resume delegates with structured prompt and waits to completion (exit 0)
+    // 2. Formal resume delegates with structured prompt and waits to completion (exit 0 when work finishes)
     let live_args = dev_group::ResumeArgs {
         group: "g-9".into(),
         caller_id: Some("caller-1".into()),
@@ -2033,11 +2033,43 @@ async fn dev_group_resume_dry_run_and_delegation_flow() {
         dry_run: false,
         auto_start_background: false,
     };
+    let work_list_calls = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let work_list_calls_cap = work_list_calls.clone();
+    let live_rpc = move |method: &'static str, _params: Value| {
+        let calls = work_list_calls_cap.clone();
+        async move {
+            match method {
+                "group.chain" => Ok(json!({
+                    "status": "failed",
+                    "rounds": 2,
+                    "triggerSeq": 10,
+                    "stopReason": "error",
+                    "error": "step timeout",
+                    "runningMemberIds": [],
+                    "runningSteps": [],
+                    "backgroundJobs": [],
+                    "steps": []
+                })),
+                "group.work.list" => {
+                    let n = calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                    let state = if n == 0 { "active" } else { "done" };
+                    Ok(json!({
+                        "work": [
+                            {"id": "W-act", "title": "补齐单测", "state": state, "runner": "编码员", "updatedAt": 1},
+                            {"id": "W-old", "title": "已完成", "state": "withdrawn", "runner": null, "updatedAt": 0}
+                        ],
+                        "pendingDirectOperations": []
+                    }))
+                }
+                other => panic!("unexpected rpc {other}"),
+            }
+        }
+    };
     let delegated = std::sync::Arc::new(std::sync::Mutex::new(None::<Value>));
     let delegated_cap = delegated.clone();
     let (code, out) = dev_group::run_resume_with(
         &live_args,
-        make_rpc,
+        live_rpc,
         move |action, input| {
             let cap = delegated_cap.clone();
             async move {
@@ -2066,9 +2098,424 @@ async fn dev_group_resume_dry_run_and_delegation_flow() {
     assert_eq!(out["resumed"], true);
     assert_eq!(out["pendingWorkCount"], 1);
     assert_eq!(out["requestId"], "srv-77");
+    assert!(out.get("incompleteWorks").is_none());
     let sent = delegated.lock().unwrap().clone().unwrap();
     assert_eq!(sent["groupId"], "g-9");
     assert_eq!(sent["clientRequestId"], "req-live");
     assert!(sent["text"].as_str().unwrap().contains("只跑核心单测"));
     assert!(sent["text"].as_str().unwrap().contains("W-act"));
+}
+
+#[tokio::test]
+async fn dev_group_incomplete_works_returns_exit_7_for_wait_and_resume_cross_round() {
+    // 1. wait_for_delegation_with: completed with open/active/submitted work => exit 7
+    for unfinished_state in ["open", "proposed", "active", "submitted", "stopping"] {
+        let state_owned = unfinished_state.to_owned();
+        let (code, out) = dev_group::wait_for_delegation_with(
+            "g-inc",
+            "caller-1",
+            &dev_group::ReceiptKey::Explicit {
+                client_request_id: Some("req-open".into()),
+                request_id: None,
+            },
+            Some("srv-open".into()),
+            5000,
+            || {},
+            move |action, _input| {
+                let st = state_owned.clone();
+                async move {
+                    match action {
+                        "receipt" => Ok(json!({
+                            "clientRequestId": "req-open",
+                            "requestId": "srv-open",
+                            "clientSendId": "send-open",
+                            "status": "completed",
+                            "delivery": {
+                                "publicSeqs": [10],
+                                "works": [
+                                    {"id": "W-1", "state": st, "title": "先做预检"}
+                                ]
+                            }
+                        })),
+                        "read" => Ok(json!({"messages": [{"seq": 10, "text": "已建工单"}]})),
+                        other => panic!("unexpected action {other}"),
+                    }
+                }
+            },
+        )
+        .await
+        .unwrap();
+        assert_eq!(code, 7, "state={unfinished_state}");
+        assert_eq!(out["status"], "completed");
+        assert_eq!(out["incompleteWorks"], true);
+        assert_eq!(out["unfinishedWorks"][0]["id"], "W-1");
+        assert_eq!(out["unfinishedWorks"][0]["state"], unfinished_state);
+        assert!(out["hint"].as_str().unwrap().contains("dev-group resume"));
+    }
+
+    // 2. completed with terminal works, empty works, or missing delivery => exit 0
+    for delivery in [
+        Some(json!({"publicSeqs": [10], "works": [
+            {"id": "W-done", "state": "done", "title": "a"},
+            {"id": "W-can", "state": "cancelled", "title": "b"},
+            {"id": "W-wd", "state": "withdrawn", "title": "c"},
+            {"id": "W-rej", "state": "rejected", "title": "d"},
+            {"id": "W-fail", "state": "failed", "title": "e"}
+        ]})),
+        Some(json!({"publicSeqs": [10], "works": []})),
+        None,
+    ] {
+        let (code, out) = dev_group::wait_for_delegation_with(
+            "g-ok",
+            "caller-1",
+            &dev_group::ReceiptKey::Explicit {
+                client_request_id: Some("req-ok".into()),
+                request_id: None,
+            },
+            Some("srv-ok".into()),
+            5000,
+            || {},
+            move |action, _input| {
+                let d = delivery.clone();
+                async move {
+                    match action {
+                        "receipt" => {
+                            let mut v = json!({
+                                "clientRequestId": "req-ok",
+                                "requestId": "srv-ok",
+                                "clientSendId": "send-ok",
+                                "status": "completed",
+                            });
+                            if let Some(del) = d {
+                                v["delivery"] = del;
+                            }
+                            Ok(v)
+                        }
+                        "read" => Ok(json!({"messages": []})),
+                        other => panic!("unexpected action {other}"),
+                    }
+                }
+            },
+        )
+        .await
+        .unwrap();
+        assert_eq!(code, 0);
+        assert!(out.get("incompleteWorks").is_none());
+    }
+
+    // 3. Cross-round dev-group resume guard: new round's delivery.works is empty,
+    //    but group.work.list shows original W-open is still open => exit 7.
+    let resume_args = dev_group::ResumeArgs {
+        group: "g-cross".into(),
+        caller_id: Some("caller-1".into()),
+        client_request_id: "req-res-2".into(),
+        previous_request_id: None,
+        note: None,
+        timeout_ms: 5000,
+        dry_run: false,
+        auto_start_background: false,
+    };
+    let (code, out) = dev_group::run_resume_with(
+        &resume_args,
+        |method: &'static str, _params: Value| async move {
+            match method {
+                "group.chain" => Ok(json!({
+                    "status": "idle",
+                    "rounds": 1,
+                    "triggerSeq": 5,
+                    "stopReason": "all_passed",
+                    "error": null,
+                    "runningMemberIds": [],
+                    "runningSteps": [],
+                    "backgroundJobs": [],
+                    "steps": []
+                })),
+                "group.work.list" => Ok(json!({
+                    "work": [
+                        {"id": "W-open", "title": "旧轮未派活工单", "state": "open", "runner": null, "updatedAt": 1}
+                    ],
+                    "pendingDirectOperations": []
+                })),
+                other => panic!("unexpected rpc {other}"),
+            }
+        },
+        |action: &'static str, _input: Value| async move {
+            match action {
+                "delegate" => Ok(json!({"requestId": "srv-res-2", "status": "queued"})),
+                "receipt" => Ok(json!({
+                    "clientRequestId": "req-res-2",
+                    "requestId": "srv-res-2",
+                    "clientSendId": "send-res-2",
+                    "status": "completed",
+                    "delivery": {"publicSeqs": [15], "works": []}
+                })),
+                "read" => Ok(json!({"messages": [{"seq": 15, "text": "仍未派工"}]})),
+                other => panic!("unexpected participant action {other}"),
+            }
+        },
+        || {},
+    )
+    .await
+    .unwrap();
+    assert_eq!(code, 7);
+    assert_eq!(out["resumed"], true);
+    assert_eq!(out["status"], "completed");
+    assert_eq!(out["incompleteWorks"], true);
+    assert_eq!(out["unfinishedWorks"][0]["id"], "W-open");
+    assert_eq!(out["unfinishedWorks"][0]["state"], "open");
+
+    let help = usage();
+    assert!(help.contains("CREATE_BREAKAWAY_FROM_JOB"));
+    assert!(help.contains("7 委托收尾但仍有未结单工单"));
+    let guide = crate::external_guide::render_external_agent_prompt("1.8.10", "dev");
+    assert!(guide.contains("`7` 委托已收尾但仍有未结单工单"));
+}
+
+#[test]
+fn dev_group_open_external_preset_omitted_tools_keeps_narrowing_and_adds_bridge_hint() {
+    let listing = json!({
+        "rolePresets": [
+            {
+                "name": "dev-owner",
+                "systemPrompt": "你是开发群主",
+                "tools": ["read_file", "list_dir", "find_symbol", "run_command"]
+            }
+        ],
+        "templates": [
+            {
+                "name": "old-codex",
+                "providerKind": "codex",
+                "tools": ["read_file", "run_command"]
+            },
+            {
+                "name": "full-codex",
+                "providerKind": "codex",
+                "tools": ["read_file", "list_dir", "find_symbol", "run_command", "write_file"]
+            },
+            {
+                "name": "partial-gateway",
+                "providerKind": "gateway",
+                "tools": ["read_file"]
+            }
+        ]
+    });
+
+    // External executor missing preset tools: keeps narrow toolsSubset + truthful omittedTools + adds providerKind & hint
+    let old = dev_group::resolve_preset_overrides(&listing, "old-codex", "dev-owner").unwrap();
+    assert_eq!(old.tools_subset, vec!["read_file", "run_command"]);
+    assert_eq!(old.omitted_tools, vec!["list_dir", "find_symbol"]);
+    assert_eq!(old.overrides["toolsSubset"], json!(["read_file", "run_command"]));
+    assert_eq!(old.provider_kind, "codex");
+    assert!(old.hint.as_deref().unwrap().contains("只读沙箱"));
+    let open_args = dev_group::parse_open_args(&args(
+        "--title t --owner 群主:old-codex:dev-owner",
+    ))
+    .unwrap();
+    let applied = dev_group::resolve_open_presets(&open_args, &listing).unwrap();
+    let rendered = applied[0].to_json();
+    assert_eq!(rendered["providerKind"], "codex");
+    assert_eq!(rendered["omittedTools"], json!(["list_dir", "find_symbol"]));
+    assert!(rendered["hint"].as_str().unwrap().contains("template.save"));
+
+    // External executor with all preset tools checked: still narrows out write_file, no hint
+    let full = dev_group::resolve_preset_overrides(&listing, "full-codex", "dev-owner").unwrap();
+    assert_eq!(full.tools_subset, vec!["read_file", "list_dir", "find_symbol", "run_command"]);
+    assert!(full.omitted_tools.is_empty());
+    assert!(full.hint.is_none());
+
+    // Gateway template missing tools: preserves legacy behavior without external bridge hint
+    let gw = dev_group::resolve_preset_overrides(&listing, "partial-gateway", "dev-owner").unwrap();
+    assert_eq!(gw.omitted_tools, vec!["list_dir", "find_symbol", "run_command"]);
+    assert!(gw.hint.is_none());
+}
+
+#[cfg(windows)]
+#[test]
+fn windows_spawn_breakaway_survives_job_close_and_falls_back_when_denied() {
+    use std::ffi::OsString;
+    use std::os::windows::ffi::OsStrExt;
+    use windows_sys::Win32::Foundation::{CloseHandle, HANDLE, STILL_ACTIVE};
+    use windows_sys::Win32::System::JobObjects::{
+        AssignProcessToJobObject, CreateJobObjectW, IsProcessInJob,
+        JOB_OBJECT_LIMIT_BREAKAWAY_OK, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
+        JOBOBJECT_EXTENDED_LIMIT_INFORMATION, JobObjectExtendedLimitInformation,
+        SetInformationJobObject,
+    };
+    use windows_sys::Win32::System::Threading::{
+        CREATE_SUSPENDED, CreateProcessW, GetExitCodeProcess, OpenProcess,
+        PROCESS_INFORMATION, PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_SYNCHRONIZE,
+        PROCESS_TERMINATE, ResumeThread, STARTUPINFOW, TerminateProcess, WaitForSingleObject,
+    };
+
+    // Re-exec mode 1: Grandchild stays alive briefly until terminated by parent test.
+    if std::env::var_os("ALIASAGENT_TEST_JOB_ROLE").as_deref() == Some(std::ffi::OsStr::new("grandchild")) {
+        std::thread::sleep(Duration::from_secs(30));
+        return;
+    }
+
+    // Re-exec mode 2: Isolated child placed inside J_test calls spawn_windows_process and reports PID + fallback.
+    if std::env::var_os("ALIASAGENT_TEST_JOB_ROLE").as_deref() == Some(std::ffi::OsStr::new("child")) {
+        let out_file = std::env::var("ALIASAGENT_TEST_JOB_OUT").expect("out file");
+        let exe = std::env::current_exe().expect("current_exe");
+        // Clear child role before launching grandchild via env override: set grandchild role for child->grandchild.
+        unsafe {
+            std::env::set_var("ALIASAGENT_TEST_JOB_ROLE", "grandchild");
+        }
+        let mut fell_back = false;
+        let pid = dev_group::spawn_windows_process(
+            &exe,
+            &[
+                OsString::from("--exact"),
+                OsString::from("tests::windows_spawn_breakaway_survives_job_close_and_falls_back_when_denied"),
+                OsString::from("--nocapture"),
+            ],
+            || {
+                fell_back = true;
+            },
+        )
+        .expect("spawn_windows_process");
+        std::fs::write(&out_file, format!("{pid} {}", u8::from(fell_back))).expect("write report");
+        std::thread::sleep(Duration::from_secs(30));
+        return;
+    }
+
+    fn run_in_isolated_job(allow_breakaway: bool) -> (u32, bool, bool, bool) {
+        let exe = std::env::current_exe().expect("current_exe");
+        let report_path = std::env::temp_dir().join(format!(
+            "aliasagent-job-test-{}-{}.txt",
+            std::process::id(),
+            uuid::Uuid::new_v4()
+        ));
+        let job: HANDLE = unsafe { CreateJobObjectW(std::ptr::null(), std::ptr::null()) };
+        assert!(!job.is_null(), "CreateJobObjectW failed");
+
+        let mut info: JOBOBJECT_EXTENDED_LIMIT_INFORMATION = unsafe { std::mem::zeroed() };
+        info.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
+            | if allow_breakaway {
+                JOB_OBJECT_LIMIT_BREAKAWAY_OK
+            } else {
+                0
+            };
+        let ok_set = unsafe {
+            SetInformationJobObject(
+                job,
+                JobObjectExtendedLimitInformation,
+                (&info as *const JOBOBJECT_EXTENDED_LIMIT_INFORMATION).cast(),
+                std::mem::size_of::<JOBOBJECT_EXTENDED_LIMIT_INFORMATION>() as u32,
+            )
+        };
+        assert_ne!(ok_set, 0, "SetInformationJobObject failed");
+
+        let cmdline = format!(
+            "\"{}\" --exact tests::windows_spawn_breakaway_survives_job_close_and_falls_back_when_denied --nocapture",
+            exe.display()
+        );
+        let app_wide: Vec<u16> = exe.as_os_str().encode_wide().chain(std::iter::once(0)).collect();
+        let mut cmd_wide: Vec<u16> = OsString::from(cmdline).encode_wide().chain(std::iter::once(0)).collect();
+        let mut si: STARTUPINFOW = unsafe { std::mem::zeroed() };
+        si.cb = std::mem::size_of::<STARTUPINFOW>() as u32;
+        let mut pi: PROCESS_INFORMATION = unsafe { std::mem::zeroed() };
+
+        // Temporarily set env vars inherited ONLY by this suspended child.
+        unsafe {
+            std::env::set_var("ALIASAGENT_TEST_JOB_ROLE", "child");
+            std::env::set_var("ALIASAGENT_TEST_JOB_OUT", &report_path);
+        }
+        let ok_spawn = unsafe {
+            CreateProcessW(
+                app_wide.as_ptr(),
+                cmd_wide.as_mut_ptr(),
+                std::ptr::null(),
+                std::ptr::null(),
+                0,
+                CREATE_SUSPENDED,
+                std::ptr::null(),
+                std::ptr::null(),
+                &si,
+                &mut pi,
+            )
+        };
+        unsafe {
+            std::env::remove_var("ALIASAGENT_TEST_JOB_ROLE");
+            std::env::remove_var("ALIASAGENT_TEST_JOB_OUT");
+        }
+        assert_ne!(ok_spawn, 0, "CreateProcessW suspended child failed");
+
+        let ok_assign = unsafe { AssignProcessToJobObject(job, pi.hProcess) };
+        assert_ne!(ok_assign, 0, "AssignProcessToJobObject failed");
+        unsafe {
+            ResumeThread(pi.hThread);
+        }
+
+        // Wait for child to write "<grandchild_pid> <fell_back>"
+        let deadline = Instant::now() + Duration::from_secs(10);
+        let report = loop {
+            if let Ok(text) = std::fs::read_to_string(&report_path)
+                && !text.trim().is_empty()
+            {
+                break text;
+            }
+            assert!(Instant::now() < deadline, "timed out waiting for job child report");
+            std::thread::sleep(Duration::from_millis(50));
+        };
+        let _ = std::fs::remove_file(&report_path);
+        let mut parts = report.split_whitespace();
+        let grandchild_pid: u32 = parts.next().unwrap().parse().unwrap();
+        let fell_back = parts.next().unwrap() == "1";
+
+        let grandchild_handle = unsafe {
+            OpenProcess(
+                PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_TERMINATE | PROCESS_SYNCHRONIZE,
+                0,
+                grandchild_pid,
+            )
+        };
+        assert!(!grandchild_handle.is_null(), "OpenProcess grandchild failed");
+
+        let mut in_test_job: i32 = 0;
+        let ok_query = unsafe { IsProcessInJob(grandchild_handle, job, &mut in_test_job) };
+        assert_ne!(ok_query, 0, "IsProcessInJob failed");
+        let was_in_job = in_test_job != 0;
+
+        // Close J_test: child MUST die, grandchild survives iff breakaway succeeded.
+        unsafe {
+            CloseHandle(job);
+            WaitForSingleObject(pi.hProcess, 5000);
+        }
+        std::thread::sleep(Duration::from_millis(250));
+
+        let mut child_code: u32 = 0;
+        unsafe { GetExitCodeProcess(pi.hProcess, &mut child_code) };
+        assert_ne!(child_code, STILL_ACTIVE as u32, "child should have exited when J_test closed");
+
+        let mut gc_code: u32 = 0;
+        unsafe { GetExitCodeProcess(grandchild_handle, &mut gc_code) };
+        let grandchild_alive = gc_code == STILL_ACTIVE as u32;
+
+        // Always clean up grandchild and child handles.
+        if grandchild_alive {
+            unsafe {
+                TerminateProcess(grandchild_handle, 0);
+                WaitForSingleObject(grandchild_handle, 5000);
+            }
+        }
+        unsafe {
+            CloseHandle(grandchild_handle);
+            CloseHandle(pi.hThread);
+            CloseHandle(pi.hProcess);
+        }
+        (grandchild_pid, fell_back, was_in_job, grandchild_alive)
+    }
+
+    // Case 1: BREAKAWAY_OK enabled => no fallback, grandchild NOT in J_test, survives J_test close.
+    let (_pid1, fell_back_1, in_job_1, alive_1) = run_in_isolated_job(true);
+    assert!(!fell_back_1, "breakaway should succeed without fallback when BREAKAWAY_OK is set");
+    assert!(!in_job_1, "grandchild should not belong to J_test after breakaway");
+    assert!(alive_1, "grandchild should survive closing J_test");
+
+    // Case 2: BREAKAWAY_OK disabled => ERROR_ACCESS_DENIED triggers fallback, grandchild launches inside J_test and dies on close.
+    let (_pid2, fell_back_2, in_job_2, alive_2) = run_in_isolated_job(false);
+    assert!(fell_back_2, "denied breakaway must trigger fallback callback");
+    assert!(in_job_2, "fallback grandchild stays inside J_test");
+    assert!(!alive_2, "fallback grandchild should be reaped when J_test closes");
 }

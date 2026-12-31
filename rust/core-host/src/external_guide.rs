@@ -50,7 +50,7 @@ pub fn render_external_agent_prompt(version: &str, profile: &str) -> String {
 
 ## 2. 关键约定与退出码
 - 不猜测 RPC 参数：先运行 `{cmd} methods [方法名]` 离线查看完整说明；无参调用请显式传 `--empty`。
-- 退出码：`0` 完成、`2` 输入错误、`3` 连接或身份错误、`4` 核心方法拒绝、`5` 等待超时、`6` 任务失败或证据不足。
+- 退出码：`0` 完成、`2` 输入错误、`3` 连接或身份错误、`4` 核心方法拒绝、`5` 等待超时、`6` 任务失败或证据不足、`7` 委托已收尾但仍有未结单工单（stdout 含 `incompleteWorks: true` 与 `unfinishedWorks`，请用 `dev-group resume` 续推）。
 - 默认只连接已运行核心；仅在获准自动拉起后台桌面壳时追加 `--auto-start-background`。
 
 ## 3. 使用中遇到问题如何自动反馈

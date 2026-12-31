@@ -9,7 +9,7 @@
 | [agent-group-chat](cases/agent-group-chat.md) | 422 | 4 | 426 |
 | [agent-image-generation](cases/agent-image-generation.md) | 12 | 0 | 12 |
 | [agent-instance-overrides](cases/agent-instance-overrides.md) | 22 | 0 | 22 |
-| [agent-management-cli](cases/agent-management-cli.md) | 79 | 13 | 88 |
+| [agent-management-cli](cases/agent-management-cli.md) | 85 | 2 | 87 |
 | [agent-runtime](cases/agent-runtime.md) | 68 | 0 | 68 |
 | [agent-template-management](cases/agent-template-management.md) | 85 | 0 | 85 |
 | [agent-video-generation](cases/agent-video-generation.md) | 18 | 0 | 18 |
@@ -111,4 +111,4 @@
 | [widget-interaction-tests](cases/widget-interaction-tests.md) | 7 | 0 | 7 |
 | [widget-ui-tests](cases/widget-ui-tests.md) | 8 | 0 | 8 |
 | [windows-release-directory](cases/windows-release-directory.md) | 24 | 0 | 24 |
-| **合计** | 3039 | 36 | 3071 |
+| **合计** | 3045 | 25 | 3070 |
