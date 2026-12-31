@@ -165,5 +165,17 @@
     "methods": [
       "template.peerNotes.draft"
     ]
+  },
+  {
+    "anchor": "videoGeneration.resume",
+    "after": true,
+    "methods": [
+      "external.guide",
+      "feedback.token.status",
+      "feedback.token.set",
+      "feedback.token.clear",
+      "feedback.prepare",
+      "feedback.submit"
+    ]
   }
 ]

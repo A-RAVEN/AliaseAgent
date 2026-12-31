@@ -12,9 +12,12 @@ use tokio_tungstenite::{
 
 #[path = "../wire_limits.rs"]
 mod wire_limits;
+#[path = "../external_guide.rs"]
+mod external_guide;
 #[path="../caller_key.rs"] mod caller_key;
 #[path="aliasagent/participant.rs"] mod participant;
 #[path="aliasagent/dev_group.rs"] mod dev_group;
+#[path="aliasagent/feedback_cli.rs"] mod feedback_cli;
 use wire_limits::MAX_TEXT;
 
 #[path = "aliasagent/profile.rs"]
@@ -374,7 +377,7 @@ async fn run(args: &[String], target: &mut Option<String>) -> Result<u8> {
         .position(|s| {
             matches!(
                 s.as_str(),
-                "methods" | "call" | "task" | "mobile" | "participant" | "dev-group"
+                "methods" | "call" | "task" | "mobile" | "participant" | "dev-group" | "guide" | "feedback"
             )
         })
         .unwrap_or(args.len());
@@ -388,6 +391,12 @@ async fn run(args: &[String], target: &mut Option<String>) -> Result<u8> {
         .ok_or_else(|| Error::Input(usage()))?
         .as_str();
     let trailing = &args[index + 1..];
+    if command == "guide" {
+        return feedback_cli::execute_guide(&options, trailing);
+    }
+    if command == "feedback" {
+        return feedback_cli::execute_feedback(options, trailing).await;
+    }
     if command == "participant" {
         return participant::execute(&options.endpoint()?, trailing).await;
     }

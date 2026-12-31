@@ -7,6 +7,7 @@ mod compaction_execution;
 mod compaction_identity;
 mod compaction_plan;
 mod execution;
+mod external_guide;
 mod gateway;
 mod group_execution;
 mod listener;

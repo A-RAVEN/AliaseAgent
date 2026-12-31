@@ -1,6 +1,7 @@
 //! Native business worker for the generation-bound, inherited Rust host pipe.
 mod chat;
 mod desktop;
+mod feedback;
 #[cfg(test)]
 mod fixture;
 mod health;

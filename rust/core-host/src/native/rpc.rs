@@ -326,6 +326,16 @@ pub(super) async fn route(core: &Core, id: u64, device: Option<&str>, method: &s
         {
             chat::external::auth::rpc(core, method, p).await
         }
+        "external.guide"
+        | "feedback.token.status"
+        | "feedback.token.set"
+        | "feedback.token.clear"
+        | "feedback.prepare"
+        | "feedback.submit"
+            if device.is_none() =>
+        {
+            feedback::rpc(core, method, p).await
+        }
         "context.retention.get"
         | "context.retention.set"
         | "context.retention.list"
@@ -784,6 +794,12 @@ mod cross_access {
             "group.job.kill",
             "mcp.register",
             "mcp.unregister",
+            "external.guide",
+            "feedback.token.status",
+            "feedback.token.set",
+            "feedback.token.clear",
+            "feedback.prepare",
+            "feedback.submit",
         ] {
             assert_eq!(
                 check_mobile(&core, "phone", method, &json!({}))

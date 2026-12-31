@@ -1733,5 +1733,82 @@ fn participant_stdin_payloads_are_objects_or_input_errors() {
     assert!(text.contains("participant templates"));
     assert!(text.contains("participant create | archive"));
     assert!(text.contains("caller.policy.set"));
+    assert!(text.contains("guide external-agent"));
+    assert!(text.contains("feedback prepare"));
+    assert!(text.contains("feedback submit"));
     assert!(!text.contains("mcp-server"));
+}
+
+#[tokio::test]
+async fn guide_and_feedback_cli_work_offline_and_validate_inputs() {
+    // 1. Offline guide works for daily, dev, and test without needing a running core or --port.
+    for cmd in [
+        "guide external-agent",
+        "--profile dev guide external-agent --json",
+        "--profile test guide external-agent",
+    ] {
+        let mut target = None;
+        let code = run(&args(cmd), &mut target).await.unwrap();
+        assert_eq!(code, 0, "{cmd}");
+        assert!(target.is_none());
+    }
+    let mut target = None;
+    assert!(matches!(
+        run(&args("guide unknown-topic"), &mut target).await,
+        Err(Error::Input(_))
+    ));
+
+    // 2. Offline feedback prepare & submit --dry-run (with BOM file and inline body).
+    let tmp = std::env::temp_dir().join(format!("aa-fb-cli-{}.txt", uuid::Uuid::new_v4()));
+    std::fs::write(&tmp, "\u{feff}中文反馈正文\n含多行说明").unwrap();
+    let prep_args = vec![
+        "--profile".into(),
+        "test".into(),
+        "feedback".into(),
+        "prepare".into(),
+        "--title".into(),
+        "离线测试标题".into(),
+        "--body-file".into(),
+        tmp.to_string_lossy().into_owned(),
+        "--category".into(),
+        "external-agent".into(),
+    ];
+    let code = run(&prep_args, &mut target).await.unwrap();
+    assert_eq!(code, 0);
+
+    let dry_args = vec![
+        "--profile".into(),
+        "test".into(),
+        "feedback".into(),
+        "submit".into(),
+        "--title".into(),
+        "预览提交".into(),
+        "--body".into(),
+        "描述问题".into(),
+        "--dry-run".into(),
+    ];
+    let code = run(&dry_args, &mut target).await.unwrap();
+    assert_eq!(code, 0);
+
+    // 3. Reject mutual-exclusion violation, missing title, unknown category.
+    let bad_mix = vec![
+        "feedback".into(),
+        "prepare".into(),
+        "--title".into(),
+        "t".into(),
+        "--body".into(),
+        "a".into(),
+        "--body-file".into(),
+        tmp.to_string_lossy().into_owned(),
+    ];
+    assert!(matches!(run(&bad_mix, &mut target).await, Err(Error::Input(_))));
+    assert!(matches!(
+        run(&args("feedback prepare --body hi"), &mut target).await,
+        Err(Error::Input(_))
+    ));
+    assert!(matches!(
+        run(&args("feedback prepare --title t --body b --category bogus"), &mut target).await,
+        Err(Error::Input(_))
+    ));
+    let _ = std::fs::remove_file(&tmp);
 }

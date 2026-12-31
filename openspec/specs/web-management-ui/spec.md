@@ -29,7 +29,7 @@
 
 #### Scenario: 侧栏页脚职责分明
 - **WHEN** 用户打开任意会话（单聊或群聊）并查看会话侧栏页脚
-- **THEN** 页脚保留设置与用户头像，连接入口独立于设置菜单，按终端显示「连接手机」或「当前电脑」。没有切换模板的常驻控件或群聊模板说明条
+- **THEN** 页脚保留设置与用户头像，连接入口独立于设置菜单，按终端显示「连接手机」或「当前电脑」；桌面本机模式额外提供独立的「复制 Agent 提示词」与「反馈问题」轻量入口（远程移动端隐藏）。没有切换模板的常驻控件或群聊模板说明条
 
 ### Requirement: 图片输入、上传、读取与渲染
 核心 SHALL 提供 `attachment.upload{filename,base64}`（写 attachmentsDir 返回路径，组合根暴露目录注入）与 `attachment.read{path}`（返回 base64，供浏览器取历史图片，因静态服务拒 web 根外文件）。上传大小上限 SHALL 复用既有常量 kMaxImageBytes（32MiB，出处 DeepSeekAPIDoc §6.4.3），类型校验 SHALL 复用 probeImageBytes（文件头魔数，非 MIME）；超限/非图片 SHALL 可归因拒绝。`agent.send` SHALL 接受 attachments。web Composer SHALL 支持粘贴/选择/预览/移除；MessageList SHALL 渲染附件缩略图，并在模型未声明 image 模态时显示「图片未发送」可见提示行、文件丢失时显示「图片已丢失」提示行（复用 image-input 规范），MUST NOT 静默降级。
@@ -555,4 +555,21 @@ Web 模板编辑器（`TemplatesPage`）SHALL 在主表单区域（紧邻系统�
 
 - **WHEN** 用户打开新建模板表单、从含 `peer_notes` 的已有模板点击「派生」、或清空已有模板的同伴协作备注并保存
 - **THEN** 新建表单与派生表单的同伴协作备注输入框均默认为空；清空已有模板并保存时向 `template.save` 发送空串以移除配置中的 `peer_notes`
+
+### Requirement: 桌面端提供一键复制外部 Agent 提示词与统一反馈面板
+桌面 Web 界面 SHALL 在左侧栏页脚（仅本机桌面端，远程移动端隐藏，且不改变 `GlobalSettingsMenu` 既有的「Provider 配置 / 模板配置」两项菜单）提供 **「复制 Agent 提示词」** 与 **「反馈问题」** 两个清晰入口：
+- 点击「复制 Agent 提示词」SHALL 通过 `external.guide` 获取当前环境的最新提示词并写入系统剪贴板，展示明确复制成功或失败提示；
+- 点击「反馈问题」SHALL 打开轻量 `FeedbackPanel` 覆盖层，支持选择分类、填写标题与描述、开关并预览脱敏环境诊断正文、按需配置或清除本机 GitHub Fine-grained PAT（仅展示已配置/未配置状态，绝不回显明文），并根据是否已配置 Token 提供直接提交 GitHub Issue（成功后展示可点击 Issue 链接）或打开预填 GitHub Issue 网页表单 / 复制 Markdown 的操作。
+
+#### Scenario: 一键复制外部 Agent 使用提示词
+- **WHEN** 用户在桌面端侧栏页脚点击「复制 Agent 提示词」
+- **THEN** 前端请求 `external.guide`，将返回的最新提示词写入剪贴板并在按钮上显示短暂「已复制」反馈；不打开额外弹窗，不中断当前聊天会话
+
+#### Scenario: 通过反馈面板提交 GitHub Issue 或降级为网页预填
+- **WHEN** 用户打开「反馈问题」面板填写标题和描述并勾选「附带脱敏环境信息」
+- **THEN** 预览区可见完整脱敏 Markdown（仅含版本/系统/环境元数据，不含聊天正文与 Token）；已配置 Token 时点击提交调用 `feedback.submit` 并展示返回的 GitHub Issue 编号与链接；未配置 Token 时可直接点击打开预填好的 GitHub Issue 网页链接或复制 Markdown
+
+#### Scenario: 远程移动端与全局设置菜单边界保持不变
+- **WHEN** 页面处于 `remoteMobile` 模式或打开「设置」菜单
+- **THEN** 远程移动端不显示本机「复制 Agent 提示词」与「反馈问题」入口；桌面端 `GlobalSettingsMenu` 仍保持恰好两项（「Provider 配置」「模板配置」）
 

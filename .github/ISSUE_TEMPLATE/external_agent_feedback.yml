@@ -1,0 +1,18 @@
+name: 外部 Agent 使用反馈 (External Agent Feedback)
+description: 外部编程 Agent（Antigravity / Claude Code / Codex 等）接入 AliasAgent 遇到的 CLI、协议或协作问题
+labels: ["external-agent", "feedback"]
+body:
+  - type: textarea
+    id: summary
+    attributes:
+      label: 场景与问题现象
+      description: 说明触发的 CLI 子命令、退出码、预期行为和实际结果
+    validations:
+      required: true
+  - type: textarea
+    id: diagnostics
+    attributes:
+      label: 脱敏环境信息
+      description: 请勿包含聊天正文、API Key、Token 或完整系统环境变量
+    validations:
+      required: false

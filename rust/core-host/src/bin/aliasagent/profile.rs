@@ -71,6 +71,16 @@ impl Options {
         Ok(result)
     }
 
+    pub fn offline_profile(&self) -> Result<String> {
+        let env_profile = env::var("ALIASAGENT_PROFILE").ok();
+        profile_name(
+            self.profile
+                .as_deref()
+                .or(env_profile.as_deref())
+                .unwrap_or("daily"),
+        )
+    }
+
     pub fn endpoint(self) -> Result<Endpoint> {
         let env_profile = env::var("ALIASAGENT_PROFILE").ok();
         let profile = profile_name(

@@ -10,6 +10,9 @@ aliasagent [环境选项] dev-group delegate-wait --group G (--text 内容 | --t
 aliasagent [环境选项] dev-group wait --group G --request-id K [--caller-id ID] [--timeout-ms 毫秒] [--auto-start-background]
 aliasagent [环境选项] dev-group status --group G [--request-id K] [--send-id S] [--auto-start-background]
 aliasagent [环境选项] dev-group summary --group G [--request-id K] [--send-id S] [--limit N] [--auto-start-background]
+aliasagent [环境选项] guide external-agent [--json]
+aliasagent [环境选项] feedback prepare --title 标题 (--body 内容 | --body - | --body-file 路径) [--category bug|enhancement|external-agent] [--no-diagnostics]
+aliasagent [环境选项] feedback submit --title 标题 (--body 内容 | --body - | --body-file 路径) [--category bug|enhancement|external-agent] [--no-diagnostics] [--dry-run]
 
 methods 列举方法或显示指定方法的说明，无需连接核心。
 call 从标准输入读取 UTF-8 JSON 对象至 EOF。空输入或 --empty 表示 {}。

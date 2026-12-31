@@ -44,6 +44,7 @@ import { ChatScreen } from './components/ChatScreen';
 import { ChatShell } from './components/ChatShell';
 import { PhoneNavigation, usePhoneNavigation } from './layout/phoneNavigation';
 import { GlobalSettingsMenu } from './components/GlobalSettingsMenu';
+import { FeedbackPanel, copyTextWithFallback } from './components/FeedbackPanel';
 import { MobileAccess } from './components/MobileAccess';
 import { GeneratedImageClient, ReadChatAttachment } from './components/GeneratedImage';
 import { isPhoneViewport } from './layout/phone';
@@ -311,9 +312,20 @@ export default function App() {
   const [browserScreenshotIntervalMs, setBrowserScreenshotIntervalMs] =
     useState<number | null>(null);
   const [templateSummaries, setTemplateSummaries] = useState<TemplateSummary[]>([]);
-  const [panel, setPanel] = useState<'providers' | 'templates' | 'configure-create' | 'mobile-access' | null>(
+  const [panel, setPanel] = useState<'providers' | 'templates' | 'configure-create' | 'mobile-access' | 'feedback' | null>(
     location.pathname === '/mobile-access' ? 'mobile-access' : null,
   );
+  const [guideCopyState, setGuideCopyState] = useState<'idle' | 'copied' | 'failed'>('idle');
+  const handleCopyExternalGuide = async () => {
+    try {
+      const res = await client.request<{ prompt: string }>('external.guide', {});
+      const ok = await copyTextWithFallback(res.prompt);
+      setGuideCopyState(ok ? 'copied' : 'failed');
+    } catch {
+      setGuideCopyState('failed');
+    }
+    window.setTimeout(() => setGuideCopyState('idle'), 2000);
+  };
   const phoneNavigation = usePhoneNavigation();
   const readingSequences = phoneNavigation.readingSequences.current;
   const openPanel = (next: NonNullable<typeof panel>) => {
@@ -2330,6 +2342,30 @@ export default function App() {
           {/* 管理入口收归左栏底部（change `global-settings-menu` D1/D5）：菜单在用户头像块
               之上，<aside> 常驻 ⇒ 单聊 / 群聊 / 空选中都能开管理页。 */}
           <button className="w-full px-3 py-2 text-left text-sm text-muted hover:text-fg" onClick={() => openPanel('mobile-access')}>{remoteMobile ? '当前电脑' : '连接手机'}</button>
+          {!remoteMobile && (
+            <div className="flex items-center gap-2 border-t border-line px-2 py-1">
+              <button
+                type="button"
+                data-testid="copy-external-agent-prompt-button"
+                onClick={() => void handleCopyExternalGuide()}
+                className="flex-1 rounded-card px-2 py-1 text-left text-xs text-muted hover:bg-surface-2 hover:text-fg"
+              >
+                {guideCopyState === 'copied'
+                  ? '已复制提示词'
+                  : guideCopyState === 'failed'
+                    ? '复制失败'
+                    : '复制 Agent 提示词'}
+              </button>
+              <button
+                type="button"
+                data-testid="open-feedback-panel-button"
+                onClick={() => openPanel('feedback')}
+                className="rounded-card px-2 py-1 text-xs text-muted hover:bg-surface-2 hover:text-fg"
+              >
+                反馈问题
+              </button>
+            </div>
+          )}
           <GlobalSettingsMenu
             onOpenProviders={() => openPanel('providers')}
             onOpenTemplates={() => openPanel('templates')}
@@ -2350,7 +2386,7 @@ export default function App() {
         </>
       }
       overlay={
-        panel === 'mobile-access' ? <MobileAccess onClose={closePanel} remote={remoteMobile} /> : panel === 'configure-create' ? (
+        panel === 'mobile-access' ? <MobileAccess onClose={closePanel} remote={remoteMobile} /> : panel === 'feedback' ? <FeedbackPanel client={client} onClose={closePanel} /> : panel === 'configure-create' ? (
           <ConfiguredCreation key={storage.scope} client={client} templates={templateSummaries}
             editorRequest={editorRequest}
             scope={storage.scope} onTemplatesChanged={() => void loadTemplates(true)}
