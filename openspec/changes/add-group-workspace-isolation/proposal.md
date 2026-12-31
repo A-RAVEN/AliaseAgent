@@ -7,7 +7,7 @@
 1. **群级隔离工作区元数据与三段生命周期（后端中性，一期落 `git_worktree`）**：
    - 新增 SQLite 表 `group_workspaces`（与 `sessions` 一对一关联），记录 `mode`（`shared` | `git_worktree` | `isolated_dir`）、`source_root`、`workspace_path`、`branch`、`base_ref`、`state`（`active` | `reclaimed`）、`created_at`、`reclaimed_at`。一期实现 `git_worktree` 后端，但核心元数据与接口不锁死 Git，为后续非代码资产目录的 `isolated_dir` 预留平滑扩展。
    - **创建**：支持在 `group.create` / `group.child.create` 传入可选 `workspaceIsolation`（如 `{ "mode": "git_worktree", "baseRef"?: "...", "branch"?: "..." }`），由核心自动在仓库同级 `<repo>-worktrees/<slug>` 创建独立分支与 Git Worktree，并将新路径绑定为该群的 `sessions.workspace`；若建群事务失败自动回滚清理刚创建的 Worktree，不留垃圾目录。
-   - **只读状态摘要（绝不静默自动 merge）**：新增只读 RPC `group.workspace.status`，返回该群隔离工作区的存在性、当前分支、相对 `baseRef` 的 ahead/behind 提交数、脏文件数与 `git status --short` / `git diff --stat` 摘要，汇合（merge / cherry-pick / PR）始终由用户或父群显式决定。
+   - **只读状态摘要（绝不静默自动 merge）**：新增只读 RPC `group.workspace.status`，返回该群隔离工作区的存在性、当前分支、相对 `baseRef` 的 ahead/behind 提交数、已提交分支差异（`git diff --stat <baseRef>...HEAD`）、脏文件数与未提交工作区摘要，汇合（merge / cherry-pick / PR）始终由用户或父群显式决定。
    - **安全回收（与聊天历史永久解耦）**：新增 RPC `group.workspace.reclaim`，强制检查群处于空闲态且工作树干净（仅用户显式传 `force: true` 才允许丢弃未提交改动），执行 `git worktree remove`（可选 `deleteBranch: true` 删除已合并分支），并将 `group_workspaces.state` 更新为 `reclaimed`（可选联动 `archiveGroup: true` 软归档群）。**绝不删除或隐藏任何群聊记录、工具记录、摘要或工单原件**。
    - **回收后只读保护与优雅降级**：工作区状态为 `reclaimed` 或目录不存在时，阻止在该群发起新的需要工作区的模型运行并给出清晰提示（引导用户重新绑定工作区或仅浏览历史）；同时修复 `prompt.layers.inspect` 与 `group.view` 的只读诊断路径，优雅降级返回 `L1: skipped (workspace_unavailable)` 并保留 L0/L2/L3/L4 层信息，不再抛出 `-32602`。
 2. **纯 CLI 一等支持（`dev-group` 与管理 RPC）**：
@@ -21,7 +21,7 @@
 ### 用户实际看到与省掉的操作
 - **默认看到**：开平行任务子群时只需勾选“新建隔离工作区”，立即得到独立分支与工作目录；群顶部一眼可见当前分支名；干完活打开状态摘要看到改了几个文件、领先几个提交、有无未提交改动；合并完点一次“回收工作区”，目录删干净、聊天记录与上下文原封不动留在历史里。
 - **省掉的操作**：不再手工执行 `git worktree add`、拼接同级目录路径、手动对照哪个群绑哪个目录、手工检查是否脏树再 `git worktree remove`。
-- **真实依赖与范围边界**：依赖本机已安装 `git`（≥ 2.15，支持 `worktree`）；不做静默自动 `git merge`，不做“文件快照 + 一键回滚”，不做 `mcp-server`，一期不实现非 Git 目录的 `isolated_dir` 拷贝/提升逻辑，也不强行接管大型项目的 `CARGO_TARGET_DIR` / `node_modules` 构建缓存共享（保留在后续迭代按项目实测评估）。
+- **真实依赖与范围边界**：依赖本机已安装 `git`（≥ 2.17，支持 `git worktree remove`）；不做静默自动 `git merge`，不做“文件快照 + 一键回滚”，不做 `mcp-server`，一期不实现非 Git 目录的 `isolated_dir` 拷贝/提升逻辑，也不强行接管大型项目的 `CARGO_TARGET_DIR` / `node_modules` 构建缓存共享（保留在后续迭代按项目实测评估）。
 
 ## Capabilities
 
@@ -38,10 +38,10 @@
 - **Rust Core (`rust/core-host/src/native/`)**：
   - 数据库 schema（`store/database.rs`）新增 `group_workspaces` 表（幂等建表，零破坏既有数据）。
   - 新增隔离工作区执行模块（如 `store/workspace_isolation.rs`）处理 Git 仓校验、同级 Worktree 路径生成、`git worktree add/remove`、只读状态采集与回滚清理。
-  - 更新 `store/sessions.rs`、`store/cross.rs`、`store.rs`、`native/mod.rs`（接入创建、列表摘要字段、`group.workspace.status`、`group.workspace.reclaim` 与 `reclaimed` 写保护）。
-  - 更新 `chat/model.rs`（为只读 `prompt_layers_for` 允许缺失/已回收工作区走 `workspace_unavailable` 降级，不破坏实际发消息时的工作区可用性校验）。
+  - 更新 `store/sessions.rs`、`store/cross.rs`、`store.rs`、`native/mod.rs`、`native/rpc.rs`（接入创建、列表摘要字段、`group.workspace.status`、`group.workspace.reclaim`、活跃群删除与换绑拦截、`reclaimed` 写保护、以及移动端准入与脱敏边界）。
+  - 更新 `chat/model.rs`（`Config::load/load_with/load_from` 与 `chat.rs::prompt_layers_for` 允许只读诊断对缺失/已回收工作区走 `workspace_unavailable` 降级，不破坏实际发消息时的工作区可用性校验）。
 - **Rust CLI (`rust/core-host/src/bin/aliasagent/`)**：
-  - 更新 `dev_group.rs`、`methods.rs` 及测试夹具（`tests/fixtures`）。
+  - 更新 `dev_group.rs`、`methods.json`、`route_contract.rs` 及测试夹具（`tests/fixtures`）。
 - **Web UI (`web/src/`)**：
   - 更新 `protocol.ts`、`group/GroupLinks.tsx`、`group/GroupView.tsx`、`group/GroupEditors.tsx` 及对应 Vitest 单测。
 - **文档与全量测试手册**：

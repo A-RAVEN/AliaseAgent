@@ -11,19 +11,19 @@
 
 ### Requirement: 受控跨群工作区合并与安全回收（统筹群零通用命令闭环）
 
-系统 SHALL 提供核心 RPC `group.workspace.merge`（参数 `groupId`, `commitMessage?`，配对移动端拒绝）及对应统筹群 Agent 工具 `group_workspace_status`、`group_workspace_merge` 与 `group_workspace_reclaim`，所有工具调用均 MUST 校验调用来源群与目标隔离子群的父子或授权参与关系并记录 `delegation_audit`：
-1. `group_workspace_status` 为只读工具，返回目标隔离子群的分支、ahead/behind、脏文件清单与 `diffStat`；
-2. `group_workspace_merge` / `group.workspace.merge` 在执行 `git merge --no-ff <branch>` 前 MUST 依次校验目标群存在活跃 `git_worktree`、目标群空闲且工作树干净、源主仓工作树干净；任一不满足即拒绝且不修改仓库状态；若发生合并冲突，系统 MUST 立即执行 `git merge --abort` 将主仓恢复干净态并返回 `merged: false`、`conflicted: true` 与冲突文件清单；若目标分支已完全并入则幂等返回 `alreadyMerged: true`；
-3. `group_workspace_reclaim` Agent 工具仅允许在目标隔离子群空闲且工作树干净时回收 Worktree，MUST NOT 允许模型传 `force: true` 丢弃未提交改动。
+系统 SHALL 提供核心 RPC `group.workspace.merge`（参数 `groupId`, `commitMessage?`，`rpc.rs` 对配对移动端拒绝）及对应统筹群 Agent 工具 `group_workspace_status`、`group_workspace_merge` 与 `group_workspace_reclaim`。所有 Agent 侧调用 MUST 严格基于调用成员身份、有效工作授权（`authority`）及未撤销的 `external_participants` 参与关系鉴权，MUST NOT 仅凭 `parent_group_id` 放行管理操作，并将结果写入 `delegation_audit`：
+1. `group_workspace_status` 为只读工具，要求调用成员对目标隔离子群持有未撤销的 `can_read` 参与权限，返回分支、`currentBranch`、`ahead`/`behind`、已提交分支差异 `branchDiffStat`（`git diff --stat <baseRef>...HEAD`）、脏文件清单与未提交 `diffStat`；
+2. `group_workspace_merge` / `group.workspace.merge`：Agent 侧要求调用成员持有目标隔离子群未撤销的 `can_read && can_send && can_delegate` 参与权限，且来源群已开启 `workspaceIsolationEnabled` 并与目标子群共享同一 `source_root`；在执行 `git merge --no-ff <branch>` 前 MUST 依次校验目标群存在活跃 `git_worktree`、目标群空闲且工作树干净、实际当前分支 `currentBranch` 与登记 `branch` 一致、源主仓工作树干净；任一不满足即拒绝且不修改仓库状态；若发生合并冲突，系统 MUST 立即执行 `git merge --abort` 将主仓恢复干净态并返回 `merged: false`、`conflicted: true` 与冲突文件清单；若目标分支已完全并入则幂等返回 `alreadyMerged: true`；
+3. `group_workspace_reclaim` Agent 工具沿用与 `group_workspace_merge` 同等的成员级未撤销授权校验，仅允许在目标隔离子群空闲且工作树干净时回收 Worktree，MUST NOT 允许模型传 `force: true` 丢弃未提交改动。
 
-#### Scenario: 受控合并正常合入、遇冲突自动回滚以及 Agent 禁止强制删脏树
+#### Scenario: 受控合并正常合入、分支漂移/撤权/脏树拦截、遇冲突自动回滚以及 Agent 禁止强制删脏树
 
-- **WHEN** 统筹群主依次执行：① 对有未提交改动的隔离子群调用 `group_workspace_merge` 与 `group_workspace_reclaim`；② 子群提交无冲突改动后调用 `group_workspace_merge`；③ 另一子群提交存在同文件冲突的改动后调用 `group_workspace_merge`；④ 对已合入且干净的子群调用 `group_workspace_reclaim`
-- **THEN** ① 合并与回收均被确定性拒绝且目录与未提交文件完好；② 成功以 `--no-ff` 合入主仓并返回 `mergeCommit` 与 `diffStat`；③ 检测到冲突后自动执行 `git merge --abort`，主仓保持 `git status --porcelain` 为空并返回冲突文件列表；④ 成功回收已合入子群的 Worktree 且完整保留该子群全部聊天与工单历史。
+- **WHEN** 统筹群主依次执行：① 对有未提交改动或已切换为其他分支的隔离子群调用 `group_workspace_merge` / `group_workspace_reclaim`，或撤权后再尝试调用；② 子群提交无冲突改动后调用 `group_workspace_merge`；③ 另一子群提交存在同文件冲突的改动后调用 `group_workspace_merge`；④ 对已合入且干净的子群调用 `group_workspace_reclaim`
+- **THEN** ① 合并、回收与撤权后的调用均被确定性拒绝（仅调整 `parent_group_id` 不会获得授权）且目录与未提交文件完好；② 成功以 `--no-ff` 合入主仓并返回 `mergeCommit` 与 `diffStat`；③ 检测到冲突后自动执行 `git merge --abort`，主仓保持 `git status --porcelain` 为空并返回冲突文件列表；④ 成功回收已合入子群的 Worktree 且完整保留该子群全部聊天与工单历史。
 
 ### Requirement: 内置多职能统筹群角色预设（全员物理无 `run_command`）
 
-系统 SHALL 在 `role_presets()` 中新增三套统筹群内置角色预设（与现有 `dev-owner`/`dev-coder`/`dev-reviewer` 并存），且三套预设均 MUST 物理排除 `run_command` 与后台作业工具：
+系统 SHALL 在 `role_presets()` 中新增三套统筹群内置角色预设（与现有 `dev-owner`/`dev-coder`/`dev-reviewer` 并存；按已注册可用工具目录生成而非受 `DEFAULTS` 过滤，普通默认模板仍不自动勾选 `group_workspace_merge` / `group_workspace_reclaim`，CLI 与 `participant create` 仍沿用与目标模板生效工具求交及 `omittedTools` 提示），且三套预设均 MUST 物理排除 `run_command` 与后台作业工具：
 1. `coordinator-owner`（统筹群主）：含只读文件/检索工具、`group_create_child`、`group_external_*`、`group_workspace_status`、`group_workspace_merge`、`group_workspace_reclaim`，不含 `write_file` 与 `edit_file`；
 2. `coordinator-planner`（规划与工件员）：含只读文件/检索工具与 `write_file`/`edit_file`，默认附带覆盖层 `writablePaths: ["openspec/**", "Docs/**", "docs/**", "*.md"]`；
 3. `coordinator-reviewer`（统筹审查员）：仅含只读文件/检索工具、`group_external_read` 与 `group_workspace_status`，不含任何写工具、命令工具或派工工具。
