@@ -257,10 +257,10 @@
 
 ### 阶段 G · 已立项推进：群级工作区隔离（不与 Git 强绑定）× 统筹群多职能协作 × 工作流接入指南
 
-> **状态（2027-01-01 更新）**：已完成独立仓库双 Worktree 并发实战摸底实验（验证群级 `sessions.workspace`、L1 各自 Worktree 根精准加载、真并发无锁冲突、运行中无 Windows 句柄占锁回收，并精准发现回收后 `prompt.layers.inspect` 报 `-32602` 的缺口），拆分为三步推进：
-> - **G1a（已出工件，待前审实施）**：[add-group-workspace-isolation](../openspec/changes/add-group-workspace-isolation/proposal.md) — 后端中性 `group_workspaces` 元数据、同级 Git Worktree 生命周期（创建/只读状态/安全回收、永久不删聊天）、修复 `prompt.layers.inspect`/`group.view` 回收后优雅降级、纯 CLI 与极简 Web 入口；
-> - **G1b（已出工件，紧接 G1a）**：[add-coordinator-group-workspace-workflow](../openspec/changes/add-coordinator-group-workspace-workflow/proposal.md) — 多职能「统筹群」显式开关（默认关闭）、`group_create_child` 扩展 `git_worktree`、成员 `writablePaths` 物理写白名单、受控 `group_workspace_status`/`merge`/`reclaim` 工具与全员无 `run_command` 统筹群预设（`coordinator-owner`/`coordinator-planner`/`coordinator-reviewer`）；
-> - **G1c（待定稿，紧接 G1b）**：**工作流接入指南 / 建群 Skill（`workflow-onboarding`）**——内核保持对具体 Spec 框架中立，沉淀一份教 Agent 如何把 OpenSpec、Spec Kit、团队 RFC 或非代码审校流程改编并一键装配为「AliasAgent 统筹群 + L2 共享片段（`sharedFragments`）+ `writablePaths` 硬边界 + 隔离子群并行切片」的指南与技能包。
+> **状态（2027-01-01 更新）**：已完成独立仓库双 Worktree 并发实战摸底实验，并已**交付归档 G1a 与 G1b**（含独立前后审、全量离线门禁与唯一开发版真实多角色端到端闭环验收）：
+> - **G1a（已完成并归档）**：[2026-12-31-add-group-workspace-isolation](../openspec/changes/archive/2026-12-31-add-group-workspace-isolation/proposal.md) — 后端中性 `group_workspaces` 元数据、同级 Git Worktree 生命周期（创建/只读状态/安全回收、永久不删聊天）、修复 `prompt.layers.inspect`/`group.view` 回收后优雅降级、纯 CLI 与极简 Web 入口；
+> - **G1b（已完成并归档）**：[2026-12-31-add-coordinator-group-workspace-workflow](../openspec/changes/archive/2026-12-31-add-coordinator-group-workspace-workflow/proposal.md) — 多职能「统筹群」显式开关（默认关闭）、`group_create_child` 扩展 `git_worktree` 与同父群只读参与授权、成员 `writablePaths` 物理写白名单（防 `..` 与符号链接/Junction 逃逸）、受控 `group_workspace_status`/`merge`/`reclaim` 工具（冲突自动 `merge --abort`、Agent 禁 `force`）与全员无 `run_command` 统筹群预设（`coordinator-owner`/`coordinator-planner`/`coordinator-reviewer`）；
+> - **G1c（下一项，待定稿）**：**工作流接入指南 / 建群 Skill（`workflow-onboarding`）**——内核保持对具体 Spec 框架中立，沉淀一份教 Agent 如何把 OpenSpec、Spec Kit、团队 RFC 或非代码审校流程改编并一键装配为「AliasAgent 统筹群 + L2 共享片段（`sharedFragments`）+ `writablePaths` 硬边界 + 隔离子群并行切片」的指南与技能包。
 > - **独立安全护栏（待立项，G1 后顺手补齐）**：**仅人类用户有权主动关闭 AliasAgent**——在 `native/rpc.rs` 对 `profile == "daily"` 或桌面壳托管实例（`core.desktop.upgrade().is_some()`）硬拒绝外部 RPC `core.shutdown`（仅保留给 `-Headless` / `--profile test` 测试夹具），并在 `aliasagent guide external-agent` 明确禁止任何外部 Agent 关闭或重启用户运行中的 AliasAgent。
 
 - **核心抽象（群级工作区隔离，底层不与 Git 强绑定）**：

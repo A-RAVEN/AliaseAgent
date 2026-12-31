@@ -621,7 +621,7 @@
 
 ### S-ebc266395bed8090.4aec156391f13ba0 纯 CLI 创建多职能统筹群并执行受控合并
 
-**统筹群工作流与受控合并纯 CLI 支持** · add-coordinator-group-workspace-workflow (ADDED)
+**统筹群工作流与受控合并纯 CLI 支持** · 主规格
 
 - **WHEN** 外部调用方运行 `aliasagent dev-group open --title "<t>" --workspace "<repo>" --allow-worktree-children --owner "统筹群主:<模板>:coordinator-owner" --member "规划员:<模板>:coordinator-planner" --member "审查员:<模板>:coordinator-reviewer" --member-writable-paths "规划员:rfc/**,docs/**"`，并在隔离子群提交改动后运行 `aliasagent dev-group workspace-merge --group <childId>`
 - **THEN** 统筹群正确启用 `workspaceIsolationEnabled: true`，三名成员各自应用无 `run_command` 权限且「规划员」应用指定的 `writablePaths`（未传该选项时采用默认白名单）；`workspace-merge` 干净合入分支并返回 `merged: true` 与 `mergeCommit`，遇冲突时自动回滚主仓并返回冲突文件清单。

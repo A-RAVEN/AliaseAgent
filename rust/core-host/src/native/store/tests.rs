@@ -314,7 +314,17 @@ fn template_list_exposes_readonly_dev_role_presets_without_mutating_templates() 
     let listing = config::handle(&core, "template.list", &json!({})).unwrap();
     let presets = listing["rolePresets"].as_array().expect("rolePresets array");
     let names: Vec<_> = presets.iter().filter_map(|p| p["name"].as_str()).collect();
-    assert_eq!(names, vec!["dev-owner", "dev-coder", "dev-reviewer"]);
+    assert_eq!(
+        names,
+        vec![
+            "dev-owner",
+            "dev-coder",
+            "dev-reviewer",
+            "coordinator-owner",
+            "coordinator-planner",
+            "coordinator-reviewer"
+        ]
+    );
 
     for preset in presets {
         assert!(preset["label"].as_str().is_some_and(|s| !s.is_empty()));
@@ -322,13 +332,21 @@ fn template_list_exposes_readonly_dev_role_presets_without_mutating_templates() 
         assert!(preset["systemPrompt"].as_str().is_some_and(|s| !s.is_empty()));
         assert!(preset.get("provider").is_none());
         assert!(preset.get("model").is_none());
+        let name = preset["name"].as_str().unwrap();
         let tools = strings(&preset["tools"], "preset.tools").unwrap();
-        assert!(tools.contains(&"run_command".to_owned()));
-        assert!(tools.contains(&"read_spill".to_owned()));
-        assert!(tools.contains(&"job_output".to_owned()));
-        assert!(tools.contains(&"job_list".to_owned()));
-        assert!(tools.contains(&"job_kill".to_owned()));
         assert!(tools.contains(&"read_file".to_owned()));
+        assert!(tools.contains(&"read_spill".to_owned()));
+        if name.starts_with("dev-") {
+            assert!(tools.contains(&"run_command".to_owned()));
+            assert!(tools.contains(&"job_output".to_owned()));
+            assert!(tools.contains(&"job_list".to_owned()));
+            assert!(tools.contains(&"job_kill".to_owned()));
+        } else {
+            assert!(!tools.contains(&"run_command".to_owned()), "{name} must not have run_command");
+            assert!(!tools.contains(&"job_output".to_owned()), "{name} must not have job_output");
+            assert!(!tools.contains(&"job_list".to_owned()), "{name} must not have job_list");
+            assert!(!tools.contains(&"job_kill".to_owned()), "{name} must not have job_kill");
+        }
     }
 
     let coder = presets.iter().find(|p| p["name"] == "dev-coder").unwrap();
@@ -340,6 +358,32 @@ fn template_list_exposes_readonly_dev_role_presets_without_mutating_templates() 
     let reviewer_tools = strings(&reviewer["tools"], "reviewer.tools").unwrap();
     assert!(!reviewer_tools.contains(&"write_file".to_owned()));
     assert!(!reviewer_tools.contains(&"edit_file".to_owned()));
+
+    let coord_owner = presets.iter().find(|p| p["name"] == "coordinator-owner").unwrap();
+    let coord_owner_tools = strings(&coord_owner["tools"], "coord_owner.tools").unwrap();
+    assert!(coord_owner_tools.contains(&"group_create_child".to_owned()));
+    assert!(coord_owner_tools.contains(&"group_workspace_status".to_owned()));
+    assert!(coord_owner_tools.contains(&"group_workspace_merge".to_owned()));
+    assert!(coord_owner_tools.contains(&"group_workspace_reclaim".to_owned()));
+    assert!(!coord_owner_tools.contains(&"write_file".to_owned()));
+    assert!(!coord_owner_tools.contains(&"edit_file".to_owned()));
+
+    let coord_planner = presets.iter().find(|p| p["name"] == "coordinator-planner").unwrap();
+    let coord_planner_tools = strings(&coord_planner["tools"], "coord_planner.tools").unwrap();
+    assert!(coord_planner_tools.contains(&"write_file".to_owned()));
+    assert!(coord_planner_tools.contains(&"edit_file".to_owned()));
+    assert_eq!(
+        coord_planner["writablePaths"],
+        json!(["openspec/**", "Docs/**", "docs/**", "*.md"])
+    );
+
+    let coord_reviewer = presets.iter().find(|p| p["name"] == "coordinator-reviewer").unwrap();
+    let coord_reviewer_tools = strings(&coord_reviewer["tools"], "coord_reviewer.tools").unwrap();
+    assert!(coord_reviewer_tools.contains(&"group_external_read".to_owned()));
+    assert!(coord_reviewer_tools.contains(&"group_workspace_status".to_owned()));
+    assert!(!coord_reviewer_tools.contains(&"write_file".to_owned()));
+    assert!(!coord_reviewer_tools.contains(&"edit_file".to_owned()));
+    assert!(!coord_reviewer_tools.contains(&"group_workspace_merge".to_owned()));
 
     // Saved templates and config.json are never mutated.
     assert_eq!(listing["templates"].as_array().unwrap().len(), 1);

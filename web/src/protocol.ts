@@ -66,6 +66,8 @@ export interface Session {
    * v12→v13 迁移把既有组回填 `false`。单会话也写该字段，但客户端只对组使用。
    */
   parallelEnabled: boolean;
+  /** 统筹群显式开关：是否允许该群成员拉起隔离 Git Worktree 子群（默认 `false`）。 */
+  workspaceIsolationEnabled?: boolean;
   /**
    * 工作路径**设置值**（change `custom-workspace` D6 / D8）。
    *
@@ -1166,6 +1168,8 @@ export interface InstanceOverrides {
   thinkingEffort?: string | null;
   /** 群内同伴协作备注覆盖：留空/缺席回退模板 `peer_notes`。 */
   peerNotes?: string | null;
+  /** 成员物理写路径白名单（缺席/null = 无限制，[] = 零可写，string[] = 仅放行匹配的相对路径/glob）。 */
+  writablePaths?: string[] | null;
 }
 
 /** 成员的生效配置（`group.list` 的 `effective`）：覆盖层"真的生效"在界面上可核。 */
@@ -1541,6 +1545,8 @@ export interface GroupChainResult {
 export interface GroupViewResult extends GroupPromptLayersFields {
   /** 群级隔离工作区摘要（与 `group.list` 同形；移动端已剥离本机绝对路径）。 */
   workspaceIsolation?: GroupWorkspaceIsolation | null;
+  /** 统筹群隔离开发子群开关（默认 false）。 */
+  workspaceIsolationEnabled?: boolean;
   compactionWarning?: string;
   compactionLastError?: {
     attemptId?: string;
@@ -1575,7 +1581,20 @@ export interface GroupCancelResult {
   memberId?: string | null;
 }
 
-/** 群聊 RPC 方法名（与核心 `rpc.rs` 路由的 34 个群聊方法一一对应）。 */
+/** `group.workspace.merge` 受控合并结果（仅本机可用）。 */
+export interface GroupWorkspaceMergeResult {
+  groupId: string;
+  merged: boolean;
+  alreadyMerged?: boolean;
+  conflicted: boolean;
+  mergeCommit?: string;
+  conflictFiles?: string[];
+  branch: string;
+  sourceRoot?: string;
+  diffStat?: string;
+}
+
+/** 群聊 RPC 方法名（与核心 `rpc.rs` 路由的 37 个群聊方法一一对应）。 */
 export const GROUP_RPC_METHODS = [
   'group.create',
   'group.create.status',
@@ -1599,6 +1618,7 @@ export const GROUP_RPC_METHODS = [
   'group.setWorkspace',
   'group.workspaceDirectories',
   'group.workspace.status',
+  'group.workspace.merge',
   'group.workspace.reclaim',
   'group.work.list',
   'group.work.get',

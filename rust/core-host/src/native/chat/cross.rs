@@ -48,40 +48,148 @@ fn create(t: &Turn, p: &Value) -> RpcResult {
     let mut c = db(&t.core)?;
     let tx = c.transaction()?;
     authority(&tx, t)?;
-    let (template, overrides, path): (String, Option<String>, Option<String>) = tx.query_row(
-        "SELECT m.template_name,m.overrides_json,s.workspace
+    let (template, overrides, path, isolation_enabled): (String, Option<String>, Option<String>, bool) =
+        tx.query_row(
+            "SELECT m.template_name,m.overrides_json,s.workspace,s.workspace_isolation_enabled
             FROM group_members m
             JOIN sessions s ON s.id=m.group_session_id
             WHERE m.id=?
             AND s.id=?",
-        params![t.member(), t.sid],
-        |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
-    )?;
+            params![t.member(), t.sid],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+        )?;
+    let share_opt = match p.get("shareWorkspace") {
+        None | Some(Value::Null) => None,
+        Some(Value::Bool(b)) => Some(*b),
+        Some(_) => return Err(invalid("shareWorkspace 必须是布尔值")),
+    };
+    let mode_opt = opt(p, "workspaceMode")?;
+    if let Some(m) = mode_opt {
+        if !matches!(m, "default" | "shared" | "git_worktree") {
+            return Err(invalid(format!("invalid_workspace_mode: 不支持的 workspaceMode \"{m}\"")));
+        }
+    }
+    if let (Some(share), Some(mode)) = (share_opt, mode_opt) {
+        if (share && mode != "shared") || (!share && mode == "shared") {
+            return Err(invalid(
+                "workspace_mode_conflict: shareWorkspace 与 workspaceMode 语义冲突",
+            ));
+        }
+    }
+    let mode = mode_opt.unwrap_or(if share_opt == Some(true) {
+        "shared"
+    } else {
+        "default"
+    });
+    if mode != "git_worktree" && (!p["baseRef"].is_null() || !p["branch"].is_null()) {
+        return Err(invalid(
+            "invalid_workspace_isolation_params: 仅 workspaceMode = git_worktree 允许指定 baseRef 或 branch",
+        ));
+    }
+    if mode == "git_worktree" && !isolation_enabled {
+        return Err(invalid(
+            "workspace_isolation_disabled: 当前群未开启隔离开发子群模式（workspaceIsolationEnabled）",
+        ));
+    }
     let mut args = origin(t, p);
     let mut members = Vec::new();
+    let presets = if mode == "git_worktree" {
+        Some(store::role_presets())
+    } else {
+        None
+    };
     for item in p["members"]
         .as_array()
         .ok_or_else(|| invalid("members_required"))?
     {
-        if item
-            .as_object()
-            .is_none_or(|m| m.keys().any(|k| k != "name"))
-        {
-            return Err(invalid("name_only"));
+        if mode != "git_worktree" {
+            if item
+                .as_object()
+                .is_none_or(|m| m.keys().any(|k| k != "name"))
+            {
+                return Err(invalid("name_only"));
+            }
+            let mut child = json!({"name":required(item,"name")?,"templateName":template});
+            let scope = parse(overrides.clone());
+            if scope["toolsSubset"].is_array() {
+                child["overrides"] = json!({"toolsSubset":scope["toolsSubset"]});
+            }
+            members.push(child);
+        } else {
+            if item.as_object().is_none_or(|m| {
+                m.keys()
+                    .any(|k| !matches!(k.as_str(), "name" | "rolePreset" | "templateName"))
+            }) {
+                return Err(invalid(
+                    "invalid_child_member: git_worktree 子群成员仅支持 name、rolePreset、templateName",
+                ));
+            }
+            let member_name = required(item, "name")?;
+            let target_template = opt(item, "templateName")?.unwrap_or(template.as_str());
+            let tmpl_cfg = cfg["agent_types"]
+                .get(target_template)
+                .filter(|v| v.is_object())
+                .ok_or_else(|| {
+                    invalid(format!(
+                        "template_not_found: Agent 模板 \"{target_template}\" 不存在"
+                    ))
+                })?;
+            let mut child = json!({"name": member_name, "templateName": target_template});
+            if let Some(preset_name) = opt(item, "rolePreset")? {
+                if !matches!(preset_name, "dev-owner" | "dev-coder" | "dev-reviewer") {
+                    return Err(invalid(format!(
+                        "invalid_role_preset: 隔离子群仅允许 dev-owner / dev-coder / dev-reviewer，收到 \"{preset_name}\""
+                    )));
+                }
+                let preset = presets
+                    .as_ref()
+                    .and_then(Value::as_array)
+                    .into_iter()
+                    .flatten()
+                    .find(|v| v["name"] == preset_name)
+                    .ok_or_else(|| invalid(format!("rolePreset \"{preset_name}\" 不存在")))?;
+                let template_tools = store::resolved_tools(&cfg, tmpl_cfg)["tools"]
+                    .as_array()
+                    .cloned()
+                    .unwrap_or_default();
+                let narrowed: Vec<Value> = template_tools
+                    .into_iter()
+                    .filter(|tool| {
+                        preset["tools"]
+                            .as_array()
+                            .is_some_and(|list| list.contains(tool))
+                    })
+                    .collect();
+                let mut child_overrides = json!({"toolsSubset": narrowed});
+                if let Some(prompt) = preset["systemPrompt"].as_str().filter(|s| !s.is_empty()) {
+                    child_overrides["systemPromptAppend"] = json!(prompt);
+                }
+                child["overrides"] = child_overrides;
+            } else {
+                let scope = parse(overrides.clone());
+                if scope["toolsSubset"].is_array() {
+                    child["overrides"] = json!({"toolsSubset": scope["toolsSubset"]});
+                }
+            }
+            members.push(child);
         }
-        let mut child = json!({"name":required(item,"name")?,"templateName":template});
-        let scope = parse(overrides.clone());
-        if scope["toolsSubset"].is_array() {
-            child["overrides"] = json!({"toolsSubset":scope["toolsSubset"]});
-        }
-        members.push(child);
     }
     args["parentGroupId"] = json!(t.sid);
     args["members"] = json!(members);
     args["title"] = json!(required(p, "title")?);
     args["ownerKind"] = p["ownerKind"].clone();
     let mut created = None;
-    if p["shareWorkspace"] == true {
+    if mode == "git_worktree" {
+        let mut iso = json!({"mode": "git_worktree"});
+        if let Some(base_ref) = opt(p, "baseRef")? {
+            iso["baseRef"] = json!(base_ref);
+        }
+        if let Some(branch) = opt(p, "branch")? {
+            iso["branch"] = json!(branch);
+        }
+        args["workspaceIsolation"] = iso;
+        args["grantParentReadOnly"] = json!(true);
+    } else if mode == "shared" {
         args["workspace"] = json!(path.ok_or_else(|| invalid("explicit_workspace_required"))?);
     } else {
         let directory = t.core.root.join("child-workspaces").join(digest(&json!([
@@ -109,9 +217,19 @@ fn create(t: &Turn, p: &Value) -> RpcResult {
     tx.commit()?;
     drop(c);
     event(&t.core, id, true, None, "session.list.changed", json!({}));
-    Ok(
-        json!({"groupId":id,"requestId":v["requestId"],"members":roster,"ownerKind":g["ownerKind"],"workspaceShared":p["shareWorkspace"]==true}),
-    )
+    let mut out = json!({
+        "groupId": id,
+        "requestId": v["requestId"],
+        "members": roster,
+        "ownerKind": g["ownerKind"],
+        "workspaceShared": mode == "shared",
+    });
+    if mode == "git_worktree" {
+        out["workspaceMode"] = json!("git_worktree");
+        out["workspace"] = g["workspace"].clone();
+        out["branch"] = g["workspaceIsolation"]["branch"].clone();
+    }
+    Ok(out)
 }
 // Follow the actual send chain. Work is bounded by its grant, not by elapsed time.
 pub(super) fn check_ancestry(c: &Connection, t: &Turn, target: &str) -> Result<(), RpcError> {
@@ -456,16 +574,105 @@ pub(super) fn supervise(core: Core, sid: String, id: String) {
         }
     });
 }
+fn same_repo_root(a: &str, b: &str) -> bool {
+    let norm = |s: &str| {
+        let trimmed = s.trim().trim_end_matches(&['/', '\\'][..]).replace('\\', "/");
+        #[cfg(windows)]
+        {
+            trimmed.to_ascii_lowercase()
+        }
+        #[cfg(not(windows))]
+        {
+            trimmed
+        }
+    };
+    norm(a) == norm(b)
+}
+
+fn verify_workspace_manage_auth(t: &Turn, target: &str) -> Result<(), RpcError> {
+    let c = db(&t.core)?;
+    authority(&c, t)?;
+    let mid = t.member().ok_or_else(|| invalid("member_required"))?;
+    participation::access(&c, &t.sid, mid, target, "read")?;
+    participation::access(&c, &t.sid, mid, target, "send")?;
+    participation::access(&c, &t.sid, mid, target, "delegate")?;
+    let enabled: bool = c
+        .query_row(
+            "SELECT workspace_isolation_enabled FROM sessions WHERE id=?",
+            [&t.sid],
+            |r| r.get(0),
+        )
+        .optional()?
+        .unwrap_or(false);
+    if !enabled {
+        return Err(invalid(
+            "workspace_isolation_disabled: 当前群未开启隔离开发子群模式（workspaceIsolationEnabled）",
+        ));
+    }
+    let parent_ws = store::group_parent_source_root(&c, &t.sid)?.ok_or_else(|| {
+        invalid("workspace_required: 当前统筹群未绑定有效工作目录")
+    })?;
+    let rec = store::group_workspace_record(&c, target)?.ok_or_else(|| {
+        invalid(format!("workspace_not_isolated: 群 \"{target}\" 未绑定隔离工作区"))
+    })?;
+    drop(c);
+    let parent_root = store::resolve_git_source_root(&parent_ws)?;
+    if !same_repo_root(&parent_root, &rec.source_root) {
+        return Err(invalid(
+            "source_repo_mismatch: 目标隔离子群不属于当前统筹群对应的源仓库",
+        ));
+    }
+    Ok(())
+}
+
+fn workspace_status(t: &Turn, p: &Value) -> RpcResult {
+    let target = required(p, "groupId")?;
+    {
+        let c = db(&t.core)?;
+        access(&c, t, p, "read")?;
+    }
+    store::group_workspace_status(&t.core, &json!({"groupId": target}), false)
+}
+
+fn workspace_merge(t: &Turn, p: &Value) -> RpcResult {
+    let target = required(p, "groupId")?;
+    verify_workspace_manage_auth(t, target)?;
+    let mut args = json!({"groupId": target});
+    if let Some(msg) = opt(p, "commitMessage")? {
+        args["commitMessage"] = json!(msg);
+    }
+    store::merge_group_workspace(&t.core, &args, false)
+}
+
+fn workspace_reclaim(t: &Turn, p: &Value) -> RpcResult {
+    let target = required(p, "groupId")?;
+    verify_workspace_manage_auth(t, target)?;
+    // Agent side ALWAYS hardcodes `force: false` — never lets model force-delete dirty trees.
+    let mut args = json!({"groupId": target, "force": false});
+    if let Some(b) = p.get("deleteBranch").and_then(Value::as_bool) {
+        args["deleteBranch"] = json!(b);
+    }
+    if let Some(b) = p.get("archiveGroup").and_then(Value::as_bool) {
+        args["archiveGroup"] = json!(b);
+    }
+    store::reclaim_group_workspace(&t.core, &args, false)
+}
+
 pub(super) async fn tool(t: &Turn, call: &Value) -> RpcResult {
     let name = required(call, "name")?;
     let p = &call["input"];
     let keys = match name {
-        "group_create_child" => "title members clientRequestId ownerKind shareWorkspace",
+        "group_create_child" => {
+            "title members clientRequestId ownerKind shareWorkspace workspaceMode baseRef branch"
+        }
         "group_external_send" => {
             "groupId text clientRequestId previousRequestId tasks recipientIds continueWork updatedAt"
         }
         "group_external_read" => "groupId requestId afterSeq limit waitMs",
         "group_external_decide" => "groupId requestId id updatedAt action reason acceptance",
+        "group_workspace_status" => "groupId",
+        "group_workspace_merge" => "groupId commitMessage",
+        "group_workspace_reclaim" => "groupId deleteBranch archiveGroup",
         _ => return Err(invalid("invalid_tool")),
     };
     let mut entry = origin(t, p);
@@ -480,6 +687,9 @@ pub(super) async fn tool(t: &Turn, call: &Value) -> RpcResult {
             "group_create_child" => create(t, p),
             "group_external_send" => group::incoming(t, p).await,
             "group_external_read" => wait(t, call).await,
+            "group_workspace_status" => workspace_status(t, p),
+            "group_workspace_merge" => workspace_merge(t, p),
+            "group_workspace_reclaim" => workspace_reclaim(t, p),
             _ => group::decision(t, p).await,
         }
     };

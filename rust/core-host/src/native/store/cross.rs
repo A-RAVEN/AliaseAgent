@@ -492,6 +492,42 @@ pub(crate) fn create(c: &Connection, cfg: &Value, p: &Value) -> RpcResult {
                 member,
                 &json!({"send":true,"read":true,"delegate":true}),
             )?;
+            if prepared.is_some() && p["grantParentReadOnly"] == true {
+                let mut sib_q = c.prepare(
+                    "SELECT id, name FROM group_members WHERE group_session_id=?1 AND removed_at IS NULL AND id!=?2 ORDER BY created_at ASC, rowid ASC",
+                )?;
+                let siblings: Vec<(String, String)> = sib_q
+                    .query_map(params![src, member], |r| Ok((r.get(0)?, r.get(1)?)))?
+                    .collect::<rusqlite::Result<Vec<_>>>()?;
+                drop(sib_q);
+                for (sib_id, sib_name) in siblings {
+                    let base = sib_name.trim();
+                    let mut candidate = base.to_owned();
+                    let mut suffix = 0usize;
+                    while c.query_row(
+                        "SELECT EXISTS(
+                            SELECT 1 FROM group_members WHERE group_session_id=?1 AND name=?2 AND removed_at IS NULL
+                            UNION ALL
+                            SELECT 1 FROM external_participants WHERE target=?1 AND name=?2 AND revoked IS NULL
+                        )",
+                        params![&id, &candidate],
+                        |r| r.get::<_, bool>(0),
+                    )? {
+                        suffix += 1;
+                        candidate = if suffix == 1 {
+                            format!("{base}（统筹）")
+                        } else {
+                            format!("{base}（统筹{suffix}）")
+                        };
+                    }
+                    let sib_pid = new_id();
+                    c.execute(
+                        "INSERT INTO external_participants(id,target,source,member,name,can_read,can_send,can_delegate,after_seq)
+                         VALUES(?1,?2,?3,?4,?5,1,0,0,0)",
+                        params![sib_pid, &id, src, sib_id, candidate],
+                    )?;
+                }
+            }
             if kind == "external" {
                 transfer(c, &id, &participant)?;
             }

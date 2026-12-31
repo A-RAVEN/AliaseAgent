@@ -153,6 +153,11 @@ pub(super) fn overrides(cfg: &Value, p: &Value, t: &Value, external: bool) -> Re
         }
         out["thinkingEffort"] = json!(effort);
     }
+    if let Some(raw_paths) = p.get("writablePaths") {
+        if let Some(patterns) = workspace_isolation::validate_writable_paths(raw_paths)? {
+            out["writablePaths"] = json!(patterns);
+        }
+    }
     Ok((out != json!({})).then_some(out))
 }
 
@@ -284,10 +289,10 @@ fn local_recommendations_match_gateway_even_without_installed_clients() {
     }
 }
 
-fn preset_tools(list: &[&str]) -> Vec<&'static str> {
-    DEFAULTS
-        .into_iter()
-        .filter(|tool| list.contains(tool) && runtime_tools::available(tool))
+fn preset_tools(list: &[&'static str]) -> Vec<&'static str> {
+    list.iter()
+        .copied()
+        .filter(|tool| runtime_tools::available(tool))
         .collect()
 }
 
@@ -327,6 +332,44 @@ pub(crate) fn role_presets() -> Value {
         "job_list",
         "job_kill",
     ];
+    let coord_owner = [
+        "read_file",
+        "list_dir",
+        "glob_file",
+        "grep_file",
+        "find_symbol",
+        "get_current_time",
+        "read_spill",
+        "group_create_child",
+        "group_external_send",
+        "group_external_read",
+        "group_external_decide",
+        "group_workspace_status",
+        "group_workspace_merge",
+        "group_workspace_reclaim",
+    ];
+    let coord_planner = [
+        "read_file",
+        "write_file",
+        "edit_file",
+        "list_dir",
+        "glob_file",
+        "grep_file",
+        "find_symbol",
+        "get_current_time",
+        "read_spill",
+    ];
+    let coord_reviewer = [
+        "read_file",
+        "list_dir",
+        "glob_file",
+        "grep_file",
+        "find_symbol",
+        "get_current_time",
+        "read_spill",
+        "group_external_read",
+        "group_workspace_status",
+    ];
     json!([
         {
             "name": "dev-owner",
@@ -348,6 +391,28 @@ pub(crate) fn role_presets() -> Value {
             "description": "独立审查代码改动、核对规格边界并运行只读检查或测试，不直接修改源文件。",
             "systemPrompt": "你是软件开发群的独立代码审查员，只读检查 diff、规格边界与潜在缺陷，必要时运行只读校验或测试，按文件与行号明确指出阻断项与风险，不直接修改代码。",
             "tools": preset_tools(&owner_and_reviewer),
+        },
+        {
+            "name": "coordinator-owner",
+            "label": "统筹群主（派发、合并与回收）",
+            "description": "在统筹群内拆解任务、拉起隔离 Worktree 开发子群、监督交付并执行受控合并与回收；物理无命令行与写文件权限。",
+            "systemPrompt": "你是多职能统筹群的群主，负责与规划员和审查员对齐方案、通过 group_create_child(workspaceMode=\"git_worktree\") 拉起隔离开发子群并跨群派发，待审查通过后使用 group_workspace_merge 受控合回主仓并用 group_workspace_reclaim 回收目录。你没有写文件与命令行权限，不得尝试直接改动源码。",
+            "tools": preset_tools(&coord_owner),
+        },
+        {
+            "name": "coordinator-planner",
+            "label": "规划与工件员（文档/规格白名单）",
+            "description": "起草与修订规格、设计与文档工件；受 writablePaths 物理白名单限制且无命令行权限，无法改动业务源码。",
+            "systemPrompt": "你是统筹群的规划与工件员，负责阅读代码库并编写/修订规格与文档工件。你的写文件权限受 writablePaths 白名单硬性限定在文档与规格目录内，且无命令行权限；业务代码实施应交由统筹群主拉起隔离开发子群完成。",
+            "tools": preset_tools(&coord_planner),
+            "writablePaths": ["openspec/**", "Docs/**", "docs/**", "*.md"],
+        },
+        {
+            "name": "coordinator-reviewer",
+            "label": "统筹审查员（只读分支与规格复审）",
+            "description": "只读审查规划工件、子群公开汇报与隔离分支差异（group_workspace_status），物理无写文件与命令行权限。",
+            "systemPrompt": "你是统筹群的独立审查员，负责只读核查规划工件、通过 group_external_read 与 group_workspace_status 审查隔离子群进展与已提交分支差异，明确给出通过或阻断意见，不修改任何文件。",
+            "tools": preset_tools(&coord_reviewer),
         }
     ])
 }

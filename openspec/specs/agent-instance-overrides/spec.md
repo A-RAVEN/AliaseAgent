@@ -3,9 +3,7 @@
 ## Purpose
 
 规定「模板之上的一层」会话级 / 成员级覆盖：只含三个字段 —— 工具子集（只能收紧，与模板工具按模板顺序求交）、系统提示词追加（append 语义，拼在模板提示词之后，不替换）、思考强度（沿用 `AgentConfigResolver.kThinkingEfforts` 白名单与既有热更新语义）。三态取值互不等价：字段缺席或 JSON `null` 表示无覆盖（完全沿用模板解析结果），工具子集显式 `[]` 是合法的零工具子集，思考强度显式空串表示关闭思考。工具子集与提示词追加在**实例创建或恢复时**生效（编辑后需重建实例），思考强度从下一条消息起生效；覆盖层按成员行或会话行的 `overrides_json` 持久保存，重启与实例重建后仍然生效；单 agent 会话与群成员走同一条解析路径，且覆盖层不改写模板、不开放替换模型与上下文窗口。
-
 ## Requirements
-
 ### Requirement: 覆盖层是模板之上的一层
 
 一个 Agent 实例的生效配置 SHALL 由「模板解析结果 + 覆盖层」组成。覆盖层 v1 SHALL 只包含三个字段：
@@ -159,3 +157,13 @@
 
 - **WHEN** 客户端读取该成员或会话的生效配置
 - **THEN** 能读到生效工具清单、追加提示词与生效思考强度（成员配置视图与请求快照的 `toolsJson` 一致）
+
+### Requirement: 成员级写路径白名单（`writablePaths`）与执行期物理硬拦截
+
+成员覆盖层 `overrides_json`（经 `templates::overrides()` 统一解析保存，与既有工具子集、提示词追加、思考强度、同伴备注并存）SHALL 支持可选收紧字段 `writablePaths: string[] | null`，沿用既有三态语义：字段缺席或 `null` 表示不施加额外写路径限制；显式 `[]` 表示合法的零可写路径；非空字符串数组表示仅允许 `write_file` 与 `edit_file` 写入匹配工作区内相对路径模式的路径（如 `openspec/**`、`Docs/**`、`docs/**`、`*.md`）。保存时 MUST 拒绝绝对路径、包含 `..` 路径穿越段或非法模式的条目；编辑成员其他覆盖字段（含 Web `GroupView.tsx` `saveOverrides()` 整份保存）时 MUST 保留既有 `writablePaths` 不丢失，且 `participant create`（`independent.rs`）应用预设时 MUST 同步保留预设默认 `writablePaths`；编辑后通过既有重建实例语义生效。执行期在 Rust 统一工具调用入口（同时覆盖内置网关成员与外部 Codex/ACP 工具桥）落盘前 MUST 对目标路径或最近已存在祖先目录进行 `canonicalize` 物理路径校验，拦截任何不在白名单内、路径穿越或通过符号链接/Junction 逃逸出工作区与白名单的写入，返回可归因错误且不修改磁盘任何字节。
+
+#### Scenario: 写路径白名单放行合法工件目录、跨编辑保留并硬拦截业务源码与路径逃逸
+
+- **WHEN** 群成员覆盖层设置 `writablePaths: ["openspec/**", "Docs/**", "docs/**", "*.md"]` 后，先在 Web 编辑该成员的同伴备注并保存，再分别调用 `write_file` / `edit_file` 尝试写入：① `openspec/changes/demo/proposal.md`；② `src/main.rs`；③ `openspec/../../src/main.rs`；④ 指向工作区外或 `src/` 的符号链接路径；另测显式 `writablePaths: []` 尝试写入 `README.md`
+- **THEN** 修改其他字段保存后 `writablePaths` 原样保留；① 成功写入；②③④ 与显式空列表均在落盘前被 Rust 工具层硬拦截并返回 `writable_paths_denied` 错误，对应目标文件零修改；保存包含绝对路径或 `..` 的 `writablePaths` 规则时被保存接口直接拒绝。
+

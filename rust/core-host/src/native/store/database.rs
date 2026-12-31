@@ -164,6 +164,13 @@ CREATE TABLE IF NOT EXISTS group_workspaces (
     )? {
         tx.execute_batch("ALTER TABLE work_cleanup_pending ADD COLUMN end_reason TEXT")?;
     }
+    if !tx.query_row(
+        "SELECT EXISTS(SELECT 1 FROM pragma_table_info('sessions') WHERE name='workspace_isolation_enabled')",
+        [], |r| r.get::<_, bool>(0),
+    )? {
+        tx.execute_batch("ALTER TABLE sessions ADD COLUMN workspace_isolation_enabled
+            INTEGER NOT NULL DEFAULT 0 CHECK(workspace_isolation_enabled IN (0,1))")?;
+    }
     tx.execute_batch("CREATE TABLE IF NOT EXISTS audio_versions(
       owner TEXT NOT NULL, anchor TEXT NOT NULL, version TEXT NOT NULL, info TEXT NOT NULL,
       wav BLOB NOT NULL, PRIMARY KEY(owner,anchor,version))")?;

@@ -455,4 +455,105 @@ describe('群设置隔离工作区块：查看状态与安全回收', () => {
     expect(alert.textContent).toContain('读取失败');
     expect(screen.queryByTestId('workspace-status')).toBeNull();
   });
+
+  it('统筹群开关：桌面端可勾选发送 workspaceIsolationEnabled，移动端只读禁用', async () => {
+    const created = fakeClient(() => ({}));
+    const onReload = vi.fn().mockResolvedValue(undefined);
+    const { update } = renderGroup({
+      members: members(),
+      client: created.client,
+      onReload,
+      group: { workspace: 'C:\\repo', workspaceIsolationEnabled: false },
+    });
+    fireEvent.click(screen.getByTestId('group-settings'));
+    const toggle = screen.getByTestId<HTMLInputElement>('workspace-isolation-toggle');
+    expect(toggle.checked).toBe(false);
+    expect(toggle.disabled).toBe(false);
+    fireEvent.click(toggle);
+    await waitFor(() =>
+      expect(created.request).toHaveBeenCalledWith('group.update', {
+        groupId: 'g-1',
+        workspaceIsolationEnabled: true,
+      }),
+    );
+    await waitFor(() => expect(onReload).toHaveBeenCalledOnce());
+
+    // Mobile remote view keeps the toggle strictly disabled.
+    update({ remote: true, group: { ...groupOf(members()), workspace: 'C:\\repo', workspaceIsolationEnabled: true } });
+    const mobileToggle = screen.getByTestId<HTMLInputElement>('workspace-isolation-toggle');
+    expect(mobileToggle.checked).toBe(true);
+    expect(mobileToggle.disabled).toBe(true);
+  });
+
+  it('成员写路径白名单展示与编辑：改 peerNotes 时绝不丢失 writablePaths，移动端只读且保留白名单', async () => {
+    const created = fakeClient(() => ({ configRevision: 'rev-2' }));
+    const onReload = vi.fn().mockResolvedValue(undefined);
+    const planner: GroupMemberSummary = {
+      ...member('p', '规划员'),
+      overrides: {
+        peerNotes: '原备注',
+        writablePaths: ['openspec/**', 'Docs/**', '*.md'],
+      },
+    };
+    const list = [member('a', '群主'), planner];
+    const { update } = renderGroup({
+      members: list,
+      client: created.client,
+      onReload,
+      group: { workspace: 'C:\\repo', workspaceIsolationEnabled: true },
+    });
+    expect(screen.getByTestId('member-writable-paths-p').textContent).toContain('openspec/**, Docs/**, *.md');
+    fireEvent.click(screen.getByTestId('member-edit-p'));
+    fireEvent.change(screen.getByTestId('peer-notes-p'), { target: { value: '新备注' } });
+    fireEvent.click(screen.getByTestId('member-save-p'));
+    await waitFor(() =>
+      expect(created.request).toHaveBeenCalledWith(
+        'group.member.update',
+        expect.objectContaining({
+          groupId: 'g-1',
+          memberId: 'p',
+          overrides: expect.objectContaining({
+            peerNotes: '新备注',
+            writablePaths: ['openspec/**', 'Docs/**', '*.md'],
+          }),
+        }),
+      ),
+    );
+
+    // Desktop edits writablePaths explicitly (including empty [] for read-only).
+    fireEvent.change(screen.getByTestId('writable-paths-p'), { target: { value: '' } });
+    fireEvent.click(screen.getByTestId('member-save-p'));
+    await waitFor(() =>
+      expect(created.request).toHaveBeenCalledWith(
+        'group.member.update',
+        expect.objectContaining({
+          groupId: 'g-1',
+          memberId: 'p',
+          overrides: expect.objectContaining({ writablePaths: [] }),
+        }),
+      ),
+    );
+
+    // Mobile remote disables writablePaths editing controls while preserving original writablePaths on save.
+    created.request.mockClear();
+    update({ remote: true, group: { ...groupOf(list), workspace: 'C:\\repo', workspaceIsolationEnabled: true } });
+    expect(screen.getByTestId<HTMLInputElement>('writable-paths-enabled-p').disabled).toBe(true);
+    expect(screen.getByTestId<HTMLInputElement>('writable-paths-p').disabled).toBe(true);
+    expect(screen.getByTestId('writable-paths-remote-note-p').textContent).toContain('仅电脑端可修改');
+    fireEvent.change(screen.getByTestId('peer-notes-p'), { target: { value: '移动端备注' } });
+    fireEvent.click(screen.getByTestId('member-save-p'));
+    await waitFor(() =>
+      expect(created.request).toHaveBeenCalledWith(
+        'group.member.update',
+        expect.objectContaining({
+          groupId: 'g-1',
+          memberId: 'p',
+          overrides: expect.objectContaining({
+            peerNotes: '移动端备注',
+            writablePaths: ['openspec/**', 'Docs/**', '*.md'],
+          }),
+        }),
+      ),
+    );
+  });
 });

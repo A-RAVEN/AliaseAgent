@@ -408,6 +408,7 @@ describe('群聊协议形状', () => {
       'group.setWorkspace',
       'group.workspaceDirectories',
       'group.workspace.status',
+      'group.workspace.merge',
       'group.workspace.reclaim',
       'group.work.list',
       'group.work.get',

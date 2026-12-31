@@ -26,10 +26,16 @@ pub(super) mod workspace_isolation;
 pub(crate) use sessions::{archive_ready, archive_write, archived_at, create_in, group_view};
 pub(crate) use templates::{caller_summary, effective_peer_notes, role_presets};
 pub(crate) use workspace_isolation::{
+    check_writable_path,
+    merge_into_source as merge_group_workspace,
+    parent_source_root as group_parent_source_root,
     reclaim as reclaim_group_workspace,
+    record_for as group_workspace_record,
     redact_mobile_value as redact_mobile_workspace_isolation,
     require_not_reclaimed as require_workspace_not_reclaimed,
+    resolve_source_root as resolve_git_source_root,
     status as group_workspace_status,
+    validate_writable_paths,
 };
 
 pub use database::open;

@@ -84,12 +84,21 @@ pub(super) struct OpenArgs {
     pub common_notes: Option<String>,
     pub group_fragments: Vec<FragmentSpec>,
     pub load_workspace_instructions: bool,
+    pub allow_worktree_children: bool,
+    pub member_writable_paths: Vec<(String, Vec<String>)>,
     pub auto_start_background: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct WorkspaceStatusArgs {
     pub group: String,
+    pub auto_start_background: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) struct WorkspaceMergeArgs {
+    pub group: String,
+    pub message: Option<String>,
     pub auto_start_background: bool,
 }
 
@@ -309,6 +318,8 @@ pub(super) fn parse_open_args(args: &[String]) -> Result<OpenArgs> {
     let mut common_notes = None;
     let mut group_fragments = Vec::new();
     let mut no_workspace_instructions = false;
+    let mut allow_worktree_children = false;
+    let mut member_writable_paths: Vec<(String, Vec<String>)> = Vec::new();
     let mut auto_start_background = false;
     let mut i = 0;
     while i < args.len() {
@@ -327,6 +338,14 @@ pub(super) fn parse_open_args(args: &[String]) -> Result<OpenArgs> {
                 return Err(Error::Input("重复选项 --no-workspace-instructions".into()));
             }
             no_workspace_instructions = true;
+            i += 1;
+            continue;
+        }
+        if key == "--allow-worktree-children" {
+            if allow_worktree_children {
+                return Err(Error::Input("重复选项 --allow-worktree-children".into()));
+            }
+            allow_worktree_children = true;
             i += 1;
             continue;
         }
@@ -395,6 +414,41 @@ pub(super) fn parse_open_args(args: &[String]) -> Result<OpenArgs> {
                 val,
                 "--group-fragment",
             )?),
+            "--member-writable-paths" => {
+                let (member_name, raw_list) = val.split_once(':').ok_or_else(|| {
+                    Error::Input(
+                        "--member-writable-paths 需要 <成员名>:<模式1,模式2> 格式（留空模式列表如 成员名: 表示零可写路径）"
+                            .into(),
+                    )
+                })?;
+                let member_name = member_name.trim();
+                if member_name.is_empty() {
+                    return Err(Error::Input("--member-writable-paths 的成员名不能为空".into()));
+                }
+                let patterns = if raw_list.trim().is_empty() {
+                    Vec::new()
+                } else {
+                    let mut list = Vec::new();
+                    for part in raw_list.split(',') {
+                        let p = part.trim();
+                        if p.is_empty() {
+                            return Err(Error::Input(
+                                "--member-writable-paths 不能包含空的路径模式项".into(),
+                            ));
+                        }
+                        if !list.iter().any(|existing: &String| existing == p) {
+                            list.push(p.to_owned());
+                        }
+                    }
+                    list
+                };
+                if member_writable_paths.iter().any(|(n, _)| n == member_name) {
+                    return Err(Error::Input(format!(
+                        "重复为成员 \"{member_name}\" 指定 --member-writable-paths"
+                    )));
+                }
+                member_writable_paths.push((member_name.to_owned(), patterns));
+            }
             _ => return Err(Error::Input(format!("未知选项：{key}"))),
         }
         i += 2;
@@ -405,20 +459,77 @@ pub(super) fn parse_open_args(args: &[String]) -> Result<OpenArgs> {
     if isolate.is_some() && workspace.is_none() {
         return Err(Error::Input("--isolate git-worktree 必须同时提供 --workspace <源仓库目录>".into()));
     }
+    if allow_worktree_children && workspace.is_none() {
+        return Err(Error::Input("--allow-worktree-children 必须同时提供 --workspace <源仓库目录>".into()));
+    }
+    let owner = owner
+        .ok_or_else(|| Error::Input("dev-group open 需要 --owner <名称>:<模板>[:<角色预设>]".into()))?;
+    for (target_name, _) in &member_writable_paths {
+        let matched = owner.name == *target_name || members.iter().any(|m| m.name == *target_name);
+        if !matched {
+            return Err(Error::Input(format!(
+                "--member-writable-paths 指定的成员 \"{target_name}\" 不在 --owner 或 --member 列表中"
+            )));
+        }
+    }
     Ok(OpenArgs {
         title: title.ok_or_else(|| Error::Input("dev-group open 需要 --title".into()))?,
         workspace,
         isolate,
         base_ref,
         branch,
-        owner: owner
-            .ok_or_else(|| Error::Input("dev-group open 需要 --owner <名称>:<模板>[:<角色预设>]".into()))?,
+        owner,
         members,
         caller_id: caller_id.or_else(|| env::var("ALIASAGENT_CALLER").ok().filter(|s| !s.trim().is_empty())),
         client_request_id: client_request_id.unwrap_or_else(|| Uuid::new_v4().to_string()),
         common_notes,
         group_fragments,
         load_workspace_instructions: !no_workspace_instructions,
+        allow_worktree_children,
+        member_writable_paths,
+        auto_start_background,
+    })
+}
+
+pub(super) fn parse_workspace_merge_args(args: &[String]) -> Result<WorkspaceMergeArgs> {
+    let mut group = None;
+    let mut message = None;
+    let mut auto_start_background = false;
+    let mut i = 0;
+    while i < args.len() {
+        let key = args[i].as_str();
+        if key == "--auto-start-background" {
+            if auto_start_background {
+                return Err(Error::Input("重复选项 --auto-start-background".into()));
+            }
+            auto_start_background = true;
+            i += 1;
+            continue;
+        }
+        let val = args
+            .get(i + 1)
+            .ok_or_else(|| Error::Input(format!("选项 {key} 缺少参数")))?;
+        if val.trim().is_empty() {
+            return Err(Error::Input(format!("选项 {key} 参数不能为空")));
+        }
+        match key {
+            "--group" => {
+                if group.replace(val.clone()).is_some() {
+                    return Err(Error::Input("重复选项 --group".into()));
+                }
+            }
+            "--message" => {
+                if message.replace(val.clone()).is_some() {
+                    return Err(Error::Input("重复选项 --message".into()));
+                }
+            }
+            _ => return Err(Error::Input(format!("未知选项：{key}"))),
+        }
+        i += 2;
+    }
+    Ok(WorkspaceMergeArgs {
+        group: group.ok_or_else(|| Error::Input("dev-group workspace-merge 需要 --group <groupId>".into()))?,
+        message,
         auto_start_background,
     })
 }
@@ -1295,6 +1406,9 @@ pub(super) fn resolve_preset_overrides(
     if let Some(prompt) = preset["systemPrompt"].as_str().map(str::trim).filter(|s| !s.is_empty()) {
         overrides["systemPromptAppend"] = json!(prompt);
     }
+    if preset["writablePaths"].is_array() {
+        overrides["writablePaths"] = preset["writablePaths"].clone();
+    }
     let hint = if matches!(provider_kind.as_str(), "codex" | "antigravity") && !omitted_tools.is_empty() {
         Some(EXTERNAL_PRESET_BRIDGE_HINT.to_owned())
     } else {
@@ -1380,6 +1494,9 @@ pub(super) fn build_create_params_with_presets(args: &OpenArgs, applied: &[Appli
     if !args.load_workspace_instructions {
         params["loadWorkspaceInstructions"] = json!(false);
     }
+    if args.allow_worktree_children {
+        params["workspaceIsolationEnabled"] = json!(true);
+    }
     if !args.members.is_empty() {
         params["members"] = json!(
             args.members
@@ -1396,6 +1513,21 @@ pub(super) fn build_create_params_with_presets(args: &OpenArgs, applied: &[Appli
                     member["overrides"] = preset.overrides.clone();
                 }
             }
+        }
+    }
+    for (member_name, patterns) in &args.member_writable_paths {
+        if args.owner.name == *member_name {
+            if !params["owner"]["overrides"].is_object() {
+                params["owner"]["overrides"] = json!({});
+            }
+            params["owner"]["overrides"]["writablePaths"] = json!(patterns);
+        } else if let Some(index) = args.members.iter().position(|m| m.name == *member_name)
+            && let Some(member) = params["members"].get_mut(index)
+        {
+            if !member["overrides"].is_object() {
+                member["overrides"] = json!({});
+            }
+            member["overrides"]["writablePaths"] = json!(patterns);
         }
     }
     params
@@ -2618,6 +2750,18 @@ pub(super) async fn run_workspace_status(
     .await
 }
 
+pub(super) async fn run_workspace_merge(
+    endpoint: &Endpoint,
+    args: WorkspaceMergeArgs,
+) -> Result<Value> {
+    ensure_background_ready(endpoint, args.auto_start_background).await?;
+    let mut payload = json!({"groupId": args.group});
+    if let Some(msg) = args.message {
+        payload["commitMessage"] = json!(msg);
+    }
+    call(endpoint, "group.workspace.merge", &payload, false).await
+}
+
 pub(super) async fn run_workspace_reclaim(
     endpoint: &Endpoint,
     args: WorkspaceReclaimArgs,
@@ -2689,6 +2833,12 @@ pub(super) async fn execute(endpoint: &Endpoint, args: &[String]) -> Result<u8> 
             println!("{value}");
             Ok(0)
         }
+        "workspace-merge" => {
+            let parsed = parse_workspace_merge_args(rest)?;
+            let value = run_workspace_merge(endpoint, parsed).await?;
+            println!("{value}");
+            Ok(0)
+        }
         "workspace-reclaim" => {
             let parsed = parse_workspace_reclaim_args(rest)?;
             let value = run_workspace_reclaim(endpoint, parsed).await?;
@@ -2696,7 +2846,7 @@ pub(super) async fn execute(endpoint: &Endpoint, args: &[String]) -> Result<u8> 
             Ok(0)
         }
         _ => Err(Error::Input(
-            "dev-group open | list | delegate-wait | wait | status | summary | resume | workspace-status | workspace-reclaim。详见 --help。"
+            "dev-group open | list | delegate-wait | wait | status | summary | resume | workspace-status | workspace-merge | workspace-reclaim。详见 --help。"
                 .into(),
         )),
     }

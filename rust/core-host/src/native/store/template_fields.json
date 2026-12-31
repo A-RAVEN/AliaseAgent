@@ -200,6 +200,18 @@
           "summary": "处理提议、验收或取消原执行的委托"
         },
         {
+          "name": "group_workspace_status",
+          "summary": "只读查看获授权隔离子群的分支与脏树状态"
+        },
+        {
+          "name": "group_workspace_merge",
+          "summary": "受控合并空闲干净的隔离子群分支回主仓（默认关闭）"
+        },
+        {
+          "name": "group_workspace_reclaim",
+          "summary": "安全回收空闲干净的隔离子群工作区目录（默认关闭）"
+        },
+        {
           "name": "spawn_subagent",
           "summary": "将任务委派给子 agent"
         },

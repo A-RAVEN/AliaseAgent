@@ -71,6 +71,7 @@ pub(super) struct Config {
     pub effort: String,
     pub window: i64,
     pub names: Vec<String>,
+    pub writable_paths: Option<Vec<String>>,
     pub members: Vec<group::Member>,
     pub child: bool,
     pub parallel_max: usize,
@@ -514,6 +515,7 @@ impl Config {
             l4.into_iter()
                 .map(|text| prompt_layers::Part::loaded(prompt_layers::L4, prompt_layers::RUNTIME, text)),
         );
+        let writable_paths = store::validate_writable_paths(&overrides["writablePaths"])?;
         let layers = prompt_layers::assemble(&parts);
         let system = layers.sections.join("\n\n");
         Ok(Self {
@@ -530,6 +532,7 @@ impl Config {
             effort,
             window,
             names,
+            writable_paths,
             members,
             child,
             parallel_max: global["tool"]["parallel_max"].as_u64().unwrap_or(0) as usize,
@@ -1764,6 +1767,9 @@ async fn dispatch(turn: &Turn, cfg: &Config, call: &Value) -> RpcResult {
             | "group_external_send"
             | "group_external_read"
             | "group_external_decide"
+            | "group_workspace_status"
+            | "group_workspace_merge"
+            | "group_workspace_reclaim"
     ) {
         return cross::tool(turn, call).await;
     }
@@ -1799,6 +1805,14 @@ async fn dispatch(turn: &Turn, cfg: &Config, call: &Value) -> RpcResult {
     }
     if name == "generate_image" {
         template["_requestId"] = json!(turn.lease["requestId"].as_str().unwrap_or(&turn.run_id));
+    }
+    if matches!(name, "write_file" | "edit_file")
+        && let Some(patterns) = cfg.writable_paths.as_deref()
+    {
+        let target_path = call["input"]["path"].as_str().unwrap_or("");
+        if let Err(reason) = store::check_writable_path(&cfg.workspace, target_path, patterns) {
+            return Ok(json!({"ok": false, "error": reason}));
+        }
     }
     let id = required(call, "id")?;
     if READ_ONLY.contains(&name) {

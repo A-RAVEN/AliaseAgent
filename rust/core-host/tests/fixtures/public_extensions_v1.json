@@ -184,6 +184,7 @@
     "after": true,
     "methods": [
       "group.workspace.status",
+      "group.workspace.merge",
       "group.workspace.reclaim"
     ]
   }

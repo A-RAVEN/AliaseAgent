@@ -862,3 +862,60 @@ pub async fn handle(core: &Core, method: &str, params: &Value) -> Option<RpcResu
 pub(super) fn context_detail(core: &Core, params: &Value, allow_removed: bool) -> RpcResult {
     ledger::detail(core, params, allow_removed)
 }
+
+#[cfg(test)]
+pub(crate) fn test_member_tool_names(
+    core: &Core,
+    sid: &str,
+    mid: &str,
+) -> Result<Vec<String>, RpcError> {
+    Ok(model::Config::load(core, sid, Some(mid))?.names)
+}
+
+#[cfg(test)]
+pub(crate) async fn test_member_tool_call(
+    core: &Core,
+    sid: &str,
+    mid: &str,
+    call: &Value,
+) -> RpcResult {
+    let scope = format!("scope-{}", new_id());
+    let rev = {
+        let conn = db(core)?;
+        group::roster(&conn, sid)?
+            .into_iter()
+            .find(|m| m.id == mid)
+            .map(|m| m.revision)
+            .unwrap_or_default()
+    };
+    let mut turn = Turn::begin(
+        core,
+        sid,
+        json!({"memberId": mid, "configRevision": rev, "clientSendId": "test-send-1", "stepId": "test-step-1", "requestId": scope}),
+    )?;
+    let work_id = format!("W-{}", new_id());
+    let exec_id = format!("E-{}", new_id());
+    {
+        let db = db(core)?;
+        db.execute(
+            "INSERT INTO group_work(id,sid,title,publisher,state,runner,execution,updated)
+             VALUES(?1,?2,'test',?3,'active',?3,?4,?5)",
+            params![work_id, sid, mid, exec_id, now_ms()],
+        )?;
+        db.execute(
+            "INSERT INTO work_grants(execution,work,member,scope,step,claim_seq,started_at)
+             VALUES(?1,?2,?3,?4,'test-step-1',1,?5)",
+            params![exec_id, work_id, mid, scope, now_ms()],
+        )?;
+    }
+    turn.work_execution = Some(exec_id.clone());
+    let cfg = model::Config::load(core, sid, Some(mid))?;
+    let res = model::tool(&turn, &cfg, call).await;
+    if let Ok(db) = db(core) {
+        let _ = db.execute("UPDATE work_grants SET live=0 WHERE execution=?", [&exec_id]);
+        let _ = db.execute("UPDATE group_work SET state='done' WHERE id=?", [&work_id]);
+    }
+    turn.finish();
+    core.set_busy(sid, false);
+    res
+}

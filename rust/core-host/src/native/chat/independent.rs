@@ -357,6 +357,11 @@ fn prepare_member(
         } else {
             overrides["systemPromptAppend"] = json!(prompt);
         }
+        if overrides.get("writablePaths").is_none()
+            && preset["writablePaths"].is_array()
+        {
+            overrides["writablePaths"] = preset["writablePaths"].clone();
+        }
         applied = Some(json!({"member": name, "preset": preset_name, "tools": narrowed}));
     }
     let mut member = json!({"name": name, "templateName": template});

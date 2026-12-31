@@ -740,6 +740,466 @@ pub(crate) fn reclaim(core: &Core, p: &Value, mobile: bool) -> RpcResult {
     Ok(out)
 }
 
+fn strip_unc_prefix(p: PathBuf) -> PathBuf {
+    #[cfg(windows)]
+    {
+        let s = p.to_string_lossy();
+        if let Some(rest) = s.strip_prefix(r"\\?\") {
+            return PathBuf::from(rest);
+        }
+    }
+    p
+}
+
+fn is_valid_glob_pattern(pattern: &str) -> bool {
+    if pattern.is_empty() || pattern.contains('\0') {
+        return false;
+    }
+    let mut in_bracket = false;
+    for ch in pattern.chars() {
+        if ch == '[' {
+            if in_bracket {
+                return false;
+            }
+            in_bracket = true;
+        } else if ch == ']' {
+            if !in_bracket {
+                return false;
+            }
+            in_bracket = false;
+        }
+    }
+    !in_bracket
+}
+
+/// Validates and normalizes member `overrides.writablePaths`.
+/// - `null` => `Ok(None)` (unrestricted)
+/// - `[]` => `Ok(Some(vec![]))` (explicit read-only / zero writable paths)
+/// - non-empty array => relative glob/prefix patterns using `/` separators.
+pub(crate) fn validate_writable_paths(v: &Value) -> Result<Option<Vec<String>>, RpcError> {
+    if v.is_null() {
+        return Ok(None);
+    }
+    let arr = v
+        .as_array()
+        .ok_or_else(|| invalid("writablePaths 必须是字符串数组或 null"))?;
+    let mut out = Vec::with_capacity(arr.len());
+    for (idx, item) in arr.iter().enumerate() {
+        let raw = item
+            .as_str()
+            .ok_or_else(|| invalid(format!("writablePaths[{idx}] 必须是字符串")))?
+            .trim();
+        if raw.is_empty() {
+            return Err(invalid(format!("writablePaths[{idx}] 不能为空字符串")));
+        }
+        if raw.contains('\0') {
+            return Err(invalid(format!("writablePaths[{idx}] 包含非法空字符")));
+        }
+        // Reject absolute paths (POSIX `/`, Windows `\` or `X:` drive prefix).
+        let bytes = raw.as_bytes();
+        let has_drive = bytes.len() >= 2 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':';
+        if has_drive || raw.starts_with('/') || raw.starts_with('\\') || Path::new(raw).is_absolute() {
+            return Err(invalid(format!(
+                "writablePaths[{idx}] 禁止绝对路径：\"{raw}\""
+            )));
+        }
+        let normalized = raw.replace('\\', "/");
+        let normalized = normalized.trim_end_matches('/').to_owned();
+        if normalized.is_empty() {
+            return Err(invalid(format!("writablePaths[{idx}] 不能为空路径")));
+        }
+        for seg in normalized.split('/') {
+            if seg.is_empty() || seg == "." || seg == ".." {
+                return Err(invalid(format!(
+                    "writablePaths[{idx}] 包含非法路径段（禁止 ..、. 或空段）：\"{raw}\""
+                )));
+            }
+        }
+        if !is_valid_glob_pattern(&normalized) {
+            return Err(invalid(format!(
+                "writablePaths[{idx}] 包含非法通配模式：\"{raw}\""
+            )));
+        }
+        if !out.contains(&normalized) {
+            out.push(normalized);
+        }
+    }
+    Ok(Some(out))
+}
+
+fn seg_match(pat: &str, text: &str) -> bool {
+    let p: Vec<char> = pat.chars().collect();
+    let t: Vec<char> = text.chars().collect();
+    let eq = |a: char, b: char| -> bool {
+        #[cfg(windows)]
+        {
+            a.to_ascii_lowercase() == b.to_ascii_lowercase()
+        }
+        #[cfg(not(windows))]
+        {
+            a == b
+        }
+    };
+    let (mut pi, mut ti) = (0usize, 0usize);
+    let mut star_pi: Option<usize> = None;
+    let mut star_ti: usize = 0;
+    while ti < t.len() {
+        if pi < p.len() && (p[pi] == '?' || eq(p[pi], t[ti])) {
+            pi += 1;
+            ti += 1;
+        } else if pi < p.len() && p[pi] == '*' {
+            star_pi = Some(pi);
+            pi += 1;
+            star_ti = ti;
+        } else if let Some(sp) = star_pi {
+            pi = sp + 1;
+            star_ti += 1;
+            ti = star_ti;
+        } else {
+            return false;
+        }
+    }
+    while pi < p.len() && p[pi] == '*' {
+        pi += 1;
+    }
+    pi == p.len()
+}
+
+fn glob_segments_match(pats: &[&str], segs: &[&str]) -> bool {
+    let (m, n) = (pats.len(), segs.len());
+    let mut dp = vec![vec![false; n + 1]; m + 1];
+    dp[0][0] = true;
+    for i in 1..=m {
+        if pats[i - 1] == "**" {
+            dp[i][0] = dp[i - 1][0];
+        }
+        for j in 1..=n {
+            if pats[i - 1] == "**" {
+                dp[i][j] = dp[i - 1][j] || dp[i][j - 1];
+            } else if seg_match(pats[i - 1], segs[j - 1]) {
+                dp[i][j] = dp[i - 1][j - 1];
+            }
+        }
+    }
+    dp[m][n]
+}
+
+fn matches_writable_pattern(rel: &str, pattern: &str) -> bool {
+    let pats: Vec<&str> = pattern.split('/').collect();
+    let segs: Vec<&str> = rel.split('/').collect();
+    if glob_segments_match(&pats, &segs) {
+        return true;
+    }
+    // Also treat a plain directory prefix without wildcards (e.g. "Docs") as matching files under it.
+    if !pattern.contains('*') && !pattern.contains('?') && segs.len() > pats.len() {
+        return glob_segments_match(&pats, &segs[..pats.len()]);
+    }
+    false
+}
+
+/// Physical write-allowlist guard executed before `write_file` / `edit_file` touch disk.
+/// Resolves existing prefixes/symlinks via `canonicalize` to block `..` and symlink/Junction escape.
+pub(crate) fn check_writable_path(
+    workspace: &Path,
+    target: &str,
+    patterns: &[String],
+) -> Result<(), String> {
+    let trimmed = target.trim();
+    if trimmed.is_empty() || trimmed.contains('\0') {
+        return Err("writable_paths_denied: 目标路径不能为空或包含非法字符".to_owned());
+    }
+    let canonical_ws = strip_unc_prefix(
+        std::fs::canonicalize(workspace)
+            .map_err(|e| format!("writable_paths_denied: 无法规范化工作区路径：{e}"))?,
+    );
+    let target_path = Path::new(trimmed);
+    let mut current = if target_path.is_absolute() {
+        PathBuf::new()
+    } else {
+        canonical_ws.clone()
+    };
+    for comp in target_path.components() {
+        match comp {
+            Component::Prefix(p) => current.push(p.as_os_str()),
+            Component::RootDir => current.push(comp.as_os_str()),
+            Component::CurDir => {}
+            Component::ParentDir => {
+                if !current.pop() {
+                    return Err(format!(
+                        "writable_paths_denied: 路径 \"{trimmed}\" 试图越出工作区根目录"
+                    ));
+                }
+            }
+            Component::Normal(seg) => {
+                current.push(seg);
+                if std::fs::symlink_metadata(&current).is_ok() {
+                    current = strip_unc_prefix(std::fs::canonicalize(&current).map_err(|_| {
+                        format!(
+                            "writable_paths_denied: 路径 \"{trimmed}\" 包含不可解析的符号链接"
+                        )
+                    })?);
+                }
+            }
+        }
+    }
+    let rel_path = {
+        #[cfg(windows)]
+        {
+            let ws_str = canonical_ws.to_string_lossy().to_string();
+            let cur_str = current.to_string_lossy().to_string();
+            let ws_low = ws_str.to_ascii_lowercase();
+            let cur_low = cur_str.to_ascii_lowercase();
+            if cur_low == ws_low {
+                return Err(format!(
+                    "writable_paths_denied: 路径 \"{trimmed}\" 指向工作区根目录本身"
+                ));
+            }
+            let prefix = if ws_low.ends_with('\\') || ws_low.ends_with('/') {
+                ws_low
+            } else {
+                format!("{ws_low}\\")
+            };
+            if !cur_low.starts_with(&prefix) {
+                return Err(format!(
+                    "writable_paths_denied: 路径 \"{trimmed}\" 解析后越出工作区根目录"
+                ));
+            }
+            cur_str[prefix.len()..].replace('\\', "/")
+        }
+        #[cfg(not(windows))]
+        {
+            let rel = current.strip_prefix(&canonical_ws).map_err(|_| {
+                format!("writable_paths_denied: 路径 \"{trimmed}\" 解析后越出工作区根目录")
+            })?;
+            let s = rel.to_string_lossy().replace('\\', "/");
+            if s.is_empty() {
+                return Err(format!(
+                    "writable_paths_denied: 路径 \"{trimmed}\" 指向工作区根目录本身"
+                ));
+            }
+            s
+        }
+    };
+
+    if patterns.iter().any(|pat| matches_writable_pattern(&rel_path, pat)) {
+        return Ok(());
+    }
+    let allowed = if patterns.is_empty() {
+        "无（只读）".to_owned()
+    } else {
+        patterns.join(", ")
+    };
+    Err(format!(
+        "writable_paths_denied: 路径 \"{rel_path}\" 不在允许写入的白名单内（允许范围：{allowed}）"
+    ))
+}
+
+fn source_merge_gate(source_root: &str) -> std::sync::Arc<std::sync::Mutex<()>> {
+    use std::collections::HashMap;
+    use std::sync::{Arc, Mutex, OnceLock, Weak};
+    static GATES: OnceLock<Mutex<HashMap<String, Weak<Mutex<()>>>>> = OnceLock::new();
+    let key = source_root.to_ascii_lowercase();
+    let mut map = GATES.get_or_init(Default::default).lock().unwrap();
+    map.retain(|_, v| v.strong_count() > 0);
+    if let Some(g) = map.get(&key).and_then(|w| w.upgrade()) {
+        return g;
+    }
+    let gate = Arc::new(Mutex::new(()));
+    map.insert(key, Arc::downgrade(&gate));
+    gate
+}
+
+/// Controlled merge of an active `git_worktree` child group's branch back into its
+/// `source_root` (`git merge --no-ff`). Never auto-resolves conflicts: aborts cleanly
+/// on conflict and returns `conflictFiles`.
+pub(crate) fn merge_into_source(core: &Core, p: &Value, mobile: bool) -> RpcResult {
+    if mobile {
+        return Err(RpcError::new(-32601, "Method not found"));
+    }
+    let id = text(p, "groupId")?;
+    let commit_message = optional(p, "commitMessage")?
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_owned);
+
+    // Phase 1: check active worktree record and hold child idle guard.
+    let (rec, _idle_guard) = {
+        let db = core.db.lock().map_err(|_| internal("数据库锁不可用"))?;
+        let session = sessions::get(&db, id)?;
+        if session["kind"] != "group" {
+            return Err(invalid(format!("group_not_found: {id} 不是组会话")));
+        }
+        let rec = record_for(&db, id)?.ok_or_else(|| {
+            invalid(format!(
+                "workspace_not_isolated: 群 \"{id}\" 未绑定隔离工作区"
+            ))
+        })?;
+        if rec.state != "active" || rec.mode != "git_worktree" {
+            return Err(invalid(format!(
+                "workspace_not_active: 群 \"{id}\" 的隔离工作区当前状态为 \"{}\"，无法合并",
+                rec.state
+            )));
+        }
+        if core.is_busy(id) {
+            return Err(invalid("busy: 目标子群正在运行，请等待结束后再合并"));
+        }
+        if !chat::running(id).is_empty() {
+            return Err(invalid("busy: 目标子群成员正在回答，请等待结束后再合并"));
+        }
+        let idle = chat::idle(id)?;
+        chat::archive_idle(id)?;
+        sessions::check_stopping(&db, id)?;
+        (rec, idle)
+    };
+
+    let branch = rec
+        .branch
+        .as_deref()
+        .filter(|s| !s.is_empty())
+        .ok_or_else(|| invalid("branch_missing: 该隔离工作区缺少分支记录"))?;
+    let wp = &rec.workspace_path;
+    if !Path::new(wp).is_dir() {
+        return Err(invalid(format!(
+            "worktree_missing: 目标子群工作区目录不存在：{wp}"
+        )));
+    }
+    if !Path::new(&rec.source_root).is_dir() {
+        return Err(invalid(format!(
+            "source_repo_missing: 源主仓目录不存在：{}",
+            rec.source_root
+        )));
+    }
+
+    // Serialize merges touching the same source repository.
+    let gate = source_merge_gate(&rec.source_root);
+    let _source_lock = gate.lock().map_err(|_| internal("主仓合并锁不可用"))?;
+
+    // Check child worktree is clean and on its recorded branch.
+    let child_porcelain = run_git(Some(wp), &["status", "--porcelain"])?;
+    if !child_porcelain.status.success() {
+        return Err(invalid("child_git_status_failed: 无法读取子群工作区 Git 状态"));
+    }
+    let child_dirty = parse_porcelain_files(&String::from_utf8_lossy(&child_porcelain.stdout));
+    if !child_dirty.is_empty() {
+        let preview = child_dirty.iter().take(10).cloned().collect::<Vec<_>>().join(", ");
+        return Err(invalid(format!(
+            "child_worktree_dirty: 子群工作区存在 {} 个未提交改动（{preview}），请先在子群分支提交后再合并",
+            child_dirty.len()
+        )));
+    }
+    let actual_branch = git_stdout(Some(wp), &["rev-parse", "--abbrev-ref", "HEAD"])?;
+    if actual_branch != branch {
+        return Err(invalid(format!(
+            "branch_mismatch: 子群实际检出分支 \"{actual_branch}\" 与登记分支 \"{branch}\" 不一致，已拒绝合并"
+        )));
+    }
+
+    // Check source main repo is clean.
+    let src_porcelain = run_git(Some(&rec.source_root), &["status", "--porcelain"])?;
+    if !src_porcelain.status.success() {
+        return Err(invalid("source_git_status_failed: 无法读取源主仓 Git 状态"));
+    }
+    let src_dirty = parse_porcelain_files(&String::from_utf8_lossy(&src_porcelain.stdout));
+    if !src_dirty.is_empty() {
+        let preview = src_dirty.iter().take(10).cloned().collect::<Vec<_>>().join(", ");
+        return Err(invalid(format!(
+            "source_repo_dirty: 源主仓存在 {} 个未提交改动（{preview}），请先提交或清理主仓工件后再合并",
+            src_dirty.len()
+        )));
+    }
+
+    // Idempotent check: if branch is already an ancestor of source HEAD, return alreadyMerged.
+    let already = run_git(
+        Some(&rec.source_root),
+        &["merge-base", "--is-ancestor", branch, "HEAD"],
+    )?;
+    if already.status.success() {
+        let head_sha = git_stdout(Some(&rec.source_root), &["rev-parse", "HEAD"]).unwrap_or_default();
+        return Ok(json!({
+            "groupId": id,
+            "merged": true,
+            "alreadyMerged": true,
+            "conflicted": false,
+            "mergeCommit": head_sha,
+            "branch": branch,
+            "sourceRoot": rec.source_root,
+            "diffStat": "",
+        }));
+    }
+
+    let msg = commit_message.unwrap_or_else(|| format!("merge: {branch}"));
+    let merge = run_git(
+        Some(&rec.source_root),
+        &["merge", "--no-ff", "-m", &msg, branch],
+    )?;
+    if merge.status.success() {
+        let merge_commit = git_stdout(Some(&rec.source_root), &["rev-parse", "HEAD"])?;
+        let diff_stat = run_git(Some(&rec.source_root), &["diff", "--stat", "HEAD~1..HEAD"])
+            .ok()
+            .filter(|o| o.status.success())
+            .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_owned())
+            .unwrap_or_default();
+        return Ok(json!({
+            "groupId": id,
+            "merged": true,
+            "alreadyMerged": false,
+            "conflicted": false,
+            "mergeCommit": merge_commit,
+            "branch": branch,
+            "sourceRoot": rec.source_root,
+            "diffStat": diff_stat,
+        }));
+    }
+
+    // Merge failed: inspect unmerged files and ALWAYS abort to keep source repo clean.
+    let conflict_files: Vec<String> = run_git(
+        Some(&rec.source_root),
+        &["diff", "--name-only", "--diff-filter=U"],
+    )
+    .ok()
+    .filter(|o| o.status.success())
+    .map(|o| {
+        String::from_utf8_lossy(&o.stdout)
+            .lines()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_owned)
+            .collect()
+    })
+    .unwrap_or_default();
+
+    let abort = run_git(Some(&rec.source_root), &["merge", "--abort"]);
+    let abort_ok = matches!(abort, Ok(ref o) if o.status.success());
+
+    let stdout_s = String::from_utf8_lossy(&merge.stdout);
+    let stderr_s = String::from_utf8_lossy(&merge.stderr);
+    if !conflict_files.is_empty()
+        || stdout_s.contains("CONFLICT")
+        || stderr_s.contains("CONFLICT")
+    {
+        if !abort_ok {
+            return Err(internal(format!(
+                "merge_abort_failed: 合并分支 \"{branch}\" 发生冲突且自动 `git merge --abort` 失败，请手动检查主仓 {}",
+                rec.source_root
+            )));
+        }
+        return Ok(json!({
+            "groupId": id,
+            "merged": false,
+            "alreadyMerged": false,
+            "conflicted": true,
+            "conflictFiles": conflict_files,
+            "branch": branch,
+            "sourceRoot": rec.source_root,
+        }));
+    }
+
+    Err(invalid(format!(
+        "merge_failed: 合并分支 \"{branch}\" 失败：{}",
+        stderr_s.trim()
+    )))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1136,5 +1596,666 @@ mod tests {
         );
         drop(core);
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn g1b_writable_paths_validation_glob_traversal_and_symlink_escape() {
+        assert_eq!(validate_writable_paths(&Value::Null).unwrap(), None);
+        assert_eq!(validate_writable_paths(&json!([])).unwrap(), Some(vec![]));
+        assert_eq!(
+            validate_writable_paths(&json!(["Docs\\**", "openspec/**", "*.md", "Docs/**"]))
+                .unwrap(),
+            Some(vec![
+                "Docs/**".to_owned(),
+                "openspec/**".to_owned(),
+                "*.md".to_owned()
+            ])
+        );
+        for bad in [
+            json!("Docs/**"),
+            json!([""]),
+            json!(["/etc/passwd"]),
+            json!(["C:\\Windows\\win.ini"]),
+            json!(["../outside.md"]),
+            json!(["Docs/../src/app.rs"]),
+            json!(["Docs/[unclosed"]),
+        ] {
+            assert!(
+                validate_writable_paths(&bad).is_err(),
+                "expected invalid writablePaths: {bad}"
+            );
+        }
+
+        let base = std::env::temp_dir().join(format!("aa-g1b-wp-{}", new_id()));
+        let ws = base.join("ws");
+        std::fs::create_dir_all(ws.join("Docs/sub")).unwrap();
+        std::fs::create_dir_all(ws.join("src")).unwrap();
+        std::fs::write(ws.join("src/app.rs"), "fn main() {}\n").unwrap();
+
+        let pats = vec![
+            "openspec/**".to_owned(),
+            "Docs/**".to_owned(),
+            "docs/**".to_owned(),
+            "*.md".to_owned(),
+        ];
+        assert!(check_writable_path(&ws, "Docs/spec.md", &pats).is_ok());
+        assert!(check_writable_path(&ws, "Docs/sub/deep.md", &pats).is_ok());
+        assert!(check_writable_path(&ws, "openspec/changes/x/tasks.md", &pats).is_ok());
+        assert!(check_writable_path(&ws, "README.md", &pats).is_ok());
+
+        for denied in [
+            "src/app.rs",
+            "src/notes.md",
+            "Docs/../src/app.rs",
+            "../escape.md",
+            "C:\\Windows\\win.ini",
+        ] {
+            let err = check_writable_path(&ws, denied, &pats).unwrap_err();
+            assert!(err.starts_with("writable_paths_denied:"), "{denied} => {err}");
+        }
+
+        // Explicit empty [] denies everything.
+        assert!(
+            check_writable_path(&ws, "README.md", &[])
+                .unwrap_err()
+                .starts_with("writable_paths_denied:")
+        );
+
+        // Symlink / Windows Junction escape: Docs\link -> ws\src must be blocked!
+        let link = ws.join("Docs").join("link");
+        let link_created = {
+            #[cfg(windows)]
+            {
+                let status = Command::new("cmd")
+                    .args([
+                        "/C",
+                        "mklink",
+                        "/J",
+                        link.to_str().unwrap(),
+                        ws.join("src").to_str().unwrap(),
+                    ])
+                    .output()
+                    .map(|o| o.status.success())
+                    .unwrap_or(false);
+                status
+            }
+            #[cfg(not(windows))]
+            {
+                std::os::unix::fs::symlink(ws.join("src"), &link).is_ok()
+            }
+        };
+        assert!(link_created, "junction/symlink setup failed");
+        let esc_err = check_writable_path(&ws, "Docs/link/app.rs", &pats).unwrap_err();
+        assert!(
+            esc_err.starts_with("writable_paths_denied:"),
+            "symlink/junction escape must be denied: {esc_err}"
+        );
+
+        // Cleanup junction safely before remove_dir_all
+        let _ = std::fs::remove_dir(&link);
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[tokio::test]
+    async fn g1b_coordinator_workflow_child_creation_auth_merge_conflict_and_reclaim() {
+        let base = std::env::temp_dir().join(format!("aa-g1b-coord-{}", new_id()));
+        let data_root = base.join("data");
+        let repo_dir = base.join("coord-repo");
+        let non_git = base.join("plain-dir");
+        std::fs::create_dir_all(&data_root).unwrap();
+        std::fs::create_dir_all(&non_git).unwrap();
+        init_temp_git_repo(&repo_dir);
+        std::fs::create_dir_all(repo_dir.join("Docs")).unwrap();
+        std::fs::create_dir_all(repo_dir.join("src")).unwrap();
+        std::fs::write(repo_dir.join("src/main.rs"), "fn main() {}\n").unwrap();
+        git_stdout(Some(repo_dir.to_str().unwrap()), &["add", "-A"]).unwrap();
+        git_stdout(
+            Some(repo_dir.to_str().unwrap()),
+            &["commit", "-m", "add src and Docs"],
+        )
+        .unwrap();
+
+        let core = fixture::core(&data_root);
+        let all_coord_tools = json!([
+            "read_file",
+            "write_file",
+            "edit_file",
+            "list_dir",
+            "glob_file",
+            "grep_file",
+            "find_symbol",
+            "get_current_time",
+            "read_spill",
+            "run_command",
+            "job_output",
+            "job_list",
+            "job_kill",
+            "group_create_child",
+            "group_external_send",
+            "group_external_read",
+            "group_external_decide",
+            "group_workspace_status",
+            "group_workspace_merge",
+            "group_workspace_reclaim"
+        ]);
+        std::fs::write(
+            &core.config,
+            serde_json::to_string_pretty(&json!({
+                "providers": {
+                    "gateway": {
+                        "api_key": "test-key",
+                        "base_url": "https://example.invalid/v1",
+                        "models": [{"id": "m1", "context_window": 32768}]
+                    }
+                },
+                "agent_types": {
+                    "coord_tmpl": {
+                        "provider": "gateway",
+                        "model": "m1",
+                        "tools": all_coord_tools,
+                        "tools_explicit": true,
+                        "max_context_tokens": 32768
+                    },
+                    "plain_default": {
+                        "provider": "gateway",
+                        "model": "m1",
+                        "tools": ["read_file", "write_file", "edit_file", "list_dir", "get_current_time", "glob_file", "grep_file", "read_image", "run_command", "read_spill", "spawn_subagent"],
+                        "max_context_tokens": 32768
+                    }
+                }
+            }))
+            .unwrap(),
+        )
+        .unwrap();
+        *core.config_guard.lock().unwrap() = None;
+
+        // Ordinary default templates must NOT auto-enable group_workspace_merge / reclaim.
+        let cfg_live = super::super::load_config(&core).unwrap();
+        let plain_resolved = super::super::resolved_tools(&cfg_live, &cfg_live["agent_types"]["plain_default"]);
+        let plain_tools = plain_resolved["tools"].as_array().unwrap();
+        assert!(!plain_tools.iter().any(|t| t == "group_workspace_merge"));
+        assert!(!plain_tools.iter().any(|t| t == "group_workspace_reclaim"));
+
+        // 1. Create coordinator group with default workspaceIsolationEnabled = false.
+        let coord = rpc::route(
+            &core,
+            1,
+            None,
+            "group.create",
+            &json!({
+                "title": "统筹群",
+                "workspace": repo_dir.to_str().unwrap(),
+                "clientRequestId": "g1b-coord-create-1",
+                "owner": {
+                    "name": "统筹群主",
+                    "templateName": "coord_tmpl",
+                    "overrides": {
+                        "toolsSubset": [
+                            "read_file", "list_dir", "glob_file", "grep_file",
+                            "group_create_child", "group_external_send", "group_external_read",
+                            "group_external_decide", "group_workspace_status",
+                            "group_workspace_merge", "group_workspace_reclaim"
+                        ]
+                    }
+                },
+                "members": [
+                    {
+                        "name": "规划员",
+                        "templateName": "coord_tmpl",
+                        "overrides": {
+                            "toolsSubset": ["read_file", "write_file", "edit_file", "list_dir"],
+                            "writablePaths": ["openspec/**", "Docs/**", "docs/**", "*.md"]
+                        }
+                    },
+                    {
+                        "name": "审查员",
+                        "templateName": "coord_tmpl",
+                        "overrides": {
+                            "toolsSubset": ["read_file", "list_dir", "group_external_read", "group_workspace_status"]
+                        }
+                    }
+                ]
+            }),
+        )
+        .await
+        .unwrap();
+        let coord_gid = coord["group"]["id"].as_str().unwrap().to_owned();
+        let owner_mid = coord["initialMemberIds"][0].as_str().unwrap().to_owned();
+        let planner_mid = coord["initialMemberIds"][1].as_str().unwrap().to_owned();
+        let reviewer_mid = coord["initialMemberIds"][2].as_str().unwrap().to_owned();
+        assert_eq!(coord["group"]["workspaceIsolationEnabled"], false);
+
+        // Mobile guards: reject workspaceIsolationEnabled, group.workspace.merge, and writablePaths edits.
+        assert_eq!(
+            rpc::check_mobile(
+                &core,
+                "phone",
+                "group.create",
+                &json!({"workspace": repo_dir.to_str().unwrap(), "workspaceIsolationEnabled": true, "owner": {"name": "A", "templateName": "coord_tmpl"}})
+            )
+            .unwrap_err()
+            .code,
+            -32602
+        );
+        assert_eq!(
+            rpc::check_mobile(
+                &core,
+                "phone",
+                "group.update",
+                &json!({"groupId": coord_gid, "workspaceIsolationEnabled": true})
+            )
+            .unwrap_err()
+            .code,
+            -32602
+        );
+        assert_eq!(
+            rpc::check_mobile(&core, "phone", "group.workspace.merge", &json!({"groupId": coord_gid}))
+                .unwrap_err()
+                .code,
+            -32601
+        );
+        assert_eq!(
+            rpc::check_mobile(
+                &core,
+                "phone",
+                "group.member.update",
+                &json!({"groupId": coord_gid, "memberId": planner_mid, "overrides": {"peerNotes": "note"}})
+            )
+            .unwrap_err()
+            .code,
+            -32602
+        );
+        assert_eq!(
+            rpc::check_mobile(
+                &core,
+                "phone",
+                "group.member.update",
+                &json!({"groupId": coord_gid, "memberId": planner_mid, "clearOverrides": true})
+            )
+            .unwrap_err()
+            .code,
+            -32602
+        );
+        // Mobile CAN update peerNotes if it preserves existing writablePaths verbatim.
+        assert!(
+            rpc::check_mobile(
+                &core,
+                "phone",
+                "group.member.update",
+                &json!({
+                    "groupId": coord_gid,
+                    "memberId": planner_mid,
+                    "overrides": {
+                        "peerNotes": "ok",
+                        "writablePaths": ["openspec/**", "Docs/**", "docs/**", "*.md"]
+                    }
+                })
+            )
+            .is_ok()
+        );
+
+        // Non-git group cannot enable workspaceIsolationEnabled.
+        let non_git_grp = rpc::route(
+            &core,
+            1,
+            None,
+            "group.create",
+            &json!({
+                "title": "非Git群",
+                "workspace": non_git.to_str().unwrap(),
+                "owner": {"name": "甲", "templateName": "coord_tmpl"}
+            }),
+        )
+        .await
+        .unwrap();
+        let non_git_err = rpc::route(
+            &core,
+            1,
+            None,
+            "group.update",
+            &json!({"groupId": non_git_grp["group"]["id"], "workspaceIsolationEnabled": true}),
+        )
+        .await
+        .unwrap_err();
+        assert!(
+            non_git_err.message.contains("not_a_git_repo"),
+            "{}",
+            non_git_err.message
+        );
+
+        // 2. Physical writablePaths enforcement via model::tool (covers both gateway & external bridge).
+        let denied_write = chat::test_member_tool_call(
+            &core,
+            &coord_gid,
+            &planner_mid,
+            &json!({"id": "c-deny-src", "name": "write_file", "input": {"path": "src/main.rs", "content": "HACKED"}}),
+        )
+        .await
+        .unwrap();
+        assert_eq!(denied_write["ok"], false);
+        assert!(
+            denied_write["error"].as_str().unwrap().contains("writable_paths_denied"),
+            "{denied_write}"
+        );
+        assert_eq!(std::fs::read_to_string(repo_dir.join("src/main.rs")).unwrap(), "fn main() {}\n");
+
+        // 3. Default workspaceIsolationEnabled == false rejects group_create_child(git_worktree) & logs audit.
+        let disabled_err = chat::test_member_tool_call(
+            &core,
+            &coord_gid,
+            &owner_mid,
+            &json!({
+                "id": "c-child-disabled",
+                "name": "group_create_child",
+                "input": {
+                    "title": "子群A",
+                    "clientRequestId": "child-req-disabled",
+                    "workspaceMode": "git_worktree",
+                    "members": [{"name": "编码员", "rolePreset": "dev-coder"}]
+                }
+            }),
+        )
+        .await
+        .unwrap_err();
+        assert!(
+            disabled_err.message.contains("workspace_isolation_disabled"),
+            "{}",
+            disabled_err.message
+        );
+        let audit_decision: String = core
+            .db
+            .lock()
+            .unwrap()
+            .query_row(
+                "SELECT decision FROM delegation_audit WHERE call_id='c-child-disabled'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(audit_decision, "denied:workspace_isolation_disabled");
+
+        // 4. Enable workspaceIsolationEnabled via group.update and spawn isolated child with dev-coder + same-named 审查员.
+        let updated = rpc::route(
+            &core,
+            1,
+            None,
+            "group.update",
+            &json!({"groupId": coord_gid, "workspaceIsolationEnabled": true}),
+        )
+        .await
+        .unwrap();
+        assert_eq!(updated["group"]["workspaceIsolationEnabled"], true);
+
+        let child1_res = chat::test_member_tool_call(
+            &core,
+            &coord_gid,
+            &owner_mid,
+            &json!({
+                "id": "c-child-1",
+                "name": "group_create_child",
+                "input": {
+                    "title": "子群A",
+                    "clientRequestId": "child-req-1",
+                    "workspaceMode": "git_worktree",
+                    "branch": "aliasagent/g1b-child-a",
+                    "members": [
+                        {"name": "编码员", "rolePreset": "dev-coder"},
+                        {"name": "审查员", "rolePreset": "dev-reviewer"}
+                    ]
+                }
+            }),
+        )
+        .await
+        .unwrap();
+        let child1: Value = serde_json::from_str(child1_res["content"].as_str().unwrap()).unwrap();
+        let child1_id = child1["groupId"].as_str().unwrap().to_owned();
+        let child1_ws = PathBuf::from(child1["workspace"].as_str().unwrap());
+        assert_eq!(child1["workspaceMode"], "git_worktree");
+        assert_eq!(child1["branch"], "aliasagent/g1b-child-a");
+        assert!(child1_ws.is_dir());
+
+        // Verify child1 coder received write_file/run_command (NOT owner's zero-write subset).
+        let child1_coder_id = child1["members"][0]["id"].as_str().unwrap();
+        let child1_coder_names = chat::test_member_tool_names(&core, &child1_id, child1_coder_id).unwrap();
+        assert!(child1_coder_names.iter().any(|n| n == "write_file"));
+        assert!(child1_coder_names.iter().any(|n| n == "run_command"));
+
+        // 5. Coordinator sibling 审查员 (same name as child member!) auto-received read-only external_participants!
+        let rev_st = chat::test_member_tool_call(
+            &core,
+            &coord_gid,
+            &reviewer_mid,
+            &json!({"id": "c-rev-st", "name": "group_workspace_status", "input": {"groupId": child1_id}}),
+        )
+        .await
+        .unwrap();
+        let rev_st_json: Value = serde_json::from_str(rev_st["content"].as_str().unwrap()).unwrap();
+        assert_eq!(rev_st_json["branch"], "aliasagent/g1b-child-a");
+        // Reviewer lacks send/delegate so merge must be denied.
+        assert!(
+            chat::test_member_tool_call(
+                &core,
+                &coord_gid,
+                &reviewer_mid,
+                &json!({"id": "c-rev-merge", "name": "group_workspace_merge", "input": {"groupId": child1_id}}),
+            )
+            .await
+            .is_err()
+        );
+
+        // 6. Dirty child worktree -> merge denied (`child_worktree_dirty`), Agent reclaim denied (`workspace_dirty`), `force` param rejected.
+        std::fs::write(child1_ws.join("src/feat_a.rs"), "pub fn a() -> i32 { 1 }\n").unwrap();
+        let dirty_merge_err = chat::test_member_tool_call(
+            &core,
+            &coord_gid,
+            &owner_mid,
+            &json!({"id": "c-merge-dirty", "name": "group_workspace_merge", "input": {"groupId": child1_id}}),
+        )
+        .await
+        .unwrap_err();
+        assert!(
+            dirty_merge_err.message.contains("child_worktree_dirty"),
+            "{}",
+            dirty_merge_err.message
+        );
+        let dirty_reclaim_err = chat::test_member_tool_call(
+            &core,
+            &coord_gid,
+            &owner_mid,
+            &json!({"id": "c-reclaim-dirty", "name": "group_workspace_reclaim", "input": {"groupId": child1_id}}),
+        )
+        .await
+        .unwrap_err();
+        assert!(
+            dirty_reclaim_err.message.contains("workspace_dirty"),
+            "{}",
+            dirty_reclaim_err.message
+        );
+        assert!(
+            chat::test_member_tool_call(
+                &core,
+                &coord_gid,
+                &owner_mid,
+                &json!({"id": "c-reclaim-force", "name": "group_workspace_reclaim", "input": {"groupId": child1_id, "force": true}}),
+            )
+            .await
+            .is_err()
+        );
+
+        // 7. Commit in child1; verify branch_mismatch guard when child switches branch, then switch back.
+        git_stdout(Some(child1_ws.to_str().unwrap()), &["add", "-A"]).unwrap();
+        git_stdout(Some(child1_ws.to_str().unwrap()), &["commit", "-m", "feat a"]).unwrap();
+        git_stdout(Some(child1_ws.to_str().unwrap()), &["checkout", "-b", "stray-branch"]).unwrap();
+        let mismatch_err = chat::test_member_tool_call(
+            &core,
+            &coord_gid,
+            &owner_mid,
+            &json!({"id": "c-merge-mismatch", "name": "group_workspace_merge", "input": {"groupId": child1_id}}),
+        )
+        .await
+        .unwrap_err();
+        assert!(
+            mismatch_err.message.contains("branch_mismatch"),
+            "{}",
+            mismatch_err.message
+        );
+        git_stdout(Some(child1_ws.to_str().unwrap()), &["checkout", "aliasagent/g1b-child-a"]).unwrap();
+
+        // 8. Dirty source main repo (`Docs/plan.md`) -> merge denied (`source_repo_dirty`), then commit Docs/plan.md.
+        std::fs::write(repo_dir.join("Docs/plan.md"), "# Plan\n").unwrap();
+        let src_dirty_err = chat::test_member_tool_call(
+            &core,
+            &coord_gid,
+            &owner_mid,
+            &json!({"id": "c-merge-srcdirty", "name": "group_workspace_merge", "input": {"groupId": child1_id}}),
+        )
+        .await
+        .unwrap_err();
+        assert!(
+            src_dirty_err.message.contains("source_repo_dirty"),
+            "{}",
+            src_dirty_err.message
+        );
+        git_stdout(Some(repo_dir.to_str().unwrap()), &["add", "-A"]).unwrap();
+        git_stdout(Some(repo_dir.to_str().unwrap()), &["commit", "-m", "docs: add plan"]).unwrap();
+
+        // 9. Revoking owner's external_participants denies merge/reclaim even though parent_group_id still points to coord_gid!
+        let owner_pid: String = core
+            .db
+            .lock()
+            .unwrap()
+            .query_row(
+                "SELECT id FROM external_participants WHERE target=?1 AND source=?2 AND member=?3 AND revoked IS NULL",
+                params![child1_id, coord_gid, owner_mid],
+                |r| r.get(0),
+            )
+            .unwrap();
+        core.db
+            .lock()
+            .unwrap()
+            .execute(
+                "UPDATE external_participants SET revoked=?1 WHERE id=?2",
+                params![now_ms(), owner_pid],
+            )
+            .unwrap();
+        assert!(
+            chat::test_member_tool_call(
+                &core,
+                &coord_gid,
+                &owner_mid,
+                &json!({"id": "c-merge-revoked", "name": "group_workspace_merge", "input": {"groupId": child1_id}}),
+            )
+            .await
+            .is_err()
+        );
+        core.db
+            .lock()
+            .unwrap()
+            .execute(
+                "UPDATE external_participants SET revoked=NULL WHERE id=?1",
+                params![owner_pid],
+            )
+            .unwrap();
+
+        // 10. Clean merge succeeds, and re-running is idempotent (`alreadyMerged: true`).
+        let merged_res = chat::test_member_tool_call(
+            &core,
+            &coord_gid,
+            &owner_mid,
+            &json!({"id": "c-merge-ok", "name": "group_workspace_merge", "input": {"groupId": child1_id, "commitMessage": "merge: child a"}}),
+        )
+        .await
+        .unwrap();
+        let merged: Value = serde_json::from_str(merged_res["content"].as_str().unwrap()).unwrap();
+        assert_eq!(merged["merged"], true);
+        assert_eq!(merged["alreadyMerged"], false);
+        assert!(repo_dir.join("src/feat_a.rs").is_file());
+
+        let merged_again_res = chat::test_member_tool_call(
+            &core,
+            &coord_gid,
+            &owner_mid,
+            &json!({"id": "c-merge-idem", "name": "group_workspace_merge", "input": {"groupId": child1_id}}),
+        )
+        .await
+        .unwrap();
+        let merged_again: Value = serde_json::from_str(merged_again_res["content"].as_str().unwrap()).unwrap();
+        assert_eq!(merged_again["merged"], true);
+        assert_eq!(merged_again["alreadyMerged"], true);
+
+        // 11. Merge conflict test: auto `git merge --abort` keeps source repo clean and returns `conflictFiles`.
+        let child2_res = chat::test_member_tool_call(
+            &core,
+            &coord_gid,
+            &owner_mid,
+            &json!({
+                "id": "c-child-2",
+                "name": "group_create_child",
+                "input": {
+                    "title": "子群冲突",
+                    "clientRequestId": "child-req-2",
+                    "workspaceMode": "git_worktree",
+                    "branch": "aliasagent/g1b-child-conflict",
+                    "members": [{"name": "编码员2", "rolePreset": "dev-coder"}]
+                }
+            }),
+        )
+        .await
+        .unwrap();
+        let child2: Value = serde_json::from_str(child2_res["content"].as_str().unwrap()).unwrap();
+        let child2_id = child2["groupId"].as_str().unwrap().to_owned();
+        let child2_ws = PathBuf::from(child2["workspace"].as_str().unwrap());
+
+        std::fs::write(child2_ws.join("hello.txt"), "child2-change\n").unwrap();
+        git_stdout(Some(child2_ws.to_str().unwrap()), &["add", "-A"]).unwrap();
+        git_stdout(Some(child2_ws.to_str().unwrap()), &["commit", "-m", "child2 edit"]).unwrap();
+
+        std::fs::write(repo_dir.join("hello.txt"), "main-change\n").unwrap();
+        git_stdout(Some(repo_dir.to_str().unwrap()), &["add", "-A"]).unwrap();
+        git_stdout(Some(repo_dir.to_str().unwrap()), &["commit", "-m", "main edit"]).unwrap();
+
+        let conflict_res = chat::test_member_tool_call(
+            &core,
+            &coord_gid,
+            &owner_mid,
+            &json!({"id": "c-merge-conflict", "name": "group_workspace_merge", "input": {"groupId": child2_id}}),
+        )
+        .await
+        .unwrap();
+        let conflict: Value = serde_json::from_str(conflict_res["content"].as_str().unwrap()).unwrap();
+        assert_eq!(conflict["merged"], false);
+        assert_eq!(conflict["conflicted"], true);
+        assert_eq!(conflict["conflictFiles"], json!(["hello.txt"]));
+        // Source repo must be completely clean after automatic `git merge --abort`.
+        let src_status = git_stdout(Some(repo_dir.to_str().unwrap()), &["status", "--porcelain"]).unwrap();
+        assert!(src_status.is_empty(), "source repo must be clean after abort: {src_status}");
+
+        // 12. Clean reclaim on child1 and child2 removes worktrees while keeping history intact.
+        let rec1_res = chat::test_member_tool_call(
+            &core,
+            &coord_gid,
+            &owner_mid,
+            &json!({"id": "c-reclaim-1", "name": "group_workspace_reclaim", "input": {"groupId": child1_id}}),
+        )
+        .await
+        .unwrap();
+        let rec1: Value = serde_json::from_str(rec1_res["content"].as_str().unwrap()).unwrap();
+        assert_eq!(rec1["state"], "reclaimed");
+        assert!(!child1_ws.exists());
+
+        let rec2 = rpc::route(
+            &core,
+            1,
+            None,
+            "group.workspace.reclaim",
+            &json!({"groupId": child2_id}),
+        )
+        .await
+        .unwrap();
+        assert_eq!(rec2["state"], "reclaimed");
+        assert!(!child2_ws.exists());
+
+        drop(core);
+        let _ = std::fs::remove_dir_all(&base);
     }
 }

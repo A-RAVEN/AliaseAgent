@@ -1280,6 +1280,7 @@ mod tests {
                 effort: String::new(),
                 window: 4096,
                 names: vec!["run_command".into()],
+                writable_paths: None,
                 members: vec![],
                 child: true,
                 parallel_max: 1,

@@ -317,6 +317,9 @@ pub(in crate::native::chat) fn surface(
                     "group_external_read" => cross_group.push("跨群读取"),
                     "group_external_send" => cross_group.push("跨群发送"),
                     "group_external_decide" => cross_group.push("跨群处理工作"),
+                    "group_workspace_status" => cross_group.push("查询隔离工作区状态"),
+                    "group_workspace_merge" => cross_group.push("合并隔离分支"),
+                    "group_workspace_reclaim" => cross_group.push("回收隔离工作区"),
                     _ => {}
                 }
             }

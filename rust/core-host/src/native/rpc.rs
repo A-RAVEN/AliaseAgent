@@ -246,8 +246,11 @@ pub(super) fn check_mobile(core: &Core, device: &str, method: &str, params: &Val
         | "group.setWorkspace"
         | "workspace.listDirs"
         | "group.workspaceDirectories" => {
-            if method == "group.create" && !params["workspaceIsolation"].is_null() {
-                return Err(RpcError::invalid("移动端不支持创建隔离工作区，请在电脑端操作"));
+            if method == "group.create"
+                && (!params["workspaceIsolation"].is_null()
+                    || params["workspaceIsolationEnabled"] == json!(true))
+            {
+                return Err(RpcError::invalid("移动端不支持创建隔离工作区或开启统筹群模式，请在电脑端操作"));
             }
             let field = if method.ends_with("Dirs") || method.ends_with("Directories") {
                 "path"
@@ -270,6 +273,58 @@ pub(super) fn check_mobile(core: &Core, device: &str, method: &str, params: &Val
             if let Some(items) = params["attachments"].as_array() {
                 for value in items {
                     resources::allow_attachment(core, device, value.as_str().unwrap_or(""))?;
+                }
+            }
+        }
+        "group.update" => {
+            if params.get("workspaceIsolationEnabled").is_some() {
+                return Err(RpcError::invalid(
+                    "移动端不支持修改统筹群隔离开发开关，请在电脑端操作",
+                ));
+            }
+        }
+        "group.member.add" | "group.member.update" => {
+            if method == "group.member.add" {
+                if !params["overrides"]["writablePaths"].is_null() {
+                    return Err(RpcError::invalid(
+                        "移动端不支持配置成员写入路径白名单，请在电脑端操作",
+                    ));
+                }
+            } else if let (Some(gid), Some(mid)) = (
+                params["groupId"].as_str(),
+                params["memberId"].as_str(),
+            ) {
+                let existing_wp: Option<Value> = core
+                    .db
+                    .lock()
+                    .ok()
+                    .and_then(|db| {
+                        db.query_row(
+                            "SELECT overrides_json FROM group_members WHERE group_session_id=? AND id=?",
+                            rusqlite::params![gid, mid],
+                            |r| r.get::<_, Option<String>>(0),
+                        )
+                        .ok()
+                        .flatten()
+                    })
+                    .and_then(|raw| serde_json::from_str::<Value>(&raw).ok())
+                    .and_then(|v| v.get("writablePaths").cloned())
+                    .filter(|v| !v.is_null());
+                let clear = params["clearOverrides"] == json!(true);
+                let has_overrides = !params["overrides"].is_null();
+                let incoming_wp = params["overrides"]
+                    .get("writablePaths")
+                    .cloned()
+                    .filter(|v| !v.is_null());
+                if clear && existing_wp.is_some() {
+                    return Err(RpcError::invalid(
+                        "移动端不支持清除成员写入路径白名单，请在电脑端操作",
+                    ));
+                }
+                if has_overrides && incoming_wp != existing_wp {
+                    return Err(RpcError::invalid(
+                        "移动端不支持修改成员写入路径白名单，请在电脑端操作",
+                    ));
                 }
             }
         }
@@ -372,6 +427,7 @@ pub(crate) async fn route(core: &Core, id: u64, device: Option<&str>, method: &s
         "caller.register"|"caller.list"|"caller.revoke"|"caller.policy.set"|"caller.direct.open" if device.is_none()=>chat::independent::admin(core,method,p),
         "group.archive"|"group.restore" if device.is_none()=>store::handle(core,method,p).await.ok_or_else(unknown)?,
         "group.workspace.status" => store::group_workspace_status(core, p, device.is_some()),
+        "group.workspace.merge" if device.is_none() => store::merge_group_workspace(core, p, false),
         "group.workspace.reclaim" if device.is_none() => store::reclaim_group_workspace(core, p, false),
         "group.reading" => chat::brief::rpc(core, permit, p).await,
         "group.list" if device.is_none()=>{

@@ -696,4 +696,26 @@ $OutputEncoding = [System.Text.UTF8Encoding]::new($false)
 
 - 活跃隔离群禁止直接删除（`group.delete` / `session.delete`）或直接切换目录（`group.setWorkspace` / `session.setWorkspace`），防止孤儿 Worktree 与未提交代码丢失。
 - 回收后群变为只读历史态（`state = "reclaimed"`），聊天记录、`group.view` 与 `prompt.layers.inspect`（L1 降级为 `workspace_unavailable`）均保持完整可读；发新消息会被拦截，如需恢复可写可通过 `group.setWorkspace` 重新绑定可用目录。
-- 底层等价 RPC 为 `group.create` / `group.child.create`（传 `workspaceIsolation: { mode: "git_worktree", baseRef?, branch? }`）、`group.workspace.status` 与 `group.workspace.reclaim`（配对移动端仅只读放行 `group.workspace.status` 并剥离主机绝对路径）。
+- 底层等价 RPC 为 `group.create` / `group.child.create`（传 `workspaceIsolation: { mode: "git_worktree", baseRef?, branch? }`）、`group.workspace.status`、`group.workspace.merge` 与 `group.workspace.reclaim`（配对移动端仅只读放行 `group.workspace.status` 并剥离主机绝对路径）。
+
+## 多职能统筹群与受控合并工作流
+
+需要让统筹层（规划/工件员、独立审查员、统筹群主）在主仓协同决策而物理无法直接改动业务源码时，可显式开启统筹群模式（`--allow-worktree-children`）：
+
+```powershell
+# 1. 创建多职能统筹群（三套预设全员物理不含 run_command；规划员默认附带文档/规格写路径白名单）
+& .\scripts\aliasagent.cmd --profile dev dev-group open `
+  --title "项目统筹群" --workspace "E:\Projects\demo-repo" `
+  --allow-worktree-children `
+  --owner "统筹群主:coord_tmpl:coordinator-owner" `
+  --member "规划员:coord_tmpl:coordinator-planner" `
+  --member "审查员:coord_tmpl:coordinator-reviewer" `
+  --member-writable-paths "规划员:openspec/**,Docs/**,docs/**,*.md" `
+  --caller-id $env:ALIASAGENT_CALLER
+
+# 2. 人工/外部 CLI 受控合并空闲干净的隔离子群分支回主仓（冲突时自动 git merge --abort 返回 conflictFiles）
+& .\scripts\aliasagent.cmd --profile dev dev-group workspace-merge --group $childGroupId --message "merge: feat-a"
+```
+
+- **物理边界**：`coordinator-owner`、`coordinator-planner`、`coordinator-reviewer` 三套内置预设物理不含 `run_command` 与 `job_*`；`writablePaths` 在 Rust 统一工具入口（覆盖内置网关与外部 Codex/ACP 工具桥）基于 `canonicalize` 阻断绝对路径、`..` 穿越与符号链接/Junction 逃逸。
+- **跨群受控工作区工具**：统筹群开启 `workspaceIsolationEnabled` 后，统筹群主可调用 `group_create_child(workspaceMode="git_worktree", members=[...rolePreset:"dev-coder"...])` 拉起隔离开发子群并自动为同统筹群其他活跃成员授予只读参与权限，审查员可调 `group_workspace_status` 查看非空 `branchDiffStat`，群主可调 `group_workspace_merge` 与 `group_workspace_reclaim`（Agent 侧硬编码 `force=false`）；普通默认模板不自动勾选合并与回收工具。

@@ -1841,12 +1841,14 @@ fn dev_group_resume_argument_parsing_and_help_sync() {
     let help = usage();
     assert!(help.contains("dev-group resume"));
     assert!(help.contains("dev-group workspace-status"));
+    assert!(help.contains("dev-group workspace-merge"));
     assert!(help.contains("dev-group workspace-reclaim"));
-    assert!(help.contains("全部 9 个子命令"));
+    assert!(help.contains("全部 10 个子命令"));
     assert!(!help.contains("mcp-server"));
     let guide = crate::external_guide::render_external_agent_prompt("1.8.9", "dev");
     assert!(guide.contains("dev-group resume"));
     assert!(guide.contains("dev-group workspace-status"));
+    assert!(guide.contains("dev-group workspace-merge"));
     assert!(guide.contains("dev-group workspace-reclaim"));
     assert!(!guide.contains("mcp-server"));
 }
@@ -2615,4 +2617,63 @@ fn dev_group_workspace_isolation_args_and_create_params() {
     assert!(rc.force && rc.delete_branch && rc.archive && rc.auto_start_background);
     assert!(dev_group::parse_workspace_reclaim_args(&args("--group g-1 --force --force")).is_err());
     assert!(dev_group::parse_workspace_reclaim_args(&args("")).is_err());
+}
+
+#[test]
+fn dev_group_coordinator_args_presets_and_workspace_merge() {
+    let parsed = dev_group::parse_open_args(&args(
+        "--title 统筹群 --workspace E:/repo --allow-worktree-children --owner 群主:general:coordinator-owner --member 规划员:general:coordinator-planner --member 审查员:general:coordinator-reviewer --member-writable-paths 规划员:Docs/**,*.md",
+    ))
+    .unwrap();
+    assert!(parsed.allow_worktree_children);
+    assert_eq!(
+        parsed.member_writable_paths,
+        vec![("规划员".to_owned(), vec!["Docs/**".to_owned(), "*.md".to_owned()])]
+    );
+
+    for bad in [
+        "--title 统筹群 --allow-worktree-children --owner 群主:general",
+        "--title 统筹群 --workspace E:/repo --owner 群主:general --member-writable-paths 不存在:Docs/**",
+        "--title 统筹群 --workspace E:/repo --owner 群主:general --member-writable-paths 群主:Docs/** --member-writable-paths 群主:*.md",
+    ] {
+        assert!(dev_group::parse_open_args(&args(bad)).is_err(), "{bad}");
+    }
+
+    let listing = json!({
+        "rolePresets": [
+            {"name": "coordinator-owner", "systemPrompt": "owner", "tools": ["read_file", "group_create_child", "group_workspace_merge"]},
+            {"name": "coordinator-planner", "systemPrompt": "planner", "tools": ["read_file", "write_file"], "writablePaths": ["openspec/**", "Docs/**", "docs/**", "*.md"]},
+            {"name": "coordinator-reviewer", "systemPrompt": "reviewer", "tools": ["read_file", "group_workspace_status"]}
+        ],
+        "templates": [
+            {"name": "general", "providerKind": "gateway", "tools": ["read_file", "write_file", "group_create_child", "group_workspace_status", "group_workspace_merge"]}
+        ]
+    });
+    let applied = dev_group::resolve_open_presets(&parsed, &listing).unwrap();
+    let create = dev_group::build_create_params_with_presets(&parsed, &applied);
+    assert_eq!(create["workspaceIsolationEnabled"], true);
+    assert_eq!(
+        create["members"][0]["overrides"]["writablePaths"],
+        json!(["Docs/**", "*.md"])
+    );
+
+    let default_parsed = dev_group::parse_open_args(&args(
+        "--title 统筹群 --workspace E:/repo --allow-worktree-children --owner 群主:general:coordinator-owner --member 规划员:general:coordinator-planner",
+    ))
+    .unwrap();
+    let default_applied = dev_group::resolve_open_presets(&default_parsed, &listing).unwrap();
+    let default_create = dev_group::build_create_params_with_presets(&default_parsed, &default_applied);
+    assert_eq!(
+        default_create["members"][0]["overrides"]["writablePaths"],
+        json!(["openspec/**", "Docs/**", "docs/**", "*.md"])
+    );
+
+    let mg = dev_group::parse_workspace_merge_args(&args(
+        "--group g-1 --message merge-feat --auto-start-background",
+    ))
+    .unwrap();
+    assert_eq!(mg.group, "g-1");
+    assert_eq!(mg.message.as_deref(), Some("merge-feat"));
+    assert!(mg.auto_start_background);
+    assert!(dev_group::parse_workspace_merge_args(&args("")).is_err());
 }

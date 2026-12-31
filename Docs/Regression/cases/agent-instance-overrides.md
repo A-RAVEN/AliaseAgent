@@ -158,7 +158,7 @@
 
 ### S-9568108294a32a13.621993a8da19aaea 写路径白名单放行合法工件目录、跨编辑保留并硬拦截业务源码与路径逃逸
 
-**成员级写路径白名单（`writablePaths`）与执行期物理硬拦截** · add-coordinator-group-workspace-workflow (ADDED)
+**成员级写路径白名单（`writablePaths`）与执行期物理硬拦截** · 主规格
 
 - **WHEN** 群成员覆盖层设置 `writablePaths: ["openspec/**", "Docs/**", "docs/**", "*.md"]` 后，先在 Web 编辑该成员的同伴备注并保存，再分别调用 `write_file` / `edit_file` 尝试写入：① `openspec/changes/demo/proposal.md`；② `src/main.rs`；③ `openspec/../../src/main.rs`；④ 指向工作区外或 `src/` 的符号链接路径；另测显式 `writablePaths: []` 尝试写入 `README.md`
 - **THEN** 修改其他字段保存后 `writablePaths` 原样保留；① 成功写入；②③④ 与显式空列表均在落盘前被 Rust 工具层硬拦截并返回 `writable_paths_denied` 错误，对应目标文件零修改；保存包含绝对路径或 `..` 的 `writablePaths` 规则时被保存接口直接拒绝。

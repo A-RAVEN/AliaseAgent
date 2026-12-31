@@ -375,6 +375,9 @@ export function GroupView({
   const [append, setAppend] = useState<Record<string, string>>({});
   // 群内同伴协作备注覆盖（`overrides.peerNotes`）：留空保存 = 清除覆盖、回退模板值。
   const [peerNotes, setPeerNotes] = useState<Record<string, string>>({});
+  // 成员物理写路径白名单（`overrides.writablePaths`）：仅本机可编辑；保存其他覆盖项时必须完整回填，绝不丢失。
+  const [writablePathsEnabled, setWritablePathsEnabled] = useState<Record<string, boolean>>({});
+  const [writablePathsText, setWritablePathsText] = useState<Record<string, string>>({});
   const [effort, setEffort] = useState<Record<string, string>>({});
   // 齿轮面板里的模板草稿（D5：改模板后保存必须把 templateName 发给核心）。
   const [templateDraft, setTemplateDraft] = useState<Record<string, string>>({});
@@ -391,6 +394,8 @@ export function GroupView({
   const [togglingReactions, setTogglingReactions] = useState(false);
   // 并行反应开关的保存态（`group.update {parallelEnabled}`；链运行中禁用）。
   const [togglingParallel, setTogglingParallel] = useState(false);
+  // 统筹群隔离工作区子群开关的保存态（`group.update {workspaceIsolationEnabled}`；仅本机可改）。
+  const [togglingIsolation, setTogglingIsolation] = useState(false);
   // 「反应轮数上限」输入框的草稿：`''` = 留空（保存时发 `maxRounds: null`）。
   const [roundCapDraft, setRoundCapDraft] = useState(
     group.maxRounds === null ? '' : String(group.maxRounds),
@@ -708,6 +713,22 @@ export function GroupView({
     }
   };
 
+  const toggleWorkspaceIsolation = async (enabled: boolean) => {
+    if (remote || writesBlocked || chainRunning || togglingIsolation) return;
+    setTogglingIsolation(true);
+    try {
+      await client.request('group.update', {
+        groupId: group.id,
+        workspaceIsolationEnabled: enabled,
+      });
+      await onReload();
+    } catch (error) {
+      onError(`更新统筹群隔离开发开关失败：${userErrorMessage(error)}`);
+    } finally {
+      setTogglingIsolation(false);
+    }
+  };
+
   const applyOwner = async (memberId: string) => {
     if (writesBlocked || savingOwner) return;
     setSavingOwner(true);
@@ -758,6 +779,17 @@ export function GroupView({
       ...previous,
       [member.id]: member.overrides?.peerNotes ?? '',
     }));
+    const existingWritable = Array.isArray(member.overrides?.writablePaths)
+      ? member.overrides.writablePaths
+      : null;
+    setWritablePathsEnabled((previous) => ({
+      ...previous,
+      [member.id]: existingWritable !== null,
+    }));
+    setWritablePathsText((previous) => ({
+      ...previous,
+      [member.id]: existingWritable ? existingWritable.join(', ') : '',
+    }));
     setEffort((previous) => ({
       ...previous,
       [member.id]: member.overrides?.thinkingEffort ?? 'inherit',
@@ -784,6 +816,19 @@ export function GroupView({
     overrides.systemPromptAppend = append[member.id] ?? '';
     // 空串清除群内覆盖（不保留空键）并回退模板 `peer_notes`。
     overrides.peerNotes = peerNotes[member.id] ?? '';
+    // 物理写路径白名单（`writablePaths`）：移动端只读原样回填，本机按显式开关回填，
+    // 确保编辑其他覆盖字段（如 peerNotes/思考强度）时绝不丢失写路径白名单。
+    if (remote) {
+      if (Array.isArray(member.overrides?.writablePaths)) {
+        overrides.writablePaths = [...member.overrides.writablePaths];
+      }
+    } else if (writablePathsEnabled[member.id]) {
+      const parsed = (writablePathsText[member.id] ?? '')
+        .split(/[\n,]/)
+        .map((item) => item.trim())
+        .filter((item) => item.length > 0);
+      overrides.writablePaths = parsed;
+    }
     const effortValue = effort[member.id] ?? 'inherit';
     const target = templateSummaries?.find(t => t.name === selectedTemplate);
     if (effortValue !== 'inherit') {
@@ -2106,6 +2151,21 @@ export function GroupView({
                           </span>
                         )}
                       </div>
+                      {Array.isArray(member.overrides?.writablePaths) && (
+                        <div
+                          className="truncate text-xs text-muted"
+                          data-testid={`member-writable-paths-${member.id}`}
+                          title={
+                            member.overrides.writablePaths.length > 0
+                              ? `写路径白名单：${member.overrides.writablePaths.join(', ')}`
+                              : '写路径白名单：仅只读（不允许写文件）'
+                          }
+                        >
+                          {member.overrides.writablePaths.length > 0
+                            ? `仅限写入：${member.overrides.writablePaths.join(', ')}`
+                            : '仅限写入：无（只读）'}
+                        </div>
+                      )}
                     </div>
                     {!memberIsExternal(member) && snapshots[member.id]?.status !== "external" && (
                       <MemberRing memberId={member.id} snapshot={snapshots[member.id]} />
@@ -2207,6 +2267,44 @@ export function GroupView({
                           className="mt-1 w-full rounded-card border border-line bg-surface px-2 py-1 text-xs"
                         />
                       </label>
+                      <div className="space-y-1">
+                        <label className="flex flex-wrap items-center gap-2 text-xs text-muted">
+                          <input
+                            type="checkbox"
+                            data-testid={`writable-paths-enabled-${member.id}`}
+                            checked={Boolean(writablePathsEnabled[member.id])}
+                            disabled={remote || busy || controls.controlsDisabled}
+                            onChange={(event) =>
+                              setWritablePathsEnabled((previous) => ({
+                                ...previous,
+                                [member.id]: event.target.checked,
+                              }))
+                            }
+                          />
+                          限制可写文件路径白名单（writablePaths）
+                        </label>
+                        {writablePathsEnabled[member.id] && (
+                          <input
+                            type="text"
+                            data-testid={`writable-paths-${member.id}`}
+                            value={writablePathsText[member.id] ?? ''}
+                            placeholder="例如 openspec/**, Docs/**, *.md（留空表示零可写）"
+                            disabled={remote || busy || controls.controlsDisabled}
+                            onChange={(event) =>
+                              setWritablePathsText((previous) => ({
+                                ...previous,
+                                [member.id]: event.target.value,
+                              }))
+                            }
+                            className="h-7 w-full rounded-card border border-line bg-surface px-2 text-xs"
+                          />
+                        )}
+                        {remote && (
+                          <p className="text-xs text-muted" data-testid={`writable-paths-remote-note-${member.id}`}>
+                            写路径白名单仅电脑端可修改。
+                          </p>
+                        )}
+                      </div>
                       <label className="block">
                         思考强度
                         <select
@@ -2582,6 +2680,29 @@ export function GroupView({
           {group.workspaceIsolation && (
             <GroupWorkspaceSettings client={client} group={group} remote={remote} onReload={onReload} />
           )}
+          <section
+            className="mt-3 space-y-1 rounded-panel border border-line bg-surface p-3"
+            data-testid="group-coordinator-isolation-section"
+          >
+            <h3 className="text-sm font-semibold">隔离开发子群（统筹群模式）</h3>
+            <label className="flex flex-wrap items-center gap-2 text-xs text-muted">
+              <input
+                type="checkbox"
+                data-testid="workspace-isolation-toggle"
+                checked={Boolean(group.workspaceIsolationEnabled)}
+                disabled={remote || writesBlocked || chainRunning || togglingIsolation || !group.workspace}
+                onChange={(event) => void toggleWorkspaceIsolation(event.target.checked)}
+              />
+              允许拉起隔离工作区子群（统筹群模式）
+            </label>
+            <p className="text-xs text-muted">
+              {remote
+                ? '仅电脑端可修改统筹群隔离开发模式。'
+                : !group.workspace
+                  ? '请先绑定本地 Git 仓库工作目录后再开启。'
+                  : '默认关闭；开启后本群统筹成员可通过受控工具拉起独立 Git Worktree 开发子群并合回主仓。'}
+            </p>
+          </section>
           <GroupAssemblySettings client={client} groupId={group.id}
             fragments={group.sharedFragments ?? []} loadWorkspace={group.loadWorkspaceInstructions ?? true}
             disabled={writesBlocked} onDirtyChange={setAssemblyDirty} onSaved={onReload} />

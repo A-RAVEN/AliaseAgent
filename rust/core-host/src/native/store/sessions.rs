@@ -457,6 +457,7 @@ pub(super) fn handle(core: &Core, method: &str, p: &Value) -> RpcResult {
             out["loadWorkspaceInstructions"] =
                 json!(super::prompts::load_workspace_instructions(&db, id)?);
             workspace_isolation::decorate_view(&db, id, &mut out)?;
+            out["workspaceIsolationEnabled"] = session["workspaceIsolationEnabled"].clone();
             if m["removedAt"].is_null() {
                 // Every unremoved member, including the external executor branch,
                 // reports the layers it loads. A load failure never breaks the view.
@@ -642,6 +643,7 @@ fn row(r: &Row<'_>) -> rusqlite::Result<Value> {
         "createdAt":n("created_at")?, "updatedAt":n("updated_at")?,
         "reactionsEnabled":r.get::<_,bool>("reactions_enabled")?,
         "parallelEnabled":r.get::<_,bool>("parallel_enabled")?,
+        "workspaceIsolationEnabled":r.get::<_,bool>("workspace_isolation_enabled")?,
         "maxRounds":n("max_reaction_rounds")?, "workspace":s("workspace")?,
         "ownerMemberId":s("owner_member_id")?, "ownerRequired":s("kind")?.as_deref()==Some("group") && s("owner_member_id")?.is_none(),
         "overrides":s("overrides_json")?.and_then(|s|serde_json::from_str::<Value>(&s).ok()),
@@ -1092,9 +1094,20 @@ pub(crate) fn create_in(tx: &Connection, cfg: &Value, p: &Value, group: bool) ->
     }
     let reactions = boolean(p, "reactionsEnabled", true)?;
     let parallel = boolean(p, "parallelEnabled", true)?;
+    let isolation_enabled = if group {
+        boolean(p, "workspaceIsolationEnabled", false)?
+    } else {
+        false
+    };
+    if isolation_enabled {
+        let ws = path.as_deref().ok_or_else(|| {
+            invalid("git_repository_required: 开启隔离开发子群模式必须绑定有效的 Git 仓库工作目录")
+        })?;
+        workspace_isolation::resolve_source_root(ws)?;
+    }
     let max = rounds(&p["maxRounds"])?;
-    tx.execute("INSERT INTO sessions(id,title,agent_type,kind,created_at,updated_at,workspace,reactions_enabled,max_reaction_rounds,parallel_enabled)
-        VALUES(?1,?2,?3,'group',?4,?4,?5,?6,?7,?8)",params![id,explicit.unwrap_or(&name),name,now,path,reactions,max,parallel])?;
+    tx.execute("INSERT INTO sessions(id,title,agent_type,kind,created_at,updated_at,workspace,reactions_enabled,max_reaction_rounds,parallel_enabled,workspace_isolation_enabled)
+        VALUES(?1,?2,?3,'group',?4,?4,?5,?6,?7,?8,?9)",params![id,explicit.unwrap_or(&name),name,now,path,reactions,max,parallel,isolation_enabled])?;
     if let Some(body) = common {
         save_notes(&tx, &id, body)?;
     }
@@ -1163,6 +1176,7 @@ fn update_group(
         "maxRounds",
         "parallelEnabled",
         "reactionsEnabled",
+        "workspaceIsolationEnabled",
         "sharedFragments",
         "loadWorkspaceInstructions",
     ]
@@ -1205,8 +1219,15 @@ fn update_group(
     }
     if changes {
         let max = rounds(p.get("maxRounds").unwrap_or(&current["maxRounds"]))?;
-        tx.execute("UPDATE sessions SET owner_member_id=?,max_reaction_rounds=?,parallel_enabled=?,reactions_enabled=? WHERE id=?",
-            params![owner,max,flag("parallelEnabled")?,flag("reactionsEnabled")?,id])?;
+        let isolation_enabled = flag("workspaceIsolationEnabled")?;
+        if p.get("workspaceIsolationEnabled") == Some(&json!(true)) {
+            let ws = current["workspace"].as_str().filter(|s| !s.trim().is_empty()).ok_or_else(|| {
+                invalid("git_repository_required: 开启隔离开发子群模式必须先绑定有效的 Git 仓库工作目录")
+            })?;
+            workspace_isolation::resolve_source_root(ws)?;
+        }
+        tx.execute("UPDATE sessions SET owner_member_id=?,max_reaction_rounds=?,parallel_enabled=?,reactions_enabled=?,workspace_isolation_enabled=? WHERE id=?",
+            params![owner,max,flag("parallelEnabled")?,flag("reactionsEnabled")?,isolation_enabled,id])?;
     }
     // An omitted list keeps the current binding; `[]` clears it.
     if p.get("sharedFragments").is_some() && !p["sharedFragments"].is_null() {

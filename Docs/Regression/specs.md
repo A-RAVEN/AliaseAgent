@@ -8,8 +8,8 @@
 | [agent-conversation-history](cases/agent-conversation-history.md) | 5 | 0 | 5 |
 | [agent-group-chat](cases/agent-group-chat.md) | 426 | 0 | 426 |
 | [agent-image-generation](cases/agent-image-generation.md) | 12 | 0 | 12 |
-| [agent-instance-overrides](cases/agent-instance-overrides.md) | 22 | 1 | 23 |
-| [agent-management-cli](cases/agent-management-cli.md) | 88 | 1 | 89 |
+| [agent-instance-overrides](cases/agent-instance-overrides.md) | 23 | 0 | 23 |
+| [agent-management-cli](cases/agent-management-cli.md) | 89 | 0 | 89 |
 | [agent-runtime](cases/agent-runtime.md) | 68 | 0 | 68 |
 | [agent-template-management](cases/agent-template-management.md) | 85 | 0 | 85 |
 | [agent-video-generation](cases/agent-video-generation.md) | 18 | 0 | 18 |
@@ -34,11 +34,11 @@
 | [context-handle](cases/context-handle.md) | 28 | 0 | 28 |
 | [context-occupancy-ring](cases/context-occupancy-ring.md) | 28 | 0 | 28 |
 | [context-source-recall](cases/context-source-recall.md) | 6 | 0 | 6 |
-| [coordinator-group-workspace-workflow](cases/coordinator-group-workspace-workflow.md) | 0 | 3 | 3 |
+| [coordinator-group-workspace-workflow](cases/coordinator-group-workspace-workflow.md) | 3 | 0 | 3 |
 | [core-health-monitoring](cases/core-health-monitoring.md) | 22 | 0 | 22 |
 | [core-migration-compatibility](cases/core-migration-compatibility.md) | 12 | 0 | 12 |
 | [crash-diagnostics](cases/crash-diagnostics.md) | 10 | 0 | 10 |
-| [cross-group-collaboration](cases/cross-group-collaboration.md) | 23 | 1 | 24 |
+| [cross-group-collaboration](cases/cross-group-collaboration.md) | 24 | 0 | 24 |
 | [debug-logging](cases/debug-logging.md) | 12 | 0 | 12 |
 | [deepseek-search-provider](cases/deepseek-search-provider.md) | 20 | 0 | 20 |
 | [deepseek-search-provider-tests](cases/deepseek-search-provider-tests.md) | 9 | 0 | 9 |
@@ -113,4 +113,4 @@
 | [widget-interaction-tests](cases/widget-interaction-tests.md) | 7 | 0 | 7 |
 | [widget-ui-tests](cases/widget-ui-tests.md) | 8 | 0 | 8 |
 | [windows-release-directory](cases/windows-release-directory.md) | 24 | 0 | 24 |
-| **合计** | 3067 | 16 | 3083 |
+| **合计** | 3073 | 10 | 3083 |

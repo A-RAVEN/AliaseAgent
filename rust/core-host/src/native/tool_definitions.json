@@ -88,7 +88,7 @@
   },
   "group_create_child": {
     "name": "group_create_child",
-    "description": "用当前已认领的工作建子群。members 为内部成员名字列表，使用你的模板。默认首位成员主持，external 表示你在原群主持。默认使用独立目录，不复制父群内容。只有明确获准共享当前目录才传 shareWorkspace。重试用原 clientRequestId。",
+    "description": "用当前已认领的工作建子群。普通子群 members 仅含 name 且继承你的模板与工具范围；仅当本群已开启隔离开发子群模式（workspaceIsolationEnabled）并传 workspaceMode=\"git_worktree\" 时，会在源仓同级目录创建独立 Git Worktree 子群，此时 members 可附带 rolePreset（dev-owner / dev-coder / dev-reviewer）与可选 templateName 以装配正常开发权限，并自动为同统筹群其他成员授予只读参与权限。重试用原 clientRequestId。",
     "input_schema": {
       "type": "object",
       "properties": {
@@ -102,6 +102,18 @@
             "type": "object",
             "properties": {
               "name": {
+                "type": "string",
+                "minLength": 1
+              },
+              "rolePreset": {
+                "type": "string",
+                "enum": [
+                  "dev-owner",
+                  "dev-coder",
+                  "dev-reviewer"
+                ]
+              },
+              "templateName": {
                 "type": "string",
                 "minLength": 1
               }
@@ -123,6 +135,22 @@
         "shareWorkspace": {
           "type": "boolean"
         },
+        "workspaceMode": {
+          "type": "string",
+          "enum": [
+            "default",
+            "shared",
+            "git_worktree"
+          ]
+        },
+        "baseRef": {
+          "type": "string",
+          "minLength": 1
+        },
+        "branch": {
+          "type": "string",
+          "minLength": 1
+        },
         "clientRequestId": {
           "type": "string",
           "minLength": 1
@@ -132,6 +160,67 @@
         "title",
         "members",
         "clientRequestId"
+      ],
+      "additionalProperties": false
+    }
+  },
+  "group_workspace_status": {
+    "name": "group_workspace_status",
+    "description": "只读查询已获读权限的隔离工作区子群分支、领先/落后提交、已提交分支差异（branchDiffStat）与未提交脏树状态，不修改仓库。",
+    "input_schema": {
+      "type": "object",
+      "properties": {
+        "groupId": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "required": [
+        "groupId"
+      ],
+      "additionalProperties": false
+    }
+  },
+  "group_workspace_merge": {
+    "name": "group_workspace_merge",
+    "description": "将已获完整授权且空闲干净的隔离 Worktree 子群分支以 git merge --no-ff 合回统筹群源主仓。要求子群分支未漂移且主仓干净；发生冲突时自动执行 git merge --abort 保持主仓干净并返回 conflictFiles。",
+    "input_schema": {
+      "type": "object",
+      "properties": {
+        "groupId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "commitMessage": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "required": [
+        "groupId"
+      ],
+      "additionalProperties": false
+    }
+  },
+  "group_workspace_reclaim": {
+    "name": "group_workspace_reclaim",
+    "description": "安全回收已获完整授权且空闲干净的隔离 Worktree 子群物理目录并切为只读历史态（永久保留聊天与工单原件）。Agent 侧固定不允许强制删除脏树。",
+    "input_schema": {
+      "type": "object",
+      "properties": {
+        "groupId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "deleteBranch": {
+          "type": "boolean"
+        },
+        "archiveGroup": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "groupId"
       ],
       "additionalProperties": false
     }

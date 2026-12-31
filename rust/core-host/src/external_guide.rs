@@ -47,7 +47,7 @@ pub fn render_external_agent_prompt(version: &str, profile: &str) -> String {
    - 查进度与阻塞诊断：`{cmd} dev-group status --group <groupId>`
    - 失败/中断后安全续跑（先 `--dry-run` 预览，运行中或重启阻塞自动拦截）：`{cmd} dev-group resume --group <groupId> [--dry-run] [--note "<补充说明>"]`
    - 取交付汇总：`{cmd} dev-group summary --group <groupId>`
-   - 如需在独立 Git Worktree 分支并行隔离开发：建群时加 `--isolate git-worktree [--base-ref <ref>] [--branch <name>]`，用 `{cmd} dev-group workspace-status --group <groupId>` 只读查看分支/脏树状态，合并后用 `{cmd} dev-group workspace-reclaim --group <groupId>` 安全回收目录（聊天与工单原件永久保留）。
+   - 如需在独立 Git Worktree 分支并行隔离开发：建群时加 `--isolate git-worktree [--base-ref <ref>] [--branch <name>]`，用 `{cmd} dev-group workspace-status --group <groupId>` 只读查看分支/脏树状态，用 `{cmd} dev-group workspace-merge --group <groupId>` 受控合回干净主仓，用 `{cmd} dev-group workspace-reclaim --group <groupId>` 安全回收目录（聊天与工单原件永久保留）；若要搭建多职能统筹群，建群时加 `--allow-worktree-children` 并配合 `coordinator-owner` / `coordinator-planner` / `coordinator-reviewer` 角色预设。
 
 ## 2. 关键约定与退出码
 - 不猜测 RPC 参数：先运行 `{cmd} methods [方法名]` 离线查看完整说明；无参调用请显式传 `--empty`。

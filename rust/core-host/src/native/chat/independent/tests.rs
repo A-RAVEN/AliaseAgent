@@ -715,7 +715,7 @@ async fn participant_lifecycle_needs_explicit_policy_and_narrow_templates() {
     assert_eq!(listed["maxActiveGroups"], 20);
     assert_eq!(listed["activeOwnedGroups"], 0);
     assert_eq!(listed["allowedWorkspaces"], json!([canonical(&ws)]));
-    assert_eq!(listed["rolePresets"].as_array().unwrap().len(), 3);
+    assert_eq!(listed["rolePresets"].as_array().unwrap().len(), 6);
     // Zero secret leakage: the fixture config holds an api_key, a base URL and a prompt.
     let text = listed.to_string();
     for secret in ["example.invalid", "\"test\"", "api_key", "base_url", "fixture", "provider", "system_prompt"] {
@@ -960,6 +960,20 @@ async fn participant_create_presets_only_narrow_tools_and_append_the_prompt() {
         bad["owner"] = json!({"name":"甲","templateName":"general","rolePreset":"dev-coder","overrides":overrides});
         assert!(invoke(&core, &id, "create", &bad).await.is_err(), "{req_id} must be rejected");
     }
+    // coordinator-planner preset inherits default writablePaths via prepare_member().
+    let mut planner_req = base.clone();
+    planner_req["clientRequestId"] = json!("k-coord-planner");
+    planner_req["owner"] = json!({"name":"规划员","templateName":"general","rolePreset":"coordinator-planner"});
+    let planner_created = invoke(&core, &id, "create", &planner_req).await.unwrap();
+    let planner_gid = planner_created["groupId"].as_str().unwrap().to_owned();
+    let planner_mid = planner_created["ownerMemberId"].as_str().unwrap().to_owned();
+    let groups_after = store::handle(&core, "group.list", &json!({})).await.unwrap().unwrap();
+    let p_row = groups_after["groups"].as_array().unwrap().iter().find(|g| g["id"] == planner_gid).unwrap();
+    let p_member = p_row["members"].as_array().unwrap().iter().find(|m| m["id"] == planner_mid).unwrap();
+    assert_eq!(
+        p_member["overrides"]["writablePaths"],
+        json!(["openspec/**", "Docs/**", "docs/**", "*.md"])
+    );
 }
 #[tokio::test]
 async fn participant_archive_is_owner_only_idempotent_and_blocks_every_write() {
