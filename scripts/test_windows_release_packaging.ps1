@@ -62,12 +62,12 @@ function Resolve-InstalledReleaseRoot([string]$Explicit) {
         Assert-True (Test-Path -LiteralPath $Explicit -PathType Container) "Specified -ProgramRoot does not exist: $Explicit"
         return (Get-Item -LiteralPath $Explicit).FullName
     }
-    $programsDir = Join-Path $env:LOCALAPPDATA 'Programs\AliasAgent'
-    Assert-True (Test-Path -LiteralPath $programsDir -PathType Container) "No installed release directory found under $programsDir; pass -ProgramRoot explicitly."
-    $candidates = @(Get-ChildItem -LiteralPath $programsDir -Directory -Filter 'AliasAgent-*-win-x64' | Where-Object {
+    $releaseDir = Join-Path $repo 'build\windows-release'
+    Assert-True (Test-Path -LiteralPath $releaseDir -PathType Container) "No build/windows-release directory found under $releaseDir; pass -ProgramRoot explicitly."
+    $candidates = @(Get-ChildItem -LiteralPath $releaseDir -Directory -Filter 'AliasAgent-*-win-x64' | Where-Object {
         Test-Path -LiteralPath (Join-Path $_.FullName 'release-manifest.json') -PathType Leaf
     } | Sort-Object Name -Descending)
-    Assert-True ($candidates.Count -gt 0) "No AliasAgent-*-win-x64 release found under $programsDir"
+    Assert-True ($candidates.Count -gt 0) "No AliasAgent-*-win-x64 release found under $releaseDir"
     return $candidates[0].FullName
 }
 

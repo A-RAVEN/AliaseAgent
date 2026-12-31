@@ -60,6 +60,20 @@ $release = "./build/windows-release/AliasAgent-$version-win-x64"
 
 脚本先运行 `scripts/test_windows_release.ps1` 门禁，再原子产出保留顶层 `AliasAgent-<version>-win-x64/` 正斜杠路径的 `AliasAgent-<version>-win-x64.zip`、UTF-8 无 BOM 的 `.zip.sha256` 与 `-hashes.json`（含 `zipSha256`、`manifestSha256`、`cliSha256`、`fileCount`）；启用 `-VerifyRoundTrip` 时会在临时目录解压并复用 `test_windows_release.ps1 -ExpectedManifestSha256 ... -ExpectedCliSha256 ...` 复核，全程不修改源发布目录。
 
+### 本机正式版原地安装与升级
+
+本机正式版统一安装到固定目录 `%LOCALAPPDATA%\Programs\AliasAgent\app\`（`app\AliasAgent.Desktop.exe` 与 `app\aliasagent.exe` 路径永久不变），由 `scripts/install_windows_release.ps1` 完成安全升级与清理：
+
+```powershell
+./scripts/install_windows_release.ps1 `
+  -SourceRoot "./build/windows-release/AliasAgent-$version-win-x64" `
+  -ExpectedManifestSha256 $manifestHash `
+  -ExpectedCliSha256 $cliHash `
+  -StopRunning -UpdateUserPath -PruneBuildOutputs -PruneBackupsKeep 2
+```
+
+脚本会在动程序目录前自动备份 `%USERPROFILE%\.aliasagent\aliasagent.db` 和 `config.json`，先复制到 `app.staging` 完成包校验与独立 `--selftest` 后再原子替换 `app\`（失败自动还原 `app.old`）；替换成功后清理旧版带版本号目录、同步更新开始菜单与任务栏正式版快捷方式并维护用户 `PATH`。日常数据与开发版（`shell\dist`、`%USERPROFILE%\.aliasagent-dev`、端口 `16706`）不受影响。可使用 `-WhatIf` 先预览改动清单。
+
 #### GitHub Actions 手动草稿发布
 
 仓库提供仅支持手动触发的 `.github/workflows/windows-release.yml`（`Windows Release`，不开启 `push` / `tag` 自动发布）：

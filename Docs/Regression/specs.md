@@ -110,5 +110,5 @@
 | [web-search](cases/web-search.md) | 11 | 0 | 11 |
 | [widget-interaction-tests](cases/widget-interaction-tests.md) | 7 | 0 | 7 |
 | [widget-ui-tests](cases/widget-ui-tests.md) | 8 | 0 | 8 |
-| [windows-release-directory](cases/windows-release-directory.md) | 20 | 0 | 20 |
-| **合计** | 3012 | 10 | 3022 |
+| [windows-release-directory](cases/windows-release-directory.md) | 20 | 6 | 26 |
+| **合计** | 3012 | 16 | 3028 |

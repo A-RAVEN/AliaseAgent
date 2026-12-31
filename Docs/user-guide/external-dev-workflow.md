@@ -2,6 +2,8 @@
 
 本指南介绍外部编程 Agent（如 Antigravity、Claude Code、Codex 等）如何以**真实外部作者身份**接入本机 AliasAgent：一键建开发群、按角色分工派发编码与代码审查任务、阻塞等待结果并读回结构化交付摘要。
 
+> **CLI 入口**：本机正式版通过 `scripts/install_windows_release.ps1 -UpdateUserPath` 安装后，固定目录 `%LOCALAPPDATA%\Programs\AliasAgent\app\aliasagent.exe` 已加入用户 `PATH`，外部 Agent 可直接调用 `aliasagent`（默认 `--profile daily`）；仓库开发版继续使用 `.\scripts\aliasagent.cmd --profile dev`。
+
 > **权限边界**：`?chat=participant` 通道始终严格非管理化（禁止执行管理 RPC），`participant events` 保持纯事件无正文；`dev-group`（`open` / `list` / `delegate-wait` / `wait` / `status` / `summary`，共 6 个子命令）与 `participant` 是本机管理 CLI 的客户端组合命令。
 
 ## 1.5 按需后台静默拉起桌面壳（`--auto-start-background`）
