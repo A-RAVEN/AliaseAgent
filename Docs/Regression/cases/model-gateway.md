@@ -60,14 +60,14 @@
 
 ### S-781de2f36cb3d02d.512bdbe5ac889230 Single input_json_delta
 
-**input_json_delta accumulation** · 主规格
+**input_json_delta accumulation** · 主规格 / fix-malformed-tool-json-and-parallel-work-continuation (MODIFIED)
 
 - **WHEN** SSE stream contains `content_block_start` (tool_use, input:{}) → `input_json_delta` (full JSON) → `content_block_stop`
 - **THEN** the complete input JSON is parsed and included in the `on_tool_call` payload
 
 ### S-57dd6155740f155f.80c6666eafdc9758 Fragmented input_json_delta
 
-**input_json_delta accumulation** · 主规格
+**input_json_delta accumulation** · 主规格 / fix-malformed-tool-json-and-parallel-work-continuation (MODIFIED)
 
 - **WHEN** SSE stream contains multiple `input_json_delta` events for the same block index with incremental `partial_json` strings
 - **THEN** all fragments are concatenated and parsed as a single JSON object at `content_block_stop`
@@ -344,3 +344,17 @@
 
 - **WHEN** 调用方未调用 `set_gateway_user_id` 或传入空字符串
 - **THEN** `/v1/messages` 出站 JSON 保持默认 `metadata.user_id == "aliasagent"`，既有 FFI 调用方零破坏
+
+### S-aae5cd4befe5cbcb.671f3b61395e85a0 Malformed JSON in a closed tool_use block yields structured error instead of crashing the step
+
+**input_json_delta accumulation** · fix-malformed-tool-json-and-parallel-work-continuation (MODIFIED)
+
+- **WHEN** SSE stream contains a properly framed `tool_use` block whose accumulated `partial_json` has invalid JSON syntax (e.g. a trailing extra `]`) and `stop_reason` is `"tool_use"`
+- **THEN** `on_tool_call` emits the tool call with `input: null` and non-empty `malformed_input_error`, `on_done` completes with `code = 0`, and the host refuses the whole batch without executing any tool while returning an error `tool_result` so the model can self-correct on the next turn (and `max_tokens` truncation still fails with the truncation error first)
+
+### S-bdbe7c6a6802c2a2.0c451cebbbbbdc9c Broken tool stream framing still fails gateway done
+
+**input_json_delta accumulation** · fix-malformed-tool-json-and-parallel-work-continuation (MODIFIED)
+
+- **WHEN** SSE stream contains an orphan `input_json_delta` without `content_block_start` or terminates with an unclosed `tool_use` block
+- **THEN** `on_done` reports `code = -1` and `"invalid gateway tool input"`

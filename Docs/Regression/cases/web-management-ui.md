@@ -44,6 +44,13 @@
 - **WHEN** 用户打开任意会话（单聊或群聊）并查看会话侧栏页脚
 - **THEN** 页脚保留设置与用户头像，连接入口独立于设置菜单，按终端显示「连接手机」或「当前电脑」。没有切换模板的常驻控件或群聊模板说明条
 
+### S-492143bd3bb82078.0abd9c80fafdc8bb 侧栏页脚职责分明
+
+**会话管理 RPC 与侧栏交互** · add-external-agent-prompt-and-feedback (MODIFIED)
+
+- **WHEN** 用户打开任意会话（单聊或群聊）并查看会话侧栏页脚
+- **THEN** 页脚保留设置与用户头像，连接入口独立于设置菜单，按终端显示「连接手机」或「当前电脑」；桌面本机模式额外提供独立的「复制 Agent 提示词」与「反馈问题」轻量入口（远程移动端隐藏）。没有切换模板的常驻控件或群聊模板说明条
+
 ### S-886a2b04781a643e.16f40d53888629f3 粘贴图片上传并发送（模态含 image）
 
 **图片输入、上传、读取与渲染** · 主规格
@@ -659,3 +666,24 @@
 
 - **WHEN** 用户打开新建模板表单、从含 `peer_notes` 的已有模板点击「派生」、或清空已有模板的同伴协作备注并保存
 - **THEN** 新建表单与派生表单的同伴协作备注输入框均默认为空；清空已有模板并保存时向 `template.save` 发送空串以移除配置中的 `peer_notes`
+
+### S-3e04ed81d6a55d87.029c230c44e5a9e0 一键复制外部 Agent 使用提示词
+
+**桌面端提供一键复制外部 Agent 提示词与统一反馈面板** · add-external-agent-prompt-and-feedback (ADDED)
+
+- **WHEN** 用户在桌面端侧栏页脚点击「复制 Agent 提示词」
+- **THEN** 前端请求 `external.guide`，将返回的最新提示词写入剪贴板并在按钮上显示短暂「已复制」反馈；不打开额外弹窗，不中断当前聊天会话
+
+### S-7c38f62d3731e2a4.83339aa0dadbf0c2 通过反馈面板提交 GitHub Issue 或降级为网页预填
+
+**桌面端提供一键复制外部 Agent 提示词与统一反馈面板** · add-external-agent-prompt-and-feedback (ADDED)
+
+- **WHEN** 用户打开「反馈问题」面板填写标题和描述并勾选「附带脱敏环境信息」
+- **THEN** 预览区可见完整脱敏 Markdown（仅含版本/系统/环境元数据，不含聊天正文与 Token）；已配置 Token 时点击提交调用 `feedback.submit` 并展示返回的 GitHub Issue 编号与链接；未配置 Token 时可直接点击打开预填好的 GitHub Issue 网页链接或复制 Markdown
+
+### S-115bab68882d2623.c728ef5783204659 远程移动端与全局设置菜单边界保持不变
+
+**桌面端提供一键复制外部 Agent 提示词与统一反馈面板** · add-external-agent-prompt-and-feedback (ADDED)
+
+- **WHEN** 页面处于 `remoteMobile` 模式或打开「设置」菜单
+- **THEN** 远程移动端不显示本机「复制 Agent 提示词」与「反馈问题」入口；桌面端 `GlobalSettingsMenu` 仍保持恰好两项（「Provider 配置」「模板配置」）

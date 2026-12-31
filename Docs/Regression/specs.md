@@ -9,7 +9,7 @@
 | [agent-group-chat](cases/agent-group-chat.md) | 422 | 0 | 422 |
 | [agent-image-generation](cases/agent-image-generation.md) | 12 | 0 | 12 |
 | [agent-instance-overrides](cases/agent-instance-overrides.md) | 22 | 0 | 22 |
-| [agent-management-cli](cases/agent-management-cli.md) | 69 | 0 | 69 |
+| [agent-management-cli](cases/agent-management-cli.md) | 69 | 5 | 74 |
 | [agent-runtime](cases/agent-runtime.md) | 68 | 0 | 68 |
 | [agent-template-management](cases/agent-template-management.md) | 85 | 0 | 85 |
 | [agent-video-generation](cases/agent-video-generation.md) | 18 | 0 | 18 |
@@ -55,7 +55,7 @@
 | [group-audio-timeline](cases/group-audio-timeline.md) | 14 | 0 | 14 |
 | [group-hierarchy](cases/group-hierarchy.md) | 6 | 0 | 6 |
 | [group-memory-evaluation](cases/group-memory-evaluation.md) | 4 | 0 | 4 |
-| [group-task-authorization](cases/group-task-authorization.md) | 36 | 0 | 36 |
+| [group-task-authorization](cases/group-task-authorization.md) | 36 | 2 | 38 |
 | [group-video-attachments](cases/group-video-attachments.md) | 10 | 0 | 10 |
 | [http-client-tests](cases/http-client-tests.md) | 11 | 0 | 11 |
 | [image-budget](cases/image-budget.md) | 11 | 0 | 11 |
@@ -71,7 +71,7 @@
 | [mobile-connection-guidance](cases/mobile-connection-guidance.md) | 10 | 0 | 10 |
 | [mobile-remote-access](cases/mobile-remote-access.md) | 26 | 0 | 26 |
 | [mobile-web-chat](cases/mobile-web-chat.md) | 17 | 0 | 17 |
-| [model-gateway](cases/model-gateway.md) | 49 | 0 | 49 |
+| [model-gateway](cases/model-gateway.md) | 49 | 4 | 51 |
 | [music-analysis](cases/music-analysis.md) | 9 | 0 | 9 |
 | [music-transcription](cases/music-transcription.md) | 5 | 0 | 5 |
 | [provider-model-discovery](cases/provider-model-discovery.md) | 37 | 0 | 37 |
@@ -106,9 +106,9 @@
 | [web-chat-screen](cases/web-chat-screen.md) | 119 | 0 | 119 |
 | [web-core-shim](cases/web-core-shim.md) | 96 | 0 | 96 |
 | [web-fetch](cases/web-fetch.md) | 45 | 0 | 45 |
-| [web-management-ui](cases/web-management-ui.md) | 94 | 0 | 94 |
+| [web-management-ui](cases/web-management-ui.md) | 94 | 4 | 98 |
 | [web-search](cases/web-search.md) | 11 | 0 | 11 |
 | [widget-interaction-tests](cases/widget-interaction-tests.md) | 7 | 0 | 7 |
 | [widget-ui-tests](cases/widget-ui-tests.md) | 8 | 0 | 8 |
 | [windows-release-directory](cases/windows-release-directory.md) | 20 | 6 | 26 |
-| **合计** | 3012 | 16 | 3028 |
+| **合计** | 3012 | 31 | 3041 |

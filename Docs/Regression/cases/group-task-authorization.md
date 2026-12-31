@@ -267,3 +267,17 @@
 
 - **WHEN** 静态 `group_work` schema 中保留角色允许的全部动作，而成员在无待领工作或无权状态下尝试调用 `claim` 或 `complete`
 - **THEN** 服务端确定性拒绝该调用并返回清晰原因，不产生副作用、工作状态变更或执行授权
+
+### S-c2f0fa73c24d031e.2132d92b04f08a04 群主在一次并行路由中同时续签两名成员的 active 工作并唤醒第三名成员
+
+**群主支持单次并行路由中为多名成员显式续签工作授权，并在未续签时给出明确拒因** · fix-malformed-tool-json-and-parallel-work-continuation (ADDED)
+
+- **WHEN** 成员 A 持有 `active` 工作 `W1`、成员 B 持有 `active` 工作 `W2`（二者旧步授权均已 `step_ended`），群主在 `group_route` 传入 `members: [A, B, C]` 与 `continueWorks: [W1, W2]`
+- **THEN** 校验 `W1`、`W2` 版本快照与负责人均通过后，A 与 B 在本轮各自获得对应工作的新 `work_grant` 并开放全部模板工具，C 正常以无工作态被唤醒可认领新工单；同批传重复工作 ID、同一负责人两项工作、版本已漂移或同时传 `continueWork` 与 `continueWorks` 均被拒绝
+
+### S-20e868aaf3203f0c.e6ba8675c2588409 持有未续签 active 工作的成员误调受限工具时收到明确拒因
+
+**群主支持单次并行路由中为多名成员显式续签工作授权，并在未续签时给出明确拒因** · fix-malformed-tool-json-and-parallel-work-continuation (ADDED)
+
+- **WHEN** 成员 A 名下仍有 `state='active'` 工作 `W1`，但群主仅用 `group_route(members: [A])` 接话而未传 `continueWork`/`continueWorks`，成员 A 调用 `run_command` 或 `edit_file`
+- **THEN** 该调用不被执行，且返回的拒绝文本明确指出其名下进行中工作 `W1` 本轮未获执行授权、当前仅开放只读工具，提示通过 `group_react` 请群主续签授权或按需 `release`
