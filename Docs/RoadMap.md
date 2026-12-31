@@ -255,10 +255,12 @@
   - 新建 `.agent/skills/unattended-long-task/SKILL.md`（同步镜像至 `.claude/skills/unattended-long-task/SKILL.md`，并在 `openspec-apply-change` 补充引用），彻底标准化纯 CLI 协作入口（`aliasagent --profile <daily|dev> dev-group ... --auto-start-background` + UTF-8 `--text-file`），明确禁止再引入或推荐 `mcp-server`；
   - 把「实施前在 `tasks.md` 逐项标注归属（委派 AliasAgent 开发群 vs 主 Agent 直做及理由）、实施中在 `execution.md` 留存委派核对表、独立后审检查是否跳过合理委派」落成固定检查门禁。
 
-### 阶段 G · 低优先级探索（未立项）：群级工作区隔离（不与 Git 强绑定）× 子群 × 规格驱动协同工作流
+### 阶段 G · 已立项推进：群级工作区隔离（不与 Git 强绑定）× 统筹群多职能协作 × 工作流接入指南
 
-> **状态**：**低优先级探索方向（未立项、不阻塞阶段 F）**。
-> **为什么放在阶段 F 之后**：日常单线工作并不急需工作区隔离设施；应先在阶段 F 打通编码工具链、开发群角色与外部 Agent 协作流，通过真实使用积累痛点，待确实出现多任务并行改动同一项目/资产库的需求时，再启动本阶段探索与立项（已废止早期“按成员建 Git worktree”的草稿）。
+> **状态（2027-01-01 更新）**：已完成独立仓库双 Worktree 并发实战摸底实验（验证群级 `sessions.workspace`、L1 各自 Worktree 根精准加载、真并发无锁冲突、运行中无 Windows 句柄占锁回收，并精准发现回收后 `prompt.layers.inspect` 报 `-32602` 的缺口），拆分为三步推进：
+> - **G1a（已出工件，待前审实施）**：[add-group-workspace-isolation](../openspec/changes/add-group-workspace-isolation/proposal.md) — 后端中性 `group_workspaces` 元数据、同级 Git Worktree 生命周期（创建/只读状态/安全回收、永久不删聊天）、修复 `prompt.layers.inspect`/`group.view` 回收后优雅降级、纯 CLI 与极简 Web 入口；
+> - **G1b（已出工件，紧接 G1a）**：[add-coordinator-group-workspace-workflow](../openspec/changes/add-coordinator-group-workspace-workflow/proposal.md) — 多职能「统筹群」显式开关（默认关闭）、`group_create_child` 扩展 `git_worktree`、成员 `writablePaths` 物理写白名单、受控 `group_workspace_status`/`merge`/`reclaim` 工具与全员无 `run_command` 统筹群预设（`coordinator-owner`/`coordinator-planner`/`coordinator-reviewer`）；
+> - **G1c（待定稿，紧接 G1b）**：**工作流接入指南 / 建群 Skill（`workflow-onboarding`）**——内核保持对具体 Spec 框架中立，沉淀一份教 Agent 如何把 OpenSpec、Spec Kit、团队 RFC 或非代码审校流程改编并一键装配为「AliasAgent 统筹群 + L2 共享片段（`sharedFragments`）+ `writablePaths` 硬边界 + 隔离子群并行切片」的指南与技能包。
 
 - **核心抽象（群级工作区隔离，底层不与 Git 强绑定）**：
   - 隔离粒度绑定到**群**而非单个成员：一个父群或子群拥有一个独立工作空间（目录/基线/交付回传接口），同群内的群主、执行者与审查员共享该群的同一工作空间，避免按成员隔离带来的二次合并摩擦；
