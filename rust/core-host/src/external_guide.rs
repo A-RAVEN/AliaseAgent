@@ -45,6 +45,7 @@ pub fn render_external_agent_prompt(version: &str, profile: &str) -> String {
 4. **超时续等、查实时状态与取汇总**：
    - 超时（退出码 `5`）切勿重发，改用只读续等：`{cmd} dev-group wait --group <groupId> --request-id <clientRequestId> --timeout-ms 120000`
    - 查进度与阻塞诊断：`{cmd} dev-group status --group <groupId>`
+   - 失败/中断后安全续跑（先 `--dry-run` 预览，运行中或重启阻塞自动拦截）：`{cmd} dev-group resume --group <groupId> [--dry-run] [--note "<补充说明>"]`
    - 取交付汇总：`{cmd} dev-group summary --group <groupId>`
 
 ## 2. 关键约定与退出码

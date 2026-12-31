@@ -32,6 +32,7 @@ fn label(tool: &str) -> &'static str {
     match tool {
         "read_file" => "文件读取",
         "grep_file" => "内容检索",
+        "find_symbol" => "符号定位",
         "glob_file" => "文件查找",
         "list_dir" => "目录查看",
         "web_search" => "网页搜索",
@@ -65,7 +66,7 @@ fn missing_label(tool: &str, reads: &BTreeSet<&str>) -> &'static str {
 }
 
 pub(super) fn auxiliary(name: &str) -> bool {
-    matches!(name, "list_dir" | "glob_file" | "grep_file" | "web_search")
+    matches!(name, "list_dir" | "glob_file" | "grep_file" | "find_symbol" | "web_search")
 }
 
 // Only bind fields with a resource contract. Arbitrary arguments are not a resource.
@@ -74,6 +75,7 @@ fn resource_fields(tool: &str) -> &'static [&'static str] {
         "mcp_register" | "mcp_save_disabled" | "mcp_unregister" => &["name"],
         "read_file" | "write_file" | "edit_file" | "list_dir" => &["path"],
         "grep_file" | "glob_file" => &["root"],
+        "find_symbol" => &["path", "root"],
         "web_search" => &["query"],
         "web_fetch" | "browser_navigate" => &["url"],
         "read_context_source" => &["sourceRef"],
@@ -94,6 +96,14 @@ fn identity(tool: &str, args: &Value) -> (String, String) {
     let args = if matches!(tool, "glob_file" | "grep_file")
         && args.is_object()
         && args.get("root").is_none()
+    {
+        defaults = args.clone();
+        defaults["root"] = json!(".");
+        &defaults
+    } else if tool == "find_symbol"
+        && args.is_object()
+        && args["path"].as_str().map(str::trim).unwrap_or("").is_empty()
+        && args["root"].as_str().map(str::trim).unwrap_or("").is_empty()
     {
         defaults = args.clone();
         defaults["root"] = json!(".");
@@ -173,6 +183,19 @@ fn sources(c: &Connection, t: &Turn, name: &str, input: &Value) -> Result<String
         "list_dir" | "read_file" | "read_image" | "read_video" | "video_overview"
         | "read_video_frames" => input["path"].as_str(),
         "grep_file" | "glob_file" => Some(input["root"].as_str().unwrap_or(".")),
+        "find_symbol" => Some(
+            input["path"]
+                .as_str()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .or_else(|| {
+                    input["root"]
+                        .as_str()
+                        .map(str::trim)
+                        .filter(|s| !s.is_empty())
+                })
+                .unwrap_or("."),
+        ),
         _ => None,
     };
     let Some(path) = path else {
@@ -950,6 +973,58 @@ mod dispatch_diagnostics {
         assert!(!recovered(std::slice::from_ref(&p), &old));
         old.operation = p.operation.clone();
         assert!(recovered(&[p], &old));
+    }
+
+    #[test]
+    fn find_symbol_integrates_with_proof_automatic_parallel_and_presets() {
+        assert_eq!(label("find_symbol"), "符号定位");
+        assert!(auxiliary("find_symbol"));
+        assert_eq!(
+            identity("find_symbol", &json!({"query": "resolve_output"})),
+            identity("find_symbol", &json!({"query": "resolve_output", "root": "."}))
+        );
+        assert_eq!(
+            identity("find_symbol", &json!({"query": "resolve_output"})).0,
+            key("find_symbol", ".")
+        );
+        assert_eq!(
+            identity("find_symbol", &json!({"path": "rust/src/a.rs"})).0,
+            key("find_symbol", "rust/src/a.rs")
+        );
+        assert!(automatic::supports("find_symbol"));
+        assert!(crate::native::tools::available("find_symbol"));
+        let presets = crate::native::store::role_presets();
+        for role in ["dev-owner", "dev-coder", "dev-reviewer"] {
+            let preset = presets
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|p| p["name"] == role)
+                .unwrap();
+            assert!(
+                preset["tools"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .any(|t| t == "find_symbol"),
+                "{role} preset missing find_symbol"
+            );
+        }
+        let fields: Value =
+            serde_json::from_str(include_str!("../../store/template_fields.json")).unwrap();
+        let file_read = fields["toolGroups"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|g| g["id"] == "file-read")
+            .unwrap();
+        assert!(
+            file_read["tools"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|t| t["name"] == "find_symbol")
+        );
     }
 
 }

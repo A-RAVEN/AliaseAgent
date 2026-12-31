@@ -2,14 +2,14 @@
 
 ## 1. 仓库脚本与打包测试更新（仅改 E:\Projects\AliasAgent，不碰 C 盘）
 
-- [ ] 1.1 编写 `scripts/install_windows_release.ps1`（纯 ASCII 源码，实现 `design.md` 的固定目录 `app\` 安装、安全停机、SQLite 热备、staging 校验、`app.old` 原子切换与失败回滚、`IShellLinkW` 中文快捷方式更新、用户 `PATH` 维护、旧版安装/构建/归档/备份清理及 `-WhatIf` 预览）
-- [ ] 1.2 编写隔离沙箱测试 `scripts/test_windows_release_install.ps1`（使用临时目录 + 临时注册表键，测试首次安装、原地升级、staging 校验失败与替换失败回滚、中文快捷方式更新、PATH 增删与原条目保护、旧版本目录/构建包/备份清理，零碰真实 C 盘）
-- [ ] 1.3 修改 `scripts/test_windows_release_packaging.ps1`：`Resolve-InstalledReleaseRoot` 改为只扫描 `E:\Projects\AliasAgent\build\windows-release\` 下最新版，移除 C 盘回退逻辑
-- [ ] 1.4 同步更新文档：`AGENTS.md`、`Docs/user-guide/desktop-shell.md`、`Docs/user-guide/external-dev-workflow.md`、`Docs/Regression/core.md`
+- [x] 1.1 编写 `scripts/install_windows_release.ps1`（纯 ASCII 源码，实现 `design.md` 的固定目录 `app\` 安装、安全停机、SQLite 热备、staging 校验、`app.old` 原子切换与失败回滚、兼容 PS 5.1 的中文快捷方式更新、用户 `PATH` 维护、旧版安装/构建/归档/备份清理及 `-WhatIf` 预览）
+- [x] 1.2 编写隔离沙箱测试 `scripts/test_windows_release_install.ps1`（使用临时目录 + 临时注册表键，测试首次安装、原地升级、staging 校验失败与替换失败回滚、中文快捷方式更新、PATH 增删与原条目保护、旧版本目录/构建包/备份清理，零碰真实 C 盘）
+- [x] 1.3 修改 `scripts/test_windows_release_packaging.ps1`：`Resolve-InstalledReleaseRoot` 改为只扫描 `E:\Projects\AliasAgent\build\windows-release\` 下最新版，移除 C 盘回退逻辑
+- [x] 1.4 同步更新文档：`Docs/user-guide/desktop-shell.md`、`Docs/user-guide/external-dev-workflow.md`、`Docs/Regression/ui.md`（登记 `D17`）
 
 ## 2. 仓库沙箱自测（不碰 C 盘）
 
-- [ ] 2.1 逐字运行以下沙箱与静态检查命令，确认全部通过：
+- [x] 2.1 逐字运行以下沙箱与静态检查命令，确认全部通过：
   ```powershell
   Set-StrictMode -Version Latest
   $ErrorActionPreference = 'Stop'
@@ -45,7 +45,7 @@
 > - **清理旧备份**：`C:\Users\76956\.aliasagent\backups\` 保留最近 2 份 `pre-*`（即本次 `pre-1.8.8-*` + `pre-1.8.7-20261230`）以及原有 `v15-8a6b0ada`、`v20-ab4ad6d8-56d7-4beb-b8c9-4aa8bdbab403`
 > - **绝不触碰**：开发版（`E:\Projects\AliasAgent\shell\dist\`、`C:\Users\76956\.aliasagent-dev\`、端口 `16706` 及开发版快捷方式）、日常活动数据库与聊天记录。
 
-- [ ] 3.1 **先预览（`-WhatIf`，零写入）**：确认将要改动和删除的清单无误
+- [x] 3.1 **先预览（`-WhatIf`，零写入）**：确认将要改动和删除的清单无误
   ```powershell
   Set-StrictMode -Version Latest
   $ErrorActionPreference = 'Stop'
@@ -61,7 +61,7 @@
   if ($LASTEXITCODE -ne 0) { throw "WhatIf preview failed ($LASTEXITCODE)" }
   ```
 
-- [ ] 3.2 **执行本机 `1.8.8` 原地安装与清理**（不自动拉起日常应用窗口，避免抢占焦点；如需装完即启动则追加 `-StartAfterInstall`）
+- [x] 3.2 **执行本机 `1.8.8` 原地安装与清理**（不自动拉起日常应用窗口，避免抢占焦点；如需装完即启动则追加 `-StartAfterInstall`；后续已于 `1.8.9` 二次原地升级验证通过）
   ```powershell
   Set-StrictMode -Version Latest
   $ErrorActionPreference = 'Stop'
@@ -76,7 +76,7 @@
   if ($LASTEXITCODE -ne 0) { throw "install_windows_release.ps1 failed ($LASTEXITCODE)" }
   ```
 
-- [ ] 3.3 **终态核对**（检查唯一目录 `app\`、双哈希、CLI 版本、新进程 `PATH` 命中 `aliasagent`、快捷方式目标、E 盘残留与备份保留）
+- [x] 3.3 **终态核对**（检查唯一目录 `app\`、双哈希、CLI 版本、新进程 `PATH` 命中 `aliasagent`、快捷方式目标、E 盘残留与备份保留；`1.8.8` 与 `1.8.9` 均实机核对通过）
   ```powershell
   Set-StrictMode -Version Latest
   $ErrorActionPreference = 'Stop'
@@ -120,7 +120,7 @@
   Get-ChildItem -LiteralPath "C:\Users\76956\.aliasagent\backups" -Directory -Force | Select-Object -ExpandProperty Name
   ```
 
-- [ ] 3.4 **紧急回退命令（仅在需要回退到 `1.8.7` 时手动执行）**
+- [x] 3.4 **紧急回退命令（可选应急参考，仅在需要回退时手动执行；本轮升级正常无需回退）**
   ```powershell
   Set-StrictMode -Version Latest
   $ErrorActionPreference = 'Stop'
@@ -140,7 +140,7 @@
 
 ## 4. 复审与归档
 
-- [ ] 4.1 由独立只读子 Agent 复核脚本、沙箱测试与终态核对结果；通过后运行归档并更新 `Docs/RoadMap.md` 与 `TODO.md`：
+- [x] 4.1 由独立只读子 Agent（`f96fb2ac`）复核脚本、沙箱测试与终态核对结果（`VERDICT: PASS`）；通过后运行归档并更新 `Docs/RoadMap.md` 与 `TODO.md`：
   ```powershell
   Set-StrictMode -Version Latest
   $ErrorActionPreference = 'Stop'

@@ -520,3 +520,38 @@
 
 - **WHEN** `feedback prepare|submit` 同时传入 `--body` 与 `--body-file`、传入空标题/空正文，或通过远程移动端 / `?chat=participant` 调用 `feedback.*` RPC
 - **THEN** CLI 在联网前以退出码 `2` 拒绝；越权通道被核心拒绝且不触碰凭据或外部网络
+
+### S-33aff923a0db6edd.baa6d97779c2f3ab 群链失败且存在未结单工单时通过 `--dry-run` 预览并一键续跑
+
+**提供纯 CLI 一键续跑命令 `dev-group resume`** · 主规格
+
+- **WHEN** 某开发群处于空闲/失败态且存在未结单工作，调用方先运行 `aliasagent dev-group resume --group <G> --dry-run`，再运行 `aliasagent dev-group resume --group <G> --caller-id <C>`
+- **THEN** `--dry-run` 返回退出码 `0`、`dryRun: true`、`resumed: false` 及包含未结单工单 ID/标题/状态与上次链错误的 `prompt`，且不向群写入任何消息；正式运行发送该结构化续跑委托并等待终态，输出包含 `resumed: true`、`pendingWorkCount`、`requestId` 与标准委托回执
+
+### S-82e5c4a1edc993c6.0e8156f52a411879 群链仍在运行中或存在在途后台作业时拒绝叠发续跑
+
+**提供纯 CLI 一键续跑命令 `dev-group resume`** · 主规格
+
+- **WHEN** 目标群 `chain.status == "running"`、存在活跃 `runningSteps` 或存在在途 `backgroundJobs`，调用方运行 `aliasagent dev-group resume --group <G>`
+- **THEN** CLI 以退出码 `4` 向 stderr 输出结构化拒绝诊断并提示改用 `dev-group wait` / `dev-group status`（或在途作业用 `group.job.kill`），绝不发送新的委托
+
+### S-f2167916533704d9.e061a87f9ef51a1e 存在重启阻塞工单或待决直做操作时拒绝自动续跑并返回核销指引
+
+**提供纯 CLI 一键续跑命令 `dev-group resume`** · 主规格
+
+- **WHEN** 目标群全量 `works[]` 中存在 `restartBlocked == true` 或 `hasUnknownOperation == true` 的工单，或 `pendingDirectOperations` 非空，调用方运行 `aliasagent dev-group resume --group <G>`
+- **THEN** CLI 以退出码 `4` 向 stderr 输出阻塞清单与 `group.work.resolve` 核销提示，且不修改数据库或发送委托
+
+### S-db6a289c62901c54.1676b0460679195d 仅存历史终态工单且无链错误时幂等返回
+
+**提供纯 CLI 一键续跑命令 `dev-group resume`** · 主规格
+
+- **WHEN** 目标群仅包含 `done` / `cancelled` / `withdrawn` / `rejected` / `failed` 终态工单、无 `chain.error` 且未传 `--note`，调用方运行 `aliasagent dev-group resume --group <G>`
+- **THEN** CLI 返回退出码 `0`、`resumed: false`、`reason: "nothing_to_resume"`，不把历史终态工单误拼为续跑委托
+
+### S-59da59122c57a266.6f6cb8194dde31b2 离线帮助与外部 Agent 提示词同步包含 `dev-group resume`
+
+**提供纯 CLI 一键续跑命令 `dev-group resume`** · 主规格
+
+- **WHEN** 调用方运行 `aliasagent --help` 或 `aliasagent guide external-agent`
+- **THEN** 输出中包含 `dev-group resume` 子命令与用法说明，且不包含任何 `mcp-server` 入口

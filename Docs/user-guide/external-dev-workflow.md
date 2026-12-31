@@ -5,7 +5,7 @@
 > **CLI 入口**：本机正式版通过 `scripts/install_windows_release.ps1 -UpdateUserPath` 安装后，固定目录 `%LOCALAPPDATA%\Programs\AliasAgent\app\aliasagent.exe` 已加入用户 `PATH`，外部 Agent 可直接调用 `aliasagent`（默认 `--profile daily`）；仓库开发版继续使用 `.\scripts\aliasagent.cmd --profile dev`。
 > **一键导出外部 Agent 提示词与统一反馈**：桌面端左侧栏页脚提供「复制 Agent 提示词」与「反馈问题」入口；等价 CLI 为离线可用的 `aliasagent guide external-agent [--json]`，以及脱敏反馈命令 `aliasagent feedback prepare|submit --title "<标题>" --body-file <说明.txt> [--category external-agent]`（支持 Windows 凭据管理器或 `ALIASAGENT_FEEDBACK_GITHUB_TOKEN` 单仓 Fine-grained PAT 直发 GitHub Issue，未配置时自动返回预填网页链接）。
 
-> **权限边界**：`?chat=participant` 通道始终严格非管理化（禁止执行管理 RPC），`participant events` 保持纯事件无正文；`dev-group`（`open` / `list` / `delegate-wait` / `wait` / `status` / `summary`，共 6 个子命令）与 `participant` 是本机管理 CLI 的客户端组合命令。
+> **权限边界**：`?chat=participant` 通道始终严格非管理化（禁止执行管理 RPC），`participant events` 保持纯事件无正文；`dev-group`（`open` / `list` / `delegate-wait` / `wait` / `status` / `summary` / `resume`，共 7 个子命令）与 `participant` 是本机管理 CLI 的客户端组合命令。
 
 ## 1.5 按需后台静默拉起桌面壳（`--auto-start-background`）
 
@@ -13,7 +13,7 @@
 
 若希望在目标环境尚未启动时由外部 Agent 自动在后台托盘拉起（零全屏弹窗、不抢当前输入焦点，并在委托派发与完成时在右下角弹出可点击直达目标群的托盘提示气泡），可显式开启：
 
-- **CLI**：`dev-group` 全部 6 个子命令（`open` / `list` / `delegate-wait` / `wait` / `status` / `summary`）支持无值布尔开关 `--auto-start-background`（默认关闭，重复传报退出码 `2`）：
+- **CLI**：`dev-group` 全部 7 个子命令（`open` / `list` / `delegate-wait` / `wait` / `status` / `summary` / `resume`）支持无值布尔开关 `--auto-start-background`（默认关闭，重复传报退出码 `2`）：
 
 ```powershell
 & .\scripts\aliasagent.cmd --profile dev dev-group list --auto-start-background
@@ -118,6 +118,21 @@ $OutputEncoding = [System.Text.UTF8Encoding]::new($false)
 - 默认等待超时为 `60000` 毫秒（与 `task wait` 的 60 秒默认口径一致），可通过 `--timeout-ms` 调整。
 - 使用 `ALIASAGENT_CALLER`（或 `--caller-id`）通过受限参与者通道提交 `participant delegate`，内部静默轮询无正文的 `participant events`（CLI 等待全程至多在 stderr 打印 1 次等待提示，不随轮询重复刷屏），最后调用显式 `participant receipt`（持 `can_read` 时附带只读公开 `delivery.{publicSeqs, works}` 摘要）和 `participant read` 组装单个结构化 JSON 返回；输出的 `clientRequestId` 与 `requestId` 均为回执中的规范值。
 - 退出码保持统一口径：`0` 完成、`2` 输入错误、`3` 连接或身份错误、`4` RPC 拒绝、`5` 等待超时、`6` 任务失败/取消。
+
+### 失败或中断后一键安全续跑（`dev-group resume`）
+
+```powershell
+# 1. 先只读预览将要发给群主的续跑提示（零写入，无需 --caller-id）
+& .\scripts\aliasagent.cmd --profile dev dev-group resume --group $groupId --dry-run
+
+# 2. 确认无阻塞后正式续跑并等待终态
+& .\scripts\aliasagent.cmd --profile dev dev-group resume --group $groupId --caller-id $env:ALIASAGENT_CALLER --note "优先修完剩余单测" --timeout-ms 120000
+```
+
+- **三道程序守门**：
+  1. 群链仍在运行（`chain.status == "running"`、`runningSteps`/`runningMemberIds` 非空）或存在在途 `backgroundJobs` 时，向 stderr 输出结构化 JSON 并以退出码 `4` 拒绝，绝不叠发委托；
+  2. 在未结单筛选前检查全量 `works[]` 重启阻塞（`restartBlocked` / `hasUnknownOperation`）与 `pendingDirectOperations`，命中即向 stderr 输出阻塞清单与 `resolveHint` 并以退出码 `4` 拒绝，绝不自动核销；
+  3. 排除终态（`done` / `cancelled` / `withdrawn` / `rejected` / `failed`）后无未结单工作、无 `chain.error` 且未传 `--note` 时，向 stdout 幂等返回 `{"resumed": false, "reason": "nothing_to_resume", ...}` 并退出 `0`。
 - 正式委托在模型上下文里标注为「应用外委托方（已获本群委托权限） <name> [<participantId>]」（仅当调用者在该群持有 `delegate` 且未被撤销），群主可据此直接派工而无需二次确认；同一调用者的 `participant post` 仍严格标注为「应用外参与者（非用户授权） <name> [<participantId>]」。
 
 ### 超时后只读续等既有委托（`dev-group wait`）

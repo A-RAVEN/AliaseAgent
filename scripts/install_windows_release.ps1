@@ -156,7 +156,7 @@ $manifest = [IO.File]::ReadAllText($manifestPath, $Utf8NoBom) | ConvertFrom-Json
 $targetVersion = [string]$manifest.version
 if (-not $targetVersion) { throw "Invalid version in $manifestPath" }
 
-$verifyScript = Join-Path $normRepo 'scripts\test_windows_release.ps1'
+$verifyScript = Join-Path $PSScriptRoot 'test_windows_release.ps1'
 $verifyArgs = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', $verifyScript, '-ProgramRoot', $normSource)
 if ($ExpectedManifestSha256) { $verifyArgs += @('-ExpectedManifestSha256', $ExpectedManifestSha256) }
 if ($ExpectedCliSha256) { $verifyArgs += @('-ExpectedCliSha256', $ExpectedCliSha256) }
@@ -214,7 +214,7 @@ if ($PruneBuildOutputs) {
                 $prevAdded = $true
             }
         }
-        # Only prune packages if current archive ZIP + .sha256 exists
+        # Only prune packages and old build dirs if current archive ZIP + .sha256 exists
         $curZip = Join-Path $pkgRoot "$keepDirName.zip"
         $curSha = "$curZip.sha256"
         if ((Test-Path -LiteralPath $curZip -PathType Leaf) -and (Test-Path -LiteralPath $curSha -PathType Leaf)) {
@@ -223,6 +223,8 @@ if ($PruneBuildOutputs) {
                     -not $keepBases.Contains($Matches['base'])
                 } else { $false }
             } | Sort-Object Name)
+        } else {
+            $obsoleteBuildDirs = @()
         }
     }
 }
@@ -254,9 +256,19 @@ if ($runningProcs.Count -gt 0) {
         throw "Daily AliasAgent is currently running under $normInstallBase ($pids). Close it first or pass -StopRunning."
     }
     $cliExe = Join-Path $normSource 'aliasagent.exe'
-    try {
-        $null = Invoke-SyncProcess $cliExe @('--profile', 'daily', 'call', 'core.shutdown', '--empty') 10000
-    } catch {}
+    $defaultDailyRoot = Get-NormPath (Join-Path $env:USERPROFILE '.aliasagent')
+    $dataConfig = Join-Path $normDataRoot 'config.json'
+    $shutdownArgs = $null
+    if (Test-Path -LiteralPath $dataConfig -PathType Leaf) {
+        $shutdownArgs = @('--profile', 'daily', '--config', $dataConfig, 'call', 'core.shutdown', '--empty')
+    } elseif ($normDataRoot -ieq $defaultDailyRoot) {
+        $shutdownArgs = @('--profile', 'daily', 'call', 'core.shutdown', '--empty')
+    }
+    if ($null -ne $shutdownArgs) {
+        try {
+            $null = Invoke-SyncProcess $cliExe $shutdownArgs 10000
+        } catch {}
+    }
     $deadline = (Get-Date).AddSeconds(15)
     while ((Get-Date) -lt $deadline) {
         $alive = @(Get-InstallBaseProcesses $normInstallBase)

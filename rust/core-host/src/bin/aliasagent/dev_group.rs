@@ -191,6 +191,35 @@ pub(super) struct SummaryArgs {
     pub auto_start_background: bool,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) struct ResumeArgs {
+    pub group: String,
+    pub caller_id: Option<String>,
+    pub client_request_id: String,
+    pub previous_request_id: Option<String>,
+    pub note: Option<String>,
+    pub timeout_ms: u64,
+    pub dry_run: bool,
+    pub auto_start_background: bool,
+}
+
+const TERMINAL_WORK_STATES: [&str; 5] = ["done", "cancelled", "withdrawn", "rejected", "failed"];
+
+#[derive(Debug, Clone, PartialEq)]
+pub(super) enum ResumePlan {
+    NothingToResume {
+        group: String,
+        chain_status: Value,
+    },
+    Ready {
+        group: String,
+        prompt: String,
+        pending_works: Vec<Value>,
+        chain_status: Value,
+        chain_error: Value,
+    },
+}
+
 /// Backwards compatible `<名称>:<模板>[:<角色预设>]` member spec parser.
 fn parse_member_spec(raw: &str, flag: &str) -> Result<MemberSpec> {
     const FORMAT: &str = "<名称>:<模板>[:<角色预设>]";
@@ -1879,6 +1908,339 @@ pub(super) async fn run_summary(endpoint: &Endpoint, args: SummaryArgs) -> Resul
     Ok(out)
 }
 
+pub(super) fn parse_resume_args(args: &[String]) -> Result<ResumeArgs> {
+    let mut group = None;
+    let mut caller_id = None;
+    let mut client_request_id = None;
+    let mut previous_request_id = None;
+    let mut note = None;
+    let mut timeout_ms = None;
+    let mut dry_run = false;
+    let mut auto_start_background = false;
+    let mut i = 0;
+    while i < args.len() {
+        let key = args[i].as_str();
+        if key == "--dry-run" {
+            if dry_run {
+                return Err(Error::Input("重复选项 --dry-run".into()));
+            }
+            dry_run = true;
+            i += 1;
+            continue;
+        }
+        if key == "--auto-start-background" {
+            if auto_start_background {
+                return Err(Error::Input("重复选项 --auto-start-background".into()));
+            }
+            auto_start_background = true;
+            i += 1;
+            continue;
+        }
+        let val = args
+            .get(i + 1)
+            .ok_or_else(|| Error::Input(format!("选项 {key} 缺少参数")))?;
+        if val.trim().is_empty() {
+            return Err(Error::Input(format!("选项 {key} 参数不能为空")));
+        }
+        match key {
+            "--group" => {
+                if group.replace(val.clone()).is_some() {
+                    return Err(Error::Input("重复选项 --group".into()));
+                }
+            }
+            "--caller-id" => {
+                if caller_id.replace(val.clone()).is_some() {
+                    return Err(Error::Input("重复选项 --caller-id".into()));
+                }
+            }
+            "--request-id" | "--client-request-id" => {
+                if client_request_id.replace(val.clone()).is_some() {
+                    return Err(Error::Input("重复选项 --request-id".into()));
+                }
+            }
+            "--previous-request-id" => {
+                if previous_request_id.replace(val.clone()).is_some() {
+                    return Err(Error::Input("重复选项 --previous-request-id".into()));
+                }
+            }
+            "--note" => {
+                if note.replace(val.trim().to_owned()).is_some() {
+                    return Err(Error::Input("重复选项 --note".into()));
+                }
+            }
+            "--timeout-ms" => {
+                let parsed = val
+                    .trim()
+                    .parse::<u64>()
+                    .ok()
+                    .filter(|n| *n > 0 && *n <= i64::MAX as u64 / 1000)
+                    .ok_or_else(|| Error::Input("--timeout-ms 必须是正整数毫秒".into()))?;
+                if timeout_ms.replace(parsed).is_some() {
+                    return Err(Error::Input("重复选项 --timeout-ms".into()));
+                }
+            }
+            _ => return Err(Error::Input(format!("未知选项：{key}"))),
+        }
+        i += 2;
+    }
+    Ok(ResumeArgs {
+        group: group.ok_or_else(|| Error::Input("dev-group resume 需要 --group".into()))?,
+        caller_id: caller_id
+            .or_else(|| env::var("ALIASAGENT_CALLER").ok().filter(|s| !s.trim().is_empty())),
+        client_request_id: client_request_id.unwrap_or_else(|| Uuid::new_v4().to_string()),
+        previous_request_id,
+        note,
+        timeout_ms: timeout_ms.unwrap_or(DEFAULT_WAIT_TIMEOUT_MS),
+        dry_run,
+        auto_start_background,
+    })
+}
+
+pub(super) fn build_resume_prompt(
+    pending_works: &[Value],
+    chain_status: &Value,
+    chain_error: Option<&str>,
+    note: Option<&str>,
+) -> String {
+    let mut lines = vec![
+        "请群主继续推进本群未结单工作（由 dev-group resume 触发，请复用以下既有未结单工单，勿重复新建相同工单）："
+            .to_owned(),
+    ];
+    if let Some(status) = chain_status.as_str().filter(|s| !s.is_empty()) {
+        lines.push(format!("- 上次群链状态：{status}"));
+    }
+    if let Some(err) = chain_error {
+        lines.push(format!("- 上次中断/失败原因：{err}"));
+    }
+    if !pending_works.is_empty() {
+        lines.push("- 未结单工作清单：".to_owned());
+        for w in pending_works {
+            let id = w["id"].as_str().unwrap_or("?");
+            let title = w["title"].as_str().unwrap_or("（无标题）");
+            let state = w["state"].as_str().unwrap_or("unknown");
+            let runner = w["runner"].as_str().unwrap_or("未认领");
+            lines.push(format!("  * [{id}] {title}（状态：{state}，负责人：{runner}）"));
+        }
+    }
+    if let Some(extra) = note {
+        lines.push(format!("- 补充说明：{extra}"));
+    }
+    lines.push("请核对上述未结单工作进展，按需安排对应负责人继续完成并验收结单。".to_owned());
+    lines.join("\n")
+}
+
+/// Evaluates status report guards in strict safety order before any delegation.
+pub(super) fn evaluate_resume_plan(report: &Value, note: Option<&str>) -> Result<ResumePlan> {
+    let group = report["groupId"].as_str().unwrap_or_default().to_owned();
+    let chain = &report["chain"];
+    let chain_status = chain["status"].clone();
+    let running_steps = report["runningSteps"]
+        .as_array()
+        .map(Vec::as_slice)
+        .unwrap_or(&[]);
+    let running_members = chain["runningMemberIds"]
+        .as_array()
+        .map(Vec::as_slice)
+        .unwrap_or(&[]);
+    let background_jobs = report["backgroundJobs"]
+        .as_array()
+        .map(Vec::as_slice)
+        .unwrap_or(&[]);
+
+    // Guard 1: never stack a new delegation onto a running chain or live background job.
+    if chain_status.as_str() == Some("running")
+        || !running_steps.is_empty()
+        || !running_members.is_empty()
+        || !background_jobs.is_empty()
+    {
+        return Err(Error::Method(json!({
+            "code": "group_still_running",
+            "groupId": group,
+            "chainStatus": chain_status,
+            "runningStepCount": running_steps.len(),
+            "runningMemberCount": running_members.len(),
+            "backgroundJobCount": background_jobs.len(),
+            "message": "群链仍在运行中或存在在途后台作业，请改用 dev-group wait、dev-group status 或按需 group.job.kill，勿叠发续跑",
+        })));
+    }
+
+    // Guard 2: inspect EVERY work and pendingDirectOperations BEFORE terminal filtering.
+    let all_works = report["works"]
+        .as_array()
+        .map(Vec::as_slice)
+        .unwrap_or(&[]);
+    let blocked_works = all_works
+        .iter()
+        .filter(|w| w["restartBlocked"] == true || w["hasUnknownOperation"] == true)
+        .cloned()
+        .collect::<Vec<_>>();
+    let pending_direct = report["pendingDirectOperations"]
+        .as_array()
+        .map(Vec::as_slice)
+        .unwrap_or(&[]);
+    if !blocked_works.is_empty() || !pending_direct.is_empty() {
+        return Err(Error::Method(json!({
+            "code": "restart_blocked",
+            "groupId": group,
+            "restartBlockedWorks": blocked_works,
+            "pendingDirectOperations": pending_direct,
+            "message": "存在核心重启阻塞工单或待决直做操作，请先核实并按 resolveHint 调用 group.work.resolve 核销，禁止自动绕过续跑",
+        })));
+    }
+
+    // Filter unfinished works matching core `work.rs` terminal states.
+    let pending_works = all_works
+        .iter()
+        .filter(|w| {
+            let state = w["state"].as_str().unwrap_or("");
+            !TERMINAL_WORK_STATES.contains(&state)
+        })
+        .cloned()
+        .collect::<Vec<_>>();
+    let chain_error = chain["error"]
+        .as_str()
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
+    let clean_note = note.map(str::trim).filter(|s| !s.is_empty());
+
+    // Guard 3: idempotent no-op when everything is already settled.
+    if pending_works.is_empty() && chain_error.is_none() && clean_note.is_none() {
+        return Ok(ResumePlan::NothingToResume {
+            group,
+            chain_status,
+        });
+    }
+
+    let prompt = build_resume_prompt(&pending_works, &chain_status, chain_error, clean_note);
+    Ok(ResumePlan::Ready {
+        group,
+        prompt,
+        pending_works,
+        chain_status,
+        chain_error: chain_error.map(|s| json!(s)).unwrap_or(Value::Null),
+    })
+}
+
+pub(super) async fn run_resume_with<FRpc, FutRpc, FPart, FutPart, N>(
+    args: &ResumeArgs,
+    mut rpc_invoke: FRpc,
+    mut part_invoke: FPart,
+    on_wait_notice: N,
+) -> Result<(u8, Value)>
+where
+    FRpc: FnMut(&'static str, Value) -> FutRpc,
+    FutRpc: std::future::Future<Output = Result<Value>>,
+    FPart: FnMut(&'static str, Value) -> FutPart,
+    FutPart: std::future::Future<Output = Result<Value>>,
+    N: FnMut(),
+{
+    if !args.dry_run && args.caller_id.is_none() {
+        return Err(Error::Input(
+            "dev-group resume 需要 --caller-id 或设置 ALIASAGENT_CALLER（仅预览可传 --dry-run）"
+                .into(),
+        ));
+    }
+    let report = collect_status_with(
+        &args.group,
+        args.previous_request_id.as_deref(),
+        None,
+        args.caller_id.as_deref(),
+        &mut rpc_invoke,
+    )
+    .await?;
+    match evaluate_resume_plan(&report, args.note.as_deref())? {
+        ResumePlan::NothingToResume {
+            group,
+            chain_status,
+        } => Ok((
+            0,
+            json!({
+                "groupId": group,
+                "resumed": false,
+                "reason": "nothing_to_resume",
+                "chainStatus": chain_status,
+                "pendingWorks": [],
+            }),
+        )),
+        ResumePlan::Ready {
+            group,
+            prompt,
+            pending_works,
+            chain_status,
+            chain_error,
+        } => {
+            if args.dry_run {
+                return Ok((
+                    0,
+                    json!({
+                        "groupId": group,
+                        "resumed": false,
+                        "dryRun": true,
+                        "prompt": prompt,
+                        "pendingWorks": pending_works,
+                        "chainStatus": chain_status,
+                        "chainError": chain_error,
+                    }),
+                ));
+            }
+            let caller_id = args.caller_id.as_deref().unwrap_or_default();
+            let mut delegate_input = json!({
+                "groupId": group,
+                "clientRequestId": args.client_request_id,
+                "text": prompt,
+            });
+            if let Some(prev) = &args.previous_request_id {
+                delegate_input["previousRequestId"] = json!(prev);
+            }
+            let initial = part_invoke("delegate", delegate_input).await?;
+            let request_id = initial["requestId"].as_str().map(str::to_owned);
+            let key = ReceiptKey::Explicit {
+                client_request_id: Some(args.client_request_id.clone()),
+                request_id: None,
+            };
+            let (code, mut out) = wait_for_delegation_with(
+                &group,
+                caller_id,
+                &key,
+                request_id,
+                args.timeout_ms,
+                on_wait_notice,
+                &mut part_invoke,
+            )
+            .await?;
+            if let Some(obj) = out.as_object_mut() {
+                obj.insert("resumed".into(), json!(true));
+                obj.insert("resumePrompt".into(), json!(prompt));
+                obj.insert("pendingWorkCount".into(), json!(pending_works.len()));
+            }
+            Ok((code, out))
+        }
+    }
+}
+
+pub(super) async fn run_resume(endpoint: &Endpoint, args: ResumeArgs) -> Result<(u8, Value)> {
+    if !args.dry_run && args.caller_id.is_none() {
+        return Err(Error::Input(
+            "dev-group resume 需要 --caller-id 或设置 ALIASAGENT_CALLER（仅预览可传 --dry-run）"
+                .into(),
+        ));
+    }
+    ensure_background_ready(endpoint, args.auto_start_background).await?;
+    let caller_owned = args.caller_id.clone().unwrap_or_default();
+    run_resume_with(
+        &args,
+        |method: &'static str, params: Value| async move {
+            call(endpoint, method, &params, false).await
+        },
+        move |action: &'static str, input: Value| {
+            let caller = caller_owned.clone();
+            async move { participant::invoke_action_quiet(endpoint, &caller, action, input).await }
+        },
+        || eprintln!("正在等待续跑委托完成，按 Ctrl+C 可停止等待"),
+    )
+    .await
+}
+
 pub(super) async fn execute(endpoint: &Endpoint, args: &[String]) -> Result<u8> {
     let sub = args.first().map(String::as_str).unwrap_or("");
     let rest = args.get(1..).unwrap_or(&[]);
@@ -1919,8 +2281,15 @@ pub(super) async fn execute(endpoint: &Endpoint, args: &[String]) -> Result<u8> 
             println!("{value}");
             Ok(0)
         }
+        "resume" => {
+            let parsed = parse_resume_args(rest)?;
+            let (code, value) = run_resume(endpoint, parsed).await?;
+            println!("{value}");
+            Ok(code)
+        }
         _ => Err(Error::Input(
-            "dev-group open | list | delegate-wait | wait | status | summary。详见 --help。".into(),
+            "dev-group open | list | delegate-wait | wait | status | summary | resume。详见 --help。"
+                .into(),
         )),
     }
 }

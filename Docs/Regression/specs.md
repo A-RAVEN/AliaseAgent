@@ -9,7 +9,7 @@
 | [agent-group-chat](cases/agent-group-chat.md) | 422 | 0 | 422 |
 | [agent-image-generation](cases/agent-image-generation.md) | 12 | 0 | 12 |
 | [agent-instance-overrides](cases/agent-instance-overrides.md) | 22 | 0 | 22 |
-| [agent-management-cli](cases/agent-management-cli.md) | 74 | 0 | 74 |
+| [agent-management-cli](cases/agent-management-cli.md) | 79 | 0 | 79 |
 | [agent-runtime](cases/agent-runtime.md) | 68 | 0 | 68 |
 | [agent-template-management](cases/agent-template-management.md) | 85 | 0 | 85 |
 | [agent-video-generation](cases/agent-video-generation.md) | 18 | 0 | 18 |
@@ -49,7 +49,7 @@
 | [ffi-bridge](cases/ffi-bridge.md) | 50 | 0 | 50 |
 | [ffi-tracing](cases/ffi-tracing.md) | 13 | 0 | 13 |
 | [file-edit-tools](cases/file-edit-tools.md) | 51 | 0 | 51 |
-| [file-search](cases/file-search.md) | 25 | 0 | 25 |
+| [file-search](cases/file-search.md) | 31 | 0 | 31 |
 | [gateway-context-usage](cases/gateway-context-usage.md) | 10 | 2 | 12 |
 | [get-current-time-tool](cases/get-current-time-tool.md) | 2 | 0 | 2 |
 | [group-audio-timeline](cases/group-audio-timeline.md) | 14 | 0 | 14 |
@@ -110,5 +110,5 @@
 | [web-search](cases/web-search.md) | 11 | 0 | 11 |
 | [widget-interaction-tests](cases/widget-interaction-tests.md) | 7 | 0 | 7 |
 | [widget-ui-tests](cases/widget-ui-tests.md) | 8 | 0 | 8 |
-| [windows-release-directory](cases/windows-release-directory.md) | 20 | 6 | 26 |
-| **合计** | 3024 | 16 | 3040 |
+| [windows-release-directory](cases/windows-release-directory.md) | 24 | 0 | 24 |
+| **合计** | 3039 | 10 | 3049 |

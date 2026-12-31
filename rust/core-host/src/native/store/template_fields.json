@@ -68,6 +68,10 @@
           "summary": "在文件内容中搜索匹配的文本"
         },
         {
+          "name": "find_symbol",
+          "summary": "按符号名查找代码定义或提取单文件符号大纲"
+        },
+        {
           "name": "read_file",
           "summary": "读取文本文件，可指定行范围"
         },

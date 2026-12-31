@@ -104,7 +104,38 @@ try {
     Assert-True ($kind2 -eq [Microsoft.Win32.RegistryValueKind]::ExpandString) "Expected ExpandString preserved"
     Assert-True ($val2 -eq "%USERPROFILE%\bin;C:\CustomTools;$(Join-Path $installBase 'app')") "Unexpected PATH value: $val2"
 
-    # 3. Corrupted candidate fails cleanly & preserves existing app
+    # 3. In-place upgrade onto existing app\ + isolated -PruneBuildOutputs verification
+    $fakeRepo = Join-Path $sandbox 'FakeRepo'
+    $fakeWinRel = Join-Path $fakeRepo 'build\windows-release'
+    $fakePkgRoot = Join-Path $fakeRepo 'build\release-packages'
+    New-Item -ItemType Directory -Path $fakeWinRel -Force | Out-Null
+    New-Item -ItemType Directory -Path $fakePkgRoot -Force | Out-Null
+    $ver = [string]$res.version
+    $curBase = "AliasAgent-$ver-win-x64"
+    New-Item -ItemType Directory -Path (Join-Path $fakeWinRel $curBase) -Force | Out-Null
+    New-Item -ItemType Directory -Path (Join-Path $fakeWinRel 'AliasAgent-1.5.0-win-x64') -Force | Out-Null
+    foreach ($f in @(
+        "$curBase.zip", "$curBase.zip.sha256",
+        'AliasAgent-1.6.0-win-x64.zip', 'AliasAgent-1.6.0-win-x64.zip.sha256',
+        'AliasAgent-1.5.0-win-x64.zip', 'AliasAgent-1.5.0-win-x64.zip.sha256'
+    )) {
+        [IO.File]::WriteAllText((Join-Path $fakePkgRoot $f), 'stub')
+    }
+    $upgradeOut = @(powershell -NoProfile -ExecutionPolicy Bypass -File $installer `
+        -SourceRoot $CandidateRoot -InstallBase $installBase -DataRoot $dataRoot -RepoRoot $fakeRepo `
+        -StartMenuDir $startMenu -TaskBarDir $taskBar -DesktopDir $desktop `
+        -UserPathRegistrySubKey $testRegSubKey -UpdateUserPath -PruneBuildOutputs -PruneBackupsKeep 2)
+    Assert-True ($LASTEXITCODE -eq 0) "In-place upgrade failed: $($upgradeOut -join "`n")"
+    $upRes = ($upgradeOut -join "`n") | ConvertFrom-Json
+    Assert-True ($upRes.ok -eq $true) "Expected upgrade ok=true"
+    Assert-True (-not (Test-Path -LiteralPath (Join-Path $installBase 'app.old'))) "app.old must be removed after upgrade"
+    Assert-True (Test-Path -LiteralPath (Join-Path $startMenu $cnLnkName)) "Chinese official shortcut must persist after upgrade"
+    Assert-True (-not (Test-Path -LiteralPath (Join-Path $fakeWinRel 'AliasAgent-1.5.0-win-x64'))) "Old build dir should be pruned"
+    Assert-True (Test-Path -LiteralPath (Join-Path $fakeWinRel $curBase)) "Current build dir must remain"
+    Assert-True (Test-Path -LiteralPath (Join-Path $fakePkgRoot 'AliasAgent-1.6.0-win-x64.zip')) "Previous ZIP must remain"
+    Assert-True (-not (Test-Path -LiteralPath (Join-Path $fakePkgRoot 'AliasAgent-1.5.0-win-x64.zip'))) "Older ZIP should be pruned"
+
+    # 4. Corrupted candidate fails cleanly & preserves existing app
     $badCandidate = Join-Path $sandbox 'BadCandidate'
     Copy-Item -LiteralPath $CandidateRoot -Destination $badCandidate -Recurse -Force
     [IO.File]::WriteAllText((Join-Path $badCandidate 'release-manifest.json'), '{"version":"9.9.9","files":[]}')

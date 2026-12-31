@@ -281,6 +281,7 @@ ToolTurnGroup、ToolCard、ThinkingCard、ReferencePreview、ReferenceHtmlPrevie
 | D14 | N B | android/app/build.gradle.kts、AndroidManifest.xml 核对 APK 版本、应用 ID、安装升级兼容、各构建渠道 | 发行包和诊断变体区分清楚，测试证书不混入正式包，未验安装不得以构建成功替代 |
 | D15 | PC F | ConfigurationPageLoad、config.get、core.ping 核对已有根加载、旧配置升级与配置读取异常 | 加载或读取失败不走首次配置，不重置原设置和登录，恢复后显示原群与目录 |
 | D16 | PC | workspace.show、workspace.inspect、workspaceEditor.ts 按当前 CLI 支持的 target 和 focus 分项定位，另用不存在的目标 | 定位到指定对象，关闭不串用上一次对象，错误可辨，未知目标不执行任意操作 |
+| D17 | B | `scripts/install_windows_release.ps1` 与隔离沙箱 `scripts/test_windows_release_install.ps1` 核对固定单目录 `app\` 原地安装、热备、staging 校验、原子切换与回滚、中文快捷方式、`HKCU\Environment\Path` 与旧构建/备份清理 | 沙箱覆盖 `-WhatIf`、首次安装、原地升级、损坏源包回滚、中文 `.lnk` 不乱码、保留 `REG_EXPAND_SZ` 与非 AliasAgent 条目及 `-PruneBuildOutputs`/`-PruneBackupsKeep`；不触碰开发版 `shell\dist` 与真实日常登录 |
 
 ### 管理、编辑、模型和工作区
 

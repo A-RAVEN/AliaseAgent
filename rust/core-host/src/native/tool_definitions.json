@@ -570,6 +570,51 @@
       ]
     }
   },
+  "find_symbol": {
+    "name": "find_symbol",
+    "description": "Lightweight read-only code symbol definition lookup and single-file outline (Rust, C/C++, C#, TypeScript/JavaScript, Python, Go, PowerShell). Provide `query` to search definitions across `root` (workspace default) or a single `path`; omit `query` and pass a file `path` to get that file's symbol outline. `path` and `root` are mutually exclusive. Skips comments, binaries and common build/dependency directories, returns results deterministically sorted by path then line (default max_results 50, cap 200).",
+    "input_schema": {
+      "type": "object",
+      "properties": {
+        "query": {
+          "type": "string",
+          "description": "Symbol name or substring to match. Omit (with `path` set to a file) for single-file outline mode."
+        },
+        "path": {
+          "type": "string",
+          "description": "File or subdirectory path (absolute or relative to the workspace). Mutually exclusive with `root`."
+        },
+        "root": {
+          "type": "string",
+          "description": "Search root directory (absolute or relative to the workspace, defaults to workspace). Mutually exclusive with `path`."
+        },
+        "kind": {
+          "type": "string",
+          "enum": [
+            "fn",
+            "type",
+            "const",
+            "module"
+          ],
+          "description": "Optional symbol category filter."
+        },
+        "exact": {
+          "type": "boolean",
+          "default": false,
+          "description": "When true, match exact case-sensitive symbol name; when false, case-insensitive substring."
+        },
+        "max_results": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 200,
+          "default": 50,
+          "description": "Maximum number of symbols to return (1..=200)."
+        }
+      },
+      "required": [],
+      "additionalProperties": false
+    }
+  },
   "grep_file": {
     "name": "grep_file",
     "description": "Search file contents under the selected root using a regular expression. Returns matches as \"path:line: text\", with root-relative paths, limited to max_results (default 100). Supports an optional glob filter and case-insensitive search. Note: when glob is non-empty it overrides gitignore rules — files matching the glob are searched even if they would otherwise be ignored.",

@@ -2,7 +2,7 @@ use super::*;
 use crate::native::tools as runtime_tools;
 
 const EFFORTS: [&str; 5] = ["low", "medium", "high", "xhigh", "max"];
-pub(super) const DEFAULTS: [&str; 24] = [
+pub(super) const DEFAULTS: [&str; 25] = [
     "group_create_child", "group_external_send", "group_external_read", "group_external_decide",
     "read_file",
     "write_file",
@@ -11,6 +11,7 @@ pub(super) const DEFAULTS: [&str; 24] = [
     "get_current_time",
     "glob_file",
     "grep_file",
+    "find_symbol",
     "read_image",
     "video_overview",
     "read_video_frames",
@@ -303,6 +304,7 @@ pub(crate) fn role_presets() -> Value {
         "list_dir",
         "glob_file",
         "grep_file",
+        "find_symbol",
         "get_current_time",
         "run_command",
         "read_spill",
@@ -317,6 +319,7 @@ pub(crate) fn role_presets() -> Value {
         "list_dir",
         "glob_file",
         "grep_file",
+        "find_symbol",
         "get_current_time",
         "run_command",
         "read_spill",

@@ -183,3 +183,45 @@
 
 - **WHEN** 在包含多个匹配文件的工作区中重复调用 `grep_file`
 - **THEN** 返回的匹配条目 SHALL 按相对路径升序排列，且多次调用的文件与行顺序完全一致
+
+### S-a64a25e28364d964.10c67ceec1e28820 按符号名跨目录查找定义并按路径与行号确定性排序
+
+**`find_symbol` 轻量代码符号定义与大纲定位** · 主规格
+
+- **WHEN** 在包含多个源码文件的工作区调用 `find_symbol`，传入 `{"query": "resolve_output", "kind": "fn"}`
+- **THEN** 工具返回 `{"ok": true}` 及匹配的 Rust 函数定义条目（含相对 `path`、1-based `line`、`kind: "fn"`、`name` 与 `signature`），且排除注释中的同名文本与 `target/`、`node_modules/` 下的构建产物，多次调用返回顺序完全一致
+
+### S-5236b8b96aa10faf.c877484c9bf331a1 仅传 `path` 获取单文件符号大纲
+
+**`find_symbol` 轻量代码符号定义与大纲定位** · 主规格
+
+- **WHEN** 调用 `find_symbol` 仅传入 `{"path": "rust/core-host/src/native/tools.rs"}`（不传 `query`）
+- **THEN** 工具返回该文件的符号大纲列表（按行号升序），列出顶层结构体、枚举、函数与模块声明，帮助调用方直接按行号精确 `read_file`
+
+### S-ac8f347e2b41ee03.5c48a68f6d27af8c 超过 `max_results` 截断并给出条数与可照抄提示
+
+**`find_symbol` 轻量代码符号定义与大纲定位** · 主规格
+
+- **WHEN** `find_symbol` 匹配条目超过请求的 `max_results`
+- **THEN** 返回仅包含 `max_results` 条结果且 `"truncated": true`，并在文本中明确说明已返回条数及增大 `max_results` 或限定 `path`/`kind` 的可照抄写法
+
+### S-2a56d8d451ce863f.61bb89d883d2fdf9 非法入参或缺失文件返回明确错误
+
+**`find_symbol` 轻量代码符号定义与大纲定位** · 主规格
+
+- **WHEN** 调用 `find_symbol` 时同时省略 `query` 与 `path`、传入不支持的 `kind`、或单文件大纲模式传入目录/不存在路径
+- **THEN** 工具返回 `{"ok": false, "error": "..."}` 明确指出原因，不崩溃且不写磁盘
+
+### S-739a53ffb84151c6.a5f19e5a08964294 开发角色预设与只读并行批次包含 `find_symbol`
+
+**`find_symbol` 工具注册、只读并行与开发预设接入** · 主规格
+
+- **WHEN** 查询 `template.list` 或在包含 `find_symbol` 的单聊/开发群轮次中同时发起多个只读定位工具调用
+- **THEN** `template.list` 的 `file-read` 工具组与 `dev-owner`/`dev-coder`/`dev-reviewer` 预设均包含 `find_symbol`；同轮多个 `find_symbol`/`read_file` 调用按只读并行批次执行且工作证据记为 `符号定位`
+
+### S-c13a09c748fef998.892eafe0fd904c07 模板或成员子集未开放 `find_symbol` 时严格隐藏
+
+**`find_symbol` 工具注册、只读并行与开发预设接入** · 主规格
+
+- **WHEN** 某成员的生效工具集合排除了 `find_symbol`
+- **THEN** 该成员的模型请求工具清单中 SHALL NOT 出现 `find_symbol`，也不影响其他开放该工具的成员

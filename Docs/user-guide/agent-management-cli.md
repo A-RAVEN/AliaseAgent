@@ -602,6 +602,9 @@ $OutputEncoding = [System.Text.UTF8Encoding]::new($false)
 # 只读查看进度与重启残留阻塞诊断
 & .\scripts\aliasagent.cmd --profile dev dev-group status --group $groupId --request-id $requestId
 & .\scripts\aliasagent.cmd --profile dev dev-group status --group $groupId
+# 失败或中断后先预览、再一键安全续跑（运行中或重启阻塞自动向 stderr 退 4 拦截）
+& .\scripts\aliasagent.cmd --profile dev dev-group resume --group $groupId --dry-run
+& .\scripts\aliasagent.cmd --profile dev dev-group resume --group $groupId --caller-id $env:ALIASAGENT_CALLER --timeout-ms 120000
 # 从 report.runningSteps 的同一项取两个标识，只跳过本次尝试
 @{groupId=$groupId; stepId='<stepId>'; attemptId='<attemptId>'} | ConvertTo-Json -Compress |
   & .\scripts\aliasagent.cmd --profile dev call group.step.skip

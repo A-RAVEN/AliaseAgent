@@ -14,6 +14,7 @@ pub(in crate::native::chat) fn supports(name: &str) -> bool {
             | "list_dir"
             | "glob_file"
             | "grep_file"
+            | "find_symbol"
             | "read_image"
             | "music_notes"|"music_parts"|"music_overview"|"read_music_section"|"compare_music"
             | "audio_overview" | "read_audio_section" | "read_audio"
@@ -141,7 +142,7 @@ pub(in crate::native::chat) struct ReadEvidence(HashMap<i64, (String, String)>);
 
 pub(super) fn remember_read(t: &Turn, seq: i64, name: &str, input: &Value) {
     let Some(response) = &t.response_id else { return };
-    if matches!(name, "read_file" | "list_dir" | "glob_file" | "grep_file" | "read_image"
+    if matches!(name, "read_file" | "list_dir" | "glob_file" | "grep_file" | "find_symbol" | "read_image"
         | "read_video" | "read_audio" | "video_overview" | "read_video_frames" | "audio_overview" | "read_audio_section"
         | "music_overview" | "read_music_section" | "compare_music" | "music_notes" | "music_parts")
     {

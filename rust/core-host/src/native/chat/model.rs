@@ -1873,11 +1873,12 @@ where
     .map_err(|e| interrupted_tool_error(format!("工具任务中断：{e}")))?
 }
 
-const READ_ONLY: [&str; 10] = [
+const READ_ONLY: [&str; 11] = [
     "read_file",
     "list_dir",
     "glob_file",
     "grep_file",
+    "find_symbol",
     "read_spill",
     "read_image",
     "get_current_time",

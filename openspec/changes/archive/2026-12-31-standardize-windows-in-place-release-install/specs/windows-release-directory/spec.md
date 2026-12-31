@@ -13,7 +13,7 @@ Windows 本机正式版安装脚本 `scripts/install_windows_release.ps1` SHALL 
 
 #### Scenario: 快捷方式与用户 PATH 同步维护
 - **WHEN** 安装成功并启用快捷方式及 `-UpdateUserPath` 维护
-- **THEN** 通过 `IShellLinkW` 正确更新中文/英文正式版快捷方式指向 `app\AliasAgent.Desktop.exe` 并删除重复的 `AliasAgent.Desktop.lnk`（不改动开发版快捷方式）；用户 `HKCU\Environment\Path` 移除旧 `AliasAgent-*` 条目并保留唯一一条 `%LOCALAPPDATA%\Programs\AliasAgent\app`，其余非 AliasAgent 条目原样不变
+- **THEN** 正确更新中文/英文正式版快捷方式指向 `app\AliasAgent.Desktop.exe`（在 Windows PowerShell 5.1 下亦不产生中文文件名乱码）并删除重复的 `AliasAgent.Desktop.lnk`（不改动开发版快捷方式）；用户 `HKCU\Environment\Path` 移除旧 `AliasAgent-*` 条目并保留唯一一条 `%LOCALAPPDATA%\Programs\AliasAgent\app`，其余非 AliasAgent 条目原样不变
 
 #### Scenario: 仓库构建产物与旧备份按保留策略清理
 - **WHEN** 启用 `-PruneBuildOutputs` 或 `-PruneBackupsKeep <N>`

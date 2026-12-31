@@ -1812,3 +1812,263 @@ async fn guide_and_feedback_cli_work_offline_and_validate_inputs() {
     ));
     let _ = std::fs::remove_file(&tmp);
 }
+
+#[test]
+fn dev_group_resume_argument_parsing_and_help_sync() {
+    let parsed = dev_group::parse_resume_args(&args(
+        "--group g-1 --caller-id c-1 --client-request-id req-9 --previous-request-id prev-1 --note 继续单测 --timeout-ms 90000 --dry-run --auto-start-background",
+    ))
+    .unwrap();
+    assert_eq!(parsed.group, "g-1");
+    assert_eq!(parsed.caller_id.as_deref(), Some("c-1"));
+    assert_eq!(parsed.client_request_id, "req-9");
+    assert_eq!(parsed.previous_request_id.as_deref(), Some("prev-1"));
+    assert_eq!(parsed.note.as_deref(), Some("继续单测"));
+    assert_eq!(parsed.timeout_ms, 90_000);
+    assert!(parsed.dry_run);
+    assert!(parsed.auto_start_background);
+
+    for bad in [
+        "",
+        "--group g-1 --dry-run --dry-run",
+        "--group g-1 --timeout-ms 0",
+        "--group g-1 --request-id a --client-request-id b",
+        "--group g-1 --bogus x",
+    ] {
+        assert!(dev_group::parse_resume_args(&args(bad)).is_err(), "{bad}");
+    }
+
+    let help = usage();
+    assert!(help.contains("dev-group resume"));
+    assert!(help.contains("全部 7 个子命令"));
+    assert!(!help.contains("mcp-server"));
+    let guide = crate::external_guide::render_external_agent_prompt("1.8.9", "dev");
+    assert!(guide.contains("dev-group resume"));
+    assert!(!guide.contains("mcp-server"));
+}
+
+#[test]
+fn dev_group_resume_guards_running_background_restart_and_terminal_states() {
+    // Guard 1a: chain running
+    let running_chain = json!({
+        "groupId": "g-1",
+        "chain": {"status": "running", "runningMemberIds": [], "error": null},
+        "runningSteps": [],
+        "backgroundJobs": [],
+        "works": [],
+        "pendingDirectOperations": []
+    });
+    match dev_group::evaluate_resume_plan(&running_chain, None) {
+        Err(Error::Method(v)) => assert_eq!(v["code"], "group_still_running"),
+        other => panic!("expected group_still_running, got {other:?}"),
+    }
+
+    // Guard 1b: live backgroundJobs even when runningSteps is empty
+    let running_bg = json!({
+        "groupId": "g-1",
+        "chain": {"status": "idle", "runningMemberIds": [], "error": null},
+        "runningSteps": [],
+        "backgroundJobs": [{"jobId": "job-1", "memberId": "m-1"}],
+        "works": [{"id": "W1", "title": "build", "state": "active", "runner": "m-1"}],
+        "pendingDirectOperations": []
+    });
+    match dev_group::evaluate_resume_plan(&running_bg, None) {
+        Err(Error::Method(v)) => {
+            assert_eq!(v["code"], "group_still_running");
+            assert_eq!(v["backgroundJobCount"], 1);
+        }
+        other => panic!("expected group_still_running for backgroundJobs, got {other:?}"),
+    }
+
+    // Guard 2a: restartBlocked on a failed work MUST still block (checked before terminal filter)
+    let restart_blocked = json!({
+        "groupId": "g-1",
+        "chain": {"status": "idle", "runningMemberIds": [], "error": "core_restarted"},
+        "runningSteps": [],
+        "backgroundJobs": [],
+        "works": [{
+            "id": "W-blk",
+            "title": "edit",
+            "state": "failed",
+            "restartBlocked": true,
+            "hasUnknownOperation": false,
+            "resolveHint": {"method": "group.work.resolve"}
+        }],
+        "pendingDirectOperations": []
+    });
+    match dev_group::evaluate_resume_plan(&restart_blocked, None) {
+        Err(Error::Method(v)) => {
+            assert_eq!(v["code"], "restart_blocked");
+            assert_eq!(v["restartBlockedWorks"][0]["id"], "W-blk");
+        }
+        other => panic!("expected restart_blocked, got {other:?}"),
+    }
+
+    // Guard 2b: pendingDirectOperations non-empty MUST block
+    let direct_blocked = json!({
+        "groupId": "g-1",
+        "chain": {"status": "idle", "runningMemberIds": [], "error": null},
+        "runningSteps": [],
+        "backgroundJobs": [],
+        "works": [],
+        "pendingDirectOperations": [{"workId": "W-direct", "executionId": "ex-1"}]
+    });
+    match dev_group::evaluate_resume_plan(&direct_blocked, None) {
+        Err(Error::Method(v)) => {
+            assert_eq!(v["code"], "restart_blocked");
+            assert_eq!(v["pendingDirectOperations"][0]["workId"], "W-direct");
+        }
+        other => panic!("expected restart_blocked for pendingDirectOperations, got {other:?}"),
+    }
+
+    // Guard 3: all 5 terminal states excluded -> NothingToResume
+    let all_terminal = json!({
+        "groupId": "g-1",
+        "chain": {"status": "idle", "runningMemberIds": [], "error": null},
+        "runningSteps": [],
+        "backgroundJobs": [],
+        "works": [
+            {"id": "W1", "title": "a", "state": "done"},
+            {"id": "W2", "title": "b", "state": "cancelled"},
+            {"id": "W3", "title": "c", "state": "withdrawn"},
+            {"id": "W4", "title": "d", "state": "rejected"},
+            {"id": "W5", "title": "e", "state": "failed"}
+        ],
+        "pendingDirectOperations": []
+    });
+    assert!(matches!(
+        dev_group::evaluate_resume_plan(&all_terminal, None).unwrap(),
+        dev_group::ResumePlan::NothingToResume { .. }
+    ));
+
+    // Ready: open/active works + chain error + note included in prompt
+    let ready = json!({
+        "groupId": "g-1",
+        "chain": {"status": "failed", "runningMemberIds": [], "error": "gateway timeout"},
+        "runningSteps": [],
+        "backgroundJobs": [],
+        "works": [
+            {"id": "W-done", "title": "old", "state": "done"},
+            {"id": "W-open", "title": "修复解析器", "state": "active", "runner": "编码员"}
+        ],
+        "pendingDirectOperations": []
+    });
+    match dev_group::evaluate_resume_plan(&ready, Some("先跑单测")).unwrap() {
+        dev_group::ResumePlan::Ready {
+            prompt,
+            pending_works,
+            ..
+        } => {
+            assert_eq!(pending_works.len(), 1);
+            assert_eq!(pending_works[0]["id"], "W-open");
+            assert!(prompt.contains("gateway timeout"));
+            assert!(prompt.contains("W-open"));
+            assert!(prompt.contains("修复解析器"));
+            assert!(prompt.contains("先跑单测"));
+            assert!(!prompt.contains("W-done"));
+        }
+        other => panic!("expected Ready, got {other:?}"),
+    }
+}
+
+#[tokio::test]
+async fn dev_group_resume_dry_run_and_delegation_flow() {
+    let make_rpc = |method: &'static str, _params: Value| async move {
+        match method {
+            "group.chain" => Ok(json!({
+                "status": "failed",
+                "rounds": 2,
+                "triggerSeq": 10,
+                "stopReason": "error",
+                "error": "step timeout",
+                "runningMemberIds": [],
+                "runningSteps": [],
+                "backgroundJobs": [],
+                "steps": []
+            })),
+            "group.work.list" => Ok(json!({
+                "work": [
+                    {"id": "W-act", "title": "补齐单测", "state": "active", "runner": "编码员", "updatedAt": 1},
+                    {"id": "W-old", "title": "已完成", "state": "withdrawn", "runner": null, "updatedAt": 0}
+                ],
+                "pendingDirectOperations": []
+            })),
+            other => panic!("unexpected rpc {other}"),
+        }
+    };
+
+    // 1. --dry-run succeeds without callerId and never invokes participant actions
+    let dry_args = dev_group::ResumeArgs {
+        group: "g-9".into(),
+        caller_id: None,
+        client_request_id: "req-dry".into(),
+        previous_request_id: None,
+        note: None,
+        timeout_ms: 5000,
+        dry_run: true,
+        auto_start_background: false,
+    };
+    let (code, out) = dev_group::run_resume_with(
+        &dry_args,
+        make_rpc,
+        |action, _| async move { panic!("dry-run must not call participant {action}") },
+        || {},
+    )
+    .await
+    .unwrap();
+    assert_eq!(code, 0);
+    assert_eq!(out["dryRun"], true);
+    assert_eq!(out["resumed"], false);
+    assert_eq!(out["pendingWorks"].as_array().unwrap().len(), 1);
+    assert!(out["prompt"].as_str().unwrap().contains("W-act"));
+
+    // 2. Formal resume delegates with structured prompt and waits to completion (exit 0)
+    let live_args = dev_group::ResumeArgs {
+        group: "g-9".into(),
+        caller_id: Some("caller-1".into()),
+        client_request_id: "req-live".into(),
+        previous_request_id: None,
+        note: Some("只跑核心单测".into()),
+        timeout_ms: 5000,
+        dry_run: false,
+        auto_start_background: false,
+    };
+    let delegated = std::sync::Arc::new(std::sync::Mutex::new(None::<Value>));
+    let delegated_cap = delegated.clone();
+    let (code, out) = dev_group::run_resume_with(
+        &live_args,
+        make_rpc,
+        move |action, input| {
+            let cap = delegated_cap.clone();
+            async move {
+                match action {
+                    "delegate" => {
+                        *cap.lock().unwrap() = Some(input);
+                        Ok(json!({"requestId": "srv-77", "status": "queued"}))
+                    }
+                    "receipt" => Ok(json!({
+                        "clientRequestId": "req-live",
+                        "requestId": "srv-77",
+                        "clientSendId": "send-77",
+                        "status": "completed",
+                        "delivery": {"publicSeqs": [12]}
+                    })),
+                    "read" => Ok(json!({"messages": [{"seq": 12, "content": "已续跑完成"}]})),
+                    other => panic!("unexpected participant action {other}"),
+                }
+            }
+        },
+        || {},
+    )
+    .await
+    .unwrap();
+    assert_eq!(code, 0);
+    assert_eq!(out["resumed"], true);
+    assert_eq!(out["pendingWorkCount"], 1);
+    assert_eq!(out["requestId"], "srv-77");
+    let sent = delegated.lock().unwrap().clone().unwrap();
+    assert_eq!(sent["groupId"], "g-9");
+    assert_eq!(sent["clientRequestId"], "req-live");
+    assert!(sent["text"].as_str().unwrap().contains("只跑核心单测"));
+    assert!(sent["text"].as_str().unwrap().contains("W-act"));
+}

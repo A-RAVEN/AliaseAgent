@@ -6,12 +6,13 @@ use std::collections::BTreeSet;
 pub(super) const ATTACHMENT: &str = "visible_attachments";
 /// 认领回执里的固定静态说明：逐字节恒定，不含动态计数或时间戳。
 pub(super) const EXECUTION_GUIDANCE: &str = "当前工作回合没有单轮工具调用次数上限；鼓励同轮并行调用多个只读工具，完成必要修改与验证后再用 group_react 交卷，不要因猜测工具预算不足而提前停工。";
-const READERS: [&str; 6] = [
+const READERS: [&str; 7] = [
     ATTACHMENT,
     "read_file",
     "list_dir",
     "glob_file",
     "grep_file",
+    "find_symbol",
     "get_current_time",
 ];
 const CLOSE_ROLE_DENIED: &str = "work_role_denied: 仅群主可执行 complete/withdraw，请直接用 group_react 汇报结果，由群主核实结单。";

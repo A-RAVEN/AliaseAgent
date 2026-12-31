@@ -2,7 +2,7 @@
 
 2026-12-31 盘点本机正式版环境时确认：
 1. `C:\Users\76956\AppData\Local\Programs\AliasAgent\` 原有 13 个带版本号目录（3.05 GB），已清理 11 个旧版，当前剩 `AliasAgent-1.7.0-win-x64`（158.1 MB）和 `AliasAgent-1.8.8-win-x64`（261.7 MB）。
-2. 开始菜单有重复英文快捷方式 `AliasAgent.Desktop.lnk`；中文快捷方式 `AliasAgent 正式版.lnk`（开始菜单与任务栏固定）在 PowerShell 5.1 下不能用 `WScript.Shell.CreateShortcut()`（会乱码），需用 `IShellLinkW` + `IPersistFile`。
+2. 开始菜单有重复英文快捷方式 `AliasAgent.Desktop.lnk`；中文快捷方式 `AliasAgent 正式版.lnk`（开始菜单与任务栏固定）在 PowerShell 5.1 下直接向 `WScript.Shell.CreateShortcut()` 传中文路径会乱码，需要改为先写入纯 ASCII 临时 `.lnk` 再用 `Move-Item` 原子重命名为中文文件名。
 3. 用户 `PATH` 无固定 `aliasagent.exe` 入口；`E:\Projects\AliasAgent\build\windows-release\` 有 6 个旧目录（1.45 GB）；`build\release-packages\` 有 5 个旧 ZIP（492 MB）；`C:\Users\76956\.aliasagent\backups\` 有 11 份 `pre-*` 和 2 份 schema 迁移备份（`v15-*`、`v20-*`）。
 
 核对源码确认 `LaunchLayout.cs`、`native/mod.rs`、`dev_group.rs` 和 `test_windows_release.ps1` 均按可执行文件所在目录相对解析，不依赖目录名含版本号，可以安全放入固定目录 `app\`。
@@ -38,7 +38,7 @@
 1. **源包校验**：检查 `$SourceRoot` 存在且与 `$InstallBase`、`$DataRoot`、`.aliasagent-dev`、`shell\dist` 互不包含；调用 `scripts/test_windows_release.ps1` 校验源包。
 2. **检查/关闭日常正式版**：仅检查可执行路径位于 `$InstallBase\` 下的进程（绝不碰 `shell\dist` 开发版或端口 `16706`）。若有运行：
    - 未传 `-StopRunning`：直接报错退出；
-   - 传了 `-StopRunning`：先从 `$DataRoot\config.json` 读端口（默认 `16705`），通过 `aliasagent.exe --profile daily call core.shutdown --empty` 优雅关停并等待进程退出、端口释放（最多 15 秒）；若历史 `1.7.0` 壳进程滞留则按 PID 结束该 `$InstallBase\` 下的壳进程。
+   - 传了 `-StopRunning`：当 `$DataRoot\config.json` 存在时通过 `aliasagent.exe --profile daily --config <DataRoot>\config.json call core.shutdown --empty` 优雅关停并等待进程退出、端口释放（最多 15 秒）；若为非默认 `-DataRoot` 且不存在 `config.json` 则跳过默认 daily RPC 关停，避免误触真实日常实例；若历史 `1.7.0` 壳进程滞留则按 PID 结束该 `$InstallBase\` 下的壳进程。
 3. **升级前备份日常库**：若 `$DataRoot\aliasagent.db` 存在，在 `$DataRoot\backups\pre-<version>-<yyyyMMdd>-<HHmmss>\` 使用 Python `sqlite3` 在线 backup API 备份数据库并跑 `PRAGMA quick_check`，同时复制 `config.json`。
 4. **Staging 复制与自检**：
    - 清理残留 `app.staging` / `app.old`（若存在且无进程占用）；
@@ -51,7 +51,7 @@
 6. **替换后清理（仅在第 5 步成功后执行）**：
    - 删除 `$InstallBase\app.old`；
    - 删除 `$InstallBase\` 下所有匹配 `^AliasAgent-\d+\.\d+\.\d+.*-win-x64$` 的旧版本目录（不碰任何其他目录或文件）。
-7. **快捷方式维护（Win32 `IShellLinkW` + `IPersistFile`）**：
+7. **快捷方式维护（ASCII 临时 `.lnk` + `Move-Item` 重命名）**：
    - 仅更新目标原为 AliasAgent 正式版（或新创建默认中文入口）的快捷方式，将其 `TargetPath` 设为 `$InstallBase\app\AliasAgent.Desktop.exe`、`WorkingDirectory` 设为 `$InstallBase\app`、`IconLocation` 设为 `$InstallBase\app\AliasAgent.Desktop.exe,0`：
      - `%USERPROFILE%\Desktop\AliasAgent 正式版.lnk`（若存在则更新）
      - `%APPDATA%\Microsoft\Windows\Start Menu\Programs\AliasAgent 正式版.lnk`（创建或更新）
@@ -72,5 +72,5 @@
 ## Risks / Trade-offs
 
 - **旧版数据库兼容性**：若从 `1.7.0`（schema v29）升级到 `1.8.8`（schema v37），首次启动 `1.8.8` 会正常升级库结构；安装前已自动备份到 `backups\pre-1.8.8-*\`，需要时可直接恢复。
-- **中文快捷方式**：必须用 `IShellLinkW` COM 接口（C# `Add-Type` 约 40 行），不能用 `WScript.Shell`，彻底避免中文文件名变 `???`。
+- **中文快捷方式**：先在临时目录以纯 ASCII 文件名调用 `WScript.Shell.CreateShortcut()` 写入目标/图标后再 `Move-Item` 替换为最终中文 `.lnk` 文件名，零 `Add-Type`/P/Invoke 依赖且避免 PowerShell 5.1 中文文件名变 `???`。
 - **回滚方式**：`build\release-packages\` 始终保留上一版 ZIP（`1.8.7`），随时可解压并用同一套 `install_windows_release.ps1` 装回。

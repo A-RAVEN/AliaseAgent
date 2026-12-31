@@ -13,7 +13,7 @@
    - 切换前自动备份日常 `aliasagent.db` 与 `config.json` 到 `%USERPROFILE%\.aliasagent\backups\pre-<version>-<yyyyMMdd>-<HHmmss>\`；
    - 复制到 `app.staging` 跑 `test_windows_release.ps1` 和独立数据根 `--selftest` 通过后，原子切换 `app` → `app.old`、`app.staging` → `app`（失败自动还原 `app.old`）；
    - 切换成功后清理 `app.old` 及 `%LOCALAPPDATA%\Programs\AliasAgent\` 下旧 `AliasAgent-<ver>-win-x64` 目录；
-   - 用 Win32 `IShellLinkW` 正确更新桌面 / 开始菜单 / 任务栏固定快捷方式（支持中文文件名，删重复的 `AliasAgent.Desktop.lnk`，绝不碰开发版快捷方式）；
+   - 正确更新桌面 / 开始菜单 / 任务栏固定快捷方式（通过纯 ASCII 临时 `.lnk` 写完再 `Move-Item` 重命名为目标中文名，兼容 PowerShell 5.1 不乱码，删重复的 `AliasAgent.Desktop.lnk`，绝不碰开发版快捷方式）；
    - 可选维护用户 `HKCU\Environment\Path`（只移除旧 `AliasAgent-*` 并加入 `app`，其余条目原样不动，广播 `WM_SETTINGCHANGE`）；
    - 可选清理旧 `build\windows-release\`（仅留当前版）、旧 `build\release-packages\`（保留当前 + 上一版 ZIP 供回退）和旧 `backups\pre-*`（默认保留最近 2 份，绝不碰 `v15-*`/`v20-*`）。
 3. **新增隔离自测脚本 `scripts/test_windows_release_install.ps1`**：在临时目录与临时注册表键测试安装、升级、失败回滚、中文快捷方式、PATH 维护与旧目录清理，零碰真实 C 盘。
@@ -26,10 +26,10 @@
 - 无新增独立能力域。
 
 ### Modified Capabilities
-- `windows-release-directory`：补充本机 Windows 正式版固定目录原地安装、安全停机热备、staging 校验原子切换与失败回滚、`IShellLinkW` 快捷方式与用户 PATH 维护，以及旧版安装/构建/归档/备份清理规范。
+- `windows-release-directory`：补充本机 Windows 正式版固定目录原地安装、安全停机热备、staging 校验原子切换与失败回滚、中文快捷方式与用户 PATH 维护，以及旧版安装/构建/归档/备份清理规范。
 
 ## Impact
 
 - 新增：`scripts/install_windows_release.ps1`、`scripts/test_windows_release_install.ps1`
-- 修改：`scripts/test_windows_release_packaging.ps1`、`AGENTS.md`、`Docs/user-guide/desktop-shell.md`、`Docs/user-guide/external-dev-workflow.md`、`Docs/Regression/core.md`
+- 修改：`scripts/test_windows_release_packaging.ps1`、`Docs/user-guide/desktop-shell.md`、`Docs/user-guide/external-dev-workflow.md`、`Docs/Regression/ui.md`
 - 本机 C 盘 / 注册表 / 快捷方式变动：全部逐字列明在 `tasks.md` 第 3 节，经用户审阅同意后执行；日常用户数据（`%USERPROFILE%\.aliasagent\`）及开发版（`E:\Projects\AliasAgent\shell\dist\`、`%USERPROFILE%\.aliasagent-dev\`、端口 `16706`）不受影响。
