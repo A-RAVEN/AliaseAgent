@@ -5,11 +5,11 @@
   - 复刻 `caller_key.rs` 实现 Windows Credential Manager 存取/删除 `AliasAgent/{profile}/feedback/github_pat`（绝不写 `config.json`，绝不回显 Token）；
   - 实现脱敏诊断拼接、分类标签映射、`prefilledUrl` 构造（超 6000 字符安全截断提示）与 `reqwest` 提交 GitHub REST API `POST /repos/A-RAVEN/AliaseAgent/issues`（支持测试注入本地 mock API 地址）；
   - 补齐单测覆盖脱敏、URL 截断、201 成功、无 Token 降级、401/403 错误且不泄漏 Token。
-- [ ] 1.3 在 `rust/core-host/src/native/rpc.rs` 与 `rust/core-host/src/bin/aliasagent/methods.json` 注册本机管理 RPC：`external.guide`、`feedback.token.status`、`feedback.token.set`、`feedback.token.clear`、`feedback.prepare`、`feedback.submit`（确认不在 `mobile_allowed` 且对 `?chat=participant` 不可见），更新对应 Rust 路由测试。
+- [ ] 1.3 在 `rust/core-host/src/native/rpc.rs`（无属性 `if device.is_none()` 路由 + `cross_group_desktop_only`）、`rust/core-host/src/bin/aliasagent/methods.json` 与 `rust/core-host/tests/fixtures/public_extensions_v1.json`（不动冻结的 `public_methods_v1.txt`）注册本机管理 RPC：`external.guide`、`feedback.token.status`、`feedback.token.set`、`feedback.token.clear`、`feedback.prepare`、`feedback.submit`，更新对应 Rust 路由测试。
 
 ## 2. 管理 CLI 子命令（`aliasagent`）
 
-- [ ] 2.1 在 `rust/core-host/src/bin/aliasagent.rs` 与 `rust/core-host/src/bin/aliasagent/usage.txt` 新增：
+- [ ] 2.1 在 `rust/core-host/src/bin/aliasagent/profile.rs` 暴露离线 profile 解析辅助方法，并在 `rust/core-host/src/bin/aliasagent.rs` 与 `rust/core-host/src/bin/aliasagent/usage.txt` 新增：
   - `aliasagent [环境选项] guide external-agent [--json]`（离线可用）；
   - `aliasagent [环境选项] feedback prepare` 与 `aliasagent [环境选项] feedback submit`（支持 `--title`、`--body`/`--body-file`/`--body -` 严格互斥与 UTF-8 BOM 剥离、`--category`、`--no-diagnostics`、`--dry-run`，优先读 `ALIASAGENT_FEEDBACK_GITHUB_TOKEN` 或走核心 RPC）。
 - [ ] 2.2 在 `rust/core-host/src/bin/aliasagent/tests.rs` 补齐 CLI 单测（离线 `guide external-agent`、`feedback prepare` 参数互斥/BOM/空值退出码 `2`、`--dry-run`、无 Token 降级与 mock GitHub HTTP 提交）。

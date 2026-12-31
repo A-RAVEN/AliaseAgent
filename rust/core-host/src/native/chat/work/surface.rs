@@ -37,6 +37,24 @@ fn live_capability_key<'a>(
     }
 }
 
+pub(in crate::native::chat) fn has_template_tool(
+    turn: &Turn,
+    cfg: &model::Config,
+    name: &str,
+) -> bool {
+    if is_control_tool(name) {
+        return false;
+    }
+    let Some(member) = turn.member() else {
+        return false;
+    };
+    let Ok(live) = model::Config::load(&turn.core, &turn.sid, Some(member)) else {
+        return false;
+    };
+    let sources = crate::native::mcp::live_sources();
+    live_capability_key(name, cfg, &live, &sources).is_some()
+}
+
 /// External clients may cache their first tools/list for the entire turn.
 /// Append discoverable tools only after surface() has resolved the live grant.
 pub(in crate::native::chat) fn append_deferred_external_tools(

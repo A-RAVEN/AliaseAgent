@@ -365,16 +365,47 @@ TEST_CASE("SSE: multiple tool_use blocks", "[sse_parser]") {
 }
 
 // ============================================================================
-// 2.17 — malformed JSON cannot be substituted with the initial empty input.
+// 2.17 — malformed JSON in a properly framed closed tool_use block emits
+// input:null + malformed_input_error (never substituted with `{}`), while
+// broken stream framing (orphan delta / unclosed block) still fails with -1.
 // ============================================================================
-TEST_CASE("SSE: tool_use input_json parse fail", "[sse_parser]") {
+TEST_CASE("SSE: tool_use input_json parse fail emits malformed_input_error", "[sse_parser]") {
     auto r = run_fixture("tool_input_json_parse_fail.txt");
 
-    REQUIRE(r.tool_calls.empty());
+    REQUIRE(r.tool_calls.size() == 1);
+    auto tc = json::parse(r.tool_calls[0]);
+    REQUIRE(tc["input"].is_null());
+    REQUIRE(tc.contains("malformed_input_error"));
+    REQUIRE(tc["malformed_input_error"].is_string());
+    REQUIRE(!tc["malformed_input_error"].get<std::string>().empty());
     REQUIRE(r.done_count == 1);
-    REQUIRE(r.done_code == -1);
-    REQUIRE(r.done_err == "invalid gateway tool input");
+    REQUIRE(r.done_code == 0);
+    REQUIRE(r.done_err.empty());
     REQUIRE(r.done_stop_reason == "tool_use");
+}
+
+TEST_CASE("SSE: orphan input_json_delta and unclosed tool_use still fail gateway done", "[sse_parser]") {
+    {
+        auto r = run_fixture("", "",
+            "data: {\"type\":\"content_block_delta\",\"index\":9,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\"{}\"}}\n\n"
+            "data: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"tool_use\"}}\n\n"
+            "data: {\"type\":\"message_stop\"}\n\n");
+        REQUIRE(r.tool_calls.empty());
+        REQUIRE(r.done_count == 1);
+        REQUIRE(r.done_code == -1);
+        REQUIRE(r.done_err == "invalid gateway tool input");
+    }
+    {
+        auto r = run_fixture("", "",
+            "data: {\"type\":\"content_block_start\",\"index\":1,\"content_block\":{\"type\":\"tool_use\",\"id\":\"tu_1\",\"name\":\"read_file\",\"input\":{}}}\n\n"
+            "data: {\"type\":\"content_block_delta\",\"index\":1,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\"{\\\"path\\\":\\\"a.txt\\\"}\"}}\n\n"
+            "data: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"tool_use\"}}\n\n"
+            "data: {\"type\":\"message_stop\"}\n\n");
+        REQUIRE(r.tool_calls.empty());
+        REQUIRE(r.done_count == 1);
+        REQUIRE(r.done_code == -1);
+        REQUIRE(r.done_err == "invalid gateway tool input");
+    }
 }
 
 // ============================================================================

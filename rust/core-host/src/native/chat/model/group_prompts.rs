@@ -81,7 +81,8 @@ pub(super) fn round(system: &mut String, owner: bool, _forced: bool, solo: bool)
     let (name, description) = if owner {
         schema["properties"]["members"] = json!({"type":"array","items":{"type":"string"},
             "description":if solo { "可省略。" } else { "接话成员显示名，按顺序。无需接话时填空数组。" }});
-        schema["properties"]["continueWork"]=json!({"type":"string","description":"继续已认领的原工作时填其 id，仍由原负责人执行。"});
+        schema["properties"]["continueWork"]=json!({"type":"string","description":"继续单个已认领的原工作时填其 id，仍由原负责人执行；与 continueWorks 二选一。"});
+        schema["properties"]["continueWorks"]=json!({"type":"array","items":{"type":"string"},"minItems":1,"description":"并行继续多项已认领的原工作时填各工作 id 数组，仍由各自原负责人执行；可与 members 中其他待接新工单成员同批路由；与 continueWork 二选一。"});
         schema["required"]=if solo {json!(["message"])} else {json!(["message","members"])};
         ("group_route", ROUTE_TOOL)
     } else {

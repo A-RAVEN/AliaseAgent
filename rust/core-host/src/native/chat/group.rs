@@ -301,7 +301,7 @@ pub(super) fn roster(conn: &Connection, sid: &str) -> Result<Vec<Member>, RpcErr
 }
 
 struct Request {
-    continuation: Option<Value>,
+    continuations: Vec<Value>,
     direct_owner: bool,
     board: board::Board,
     experiment: String,
@@ -828,12 +828,21 @@ impl Chain {
         turn.running = RunningStep::register(core, sid, &turn)?;
         turn.step_progress();
         turn.direct_owner = request.direct_owner && resume.is_none() && turn.lease["source"] != "job-settled";
-        let continuation=if !skip && resume.is_none() && matches!(turn.lease["source"].as_str(), Some("reaction"|"mention"))
-            && request.continuation.as_ref().is_some_and(|r|r["runner"]==turn.lease["memberId"]
-                && (r["from"].is_string() && r["from"]==turn.lease["resumeFrom"] ||
-                    r.get("from").is_none() && turn.lease["source"]=="mention")) {
-            self.requests.get_mut(required(&turn.lease,"requestId")?).unwrap().continuation.take()
-        } else {None};
+        let continuation = if !skip
+            && resume.is_none()
+            && matches!(turn.lease["source"].as_str(), Some("reaction" | "mention"))
+        {
+            let req_id = required(&turn.lease, "requestId")?;
+            let req_state = self.requests.get_mut(req_id).unwrap();
+            let pos = req_state.continuations.iter().position(|r| {
+                r["runner"] == turn.lease["memberId"]
+                    && (r["from"].is_string() && r["from"] == turn.lease["resumeFrom"]
+                        || r.get("from").is_none() && turn.lease["source"] == "mention")
+            });
+            pos.map(|idx| req_state.continuations.remove(idx))
+        } else {
+            None
+        };
         let ticket = experiment
             .is_empty()
             .then(|| speech::reserve(floor.clone()));
@@ -995,7 +1004,7 @@ impl Chain {
             }
         }
         let mut routes = None;
-        let mut resume_member=None;
+        let mut resume_members: Vec<Value> = Vec::new();
         let forced = lease["forced"] == true;
         let mut retryable = false;
         // 只有真正未交卷的用户跳过才记 `user_skipped`。当前运行时没有可达的
@@ -1067,12 +1076,20 @@ impl Chain {
                             Some(&route),
                         )?;
                         self.routes.push(route);
-                        if let Some(link)=reply.continuation {
-                            resume_member=Some(link["runner"].clone());
-                            let mut link=link;
-                            link["from"]=json!(step_id);
-                            step["resumeWork"]=link["id"].clone();
-                            self.requests.get_mut(req).unwrap().continuation=Some(link);
+                        if !reply.continuations.is_empty() {
+                            let req_state = self.requests.get_mut(req).unwrap();
+                            req_state.continuations.retain(|c| c.get("from").is_none());
+                            let mut resume_ids = Vec::with_capacity(reply.continuations.len());
+                            for mut link in reply.continuations {
+                                resume_members.push(link["runner"].clone());
+                                link["from"] = json!(step_id);
+                                resume_ids.push(link["id"].clone());
+                                req_state.continuations.push(link);
+                            }
+                            if resume_ids.len() == 1 {
+                                step["resumeWork"] = resume_ids[0].clone();
+                            }
+                            step["resumeWorks"] = Value::Array(resume_ids);
                         }
                         routes = Some(reply.routes);
                     }
@@ -1196,9 +1213,11 @@ impl Chain {
             request.failures.entry(step_id.into())
                 .or_insert_with(|| format!("成员结束时撤销工作授权失败：{}", err.message));
         }
+        let resume_member = (resume_members.len() == 1).then(|| resume_members[0].clone());
+        let resume_members_param = (!resume_members.is_empty()).then_some(Value::Array(resume_members));
         self.call(
             "complete",
-            json!({"lease":lease,"status":status,"retryable":retryable,"routeIds":routes,"offers":offers,"rejectedClaims":rejected,"assignmentSeqs":published,"resumeMember":resume_member,"userSkipped":skipped}),
+            json!({"lease":lease,"status":status,"retryable":retryable,"routeIds":routes,"offers":offers,"rejectedClaims":rejected,"assignmentSeqs":published,"resumeMember":resume_member,"resumeMembers":resume_members_param,"userSkipped":skipped}),
         )
         .await?;
         if let Some(step) = &turn.running {
@@ -1592,7 +1611,7 @@ async fn send(
     chain.requests.insert(
         request_id.clone(),
         Request {
-            continuation: external.and_then(|(source,d)|source.and_then(|_|d.get("_resume").cloned())),
+            continuations: external.and_then(|(source,d)|source.and_then(|_|d.get("_resume").cloned())).into_iter().collect(),
             direct_owner: external.is_none() && user_seq.is_some() && !external_owner
                 && members.len() == 1 && owner.as_deref() == Some(members[0].id.as_str())
                 && experiment.is_empty(),
@@ -1804,7 +1823,7 @@ mod tests {
         chain.requests.insert(
             "request".into(),
             Request {
-                continuation: None,
+                continuations: Vec::new(),
                 direct_owner: false,
                 board: Default::default(),
                 experiment: String::new(),
@@ -2023,7 +2042,7 @@ mod tests {
         chain.requests.insert(
             "r".into(),
             Request {
-                continuation: None,
+                continuations: Vec::new(),
                 direct_owner: false,
                 board: Default::default(),
                 experiment: "C".into(),
@@ -2464,7 +2483,7 @@ mod tests {
         chain.requests.insert(
             "req-caller".into(),
             Request {
-                continuation: None,
+                continuations: Vec::new(),
                 direct_owner: false,
                 board: Default::default(),
                 experiment: String::new(),
@@ -5003,7 +5022,7 @@ pub(super) async fn wake_member(core:&Core,sid:&str,member:&str,seq:i64)->Result
     if !chain.pauses.is_empty(){return Err(invalid("已有暂停的工作，请先处理"))}
     let request_id=new_id();
     *chain=Chain{epoch:new_id(),floor:chain.floor.clone(),revision:revision(&members,Some(&owner)),..Default::default()};
-    chain.requests.insert(request_id.clone(),Request{continuation:None,direct_owner:false,board:Default::default(),experiment:String::new(),
+    chain.requests.insert(request_id.clone(),Request{continuations:Vec::new(),direct_owner:false,board:Default::default(),experiment:String::new(),
         claims:HashMap::new(),client:None,failures:HashMap::new(),settled:false,meter:Meter::default(),final_text:None,had_public_reply:false});
     chain.start(core,sid,false)?;
     let outside=!members.iter().any(|m|m.id==owner);

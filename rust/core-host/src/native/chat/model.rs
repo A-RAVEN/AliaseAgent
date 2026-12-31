@@ -607,42 +607,61 @@ impl Attempt {
                 items.iter().any(|d| d["name"] == call["name"])
             });
             let name = call["name"].as_str().unwrap_or_default();
-            let reason = if let Some(problem) = call["preflightError"].as_str() {
-                problem
-            } else if !call["input"].is_object() {
-                "工具参数需要对象，本次操作未执行。"
-            } else if calls.len()>1 && name=="group_work" && call["input"]["action"]=="claim" {
-                if !offered {"当前工具不可用。"}
-                else if !call["input"]["id"].as_str().is_some_and(|id|!id.trim().is_empty()) {"认领需要工作 id。"}
-                else if multiple {work::dispatch::ONE_CLAIM}
-                else {work::dispatch::SEPARATE_CLAIM}
-            } else if mixed_publish && work::dispatch::is_publish(call) {
-                if turn.dispatch.lock().unwrap().publish_disabled {work::dispatch::hint(turn)} else {work::dispatch::MIXED}
-            } else if mixed_publish && matches!(name,"group_send"|"group_route") {
-                "同批发布被拒，消息未发送，未安排接手。"
-            } else if work::dispatch::pending(turn) && matches!(name,"group_send"|"group_route"|"group_react") {
-                work::dispatch::hint(turn)
-            } else if !offered {
-                "当前工具不可用，本次操作未执行。可换用可用工具或说明限制。"
-            } else if self.recovery.uncertain(name, &call["input"]) {
-                "原操作结果未知，不能重复提交，请先核对原记录。"
+            let held_ungranted = if !offered
+                && turn.work_execution.is_none()
+                && !closing
+                && turn.delegated_by.is_none()
+                && work::has_template_tool(turn, cfg, name)
+            {
+                work::held_active_id(turn).ok().flatten()
             } else {
-                "同批有不符合要求的调用，本次操作未执行。"
+                None
+            };
+            let reason: std::borrow::Cow<'_, str> = if let Some(problem) = call["preflightError"].as_str() {
+                std::borrow::Cow::Borrowed(problem)
+            } else if !call["input"].is_object() {
+                std::borrow::Cow::Borrowed("工具参数需要对象，本次操作未执行。")
+            } else if calls.len()>1 && name=="group_work" && call["input"]["action"]=="claim" {
+                if !offered { std::borrow::Cow::Borrowed("当前工具不可用。") }
+                else if !call["input"]["id"].as_str().is_some_and(|id|!id.trim().is_empty()) { std::borrow::Cow::Borrowed("认领需要工作 id。") }
+                else if multiple { std::borrow::Cow::Borrowed(work::dispatch::ONE_CLAIM) }
+                else { std::borrow::Cow::Borrowed(work::dispatch::SEPARATE_CLAIM) }
+            } else if mixed_publish && work::dispatch::is_publish(call) {
+                if turn.dispatch.lock().unwrap().publish_disabled { std::borrow::Cow::Borrowed(work::dispatch::hint(turn)) } else { std::borrow::Cow::Borrowed(work::dispatch::MIXED) }
+            } else if mixed_publish && matches!(name,"group_send"|"group_route") {
+                std::borrow::Cow::Borrowed("同批发布被拒，消息未发送，未安排接手。")
+            } else if work::dispatch::pending(turn) && matches!(name,"group_send"|"group_route"|"group_react") {
+                std::borrow::Cow::Borrowed(work::dispatch::hint(turn))
+            } else if !offered {
+                if let Some(wid) = held_ungranted {
+                    std::borrow::Cow::Owned(format!(
+                        "你名下有进行中工作 {wid}，但本轮未获得执行授权（当前仅开放只读工具），本次操作未执行。请用 group_react 说明进展并请群主用 continueWork/continueWorks 续签授权，或按需先 release 原工作。"
+                    ))
+                } else {
+                    std::borrow::Cow::Borrowed("当前工具不可用，本次操作未执行。可换用可用工具或说明限制。")
+                }
+            } else if self.recovery.uncertain(name, &call["input"]) {
+                std::borrow::Cow::Borrowed("原操作结果未知，不能重复提交，请先核对原记录。")
+            } else {
+                std::borrow::Cow::Borrowed("同批有不符合要求的调用，本次操作未执行。")
             };
             let denied = !offered || call.get("preflightError").is_some() || !call["input"].is_object()
                 || self.recovery.uncertain(name, &call["input"]) || name=="group_work";
             // Keep the rejected original private, but send a valid tool_use shape back.
             let mut data=json!({"name":name,"id":call["id"],"input":call["input"],"notExecuted":true,"denied":denied,
-                "toolName":call["name"],"runId":turn.run_id,"status":"error","result":reason,"resultPreview":reason});
+                "toolName":call["name"],"runId":turn.run_id,"status":"error","result":reason.as_ref(),"resultPreview":reason.as_ref()});
             crate::native::mcp::redact_call(&mut data);
             data
         }).collect();
+        let malformed_outcome = json!("malformed_tool_input");
         self.recovery.batch(&grant, errors.iter().zip(calls).filter_map(|(error,raw)| {
             let name = error["name"].as_str()?;
             if error["denied"] != true || matches!(name, "group_react" | "group_route") { return None; }
             let listed = defs.as_array()?.iter().any(|d| d["name"] == name);
-            let input = if listed { &raw["input"] } else { &Value::Null };
-            Some((name, input, &error["result"], true))
+            let malformed = raw.get("malformed_input_error").is_some();
+            let input = if listed && !malformed { &raw["input"] } else { &Value::Null };
+            let outcome = if malformed { &malformed_outcome } else { &error["result"] };
+            Some((name, input, outcome, true))
         }));
         if publish.is_some() && calls.iter().all(|v|work::dispatch::is_publish(v) ||
             matches!(v["name"].as_str(),Some("group_send"|"group_route"|"group_react"))) {
@@ -1090,7 +1109,22 @@ pub(super) async fn request(
         if result.is_err() && !summary && turn.member().is_none() {
             // Announced positions precede execution. A failed request must not
             // leave those cards running or insert a partial response into history.
-            settle_unstarted(turn, &mut response.calls)?;
+            let n = response.announced_single.min(response.calls.len());
+            settle_unstarted(turn, &mut response.calls[..n])?;
+        } else if let Ok(ref output) = result
+            && !output.refused.is_empty()
+            && !summary
+            && turn.member().is_none()
+            && response.announced_single > 0
+        {
+            // A later malformed call in the same single-chat batch refused the
+            // whole batch; settle earlier pre-announced cards so none stay "executing".
+            let n = response.announced_single.min(output.refused.len());
+            for call in &output.refused[..n] {
+                let mut settled = call.clone();
+                settled["toolName"] = settled["name"].clone();
+                deliver(turn, settled, Err(failed("同批有不符合要求的调用，本次操作未执行。")))?;
+            }
         }
         result
     }.await;
@@ -1134,6 +1168,7 @@ struct Response {
     thinking: Vec<Value>,
     ids: HashSet<String>,
     outside_catalog: bool,
+    announced_single: usize,
 }
 
 impl Response {
@@ -1151,6 +1186,7 @@ impl Response {
             thinking,
             ids,
             outside_catalog,
+            announced_single,
         } = self;
         match ev {
             GatewayEvent::Uploaded { .. } => return Ok(None),
@@ -1189,13 +1225,25 @@ impl Response {
             }
             GatewayEvent::Thinking { .. } => {}
             GatewayEvent::ToolCall { json } => {
-                let call: Value = serde_json::from_str(&json)?;
+                let mut call: Value = serde_json::from_str(&json)?;
                 let id = required(&call, "id")?;
                 let name = required(&call, "name")?;
                 if !ids.insert(id.to_owned()) {
                     return Err(failed(format!("工具调用标识重复 {name}")));
                 }
-                if !call["input"].is_object() || !definitions.as_array().is_some_and(|defs| defs.iter().any(|d| d["name"] == name)) {
+                let malformed = call["malformed_input_error"]
+                    .as_str()
+                    .filter(|s| !s.is_empty())
+                    .map(str::to_owned);
+                if let Some(brief) = malformed {
+                    if summary {
+                        return Err(failed(format!("未授权的工具调用 {name}")));
+                    }
+                    call["preflightError"] = json!(format!(
+                        "工具参数 JSON 语法错误，本次操作未执行。请检查括号、引号或转义后修正参数并重新调用。（{brief}）"
+                    ));
+                    *outside_catalog = true;
+                } else if !call["input"].is_object() || !definitions.as_array().is_some_and(|defs| defs.iter().any(|d| d["name"] == name)) {
                     if summary || turn.member().is_none() || turn.delegated_by.is_some() {
                         return Err(failed(format!("未授权的工具调用 {name}")));
                     }
@@ -1203,8 +1251,9 @@ impl Response {
                     // The definitions belong to THIS request, never a later grant.
                     *outside_catalog = true;
                 }
-                if !summary && turn.member().is_none() {
+                if !summary && !*outside_catalog && turn.member().is_none() {
                     ledger::record_tool(turn, &call, "executing")?;
+                    *announced_single += 1;
                 }
                 calls.push(call);
             }
@@ -1289,23 +1338,83 @@ pub(super) fn control(
             }
         }
     }
-    let continuation=if let Some(v)=input.get("continueWork") {
-        if !owner || turn.member()!=Some(self_id) || turn.delegated_by.is_some(){return Err("仅群主可安排续做".into())}
-        let id=v.as_str().ok_or("请引用原工作编号")?;
-        let c=db(&turn.core).map_err(|e|e.message)?;
-        turn.validate(&c).map_err(|e|e.message)?;
-        let route=work::link(&c,&turn.sid,self_id,id).map_err(|e|e.message)?;
-        let seen=turn.review_versions.lock().unwrap();
-        if seen.as_ref().and_then(|v|v.get(id)).map(|v|v.0)!=route["version"].as_i64(){
-            return Err("工作已变化，请查看最新工作列表".into());
+    let has_single = input.get("continueWork").is_some_and(|v| !v.is_null());
+    let has_multi = input.get("continueWorks").is_some_and(|v| !v.is_null());
+    if has_single && has_multi {
+        return Err("continueWork 与 continueWorks 请二选一".into());
+    }
+    let mut continuations = Vec::new();
+    if has_single || has_multi {
+        if !owner || turn.member() != Some(self_id) || turn.delegated_by.is_some() {
+            return Err("仅群主可安排续做".into());
         }
-        let target=route["runner"].as_str().unwrap();
-        if routes.iter().any(|r|r!=target) || !members.iter().any(|m|m.id==target) {
-            return Err("续做只能安排给原负责人".into())
+        let ids: Vec<String> = if has_single {
+            let id = input["continueWork"]
+                .as_str()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .ok_or("请引用原工作编号")?;
+            vec![id.to_owned()]
+        } else {
+            let arr = input["continueWorks"]
+                .as_array()
+                .ok_or("continueWorks 必须为工作编号数组")?;
+            if arr.is_empty() {
+                return Err("continueWorks 不能为空数组".into());
+            }
+            let mut out = Vec::with_capacity(arr.len());
+            for item in arr {
+                let id = item
+                    .as_str()
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .ok_or("continueWorks 每项必须为非空工作编号")?;
+                if out.iter().any(|x| x == id) {
+                    return Err(format!("continueWorks 含重复工作编号 {id}"));
+                }
+                out.push(id.to_owned());
+            }
+            out
+        };
+        let c = db(&turn.core).map_err(|e| e.message)?;
+        turn.validate(&c).map_err(|e| e.message)?;
+        let seen = turn.review_versions.lock().unwrap();
+        let mut targets: Vec<String> = Vec::with_capacity(ids.len());
+        for id in &ids {
+            let route = work::link(&c, &turn.sid, self_id, id).map_err(|e| e.message)?;
+            if seen.as_ref().and_then(|v| v.get(id)).map(|v| v.0) != route["version"].as_i64() {
+                return Err("工作已变化，请查看最新工作列表".into());
+            }
+            let target = route["runner"].as_str().unwrap().to_owned();
+            if !members.iter().any(|m| m.id == target) {
+                return Err("续做只能安排给原负责人".into());
+            }
+            if targets.iter().any(|t| t == &target) {
+                return Err("同一成员一次只能续做一项工作".into());
+            }
+            targets.push(target);
+            continuations.push(route);
         }
-        routes=vec![target.to_owned()];
-        Some(route)
-    } else {None};
+        let includes_owner = targets.iter().any(|t| t == self_id);
+        if has_single {
+            let target = &targets[0];
+            if routes.iter().any(|r| r != target) {
+                return Err("续做只能安排给原负责人".into());
+            }
+            routes = vec![target.clone()];
+        } else if includes_owner {
+            if targets.len() > 1 || routes.iter().any(|r| r != self_id) {
+                return Err("群主续做自己的工作不能与其他成员或工作混传".into());
+            }
+            routes = vec![self_id.to_owned()];
+        } else {
+            for target in targets {
+                if !routes.contains(&target) {
+                    routes.push(target);
+                }
+            }
+        }
+    }
     let mut attachments = vec![];
     if !pass && !input["attachment_ids"].is_null() {
         for item in input["attachment_ids"]
@@ -1322,8 +1431,8 @@ pub(super) fn control(
         }
     }
     Ok(Reply {
-        natural: continuation.is_none() && owner && input.get("members").is_none(),
-        continuation,
+        natural: continuations.is_empty() && owner && input.get("members").is_none(),
+        continuations,
         presentation: presentation::detail(turn,call,"reply"),
         text,
         pass,
@@ -2429,6 +2538,10 @@ pub(super) async fn execute(
             return Ok(Reply{pass:true,natural:true,..Default::default()});
         }
         if closing && calls.is_empty() {
+            if !structured && (!reply.text.trim().is_empty() || !reply.attachments.is_empty()) {
+                projection::link_images(turn, cfg, &mut reply);
+                return Ok(reply);
+            }
             if optional_end(turn)? {
                 return Ok(Reply { pass: true, natural: true, ..Default::default() });
             }
@@ -4007,7 +4120,7 @@ mod dispatch_tests {
         work::close_request(&db(&core).unwrap(), &sid, "request", "all_passed").unwrap();
         assert!(options(&mut owner).is_null());
         let talk = json!({"name":"group_route","input":{"message":"问一下","members":["B"]}});
-        assert!(control(&talk, true, &cfg.members, "A", &owner).unwrap().continuation.is_none());
+        assert!(control(&talk, true, &cfg.members, "A", &owner).unwrap().continuations.is_empty());
         assert!(work::snapshot(&member).unwrap().is_none());
     }
 
@@ -5134,7 +5247,7 @@ mod dispatch_tests {
             &owner2,
         )
         .expect("continueWork should succeed on matching version");
-        assert!(ok_reply.continuation.is_some());
+        assert_eq!(ok_reply.continuations.len(), 1);
 
         // Concurrent modification bumps updated version; owner2 has NOT refreshed via group_work(list) -> rejected!
         db(&core)
@@ -5278,5 +5391,222 @@ mod dispatch_tests {
         forget(&sid);
         fixture.turn.finish();
         forget(&fixture.turn.sid);
+    }
+
+    #[tokio::test]
+    async fn malformed_tool_input_refuses_for_self_correction_and_respects_recovery_and_truncation() {
+        let scratch = Scratch::new();
+        let core = crate::native::fixture::core(&scratch.0);
+        let sid = tracked_group(&core);
+        let turn = work_turn(&core, &sid, "A");
+        let cfg = Config::load(&core, &sid, Some("A")).unwrap();
+        let defs = json!([
+            {"name":"group_work","input_schema":{"type":"object"}},
+            {"name":"group_route","input_schema":{"type":"object"}}
+        ]);
+
+        // 1) Properly framed tool_use with malformed_input_error drains to Done and populates refused (not fatal err).
+        let mut acc = Response::default();
+        let bad_tc = json!({
+            "id": "call_bad_1",
+            "name": "group_work",
+            "input": Value::Null,
+            "malformed_input_error": "parse error at byte 1042: unexpected ']'"
+        });
+        assert!(acc.ingest(&turn, &defs, false, GatewayEvent::ToolCall { json: bad_tc.to_string() }).unwrap().is_none());
+        let out = acc
+            .ingest(
+                &turn,
+                &defs,
+                false,
+                GatewayEvent::Done {
+                    code: 0,
+                    error: String::new(),
+                    stop_reason: "tool_use".into(),
+                    input_tokens: 10,
+                    output_tokens: 20,
+                    usage: Value::Null,
+                },
+            )
+            .unwrap()
+            .expect("Done should yield Output");
+        assert!(out.calls.is_empty());
+        assert_eq!(out.refused.len(), 1);
+        assert!(out.refused[0]["input"].is_null(), "persisted input must stay null");
+        assert!(out.refused[0]["preflightError"].as_str().unwrap().contains("工具参数 JSON 语法错误"));
+
+        // 2) Truncation (max_tokens) still wins over malformed_input_error even in single-chat.
+        let single_sid = new_id();
+        db(&core)
+            .unwrap()
+            .execute(
+                "INSERT INTO sessions(id,kind,created_at,updated_at) VALUES(?1,'single',1,1)",
+                [&single_sid],
+            )
+            .unwrap();
+        let single_turn = Turn::begin(&core, &single_sid, json!({"mode":"ordinary"})).unwrap();
+        let mut acc2 = Response::default();
+        assert!(acc2.ingest(&single_turn, &defs, false, GatewayEvent::ToolCall { json: bad_tc.to_string() }).unwrap().is_none());
+        let trunc_err = acc2
+            .ingest(
+                &single_turn,
+                &defs,
+                false,
+                GatewayEvent::Done {
+                    code: 0,
+                    error: String::new(),
+                    stop_reason: "max_tokens".into(),
+                    input_tokens: 10,
+                    output_tokens: 99,
+                    usage: Value::Null,
+                },
+            )
+            .err()
+            .expect("expected truncation error");
+        assert!(trunc_err.message.contains("长度限制"), "got: {}", trunc_err.message);
+        // Mixed single-chat batch [valid_call, malformed_call] tracks pre-announced count accurately.
+        let mut acc3 = Response::default();
+        let ok_tc = json!({"id":"call_ok_1","name":"group_work","input":{"action":"list"}});
+        assert!(acc3.ingest(&single_turn, &defs, false, GatewayEvent::ToolCall { json: ok_tc.to_string() }).unwrap().is_none());
+        assert_eq!(acc3.announced_single, 1);
+        assert!(acc3.ingest(&single_turn, &defs, false, GatewayEvent::ToolCall { json: bad_tc.to_string() }).unwrap().is_none());
+        assert_eq!(acc3.announced_single, 1, "malformed call must not increment announced_single");
+        let out3 = acc3
+            .ingest(&single_turn, &defs, false, GatewayEvent::Done {
+                code: 0, error: String::new(), stop_reason: "tool_use".into(),
+                input_tokens: 10, output_tokens: 20, usage: Value::Null,
+            })
+            .unwrap()
+            .expect("Done should yield Output");
+        assert_eq!(out3.refused.len(), 2);
+        single_turn.finish();
+
+        // 3) Recovery sentinel: repeated malformed calls with DIFFERENT error positions still trip closing on 2nd and BLOCKED on 3rd.
+        let mut attempt = Attempt::new(None);
+        let mk_bad = |id: &str, col: usize| {
+            vec![json!({
+                "id": id,
+                "name": "group_work",
+                "input": Value::Null,
+                "malformed_input_error": format!("parse error at byte {col}"),
+                "preflightError": format!("工具参数 JSON 语法错误。（byte {col}）")
+            })]
+        };
+        attempt.refuse_batch(&turn, &cfg, &Reply::default(), &mk_bad("c1", 10), &defs).unwrap();
+        assert!(!attempt.recovery.closing);
+        attempt.refuse_batch(&turn, &cfg, &Reply::default(), &mk_bad("c2", 99), &defs).unwrap();
+        assert!(attempt.recovery.closing, "2nd malformed call must set closing even with different error offset");
+        let blocked = attempt.refuse_batch(&turn, &cfg, &Reply::default(), &mk_bad("c3", 200), &defs).unwrap_err();
+        assert_eq!(blocked.message, recovery::BLOCKED);
+        turn.finish();
+    }
+
+    #[tokio::test]
+    async fn parallel_continue_works_and_held_ungranted_tool_refusal_message() {
+        let scratch = Scratch::new();
+        let core = crate::native::fixture::core(&scratch.0);
+        let sid = tracked_group(&core);
+        for member in ["C", "D"] {
+            db(&core)
+                .unwrap()
+                .execute(
+                    "INSERT INTO group_members(id,group_session_id,name,template_name,created_at) VALUES(?1,?2,?1,'general',1)",
+                    params![member, &sid],
+                )
+                .unwrap();
+        }
+        let cfg_a = Config::load(&core, &sid, Some("A")).unwrap();
+        let b_name = cfg_a.members.iter().find(|m| m.id == "B").unwrap().name.clone();
+        let id_c = "C".to_owned();
+        let id_d = "D".to_owned();
+
+        // Owner publishes W1 & W2; B claims W1, C claims W2; then old request grants end.
+        let mut owner1 = work_turn(&core, &sid, "A");
+        owner1.lease["mode"] = json!("owner");
+        owner1.lease["stepId"] = json!("owner-s1");
+        let pub_res = work_call(
+            &owner1,
+            "pub",
+            json!({"action":"publish","tasks":[{"title":"t1"},{"title":"t2"}]}),
+        )
+        .unwrap();
+        let w1 = pub_res[0]["id"].as_str().unwrap().to_owned();
+        let w2 = pub_res[1]["id"].as_str().unwrap().to_owned();
+        let mut tb = work_turn(&core, &sid, "B");
+        tb.lease["stepId"] = json!("b-s1");
+        let mut tc = work_turn(&core, &sid, &id_c);
+        tc.lease["stepId"] = json!("c-s1");
+        work_call(&tb, "cb", json!({"action":"claim","id":w1})).unwrap();
+        work_call(&tc, "cc", json!({"action":"claim","id":w2})).unwrap();
+        work::abort(&tb, "step_ended").unwrap();
+        work::abort(&tc, "step_ended").unwrap();
+        tb.finish();
+        tc.finish();
+        owner1.finish();
+
+        // Next turn: owner sees snapshot and routes B, C (continueWorks=[w1,w2]) + D (new work).
+        let owner2 = work_turn(&core, &sid, "A");
+        let _ = work::snapshot_for_turn(&owner2).unwrap();
+        let ok = control(
+            &json!({"input":{"pass":false,"message":"并行续跑","members":[&b_name,"C","D"],"continueWorks":[&w1,&w2]}}),
+            true,
+            &cfg_a.members,
+            "A",
+            &owner2,
+        )
+        .expect("parallel continueWorks should succeed");
+        assert_eq!(ok.continuations.len(), 2);
+        assert_eq!(ok.routes, vec!["B".to_owned(), id_c.clone(), id_d.clone()]);
+
+        // Validation guards: both continueWork & continueWorks, empty array, duplicate ID.
+        assert!(control(
+            &json!({"input":{"pass":false,"message":"x","members":[&b_name],"continueWork":&w1,"continueWorks":[&w2]}}),
+            true, &cfg_a.members, "A", &owner2
+        ).is_err());
+        assert!(control(
+            &json!({"input":{"pass":false,"message":"x","members":[&b_name],"continueWorks":[]}}),
+            true, &cfg_a.members, "A", &owner2
+        ).is_err());
+        assert!(control(
+            &json!({"input":{"pass":false,"message":"x","members":[&b_name],"continueWorks":[&w1,&w1]}}),
+            true, &cfg_a.members, "A", &owner2
+        ).is_err());
+        owner2.finish();
+
+        // Member B (whose template includes run_command) without current-turn work grant calling run_command receives clear refusal naming w1.
+        let mut settings = store::load_config(&core).unwrap();
+        settings["agent_types"]["general"]["tools"] = json!(["read_file", "run_command", "edit_file"]);
+        std::fs::write(&core.config, settings.to_string()).unwrap();
+        *core.config_guard.lock().unwrap() = None;
+        let tb2 = work_turn(&core, &sid, "B");
+        let cfg_b = Config::load(&core, &sid, Some("B")).unwrap();
+        let mut attempt = Attempt::new(None);
+        let idle_defs = json!([{"name":"read_file"},{"name":"group_react"},{"name":"group_work"}]);
+        attempt
+            .refuse_batch(
+                &tb2,
+                &cfg_b,
+                &Reply::default(),
+                &[json!({"id":"rc1","name":"run_command","input":{"command":"echo hi"}})],
+                &idle_defs,
+            )
+            .unwrap();
+        let last_msg = attempt.messages.last().unwrap().to_string();
+        assert!(last_msg.contains(&w1), "refusal should name held active work {w1}: {last_msg}");
+        assert!(last_msg.contains("continueWork"), "refusal should explain continuation: {last_msg}");
+        // A tool NOT in the member's template (e.g. web_search) still gets the generic unavailable refusal.
+        let mut attempt2 = Attempt::new(None);
+        attempt2
+            .refuse_batch(
+                &tb2,
+                &cfg_b,
+                &Reply::default(),
+                &[json!({"id":"ws1","name":"web_search","input":{"query":"hi"}})],
+                &idle_defs,
+            )
+            .unwrap();
+        let last_msg2 = attempt2.messages.last().unwrap().to_string();
+        assert!(!last_msg2.contains(&w1), "non-template tool must not claim work continuation: {last_msg2}");
+        tb2.finish();
     }
 }

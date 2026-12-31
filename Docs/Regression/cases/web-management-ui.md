@@ -4,35 +4,35 @@
 
 ### S-eb6bc3bb9980f954.6f17a3294fddd612 新建会话
 
-**会话管理 RPC 与侧栏交互** · 主规格
+**会话管理 RPC 与侧栏交互** · 主规格 / add-external-agent-prompt-and-feedback (MODIFIED)
 
 - **WHEN** 用户从列表打开建群草稿并确认
 - **THEN** 通过 group.create 创建并选中完整群，可立即发消息，兼容调用 session.create 仍可使用
 
 ### S-0b428ffcf79f4214.7289bae0485d70da 删除会话需确认且守卫生效
 
-**会话管理 RPC 与侧栏交互** · 主规格
+**会话管理 RPC 与侧栏交互** · 主规格 / add-external-agent-prompt-and-feedback (MODIFIED)
 
 - **WHEN** 用户点删除并确认
 - **THEN** 先弹确认；删除走 beginDelete 守卫（删除进行中拒绝切换、等待在途切换），清理上下文，侧栏移除；底层未证明排空时不假装删成功
 
 ### S-252d9eb9f580ce16.659d0cecbb488c8f 删除进行中切换被拒
 
-**会话管理 RPC 与侧栏交互** · 主规格
+**会话管理 RPC 与侧栏交互** · 主规格 / add-external-agent-prompt-and-feedback (MODIFIED)
 
 - **WHEN** session.delete 进行中调用 session.switchTemplate
 - **THEN** 返回 deleting 阶段可归因拒绝，删除不得先于在途切换返回
 
 ### S-cbbab9e3afcac995.b71b71b2ddb47f81 重命名/删除不存在会话可归因
 
-**会话管理 RPC 与侧栏交互** · 主规格
+**会话管理 RPC 与侧栏交互** · 主规格 / add-external-agent-prompt-and-feedback (MODIFIED)
 
 - **WHEN** 对不存在的 sessionId 调 rename/delete
 - **THEN** 返回可归因错误，不静默 no-op
 
 ### S-ca328b9b85ab5bc0.475cc84a7aae7df1 切换模板失败可归因
 
-**会话管理 RPC 与侧栏交互** · 主规格
+**会话管理 RPC 与侧栏交互** · 主规格 / add-external-agent-prompt-and-feedback (MODIFIED)
 
 - **WHEN** 用户从单聊输入区切换到预检失败的模板
 - **THEN** 输入区显示失败阶段与候选名，旧实例与数据库不变，不静默退回 general

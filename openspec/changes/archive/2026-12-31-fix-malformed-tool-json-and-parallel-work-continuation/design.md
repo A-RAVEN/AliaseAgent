@@ -22,20 +22,17 @@
 - **C++ Sidecar（`sidecar/src/model_gateway.cpp:531-555`）**：
   - 区分两类错误：
     1. **流帧损坏**（无对应 `content_block_start` 的孤立 `input_json_delta`、`content_block_start` 缺有效 `id`/`name`、或流结束时 `pending_tool_uses` 仍有未闭合块）：继续置 `impl->invalid_tool_input = true`，由 `dispatch_done` 返回 `code=-1 ("invalid gateway tool input")`。
-    2. **单块闭合后的参数 JSON 语法错误**（`content_block_stop` 时已有合法 `id` & `name`，仅 `json::parse(block.partial)` 抛 `json::parse_error`）：**不置** `impl->invalid_tool_input`，改为在发出的 `tool_json` 中设置：
+    2. **单块闭合后的参数 JSON 语法错误**（`content_block_stop` 时确认 `id` 与 `name` 均为非空字符串，仅 `json::parse(block.partial)` 抛 `json::parse_error`）：**不置** `impl->invalid_tool_input`，改为在发出的 `tool_json` 中设置：
        - `tool["input"] = nullptr`（保持非 object，防止任何路径误当作空参数执行）；
-       - `tool["malformed_input_error"] = e.what()`（脱敏后的 `nlohmann::json::parse_error` 位置/原因短摘要，截断至 200 字节）；
+       - `tool["malformed_input_error"]` 为将 `e.what()` 清洗为可打印 ASCII 并截断至 200 字节后的短摘要（避免 raw `.substr` 切断多字节 UTF-8 导致 `tool.dump()` 抛 `type_error.316`）；
        - 正常通过 `on_tool_call` 发出，同时保留 `message_delta` 的真实 `stop_reason` 与 `usage`。
 - **Rust 核心（`rust/core-host/src/native/chat/model.rs`）**：
-  - 在 `GatewayEvent::ToolCall` 收到含 `malformed_input_error`（非空字符串）的调用时：
-    - 写入 `call["preflightError"] = json!(format!("工具参数 JSON 语法错误，本次操作未执行。请检查括号、引号或转义后修正参数并重新调用。（{brief}）"))`，并保留 `call["input"] = json!({})` 仅用于回放历史满足 API `tool_use.input` 必为 object 的协议要求（**绝不执行**，标记 `notExecuted: true, denied: true`）；
-    - 将 `*outside_catalog = true`（确保整批调用全部走 `refuse()`，同批其余调用也不执行、统一回 `同批有不符合要求的调用，本次操作未执行`）。
-  - 在 `GatewayEvent::Done` 时：
-    - **`crate::execution::truncated(&stop_reason)` 校验保持在最前面**：若本次本身因 `max_tokens` 截断导致 JSON 不完整，仍然优先走原有截断错误提示，不误报成普通 JSON 语法错；
-    - 非截断场景下返回 `refused` 列表交由 `refuse()` 写入私有消息并让模型在下一步自纠重发。
+  - 在 `GatewayEvent::ToolCall` 收到含 `malformed_input_error`（非空字符串）的调用时（且 `!summary`）：
+    - 写入 `call["preflightError"] = json!(format!("工具参数 JSON 语法错误，本次操作未执行。请检查括号、引号或转义后修正参数并重新调用。（{brief}）"))`，**保持 `call["input"]` 为 `Value::Null`**（回放给上游 API 时 `model/projection.rs:331-333` 已在 `notExecuted == true && !input.is_object()` 时自动映射为 `{}`，同时保留真实落盘原件不被伪造成 `{}`）；
+    - 不在单聊或委派子任务上提前中止并误报「未授权的工具调用」，而是标记 `*outside_catalog = true` 排空至 `GatewayEvent::Done`（确保 `max_tokens` 截断检查仍优先执行），随后由 `refuse_batch` 统一拒绝整批调用（`notExecuted: true, denied: true`）；摘要请求仍拒绝任何工具调用。
   - **防死循环与原件无损**：
     - `history_events` 中的 `response` 原始 SSE 字节原样保留，`tool.refused` 记录脱敏后的拒绝原因；
-    - `refuse()` 已有 `self.recovery.batch(...)` 计数：模型重发合法 JSON 即正常恢复；若反复发出同类解析失败则自动触发 `recovery.closing` 收敛退出，不会无限空转。
+    - `refuse_batch()` 调用 `self.recovery.batch(...)` 时，若 `raw.get("malformed_input_error").is_some()`，传入固定哨兵结果 `&json!("malformed_tool_input")`（而不是随错误行列号变化的 `error["result"]`），确保连续重复触发畸形 JSON 时第 2 次置 `closing = true`、第 3 次返回 `recovery::BLOCKED`，绝不绕过防死循环保护。
 
 ### 2. 并行多工作续签 `continueWorks` 与清晰拒因（`group_prompts.rs` + `model.rs` + `group.rs`）
 - **静态 Schema 扩展（`model/group_prompts.rs:84`）**：
@@ -43,22 +40,21 @@
     - `continueWorks`: `{"type": "array", "items": {"type": "string"}, "minItems": 1, "description": "并行继续多项已认领的原工作时填各工作 id 数组，仍由各自原负责人执行；与 continueWork 二选一。"}`
   - 静态结构不含动态枚举，不破坏 KV cache。
 - **解析与校验（`model.rs:1292-1315`）**：
-  - 不可同时传 `continueWork` 与 `continueWorks`（同时传返回明确错误「continueWork 与 continueWorks 请二选一」）；
-  - 统一归一化为 `continuation_ids: Vec<String>`（单字符串为 1 项，数组去重前先检查重复 ID 报错）；
-  - 逐项校验 `work::link(&c, &turn.sid, self_id, id)` 与 `turn.review_versions` 快照版本一致；禁止两个待续工作指向同一 `runner`；
+  - 不可同时传 `continueWork` 与 `continueWorks`（同时传返回明确错误「continueWork 与 continueWorks 请二选一」）；拒绝 `continueWorks: []`（空数组）、非字符串或空白 ID；
+  - 统一归一化为 `continuation_ids: Vec<String>`（单字符串为 1 项，数组先查重复 ID 报错）；
+  - 逐项校验 `work::link(&c, &turn.sid, self_id, id)` 与 `turn.review_versions` 快照版本一致；禁止两个待续工作指向同一 `runner`；若含群主自己的工作，拒绝与其他工作或其他 `members` 混传（群主自续保持单目标）；
   - 路由成员合并规则：
     - 若使用单字符串 `continueWork` 且原 `members` 含非该工作负责人，维持既有行为报错「续做只能安排给原负责人」（不破坏既有单测）；
     - 若使用 `continueWorks`，允许 `members` 同时包含这些工作的原负责人**以及其他待接新工单的成员**（若 `members` 漏写了某 `continueWorks` 的负责人则自动并入 `routes`，确保续签对象一定被唤醒）。
-  - `Reply` 字段由 `continuation: Option<Value>` 扩展为 `continuations: Vec<Value>`（兼容既有单测辅助访问）。
-- **多路并行续签发放（`group.rs`）**：
-  - `Request` 中 `continuation: Option<Value>` 改为 `continuations: Vec<Value>`；
-  - 在 `complete()` 中，若 `reply.continuations` 非空，为每条 `link` 写入 `link["from"] = json!(step_id)` 并存入 `request.continuations`，同时把所有涉及的 `runner` 传给调度器标记各自的 `resumeFrom = step_id`（`step["resumeWorks"]` 记录全部续签 ID，单条时同时保留 `step["resumeWork"]` 兼容既有消费方）；
-  - 在启动每个成员步时（`group.rs:831-836`），按 `r["runner"] == memberId && r["from"] == resumeFrom` 从 `request.continuations` 中取出**仅属于该成员**的那一条 `link` 并调用 `context.resume_work(&turn, link)`，实现多名成员在同一步内真正并行续签各自的 `work_grant`。
-- **清晰的“未续签工作锁工具”拒因（`model.rs:625`）**：
-  - 在 `refuse()` 中，若 `!offered` 且调用工具属于该成员当前模板本身具备的能力（`live_capability_key` 存在），查询 `work::held_active_id(&c, &turn.sid, member)`：
-    - 若该成员名下存在 `state='active'` 工作 `wid`（但本轮 `turn.work_execution.is_none()`），返回：
-      `format!("你名下有进行中工作 {wid}，但本轮未获得执行授权（当前仅开放只读工具），本次操作未执行。请用 group_react 说明进展并请群主用 continueWork/continueWorks 续签授权，或按需先 release 原工作。")`
-    - 否则保持原有 `"当前工具不可用，本次操作未执行。可换用可用工具或说明限制。"`。
+  - `chat.rs` 中 `Reply` 扩展为 `continuations: Vec<Value>`（保留辅助或迁移原单测断言）。
+- **多路并行续签发放（`group_execution.rs` + `group.rs`）**：
+  - `rust/core-host/src/group_execution.rs`：将 `Request.resume_from` 由 `Option<(String, String)>` 升级为 `HashMap<String, String>`（`member_id -> owner_step_id`），在 `eligible()` 检查 `contains_key`、`new_wave()` `clear()`、`next_with_work()` 按 `remove(&lease.candidate.member)` 消费；`complete()` 同时支持 `resumeMembers: string[]` 与既有单字符串 `resumeMember: string`；
+  - `group.rs`：`Request.continuation` 升级为 `continuations: Vec<Value>`；`complete()` 写入 `link["from"] = json!(step_id)` 时保留尚未消费的 `from.is_none()`（外部 mention 续做）并替换旧 `from.is_some()` 项，向调度器传 `resumeMembers`（单条时同步保留 `step["resumeWork"]` 与 `resumeMember` 兼容）；`launch()` 使用 `.iter().position(...)` + `.remove(idx)` 仅消费匹配当前 `memberId` 与 `resumeFrom` 的那一条并调用 `context.resume_work(&turn, link)`。
+- **清晰的“未续签工作锁工具”拒因（`work.rs` + `work/surface.rs` + `model.rs`）**：
+  - 在 `work.rs` 新增 `pub(super) fn held_active_id(c: &Connection, sid: &str, member: &str) -> Result<Option<String>, RpcError>`（查询 `group_work` 中 `sid=? AND runner=? AND state='active'`）；在 `work/surface.rs` 暴露 `has_template_tool` 辅助函数（排除 `is_control_tool`）；
+  - 在 `model.rs::refuse_batch()` 中，仅当 `!offered && turn.work_execution.is_none() && !closing && turn.delegated_by.is_none()` 且 `has_template_tool` 为真、同时 `work::held_active_id` 命中 `Some(wid)` 时，返回：
+    `format!("你名下有进行中工作 {wid}，但本轮未获得执行授权（当前仅开放只读工具），本次操作未执行。请用 group_react 说明进展并请群主用 continueWork/continueWorks 续签授权，或按需先 release 原工作。")`
+    否则保持原有 `"当前工具不可用，本次操作未执行。可换用可用工具或说明限制。"`。
 
 ## Risks / Trade-offs
 

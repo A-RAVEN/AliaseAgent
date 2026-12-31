@@ -26,7 +26,7 @@ mod handoff;
 pub(super) mod proof;
 mod surface;
 pub(super) use handoff::{assignment, assignment_seqs, offers};
-pub(super) use surface::{append_deferred_external_tools, step_notices, surface};
+pub(super) use surface::{append_deferred_external_tools, has_template_tool, step_notices, surface};
 fn list(c: &Connection, sid: &str, id: Option<&str>, current: bool) -> RpcResult {
     list_for(c, sid, id, current, None)
 }
@@ -1347,6 +1347,19 @@ pub(super) fn active_id(turn: &Turn) -> Result<Option<String>, RpcError> {
         return Ok(None);
     };
     Ok(active(&*db(&turn.core)?, turn, member)?.map(|v| v.0))
+}
+
+pub(super) fn held_active_id(turn: &Turn) -> Result<Option<String>, RpcError> {
+    let Some(member) = turn.member() else {
+        return Ok(None);
+    };
+    Ok(db(&turn.core)?
+        .query_row(
+            "SELECT id FROM group_work WHERE sid=? AND runner=? AND state='active' LIMIT 1",
+            params![turn.sid, member],
+            |r| r.get(0),
+        )
+        .optional()?)
 }
 
 pub(super) fn snapshot(turn: &Turn) -> Result<Option<String>, RpcError> {

@@ -538,14 +538,31 @@ static bool process_sse_line(ModelGateway::Impl* impl, std::string line) {
             try {
               tool["input"] = json::parse(block.partial);
             } catch (const json::parse_error& e) {
-              // Preserve a later usage/stop_reason (e.g. max_tokens) but
-              // never dispatch the malformed call, even as an empty input.
-              impl->invalid_tool_input = true;
-              if (!impl->private_transport) LOG_ERR("SSE: invalid tool input: " + std::string(e.what()));
-              return true;
+              // Preserve a later usage/stop_reason (e.g. max_tokens) and never
+              // substitute an empty object as valid input. If the tool block has
+              // valid framing (non-empty id & name), emit a structured malformed
+              // tool marker so the host can reject the batch and let the model
+              // self-correct in-step instead of aborting the whole chain.
+              const bool valid_header =
+                  tool.contains("id") && tool["id"].is_string() && !tool["id"].get_ref<const std::string&>().empty() &&
+                  tool.contains("name") && tool["name"].is_string() && !tool["name"].get_ref<const std::string&>().empty();
+              if (!valid_header) {
+                impl->invalid_tool_input = true;
+                if (!impl->private_transport) LOG_ERR("SSE: invalid tool input (broken header): " + std::string(e.what()));
+                return true;
+              }
+              std::string brief;
+              const char* raw_err = e.what();
+              for (const unsigned char* p = reinterpret_cast<const unsigned char*>(raw_err);
+                   *p != '\0' && brief.size() < 200; ++p) {
+                brief.push_back((*p >= 0x20 && *p <= 0x7E) ? static_cast<char>(*p) : '?');
+              }
+              tool["input"] = nullptr;
+              tool["malformed_input_error"] = brief;
+              if (!impl->private_transport) LOG_ERR("SSE: malformed tool input (soft): " + brief);
             }
           }
-          std::string tool_json = tool.dump();
+          std::string tool_json = tool.dump(-1, ' ', false, json::error_handler_t::replace);
           if (!impl->private_transport) LOG_TRACE("SSE: tool_use final " + tool_json);
           if (impl->on_tool_call) {
             impl->ffi_ring.push(FfiEventType::TOOL_CALL, tool_json.size());

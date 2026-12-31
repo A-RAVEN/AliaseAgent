@@ -12,8 +12,8 @@
 ## What Changes
 
 1. **将可恢复的畸形工具参数 JSON 转为步内自纠反馈（不破坏截断检测与流帧错误拦截）**
-   - `sidecar/src/model_gateway.cpp`：当单个已完整闭合（`content_block_stop`）的 `tool_use` 块因 `json::parse(block.partial)` 语法失败时，不再无条件触发 `code=-1`，而是继续发出该 `tool_use` 事件并附带结构化 `malformedInputError` 字段（`input` 置为 `null`，绝不伪装成空对象 `{}` 执行）；孤立 `input_json_delta`、EOF 未闭合 `pending_tool_uses` 等流帧损坏仍维持 `code=-1 ("invalid gateway tool input")`。
-   - `rust/core-host/src/native/chat/model.rs`：收到含 `malformedInputError` 的工具调用时，在保持 `stop_reason` 截断拦截优先（`max_tokens` 仍报截断错误）的前提下，把该批调用送入既有 `refuse()` 路径（`notExecuted: true, denied: true`），向模型返回明确的私有 `tool_result(is_error: true)` 提示「工具参数 JSON 语法错误，本次操作未执行，请检查引号/括号转义后修正重发」；同批不执行任何工具，受既有 `Recovery` 防重复死循环机制约束（连续重复失败仍停）。
+   - `sidecar/src/model_gateway.cpp`：当单个已完整闭合（`content_block_stop`）且具非空 `id`/`name` 的 `tool_use` 块因 `json::parse(block.partial)` 语法失败时，不再无条件触发 `code=-1`，而是继续发出该 `tool_use` 事件并附带结构化 `malformed_input_error` 字段（`input` 保持 `null`，绝不伪装成空对象 `{}` 执行）；孤立 `input_json_delta`、缺 `id`/`name` 或 EOF 未闭合 `pending_tool_uses` 等流帧损坏仍维持 `code=-1 ("invalid gateway tool input")`。
+   - `rust/core-host/src/native/chat/model.rs`：收到含 `malformed_input_error` 的工具调用时（非摘要请求），不于流中提前报「未授权的工具调用」，而是排空至 `Done` 保持 `stop_reason` 截断拦截优先（`max_tokens` 仍报截断错误），再送入既有 `refuse_batch` 路径（`notExecuted: true, denied: true`，保留 `input: null`），向模型返回私有 `tool_result(is_error: true)` 供自纠；在 `Recovery` 中使用固定哨兵键防止不同列号绕过防重复死循环保护。
 2. **支持 `group_route` 并行续签多项 `active` 工作授权，并区分“未续签工作锁工具”的清晰拒因**
    - `rust/core-host/src/native/chat/model/group_prompts.rs`、`model.rs`、`group.rs`：
      - 保留单字符串 `continueWork` 完全向后兼容，新增静态可选字段 `continueWorks: string[]`（不引入动态 enum，保持 KV cache 稳定）；
@@ -33,5 +33,5 @@
 ## Impact
 
 - C++ Sidecar：`sidecar/src/model_gateway.cpp`、`sidecar/test/sse_parser_test.cpp`
-- Rust 核心：`rust/core-host/src/native/chat/model.rs`、`rust/core-host/src/native/chat/model/group_prompts.rs`、`rust/core-host/src/native/chat/group.rs`、`rust/core-host/src/native/chat/work.rs` 及配套 Rust 单测
+- Rust 核心：`rust/core-host/src/group_execution.rs`、`rust/core-host/src/native/chat.rs`、`rust/core-host/src/native/chat/model.rs`、`rust/core-host/src/native/chat/model/group_prompts.rs`、`rust/core-host/src/native/chat/group.rs`、`rust/core-host/src/native/chat/work.rs`、`rust/core-host/src/native/chat/work/surface.rs` 及配套 Rust 单测
 - 零前端界面改动、零数据库 schema 变更、零新增依赖。

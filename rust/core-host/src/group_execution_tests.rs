@@ -1419,3 +1419,39 @@ fn user_skipped_flag_requires_cancelled_status() {
     assert_eq!(end["idle"], true);
     assert_ne!(end["settled"][0]["reason"], "user_skipped");
 }
+
+#[test]
+fn parallel_resume_members_attach_independent_resume_from_leases() {
+    let mut g = group();
+    g.admit(json!({
+        "groupId": "test", "requestId": "req", "clientSendId": "send", "userSeq": 5,
+        "visibilitySeq": 5, "rosterRevision": 1,
+        "members": [
+            {"id": "owner", "configRevision": 1},
+            {"id": "eng", "configRevision": 1},
+            {"id": "rev", "configRevision": 1},
+            {"id": "tool", "configRevision": 1}
+        ],
+        "mentionedIds": [], "ownerId": "owner", "parallel": true,
+        "reactionsEnabled": true, "maxRounds": 8
+    })).unwrap();
+    let owner = leases(&g.next())[0].clone();
+    assert_eq!(owner["memberId"], "owner");
+    let owner_step = owner["stepId"].as_str().unwrap().to_owned();
+    g.complete(json!({
+        "lease": owner,
+        "status": "passed",
+        "routeIds": ["eng", "rev", "tool"],
+        "resumeMembers": ["eng", "rev"]
+    })).unwrap();
+    let next = g.next();
+    let wave = leases(&next);
+    assert_eq!(wave.len(), 3, "all three routed members should dispatch in parallel: {next}");
+    let by_id: std::collections::HashMap<_, _> = wave
+        .iter()
+        .map(|l| (l["memberId"].as_str().unwrap(), l))
+        .collect();
+    assert_eq!(by_id["eng"]["resumeFrom"], owner_step);
+    assert_eq!(by_id["rev"]["resumeFrom"], owner_step);
+    assert!(by_id["tool"]["resumeFrom"].is_null());
+}

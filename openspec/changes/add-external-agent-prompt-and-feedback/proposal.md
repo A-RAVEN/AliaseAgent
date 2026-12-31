@@ -32,7 +32,7 @@
 
 ## Impact
 
-- Rust 核心与 CLI：`rust/core-host/src/external_guide.rs`（新增）、`rust/core-host/src/native/feedback.rs`（新增）、`rust/core-host/src/bin/aliasagent.rs`、`rust/core-host/src/bin/aliasagent/methods.json`、`rust/core-host/src/bin/aliasagent/usage.txt`、`rust/core-host/src/native/rpc.rs`
+- Rust 核心与 CLI：`rust/core-host/src/external_guide.rs`（新增）、`rust/core-host/src/native/feedback.rs`（新增）、`rust/core-host/src/bin/aliasagent.rs`、`rust/core-host/src/bin/aliasagent/profile.rs`、`rust/core-host/src/bin/aliasagent/methods.json`、`rust/core-host/src/bin/aliasagent/usage.txt`、`rust/core-host/tests/fixtures/public_extensions_v1.json`、`rust/core-host/src/native/rpc.rs`
 - Web 前端：`web/src/components/FeedbackPanel.tsx`（新增）、`web/src/App.tsx`、`web/src/protocol.ts` 及配套 Vitest 单测
 - 仓库与文档：`.github/ISSUE_TEMPLATE/bug_report.yml`、`.github/ISSUE_TEMPLATE/external_agent_feedback.yml`、`Docs/user-guide/external-dev-workflow.md`、`Docs/Regression/core.md`
 - 零新增第三方 Rust / npm 依赖（直接复用现有 `reqwest`、`percent-encoding`、`windows-sys` 与 `lucide-react`）。

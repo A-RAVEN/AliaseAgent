@@ -81,7 +81,7 @@ struct Request {
     speaker_pending: bool,
     mentions: VecDeque<String>,
     planned: HashSet<String>,
-    resume_from: Option<(String,String)>,
+    resume_from: HashMap<String, String>,
     handoffs: handoff::Handoffs,
     routing: Routing,
 }
@@ -110,7 +110,7 @@ impl Request {
             speaker_pending: admission.speaker_id.is_some(),
             mentions: admission.mentioned_ids.iter().cloned().collect(),
             planned: HashSet::new(),
-            resume_from:None,
+            resume_from: HashMap::new(),
             handoffs: Default::default(),
             routing: Routing::Unplanned,
             admission,
@@ -124,7 +124,7 @@ impl Request {
 
     fn eligible(&self, id: &str) -> bool {
         !self.planned.contains(id) && self.has_member(id)
-            && (self.author.as_deref() != Some(id) || self.handoffs.assigned.contains_key(id) || self.resume_from.as_ref().is_some_and(|(m,_)|m==id))
+            && (self.author.as_deref() != Some(id) || self.handoffs.assigned.contains_key(id) || self.resume_from.contains_key(id))
     }
 
     fn new_wave(&mut self) -> bool {
@@ -139,7 +139,7 @@ impl Request {
         self.trigger = Some(seq);
         self.visibility = self.visibility.max(seq);
         self.author = Some(author);
-        self.resume_from=None;
+        self.resume_from.clear();
         self.handoffs.assigned.clear();
         self.routing = Routing::Unplanned;
         self.planned.clear();
@@ -515,8 +515,8 @@ impl Group {
                 request.started += 1;
                 let mut lease = self.lease(&request, candidate);
                 request.attach_assignment(&mut lease);
-                if request.resume_from.as_ref().is_some_and(|(m,_)|*m==lease.candidate.member) {
-                    lease.value["resumeFrom"]=json!(request.resume_from.take().unwrap().1);
+                if let Some(from_step) = request.resume_from.remove(&lease.candidate.member) {
+                    lease.value["resumeFrom"] = json!(from_step);
                 }
                 if lease.candidate.mode == "owner" {
                     let mut results = std::mem::take(&mut request.handoffs.results);
@@ -891,11 +891,29 @@ impl Group {
                 request.route_work(&lease, &mut selected, offers, committed);
                 let self_claim = request.admission.owner_id.as_deref() == Some(member.as_str())
                     && selected.is_empty() && has_uninvited_self_publish;
-                if let Some(target)=params["resumeMember"].as_str().filter(|m|*m==member || selected.iter().any(|id|id==m)) {
-                    request.planned.remove(target);
-                    request.resume_from=Some((target.to_owned(),lease.step.clone()));
+                let mut resume_targets: Vec<String> = Vec::new();
+                if let Some(arr) = params["resumeMembers"].as_array() {
+                    for item in arr {
+                        if let Some(m) = item.as_str()
+                            && !resume_targets.iter().any(|x| x == m)
+                        {
+                            resume_targets.push(m.to_owned());
+                        }
+                    }
+                } else if let Some(m) = params["resumeMember"].as_str() {
+                    resume_targets.push(m.to_owned());
                 }
-                if (params["resumeMember"] == *member || self_claim) && !request.stopped {
+                let mut self_resume = false;
+                for target in &resume_targets {
+                    if target == member || selected.iter().any(|id| id == target) {
+                        request.planned.remove(target);
+                        request.resume_from.insert(target.clone(), lease.step.clone());
+                        if target == member {
+                            self_resume = true;
+                        }
+                    }
+                }
+                if (self_resume || self_claim) && !request.stopped {
                     request.wave+=1;
                     request.planned.clear();
                     request.author=None;

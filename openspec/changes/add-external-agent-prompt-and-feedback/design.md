@@ -25,12 +25,12 @@
   - 标准 4 步工作流：`dev-group list` → `dev-group open`（含角色预设 `dev-owner`/`dev-coder`/`dev-reviewer`）→ `dev-group delegate-wait`（含中文/多行用 `--text-file` 或 `--text -`）→ 超时用 `dev-group wait` / `dev-group status` / `dev-group summary`；
   - 退出码速查（`0`/`2`/`3`/`4`/`5`/`6`）与关键边界（不猜参数、先 `methods` 查看、仅在获准时加 `--auto-start-background`）；
   - **反馈闭环指引**：遇到 CLI 报错、协议异常或使用阻塞时，执行 `aliasagent feedback submit --category external-agent --title "..." --body-file ...`（或 `--dry-run` / `prepare`）自动汇总脱敏信息提交到 `A-RAVEN/AliaseAgent` Issue。
-- RPC `external.guide`（无参 `{}`，只读，仅本机桌面/CLI）：返回 `{version, profile, cliCommand, repo, prompt}`。
-- CLI `aliasagent [环境选项] guide external-agent [--json]`：**离线即可运行**（无需核心已启动），默认直接把纯文本 `prompt` 打印到 stdout，传 `--json` 时输出与 `external.guide` 同结构的 JSON 对象。
+- RPC `external.guide`（无参 `{}`，只读，仅本机桌面/CLI）：返回 `{version, profile, cliCommand, repo, prompt}`，版本号统一取 `option_env!("ALIASAGENT_RELEASE_VERSION").unwrap_or("dev")`。
+- CLI `aliasagent [环境选项] guide external-agent [--json]`：**离线即可运行**（通过 `profile::Options` 新增离线 profile 解析辅助函数，不提前调用需要端口的 `options.endpoint()`，确保 `--profile test` 也离线可用），默认直接把纯文本 `prompt` 打印到 stdout，传 `--json` 时输出与 `external.guide` 同结构的 JSON 对象。
 
 ### 2. 统一反馈与 GitHub Issue 提交（`native/feedback.rs` + `feedback.*` + `aliasagent feedback`）
 - **凭据存储（复刻 `caller_key.rs`）**：
-  - Windows Credential Manager 目标名：`AliasAgent/{profile}/feedback/github_pat`（`CRED_TYPE_GENERIC`、`CRED_PERSIST_LOCAL_MACHINE`）。
+  - Windows Credential Manager 目标名：`AliasAgent/{profile}/feedback/github_pat`（`CRED_TYPE_GENERIC`、`CRED_PERSIST_LOCAL_MACHINE`，变长 UTF-8 字节上限 512 字节，按 `CredentialBlobSize` 读回；`CredDeleteW` 返回 `ERROR_NOT_FOUND` 视为幂等成功）。
   - `feedback.token.set` 接收 `{"token": "..."}`（去除首尾空白后须非空且不含换行/控制字符），写入凭据管理器后只返回 `{"configured": true, "repo": "A-RAVEN/AliaseAgent"}`；
   - `feedback.token.clear` 调用 `CredDeleteW`（不存在时幂等成功）返回 `{"configured": false, "repo": "A-RAVEN/AliaseAgent"}`；
   - `feedback.token.status` 只返回 `{"configured": bool, "repo": "A-RAVEN/AliaseAgent"}`，**永不返回 Token 原文或前缀**。
@@ -55,8 +55,8 @@
   - `aliasagent [环境选项] feedback prepare --title <T> (--body <B> | --body-file <F> | --body -) [--category bug|enhancement|external-agent] [--no-diagnostics]`（纯离线，输出 JSON `{repo, title, labels, markdown, prefilledUrl}`）
   - `aliasagent [环境选项] feedback submit --title <T> (--body <B> | --body-file <F> | --body -) [--category bug|enhancement|external-agent] [--no-diagnostics] [--dry-run]`
     - 复用与 `dev-group delegate-wait` 相同的 `--body` / `--body-file` / `--body -` 严格互斥与 UTF-8 BOM 剥离逻辑；
-    - 优先用环境变量 `ALIASAGENT_FEEDBACK_GITHUB_TOKEN` 直接发 GitHub API（此时即使核心未启动也能工作）；若无环境变量则连接对应 profile 核心调用 `feedback.submit`；若仍未配置 Token 则输出含 `prefilledUrl` 和 `markdown` 的 JSON 供用户/外部 Agent 直接打开网页提交。
-- **安全边界**：`external.guide`、`feedback.token.*`、`feedback.prepare`、`feedback.submit` 均属于本机管理 RPC，**不加入** `mobile_allowed` 列表，且在 `?chat=participant` 受限通道不可访问。
+    - `--dry-run` 纯离线运行（不连核心、不发网络请求）；非 `--dry-run` 时优先用环境变量 `ALIASAGENT_FEEDBACK_GITHUB_TOKEN` 直接发 GitHub API（离线可用）；无环境变量时若对应 profile 核心在运行则调用 `feedback.submit` RPC，核心未运行则优雅返回 `{submitted: false, reason: "github_token_not_configured", ...}` 附带 `prefilledUrl` 与 `markdown`。
+- **安全边界与路由契约**：`external.guide`、`feedback.token.*`、`feedback.prepare`、`feedback.submit` 均在 `rpc.rs::route` 以无属性 `if device.is_none()` 分支注册，不加入 `check_mobile`，同步登记至 `methods.json`、`rust/core-host/tests/fixtures/public_extensions_v1.json`（不改冻结的 `public_methods_v1.txt`）及 `rpc.rs::cross_group_desktop_only`；`?chat=participant` 受限通道不可访问。
 
 ### 3. 桌面前端交互（`App.tsx` + `FeedbackPanel.tsx`）
 - **侧栏页脚布局**（`App.tsx` `sidebarFooter`，仅 `!remoteMobile` 显示，不改动 `GlobalSettingsMenu` 既有两项菜单）：
