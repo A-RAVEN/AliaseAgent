@@ -32,7 +32,11 @@ export interface Session {
   agentType: string;
   parentSessionId: string | null;
   parentGroupId?: string | null;
-  ownerKind?: 'internal' | 'external';
+  ownerKind?: 'internal' | 'external' | 'none';
+  /** 零内部成员的 1 对 1 应用外 Agent 直聊房。 */
+  directExternal?: boolean;
+  /** 直聊房唯一绑定的应用外调用者。 */
+  directParticipant?: ExternalParticipant | null;
   externalParticipants?: ExternalParticipant[];
   delegations?: GroupDelegation[];
   createdAt: number;
@@ -106,6 +110,7 @@ export interface CoreClient {
   onStatus?(handler:(s:ConnectionStatus)=>void):()=>void;
   onReading?(handler: (groupId:string) => void): () => void;
   onEvent?(handler: (event: AgentEvent) => void): () => void;
+  onCallerPresence?(handler: (event: CallerPresenceEvent) => void): () => void;
   onPairedAction?(handler: (action: string, id?: string) => void): () => void;
   request<T = unknown>(
     method: string,
@@ -544,6 +549,25 @@ export interface AgentEvent {
   data: Record<string, unknown>;
 }
 
+export interface CallerPresenceEvent {
+  callerId?: string;
+  name?: string;
+  online: boolean;
+  activeConnections?: number;
+  directGroupId?: string | null;
+  participantIds?: string[];
+  sessionIds?: string[];
+}
+
+export interface CallerSummary {
+  callerId: string;
+  name: string;
+  online?: boolean;
+  directGroupId?: string | null;
+  revokedAt?: number | null;
+  createdAt?: number;
+}
+
 export type ConnectionStatus = 'connecting' | 'open' | 'reconnecting' | 'closed';
 
 export type WorkspaceTarget =
@@ -616,6 +640,7 @@ export class RpcClient {
     return () => { this.readingHandlers.delete(handler); };
   }
   private readonly eventHandlers = new Set<(event: AgentEvent) => void>();
+  private readonly callerPresenceHandlers = new Set<(event: CallerPresenceEvent) => void>();
   private readonly codexAccountHandlers = new Set<() => void>();
   private readonly workspaceHandlers = new Set<(target: WorkspaceTarget) => void>();
   private readonly statusHandlers = new Set<(status: ConnectionStatus) => void>();
@@ -634,6 +659,11 @@ export class RpcClient {
   onEvent(handler: (event: AgentEvent) => void): () => void {
     this.eventHandlers.add(handler);
     return () => this.eventHandlers.delete(handler);
+  }
+
+  onCallerPresence(handler: (event: CallerPresenceEvent) => void): () => void {
+    this.callerPresenceHandlers.add(handler);
+    return () => this.callerPresenceHandlers.delete(handler);
   }
 
   private readonly pairedHandlers = new Set<(action: string, id?: string) => void>();
@@ -1040,9 +1070,22 @@ export class RpcClient {
       if(id) for(const handle of this.readingHandlers) handle(id);
       return;
     }
+    if (decoded.method === 'caller.presence' && decoded.params && typeof decoded.params === 'object') {
+      for (const handler of this.callerPresenceHandlers) {
+        handler(decoded.params as CallerPresenceEvent);
+      }
+      return;
+    }
     if (decoded.method === 'agent.event' && decoded.params) {
+      const ev = decoded.params as AgentEvent;
+      if (ev.type === 'caller.presence' && ev.data && typeof ev.data === 'object') {
+        for (const handler of this.callerPresenceHandlers) {
+          handler(ev.data as unknown as CallerPresenceEvent);
+        }
+        return;
+      }
       for (const handler of this.eventHandlers) {
-        handler(decoded.params as AgentEvent);
+        handler(ev);
       }
       return;
     }
@@ -1102,6 +1145,7 @@ export interface GroupMemberSummary {
 export interface ExternalParticipant {
   sourceKind?: 'member'|'independent';
   callerId?: string;
+  online?: boolean;
   avatarSeed?: string;
   sourceTemplate?: string | null;
   mentionFailure?: string | null;
@@ -1364,8 +1408,8 @@ export interface GroupSendStep {
 export interface GroupSendResult {
   groupId: string;
   sessionId: string;
-  /** 恒为 `started`（没有 busy 分支）。 */
-  status: 'started';
+  /** 普通群为 `started`，零成员外部直聊房为 `delivered`。 */
+  status: 'started' | 'delivered';
   /** 带文本时 = 用户消息 seq；speaker-only 时为 null（由链状态更新）。 */
   triggerSeq: number | null;
 }

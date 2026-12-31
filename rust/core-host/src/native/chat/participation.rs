@@ -201,6 +201,7 @@ fn recipients(core: &Core) -> Result<Vec<(String, String, i64)>, RpcError> {
     .collect::<rusqlite::Result<_>>()?)
 }
 pub(in crate::native) fn dispatch(core: &Core) {
+    core.wake_all_callers();
     let targets = match recipients(&core) {
         Ok(v) => v,
         Err(e) => {

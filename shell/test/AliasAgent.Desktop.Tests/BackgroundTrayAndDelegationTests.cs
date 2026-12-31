@@ -474,6 +474,60 @@ public class BackgroundTrayAndDelegationTests
         Assert.DoesNotContain("\"event\":\"desktop.alert\"", logText);
     }
 
+    [Fact]
+    public void ExternalMessageNoticeParsesDeduplicatesSuppressesActiveRoomAndRoutesClick()
+    {
+        var raw = """
+        {"jsonrpc":"2.0","method":"agent.event","params":{"sessionId":"dm-1","type":"session.activity","data":{"latestPublicSeq":42,"completionNotice":{"kind":"external_message","groupId":"dm-1","groupTitle":"Antigravity 直聊","senderName":"Antigravity","dedupeKey":"external:42","delegationRequestId":null,"viewedInActiveDesktop":false}}}}
+        """;
+        var parsed = GroupCompletionNoticeParser.TryParse(raw);
+        Assert.NotNull(parsed);
+        Assert.Equal("external_message", parsed!.Kind);
+        Assert.Equal("dm-1", parsed.GroupId);
+        Assert.Equal("Antigravity", parsed.SenderName);
+        Assert.Equal("external:42", parsed.DedupeKey);
+
+        var policy = new DelegationBalloonPolicy();
+        // Foreground + actively viewing same room => silently suppressed
+        var activeSame = parsed with { ViewedInActiveDesktop = true, DedupeKey = "external:41" };
+        Assert.Null(policy.EvaluateCompletion(activeSame, isWindowForeground: true));
+
+        // Foreground + viewing different room => shows balloon with sender & room name only
+        var balloon = policy.EvaluateCompletion(parsed, isWindowForeground: true);
+        Assert.NotNull(balloon);
+        Assert.Equal("Antigravity发来新消息", balloon!.Title);
+        Assert.Contains("Antigravity 直聊", balloon.Text);
+        Assert.Equal("dm-1", balloon.GroupId);
+
+        // Duplicate (groupId, dedupeKey) suppressed
+        Assert.Null(policy.EvaluateCompletion(parsed, isWindowForeground: false));
+
+        // End-to-end click routing & zero desktop.alert
+        var navigated = new List<string>();
+        RunAppScenario("external-msg-notice", ["--profile", "dev", "--background"], async app =>
+        {
+            app.StateMachineForTests.ForceStateForTests(ShellState.WindowShown);
+            var form = new MainForm("http://127.0.0.1:16706/", _ => { });
+            app.SetFormForTests(form);
+            app.ConfigureLazyWindowTests(
+                port: 16706,
+                navigateToGroup: (_, _, gid) =>
+                {
+                    navigated.Add(gid);
+                    return Task.FromResult(true);
+                });
+
+            app.HandleGroupCompletionNoticeForTests(parsed, isForeground: false);
+            Assert.Equal("Antigravity发来新消息", app.LastBalloonForTests?.Title);
+            Assert.Equal("dm-1", app.PendingBalloonGroupIdForTests);
+            app.SimulateBalloonClickedForTests();
+            await Task.Delay(50).ConfigureAwait(true);
+        }, out var logText);
+
+        Assert.Equal(new[] { "dm-1" }, navigated);
+        Assert.DoesNotContain("\"event\":\"desktop.alert\"", logText);
+    }
+
     private sealed class FakeChunkedWebSocket : WebSocket
     {
         private readonly Queue<(byte[] Data, WebSocketMessageType Type, bool EndOfMessage)> _chunks;

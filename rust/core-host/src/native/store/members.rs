@@ -64,6 +64,7 @@ pub(super) fn prepare(
     p: &Value,
 ) -> Result<Option<Edit>, RpcError> {
     let id = field(group, "id");
+    cross::reject_direct_external(db, id)?;
     let add = method == "group.member.add";
     let member = if add { "" } else { text(p, "memberId")? };
     let old = if add {

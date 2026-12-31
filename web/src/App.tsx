@@ -80,6 +80,8 @@ import {
   readBackgroundJob,
   type AgentEvent,
   type BackgroundJob,
+  type CallerPresenceEvent,
+  type CallerSummary,
   type ConfigGetResult,
   type ConnectionStatus,
   type Profile,
@@ -246,6 +248,7 @@ export default function App() {
   const [sessions, setSessions] = useState<Session[]>([]);
   const sessionsRef = useRef<Session[]>([]);
   sessionsRef.current = sessions;
+  const [externalCallers, setExternalCallers] = useState<CallerSummary[]>([]);
   /**
    * 已归档群（change `add-isolated-caller-group-lifecycle` D5 / D6）：
    * `archivedCount` 来自核心顶层字段（恒返回），`archivedSessions` 仅在展开归档区、
@@ -1154,6 +1157,70 @@ export default function App() {
     }
   }, [client]);
 
+  const loadExternalCallers = useCallback(async () => {
+    if (remoteMobile) return;
+    const scope = verifiedStorage.current;
+    try {
+      const result = await client.request<{ callers?: CallerSummary[] }>('caller.list');
+      if (scope && verifiedStorage.current !== scope) return;
+      setExternalCallers(Array.isArray(result.callers) ? result.callers : []);
+    } catch {
+      // Older cores or restricted peers simply omit the direct-caller shortcut list.
+    }
+  }, [client]);
+
+  const applyCallerPresence = useCallback((event: CallerPresenceEvent) => {
+    const pidSet = new Set(event.participantIds ?? []);
+    const matches = (item: { id?: string; callerId?: string; name?: string } | null | undefined): boolean => {
+      if (!item) return false;
+      if (event.callerId && item.callerId) return item.callerId === event.callerId;
+      if (item.id && pidSet.has(item.id)) return true;
+      return Boolean(event.name && item.name === event.name);
+    };
+    setExternalCallers((previous) =>
+      previous.map((caller) =>
+        matches(caller)
+          ? {
+              ...caller,
+              online: event.online,
+              ...(event.directGroupId !== undefined ? { directGroupId: event.directGroupId } : {}),
+            }
+          : caller,
+      ),
+    );
+    setSessions((previous) =>
+      previous.map((session) => {
+        if (!session.directExternal || !matches(session.directParticipant)) return session;
+        return {
+          ...session,
+          directParticipant: session.directParticipant
+            ? { ...session.directParticipant, online: event.online }
+            : session.directParticipant,
+        };
+      }),
+    );
+    setGroupSummary((previous) => {
+      if (!previous) return previous;
+      let changed = false;
+      const nextDirect = matches(previous.directParticipant)
+        ? ((changed = true), previous.directParticipant ? { ...previous.directParticipant, online: event.online } : previous.directParticipant)
+        : previous.directParticipant;
+      const nextParticipants = previous.externalParticipants?.map((participant) => {
+        if (participant.sourceKind !== 'independent' || !matches(participant)) return participant;
+        changed = true;
+        return { ...participant, online: event.online };
+      });
+      if (!changed) return previous;
+      const updated: GroupSummary = {
+        ...previous,
+        directParticipant: nextDirect,
+        externalParticipants: nextParticipants,
+      };
+      roster.current = updated;
+      return updated;
+    });
+  }, []);
+
   const reloadSessions = useCallback(async (isCurrent?: () => boolean): Promise<Session[]> => {
     const scope = verifiedStorage.current;
     const result = await client.request<SessionListResult>('session.list');
@@ -1208,6 +1275,7 @@ export default function App() {
       void verifiedStorage.current?.sends.reconcile();
     }
     if (event.type === 'session.list.changed') {
+      if (data.participantsChanged === true) void loadExternalCallers();
       const scope = verifiedStorage.current;
       void reloadSessions().then((rows) => {
         if (scope !== verifiedStorage.current) return;
@@ -1521,7 +1589,7 @@ export default function App() {
         // 未消费的事件（元数据等）忽略；事件本身仍在通道里可见。
         break;
     }
-  }, [reloadSessions, activateSession, loadGroup, refreshChatConfiguration, updateSessionReadState]);
+  }, [reloadSessions, activateSession, loadGroup, loadExternalCallers, refreshChatConfiguration, updateSessionReadState]);
 
   /**
    * 重连成功后补状态（design D12）：重拉会话列表 + 尾锚页，并按 id 合并进现有消息
@@ -1632,6 +1700,7 @@ export default function App() {
       void next.sends.reconcile();
       if (initializedStorage.current === next) {
         refreshChatConfiguration();
+        void loadExternalCallers();
         await refreshAfterReconnect();
         return;
       }
@@ -1649,6 +1718,7 @@ export default function App() {
       if (generation !== connectionGeneration) return;
       await loadSessions();
       if (generation !== connectionGeneration) return;
+      void loadExternalCallers();
       initializedStorage.current = next;
       await loadGroupOptions();
       await checkConfig();
@@ -1719,6 +1789,9 @@ export default function App() {
     const offEvent = client.onEvent((event) => {
       if (verifiedStorage.current) onEvent(event);
     });
+    const offCallerPresence = client.onCallerPresence((event) => {
+      if (verifiedStorage.current) applyCallerPresence(event);
+    });
     const onForeground = () => {
       const visible = document.visibilityState === 'visible';
       setDocumentVisible(visible);
@@ -1749,10 +1822,11 @@ export default function App() {
       window.clearInterval(poll);
       offStatus();
       offEvent();
+      offCallerPresence();
       offWorkspace();
       client.close();
     };
-  }, [activateSession, client, loadSessions, loadTemplates, loadProfile, checkConfig, onEvent, refreshAfterReconnect, refreshChatConfiguration]);
+  }, [activateSession, applyCallerPresence, client, loadExternalCallers, loadSessions, loadTemplates, loadProfile, checkConfig, onEvent, refreshAfterReconnect, refreshChatConfiguration]);
 
   const showSession = async (selected: Session) => {
     if (!window.dispatchEvent(new Event('aliasagent:leave-template', {cancelable:true}))) return;
@@ -1768,6 +1842,20 @@ export default function App() {
     const selected = sessions.find((session) => session.id === sessionId)
       ?? archivedSessions.find((session) => session.id === sessionId);
     if (selected) await showSession(selected);
+  };
+
+  const openDirectCaller = async (callerId: string) => {
+    if (status !== 'open' || remoteMobile) return;
+    setError(null);
+    try {
+      const result = await client.request<{ group: Session; created?: boolean }>('caller.direct.open', { callerId });
+      const list = await reloadSessions();
+      void loadExternalCallers();
+      const target = list.find((row) => row.id === result.group.id) ?? result.group;
+      await showSession(target);
+    } catch (openError: unknown) {
+      setError(`打开直聊房失败：${errorText(openError)}`);
+    }
   };
 
   const showWorkspace = useEffectEvent((destination: WorkspaceTarget, selected?: Session) => {
@@ -2238,8 +2326,14 @@ export default function App() {
       if (message.role !== 'user') continue;
       for (const path of message.attachments ?? []) paths.push(path);
     }
+    for (const message of groupMessages) {
+      if (message.role !== 'user') continue;
+      for (const path of message.attachments ?? []) {
+        if (/\.(png|jpe?g|gif|webp|bmp|svg)$/i.test(path)) paths.push(path);
+      }
+    }
     if (paths.length > 0) void resolveAttachments(paths);
-  }, [view.messages, resolveAttachments]);
+  }, [view.messages, groupMessages, resolveAttachments]);
 
   // ---------------------------------------------------------------------------
   // 头像（change `chat-bubbles-avatars` design D2）
@@ -2335,6 +2429,8 @@ export default function App() {
           archivedLoading={archivedLoading}
           onLoadArchived={remoteMobile ? undefined : () => void loadArchived()}
           onRestoreArchived={remoteMobile ? undefined : (sessionId) => void handleRestoreGroup(sessionId)}
+          externalCallers={remoteMobile ? [] : externalCallers}
+          onOpenDirectCaller={remoteMobile ? undefined : (callerId) => void openDirectCaller(callerId)}
         />
       }
       sidebarFooter={
@@ -2490,6 +2586,7 @@ export default function App() {
               if (currentSessionIdRef.current === groupSummary.id) setError(message);
             }}
             userAvatar={userAvatar}
+            attachments={attachmentDataUrls}
             memberAvatars={Object.fromEntries([
               ...(groupSummary.members ?? []).map(member => [
                 member.id, avatarFor(member.id, templateAvatarPaths[member.template]),

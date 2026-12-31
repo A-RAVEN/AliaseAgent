@@ -231,7 +231,48 @@ pub(super) fn receipt(c: &Connection, t: &Turn, p: &Value) -> RpcResult {
             AND participant=?",params![required(p,"requestId")?,a["id"].as_str()],|r|Ok(json!({"requestId":r.get::<_,String>(0)?,"groupId":r.get::<_,String>(1)?,"clientSendId":r.get::<_,String>(2)?,"triggerSeq":r.get::<_,i64>(3)?,"status":r.get::<_,String>(4)?}))).optional()?.ok_or_else(||invalid("unknown_request"))
 }
 
-pub(super) fn public_read(c:&Connection,a:&Value,p:&Value,consume:bool)->RpcResult{
+fn attachment_metadata_list(raw: Option<&str>) -> Vec<Value> {
+    let Some(raw) = raw.map(str::trim).filter(|s| !s.is_empty()) else {
+        return vec![];
+    };
+    let Ok(Value::Array(items)) = serde_json::from_str::<Value>(raw) else {
+        return vec![];
+    };
+    let mut out = Vec::new();
+    for item in items {
+        let Some(path_str) = item.get("path").and_then(Value::as_str).filter(|s| !s.is_empty()) else {
+            continue;
+        };
+        let path = std::path::Path::new(path_str);
+        let name = path
+            .file_name()
+            .and_then(|n| n.to_str())
+            .unwrap_or(path_str)
+            .to_owned();
+        let mime = crate::native::resources::files::guess_mime_from_name(&name);
+        match std::fs::metadata(path) {
+            Ok(meta) if meta.is_file() => {
+                out.push(json!({
+                    "path": path_str,
+                    "name": name,
+                    "mime": mime,
+                    "size": meta.len(),
+                }));
+            }
+            _ => {
+                out.push(json!({
+                    "path": path_str,
+                    "name": name,
+                    "mime": mime,
+                    "missing": true,
+                }));
+            }
+        }
+    }
+    out
+}
+
+pub(super) fn public_read(c:&Connection,a:&Value,p:&Value,consume:bool,include_attachments:bool)->RpcResult{
     let sid = required(p, "groupId")?;
     let request = opt(p, "requestId")?;
     let mut status = None;
@@ -255,13 +296,33 @@ pub(super) fn public_read(c:&Connection,a:&Value,p:&Value,consume:bool)->RpcResu
         .unwrap_or(0)
         .max(a["after"].as_i64().unwrap());
     let limit = p["limit"].as_i64().unwrap_or(20).clamp(1, 50);
-    let mut q=c.prepare("SELECT m.seq,m.author,m.content,coalesce(g.name,e.name),e.id IS NOT NULL,e.source='@caller' FROM messages m
+    let sql = if include_attachments {
+        "SELECT m.seq,m.author,m.content,coalesce(g.name,e.name),e.id IS NOT NULL,e.source='@caller',m.attachments FROM messages m
+ LEFT JOIN group_members g ON g.group_session_id=m.session_id AND g.id=m.author
+ LEFT JOIN external_participants e ON e.target=m.session_id AND e.id=m.author
+ WHERE m.session_id=?1 AND m.seq>?2 AND m.visibility='public' AND (m.content<>'' OR (m.attachments IS NOT NULL AND m.attachments<>'' AND m.attachments<>'[]')) AND
+ (?3 IS NULL OR EXISTS(SELECT 1 FROM group_task_evidence ev JOIN delegations d ON d.target=ev.group_id AND d.target_send=ev.client_send_id WHERE d.id=?3 AND ev.kind='publicMessages' AND ev.ref=cast(m.seq AS TEXT)))
+ ORDER BY m.seq LIMIT ?4"
+    } else {
+        "SELECT m.seq,m.author,m.content,coalesce(g.name,e.name),e.id IS NOT NULL,e.source='@caller',NULL FROM messages m
  LEFT JOIN group_members g ON g.group_session_id=m.session_id AND g.id=m.author
  LEFT JOIN external_participants e ON e.target=m.session_id AND e.id=m.author
  WHERE m.session_id=?1 AND m.seq>?2 AND m.visibility='public' AND m.content<>'' AND
  (?3 IS NULL OR EXISTS(SELECT 1 FROM group_task_evidence ev JOIN delegations d ON d.target=ev.group_id AND d.target_send=ev.client_send_id WHERE d.id=?3 AND ev.kind='publicMessages' AND ev.ref=cast(m.seq AS TEXT)))
- ORDER BY m.seq LIMIT ?4")?;
-    let rows=q.query_map(params![sid,after,request,limit+1],|r|Ok(json!({"seq":r.get::<_,i64>(0)?,"author":r.get::<_,Option<String>>(1)?,"text":r.get::<_,String>(2)?,"name":r.get::<_,Option<String>>(3)?,"external":r.get::<_,bool>(4)?,"independent":r.get::<_,Option<bool>>(5)?.unwrap_or(false)})))?;
+ ORDER BY m.seq LIMIT ?4"
+    };
+    let mut q=c.prepare(sql)?;
+    let rows=q.query_map(params![sid,after,request,limit+1],|r|{
+        let mut obj = json!({"seq":r.get::<_,i64>(0)?,"author":r.get::<_,Option<String>>(1)?,"text":r.get::<_,String>(2)?,"name":r.get::<_,Option<String>>(3)?,"external":r.get::<_,bool>(4)?,"independent":r.get::<_,Option<bool>>(5)?.unwrap_or(false)});
+        if include_attachments {
+            let att_raw: Option<String> = r.get(6)?;
+            let atts = attachment_metadata_list(att_raw.as_deref());
+            if !atts.is_empty() {
+                obj["attachments"] = json!(atts);
+            }
+        }
+        Ok(obj)
+    })?;
     let mut messages = vec![];
     let mut bytes = 0;
     let mut more = false;
@@ -298,7 +359,7 @@ async fn wait(t:&Turn,call:&Value)->RpcResult {
             let mut conn=db(&t.core)?;
             let tx=conn.transaction()?;
             let a=access(&tx,t,p,"read")?;
-            let v=public_read(&tx,&a,p,false)?;
+            let v=public_read(&tx,&a,p,false,false)?;
             let jobs=v["work"].as_array().unwrap();
             let messages=v["messages"].as_array().unwrap();
             let latest=messages.last().and_then(|m|m["seq"].as_i64()).unwrap_or(0);

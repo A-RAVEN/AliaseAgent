@@ -14,6 +14,8 @@ export interface PendingImage {
   base64: string;
   /** 预览用的 data URL（与 base64 同源，不额外请求）。 */
   dataUrl: string;
+  /** 外部直聊房允许非图片通用文件（true 时为图片，false 时以文件芯片展示）。 */
+  isImage?: boolean;
 }
 
 let pendingSeq = 0;
@@ -40,6 +42,21 @@ export function pendingImageFromDataUrl(name: string, dataUrl: string): PendingI
     mediaType,
     base64,
     dataUrl,
+    isImage: true,
+  };
+}
+
+/** 外部直聊房附件（图片或通用文件）的 data URL → 待发附件。 */
+export function pendingAttachmentFromDataUrl(name: string, dataUrl: string): PendingImage {
+  const { mediaType, base64 } = parseDataUrl(dataUrl);
+  pendingSeq += 1;
+  return {
+    id: `pending-${Date.now()}-${pendingSeq}`,
+    name: name && name.length > 0 ? name : `file-${pendingSeq}`,
+    mediaType,
+    base64,
+    dataUrl,
+    isImage: mediaType.startsWith('image/'),
   };
 }
 

@@ -20,18 +20,19 @@ async fn channel_excludes_broadcast_and_management() {
     core.notify("agent.event", json!({"content":"local-only"}));
     assert!(frames.try_recv().is_err());
     assert!(
-        restricted(&core, 42, "participant.hello", &json!({"callerId":"x"}))
+        restricted(&core, 42, &json!(1), "participant.hello", &json!({"callerId":"x"}))
             .await
+            .unwrap()
             .unwrap()["challenge"]
             .is_string()
     );
     assert!(
-        restricted(&core, 42, "group.send", &json!({}))
+        restricted(&core, 42, &json!(2), "group.send", &json!({}))
             .await
             .is_err()
     );
     assert!(
-        restricted(&core, 42, "participant.hello", &json!({"callerId":"y"}))
+        restricted(&core, 42, &json!(3), "participant.hello", &json!({"callerId":"y"}))
             .await
             .is_err()
     );
@@ -40,6 +41,7 @@ async fn channel_excludes_broadcast_and_management() {
             restricted(
                 &core,
                 42,
+                &json!(4),
                 "participant.invoke",
                 &json!({"action":"read","input":{},"proof":"invalid"})
             )
@@ -1242,4 +1244,702 @@ async fn participant_create_forwards_load_workspace_instructions() {
     assert_eq!(replay["replayed"], true);
     assert_eq!(replay["groupId"], json!(group));
     assert_eq!(replay["loadWorkspaceInstructions"], false);
+}
+
+fn contains_key_recursive(v: &Value, needle: &str) -> bool {
+    match v {
+        Value::Object(map) => {
+            if map.contains_key(needle) {
+                return true;
+            }
+            map.values().any(|child| contains_key_recursive(child, needle))
+        }
+        Value::Array(arr) => arr.iter().any(|child| contains_key_recursive(child, needle)),
+        _ => false,
+    }
+}
+
+#[tokio::test]
+async fn direct_room_open_idempotency_archive_reopen_and_fixed_boundaries() {
+    let tmp = Scratch::new();
+    let core = fixture::core(&tmp.0);
+    let cid = register(&core, "ClaudeCode", json!({})).await;
+
+    // 1. Open direct room idempotently.
+    let opened = admin(&core, "caller.direct.open", &json!({"callerId": cid})).unwrap();
+    assert_eq!(opened["created"], true);
+    let gid = opened["groupId"].as_str().unwrap().to_owned();
+    let pid = opened["participantId"].as_str().unwrap().to_owned();
+    assert_eq!(opened["group"]["directExternal"], true);
+    assert_eq!(opened["group"]["ownerRequired"], false);
+    assert_eq!(opened["group"]["ownerKind"], "none");
+    assert_eq!(opened["group"]["directParticipant"]["id"], pid);
+    assert!(opened["group"].get("availableCallers").is_none());
+
+    let reopened = admin(&core, "caller.direct.open", &json!({"callerId": cid})).unwrap();
+    assert_eq!(reopened["created"], false);
+    assert_eq!(reopened["groupId"], gid);
+
+    // caller.list exposes online=false and directGroupId.
+    let listed = admin(&core, "caller.list", &json!({})).unwrap();
+    let row = listed["callers"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|c| c["callerId"] == cid)
+        .unwrap();
+    assert_eq!(row["online"], false);
+    assert_eq!(row["directGroupId"], gid);
+
+    // 2. Fixed boundaries reject mutations while session.rename succeeds.
+    assert!(store::handle(&core, "group.member.add", &json!({"groupId":gid,"name":"甲","templateName":"general"})).await.unwrap().is_err());
+    assert!(store::handle(&core, "group.member.remove", &json!({"groupId":gid,"memberId":"m1"})).await.unwrap().is_err());
+    assert!(store::handle(&core, "group.member.update", &json!({"groupId":gid,"memberId":"m1","name":"乙"})).await.unwrap().is_err());
+    assert!(store::handle(&core, "group.owner.transfer", &json!({"groupId":gid,"expectedOwnerMemberId":"","participantId":pid})).await.unwrap().is_err());
+    assert!(store::handle(&core, "group.update", &json!({"groupId":gid,"reactionsEnabled":true})).await.unwrap().is_err());
+    assert!(store::handle(&core, "group.participant.grant", &json!({"groupId":gid,"callerId":cid,"read":true})).await.unwrap().is_err());
+    assert!(store::handle(&core, "group.participant.revoke", &json!({"groupId":gid,"participantId":pid})).await.unwrap().is_err());
+    assert!(store::handle(&core, "group.parent.set", &json!({"groupId":gid,"expectedParentGroupId":null,"parentGroupId":"other"})).await.unwrap().is_err());
+    assert!(store::handle(&core, "group.child.create", &json!({"parentGroupId":gid,"sourceMemberId":"m1","clientRequestId":"c1","members":[]})).await.unwrap().is_err());
+    assert!(invoke(&core, &cid, "delegate", &json!({"groupId":gid,"text":"nope","clientRequestId":"d1"})).await.is_err());
+
+    let renamed = store::handle(&core, "session.rename", &json!({"sessionId":gid,"title":"我的直聊"})).await.unwrap().unwrap();
+    assert_eq!(renamed["session"]["title"], "我的直聊");
+    assert_eq!(renamed["session"]["directExternal"], true);
+
+    // 3. Archiving direct room lets caller.direct.open create a brand-new active room.
+    store::handle(&core, "group.archive", &json!({"groupId":gid})).await.unwrap().unwrap();
+    let fresh = admin(&core, "caller.direct.open", &json!({"callerId": cid, "title": "新直聊"})).unwrap();
+    assert_eq!(fresh["created"], true);
+    let gid2 = fresh["groupId"].as_str().unwrap().to_owned();
+    assert_ne!(gid2, gid);
+
+    // 4. Revoking caller turns direct room read-only.
+    admin(&core, "caller.revoke", &json!({"callerId": cid})).unwrap();
+    assert!(
+        crate::native::chat::group::handle(
+            &core,
+            "group.send",
+            &json!({"groupId": gid2, "text": "after revoke"}),
+        )
+        .await
+        .is_err()
+    );
+    assert!(admin(&core, "caller.direct.open", &json!({"callerId": cid})).is_err());
+}
+
+#[tokio::test]
+async fn direct_room_text_and_attachments_zero_model_and_read_isolation() {
+    use base64::{Engine as _, engine::general_purpose::STANDARD};
+    let tmp = Scratch::new();
+    let (core, mut frames) = fixture::with_pipe(&tmp.0);
+    crate::native::rpc::incoming(&core, json!({"id":10,"kind":"open","participant":false}));
+    let cid = register(&core, "ClaudeCode", json!({})).await;
+    let opened = admin(&core, "caller.direct.open", &json!({"callerId": cid})).unwrap();
+    let gid = opened["groupId"].as_str().unwrap().to_owned();
+
+    // Generic .txt rejected without allowAnyFile, accepted with allowAnyFile=true.
+    let txt_b64 = STANDARD.encode(b"hello direct attachment\n");
+    assert!(
+        crate::native::resources::files::handle(
+            &core,
+            None,
+            "attachment.upload",
+            &json!({"filename":"notes.txt","base64":txt_b64})
+        )
+        .is_err()
+    );
+    let uploaded_txt = crate::native::resources::files::handle(
+        &core,
+        None,
+        "attachment.upload",
+        &json!({"filename":"notes.txt","base64":txt_b64,"allowAnyFile":true}),
+    )
+    .unwrap();
+    let txt_path = uploaded_txt["path"].as_str().unwrap().to_owned();
+
+    // 1x1 PNG image upload with allowAnyFile=true.
+    let png_bytes: &[u8] = &[
+        0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d, 0x49, 0x48,
+        0x44, 0x52, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01, 0x08, 0x06, 0x00, 0x00,
+        0x00, 0x1f, 0x15, 0xc4, 0x89, 0x00, 0x00, 0x00, 0x0a, 0x49, 0x44, 0x41, 0x54, 0x78,
+        0x9c, 0x63, 0x00, 0x01, 0x00, 0x00, 0x05, 0x00, 0x01, 0x0d, 0x0a, 0x2d, 0xb4, 0x00,
+        0x00, 0x00, 0x00, 0x49, 0x45, 0x4e, 0x44, 0xae, 0x42, 0x60, 0x82,
+    ];
+    let png_b64 = STANDARD.encode(png_bytes);
+    let uploaded_png = crate::native::resources::files::handle(
+        &core,
+        None,
+        "attachment.upload",
+        &json!({"filename":"pixel.png","base64":png_b64,"allowAnyFile":true}),
+    )
+    .unwrap();
+    let png_path = uploaded_png["path"].as_str().unwrap().to_owned();
+
+    // Send text + both attachments in direct room -> delivered, zero model calls, replay preserves status="delivered".
+    let res = crate::native::chat::group::handle(
+        &core,
+        "group.send",
+        &json!({
+            "groupId": gid,
+            "text": "请查收附件",
+            "attachments": [png_path, txt_path],
+            "clientSendId": "direct-send-1"
+        }),
+    )
+    .await
+    .unwrap();
+    assert_eq!(res["status"], "delivered");
+    let seq1 = res["triggerSeq"].as_i64().unwrap();
+
+    let replay = crate::native::chat::group::handle(
+        &core,
+        "group.send",
+        &json!({
+            "groupId": gid,
+            "text": "请查收附件",
+            "attachments": [png_path, txt_path],
+            "clientSendId": "direct-send-1"
+        }),
+    )
+    .await
+    .unwrap();
+    assert_eq!(replay["status"], "delivered");
+    assert_eq!(replay["triggerSeq"], seq1);
+
+    // Pure attachment-only message (empty text) also succeeds in direct room.
+    let res_only = crate::native::chat::group::handle(
+        &core,
+        "group.send",
+        &json!({
+            "groupId": gid,
+            "text": "",
+            "attachments": [txt_path],
+            "clientSendId": "direct-send-2"
+        }),
+    )
+    .await
+    .unwrap();
+    assert_eq!(res_only["status"], "delivered");
+
+    // Zero gateway attempts.
+    {
+        let c = db(&core).unwrap();
+        let attempts: i64 = c
+            .query_row("SELECT count(*) FROM gateway_attempts", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(attempts, 0);
+    }
+
+    // participant read returns both messages including pure-attachment message with metadata.
+    let read = invoke(&core, &cid, "read", &json!({"groupId": gid}))
+        .await
+        .unwrap();
+    let msgs = read["messages"].as_array().unwrap();
+    assert_eq!(msgs.len(), 2);
+    let atts0 = msgs[0]["attachments"].as_array().unwrap();
+    assert_eq!(atts0.len(), 2);
+    assert_eq!(atts0[0]["mime"], "image/png");
+    assert!(atts0[0]["path"].as_str().unwrap().ends_with(".png"));
+    assert_eq!(atts0[1]["mime"], "text/plain");
+    assert_eq!(atts0[1]["size"], 24);
+    assert_eq!(msgs[1]["text"], "");
+    assert_eq!(msgs[1]["attachments"].as_array().unwrap().len(), 1);
+
+    // group_external_read (include_attachments = false) NEVER returns attachment paths or pure-attachment rows.
+    {
+        let c = db(&core).unwrap();
+        let pid = opened["participantId"].as_str().unwrap();
+        let cross_view = crate::native::chat::cross::public_read(
+            &c,
+            &json!({"id": pid, "after": 0, "delegate": false}),
+            &json!({"groupId": gid, "limit": 20}),
+            false,
+            false,
+        )
+        .unwrap();
+        let cross_msgs = cross_view["messages"].as_array().unwrap();
+        assert_eq!(cross_msgs.len(), 1);
+        assert!(cross_msgs[0].get("attachments").is_none());
+        assert!(!cross_view.to_string().contains(&txt_path));
+    }
+
+    // Missing attachment file is reported with missing: true.
+    std::fs::remove_file(&txt_path).unwrap();
+    let read_after_rm = invoke(&core, &cid, "read", &json!({"groupId": gid}))
+        .await
+        .unwrap();
+    let atts_rm = read_after_rm["messages"][0]["attachments"].as_array().unwrap();
+    assert_eq!(atts_rm[1]["missing"], true);
+
+    // Drain prior notifications, then participant post emits completionNotice(kind="external_message").
+    while frames.try_recv().is_ok() {}
+    invoke(
+        &core,
+        &cid,
+        "post",
+        &json!({"groupId": gid, "text": "收到，我来修", "clientRequestId": "post-1"}),
+    )
+    .await
+    .unwrap();
+    let mut saw_external_notice = false;
+    while let Ok(raw) = frames.try_recv() {
+        if let Ok(frame) = serde_json::from_slice::<Value>(&raw)
+            && let Some(text) = frame.get("text").and_then(Value::as_str)
+            && let Ok(msg) = serde_json::from_str::<Value>(text)
+            && msg["method"] == "agent.event"
+            && msg["params"]["type"] == "session.activity"
+            && msg["params"]["data"]["completionNotice"]["kind"] == "external_message"
+        {
+            assert_eq!(
+                msg["params"]["data"]["completionNotice"]["senderName"],
+                "ClaudeCode"
+            );
+            saw_external_notice = true;
+        }
+    }
+    assert!(saw_external_notice, "participant post must broadcast completionNotice.kind=external_message");
+}
+
+#[tokio::test]
+async fn normal_group_external_only_mention_short_circuits_and_mixed_mention_triggers_both() {
+    let tmp = Scratch::new();
+    let (core, mut frames) = fixture::with_pipe(&tmp.0);
+    let sid = tracked_group(&core);
+    let cid = register(&core, "ExtHelper", json!({})).await;
+    let ext_pid = grant(&core, &sid, &cid, true).await;
+    let ext_pid_str = ext_pid.as_str().unwrap().to_owned();
+
+    // Drain setup frames.
+    while frames.try_recv().is_ok() {}
+
+    // Disable spontaneous reactions AND verify external-only @ExtHelper short-circuits with zero internal replies.
+    {
+        let c = db(&core).unwrap();
+        c.execute("UPDATE sessions SET reactions_enabled=0 WHERE id=?", [&sid]).unwrap();
+    }
+    let only_res = crate::native::chat::group::handle(
+        &core,
+        "group.send",
+        &json!({"groupId": sid, "text": "@ExtHelper 请单独确认一下", "clientSendId": "ext-only-1"}),
+    )
+    .await
+    .unwrap();
+    assert_eq!(only_res["status"], "delivered");
+    let evs = invoke(&core, &cid, "events", &json!({"groupId": sid})).await.unwrap();
+    assert!(
+        evs["events"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|e| e["event"] == "mention" && e["groupId"] == sid),
+        "external-only mention must record mention event: {evs}"
+    );
+    // Verify ZERO group_host execution commands were dispatched for external-only mention.
+    while let Ok(raw) = frames.try_recv() {
+        if let Ok(frame) = serde_json::from_slice::<Value>(&raw) {
+            assert_ne!(
+                frame["kind"], "execution.command",
+                "external-only mention must never start internal group_host: {frame}"
+            );
+        }
+    }
+    {
+        let c = db(&core).unwrap();
+        let attempts: i64 = c
+            .query_row("SELECT count(*) FROM gateway_attempts", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(attempts, 0);
+    }
+
+    // Even when the group has an external owner (cross-group member), external-only @ExtHelper still short-circuits cleanly!
+    let _ = ext_pid_str;
+    {
+        let c = db(&core).unwrap();
+        c.execute(
+            "INSERT INTO sessions(id,kind,created_at,updated_at) VALUES('parent-g','group',1,1)",
+            [],
+        )
+        .unwrap();
+        c.execute(
+            "INSERT INTO group_members(id,group_session_id,name,template_name,created_at) VALUES('parent-m','parent-g','ParentOwner','general',1)",
+            [],
+        )
+        .unwrap();
+        c.execute(
+            "INSERT INTO external_participants(id,target,source,member,name,can_read,can_send,can_delegate,after_seq) VALUES('ext-owner-p',?1,'parent-g','parent-m','ParentOwner',1,1,1,0)",
+            params![sid],
+        )
+        .unwrap();
+        c.execute(
+            "UPDATE sessions SET owner_member_id='ext-owner-p' WHERE id=?1",
+            params![sid],
+        )
+        .unwrap();
+    }
+    let ext_owner_res = crate::native::chat::group::handle(
+        &core,
+        "group.send",
+        &json!({"groupId": sid, "text": "@ExtHelper 外部群主场景验证", "clientSendId": "ext-only-2"}),
+    )
+    .await
+    .unwrap();
+    assert_eq!(ext_owner_res["status"], "delivered");
+    while let Ok(raw) = frames.try_recv() {
+        if let Ok(frame) = serde_json::from_slice::<Value>(&raw) {
+            assert_ne!(
+                frame["kind"], "execution.command",
+                "external-owner external-only mention must not start internal group_host: {frame}"
+            );
+        }
+    }
+
+    // Restore internal owner and verify mixed @ExtHelper @A triggers BOTH external mention AND internal group_host chain.
+    let (_first_member, first_name) = {
+        let c = db(&core).unwrap();
+        let fm: String = c
+            .query_row(
+                "SELECT id FROM group_members WHERE group_session_id=? ORDER BY rowid LIMIT 1",
+                [&sid],
+                |r| r.get(0),
+            )
+            .unwrap();
+        let fnm: String = c
+            .query_row(
+                "SELECT name FROM group_members WHERE id=?",
+                [&fm],
+                |r| r.get(0),
+            )
+            .unwrap();
+        c.execute(
+            "UPDATE sessions SET owner_member_id=?1 WHERE id=?2",
+            params![fm, sid],
+        )
+        .unwrap();
+        (fm, fnm)
+    };
+    let evs_before = invoke(&core, &cid, "events", &json!({"groupId": sid})).await.unwrap();
+    let cursor_before = evs_before["cursor"].as_str().unwrap().to_owned();
+    let mixed_core = core.clone();
+    let mixed_sid = sid.clone();
+    let mixed_task = tokio::spawn(async move {
+        crate::native::chat::group::handle(
+            &mixed_core,
+            "group.send",
+            &json!({
+                "groupId": mixed_sid,
+                "text": format!("@ExtHelper @{first_name} 一起看下"),
+                "clientSendId": "mixed-1"
+            }),
+        )
+        .await
+    });
+    // Wait for internal chain dispatch command (`execution.command`).
+    let mut saw_group_host = false;
+    let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(2);
+    while tokio::time::Instant::now() < deadline && !saw_group_host {
+        if let Ok(Some(raw)) = tokio::time::timeout(std::time::Duration::from_millis(100), frames.recv()).await
+            && let Ok(frame) = serde_json::from_slice::<Value>(&raw)
+            && frame["kind"] == "execution.command"
+        {
+            saw_group_host = true;
+        }
+    }
+    mixed_task.abort();
+    let _ = mixed_task.await;
+    assert!(saw_group_host, "mixed mention must dispatch internal execution.command chain");
+    let evs2 = invoke(
+        &core,
+        &cid,
+        "events",
+        &json!({"groupId": sid, "cursor": cursor_before}),
+    )
+    .await
+    .unwrap();
+    assert!(
+        evs2["events"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|e| e["event"] == "mention"),
+        "mixed mention must also wake external participant: {evs2}"
+    );
+    *slot(&sid).chain.lock().await = Default::default();
+    drop(frames);
+    drop(core);
+}
+
+#[tokio::test]
+async fn participant_listen_streaming_timeout_refcount_revoke_and_mobile_strip() {
+    let tmp = Scratch::new();
+    let (core, mut frames) = fixture::with_pipe(&tmp.0);
+    // Open peer 1 (desktop) and peer 2 (paired mobile) to verify desktop/mobile caller.presence split & strip_internal.
+    crate::native::rpc::incoming(&core, json!({"id":1,"kind":"open","participant":false}));
+    crate::native::rpc::incoming(&core, json!({"id":2,"kind":"open","participant":false}));
+    let phone_hash = core.mobile.grant_test_session(&tmp.0);
+    core.peers.lock().unwrap().get_mut(&2).unwrap().device = Some(phone_hash.clone());
+
+    let cid = register(&core, "ClaudeCode", json!({})).await;
+    let opened = admin(&core, "caller.direct.open", &json!({"callerId": cid})).unwrap();
+    let gid = opened["groupId"].as_str().unwrap().to_owned();
+
+    // Mobile group.list & session.rename must strip ALL callerId recursively.
+    let mut list_val = store::handle(&core, "group.list", &json!({})).await.unwrap().unwrap();
+    crate::native::rpc::strip_internal(&mut list_val);
+    assert!(!contains_key_recursive(&list_val, "callerId"), "mobile group.list leaked callerId: {list_val}");
+    let mut rename_val = store::handle(&core, "session.rename", &json!({"sessionId": gid, "title": "直聊测试"})).await.unwrap().unwrap();
+    crate::native::rpc::strip_internal(&mut rename_val);
+    assert!(!contains_key_recursive(&rename_val, "callerId"), "mobile session.rename leaked callerId: {rename_val}");
+
+    // Helper to open & authenticate a participant peer.
+    let open_and_listen = |core: Core, peer_id: u64, input: Value| {
+        let cid = cid.clone();
+        async move {
+            crate::native::rpc::incoming(&core, json!({"id": peer_id, "kind": "open", "participant": true}));
+            let hello = restricted(&core, peer_id, &json!(1), "participant.hello", &json!({"callerId": cid}))
+                .await
+                .unwrap()
+                .unwrap();
+            let nonce = hello["challenge"].as_str().unwrap();
+            let proof = crate::caller_key::sign(&core.profile, &cid, nonce, "listen", &input).unwrap();
+            restricted(
+                &core,
+                peer_id,
+                &json!(2),
+                "participant.invoke",
+                &json!({"action": "listen", "input": input, "proof": proof}),
+            )
+            .await
+        }
+    };
+
+    // 1. One-shot maxWaitMs timeout returns empty events cleanly.
+    let timeout_res = open_and_listen(core.clone(), 50, json!({"maxWaitMs": 80}))
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(timeout_res["events"].as_array().unwrap().len(), 0);
+    assert!(timeout_res["cursor"].as_str().unwrap().starts_with(&format!("caller:{cid}:")));
+    assert!(!core.is_caller_online(&cid));
+
+    // 2. Streaming listener 1 goes online, broadcasts caller.presence (desktop has callerId, mobile strips callerId).
+    while frames.try_recv().is_ok() {}
+    let listen1 = tokio::spawn(open_and_listen(core.clone(), 51, json!({})));
+    // Wait for initial id=2 ack and caller.presence.
+    let mut saw_ack = false;
+    let mut saw_desktop_presence = false;
+    let mut saw_mobile_presence_stripped = false;
+    let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(2);
+    while tokio::time::Instant::now() < deadline && !(saw_ack && saw_desktop_presence && saw_mobile_presence_stripped) {
+        if let Ok(Some(raw)) = tokio::time::timeout(std::time::Duration::from_millis(100), frames.recv()).await
+            && let Ok(frame) = serde_json::from_slice::<Value>(&raw)
+        {
+            let pid = frame["id"].as_u64().unwrap_or(0);
+            if let Some(text) = frame.get("text").and_then(Value::as_str)
+                && let Ok(msg) = serde_json::from_str::<Value>(text)
+            {
+                if pid == 51 && msg["id"] == 2 && msg["result"]["listening"] == true {
+                    saw_ack = true;
+                }
+                if pid == 1
+                    && msg["method"] == "agent.event"
+                    && msg["params"]["type"] == "caller.presence"
+                    && msg["params"]["data"]["online"] == true
+                {
+                    assert_eq!(msg["params"]["data"]["callerId"], cid);
+                    assert_eq!(msg["params"]["data"]["name"], "ClaudeCode");
+                    assert_eq!(msg["params"]["data"]["directGroupId"], gid);
+                    saw_desktop_presence = true;
+                }
+                if pid == 2
+                    && msg["method"] == "agent.event"
+                    && msg["params"]["type"] == "caller.presence"
+                    && msg["params"]["data"]["online"] == true
+                {
+                    assert!(!contains_key_recursive(&msg["params"], "callerId"));
+                    assert_eq!(msg["params"]["data"]["name"], "ClaudeCode");
+                    assert_eq!(msg["params"]["data"]["directGroupId"], gid);
+                    saw_mobile_presence_stripped = true;
+                }
+            }
+        }
+    }
+    assert!(saw_ack, "listener must receive initial id=2 listening=true ack");
+    assert!(saw_desktop_presence, "desktop must receive caller.presence with callerId");
+    assert!(saw_mobile_presence_stripped, "mobile must receive caller.presence without callerId");
+    assert!(core.is_caller_online(&cid));
+
+    // Paired mobile group.list & session.list must preserve online=true and valid avatarSeed while stripping callerId.
+    let mobile_groups = crate::native::rpc::route(
+        &core,
+        2,
+        Some(phone_hash.as_str()),
+        "group.list",
+        &json!({}),
+    )
+    .await
+    .unwrap();
+    assert!(!contains_key_recursive(&mobile_groups, "callerId"), "mobile group.list leaked callerId");
+    let m_direct = mobile_groups["groups"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|g| g["id"] == gid)
+        .unwrap();
+    assert_eq!(m_direct["directParticipant"]["online"], true);
+    assert_eq!(m_direct["externalParticipants"][0]["online"], true);
+    assert_eq!(
+        m_direct["directParticipant"]["avatarSeed"],
+        json!(crate::native::rpc::scope_seed(&cid))
+    );
+    assert_eq!(
+        m_direct["externalParticipants"][0]["avatarSeed"],
+        json!(crate::native::rpc::scope_seed(&cid))
+    );
+    let mobile_sessions = crate::native::rpc::route(
+        &core,
+        2,
+        Some(phone_hash.as_str()),
+        "session.list",
+        &json!({}),
+    )
+    .await
+    .unwrap();
+    assert!(!contains_key_recursive(&mobile_sessions, "callerId"), "mobile session.list leaked callerId");
+    let m_sess = mobile_sessions["sessions"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|s| s["id"] == gid)
+        .unwrap();
+    assert_eq!(m_sess["directParticipant"]["online"], true);
+    assert_eq!(
+        m_sess["directParticipant"]["avatarSeed"],
+        json!(crate::native::rpc::scope_seed(&cid))
+    );
+
+    // Send a direct room message -> listener 51 immediately receives participant.events push!
+    crate::native::chat::group::handle(
+        &core,
+        "group.send",
+        &json!({"groupId": gid, "text": "实时推送验证", "clientSendId": "push-1"}),
+    )
+    .await
+    .unwrap();
+    let mut saw_push = false;
+    let deadline2 = tokio::time::Instant::now() + std::time::Duration::from_secs(2);
+    while tokio::time::Instant::now() < deadline2 && !saw_push {
+        if let Ok(Some(raw)) = tokio::time::timeout(std::time::Duration::from_millis(100), frames.recv()).await
+            && let Ok(frame) = serde_json::from_slice::<Value>(&raw)
+        {
+            if frame["id"] == 51
+                && let Some(text) = frame.get("text").and_then(Value::as_str)
+                && let Ok(msg) = serde_json::from_str::<Value>(text)
+                && msg["method"] == "participant.events"
+            {
+                assert_eq!(msg["params"]["events"][0]["groupId"], gid);
+                assert_eq!(msg["params"]["events"][0]["event"], "mention");
+                saw_push = true;
+            }
+        }
+    }
+    assert!(saw_push, "streaming listener must receive pushed participant.events");
+
+    // 3. Second streaming listener refcount: closing peer 51 keeps online=true; caller.revoke kicks peer 52 -> online=false.
+    let listen2 = tokio::spawn(open_and_listen(core.clone(), 52, json!({})));
+    tokio::time::sleep(std::time::Duration::from_millis(80)).await;
+    assert_eq!(core.caller_connection_count(&cid), 2);
+    crate::native::rpc::incoming(&core, json!({"id": 51, "kind": "close"}));
+    listen1.await.unwrap().unwrap();
+    assert_eq!(core.caller_connection_count(&cid), 1);
+    assert!(core.is_caller_online(&cid));
+
+    admin(&core, "caller.revoke", &json!({"callerId": cid})).unwrap();
+    tokio::time::timeout(std::time::Duration::from_secs(2), listen2)
+        .await
+        .expect("revoked caller listener must exit promptly")
+        .unwrap()
+        .unwrap();
+    assert!(!core.is_caller_online(&cid));
+}
+
+#[tokio::test]
+async fn multi_listener_broadcast_wakes_second_group_filtered_listener_immediately() {
+    let tmp = Scratch::new();
+    let (core, mut frames) = fixture::with_pipe(&tmp.0);
+    let cid = register(&core, "MultiListener", json!({})).await;
+    let g1 = tracked_group(&core);
+    let g2 = new_id();
+    {
+        let conn = db(&core).unwrap();
+        conn.execute(
+            "INSERT INTO sessions(id,kind,created_at,updated_at,owner_member_id) VALUES(?1,'group',1,1,'C')",
+            [&g2],
+        )
+        .unwrap();
+        for member in ["C", "D"] {
+            conn.execute(
+                "INSERT INTO group_members(id,group_session_id,name,template_name,created_at) VALUES(?1,?2,?1,'general',1)",
+                params![member, g2],
+            )
+            .unwrap();
+        }
+    }
+    grant(&core, &g1, &cid, true).await;
+    grant(&core, &g2, &cid, true).await;
+
+    let open_and_listen = |core: Core, peer_id: u64, input: Value| {
+        let cid = cid.clone();
+        async move {
+            crate::native::rpc::incoming(&core, json!({"id": peer_id, "kind": "open", "participant": true}));
+            let hello = restricted(&core, peer_id, &json!(1), "participant.hello", &json!({"callerId": cid}))
+                .await
+                .unwrap()
+                .unwrap();
+            let nonce = hello["challenge"].as_str().unwrap();
+            let proof = crate::caller_key::sign(&core.profile, &cid, nonce, "listen", &input).unwrap();
+            restricted(
+                &core,
+                peer_id,
+                &json!(2),
+                "participant.invoke",
+                &json!({"action": "listen", "input": input, "proof": proof}),
+            )
+            .await
+        }
+    };
+
+    // Peer 61 listens on G1 (streaming); Peer 62 listens on G2 (one-shot 3s wait).
+    let l1 = tokio::spawn(open_and_listen(core.clone(), 61, json!({"groupId": g1})));
+    let l2 = tokio::spawn(open_and_listen(
+        core.clone(),
+        62,
+        json!({"groupId": g2, "maxWaitMs": 3000}),
+    ));
+    tokio::time::sleep(std::time::Duration::from_millis(80)).await;
+    assert_eq!(core.caller_connection_count(&cid), 2);
+
+    // Mention MultiListener ONLY in G2 -> notify_waiters() MUST wake Peer 62 promptly (not consumed by Peer 61).
+    crate::native::chat::group::handle(
+        &core,
+        "group.send",
+        &json!({"groupId": g2, "text": "@MultiListener 请看 G2", "clientSendId": "g2-wake-1"}),
+    )
+    .await
+    .unwrap();
+    let res2 = tokio::time::timeout(std::time::Duration::from_secs(1), l2)
+        .await
+        .expect("Peer 62 filtering G2 must wake immediately via notify_waiters")
+        .unwrap()
+        .unwrap()
+        .unwrap();
+    assert_eq!(res2["timedOut"], false);
+    assert_eq!(res2["events"][0]["groupId"], g2);
+    assert_eq!(res2["events"][0]["event"], "mention");
+
+    crate::native::rpc::incoming(&core, json!({"id": 61, "kind": "close"}));
+    l1.await.unwrap().unwrap();
+    while frames.try_recv().is_ok() {}
+    drop(frames);
+    drop(core);
 }

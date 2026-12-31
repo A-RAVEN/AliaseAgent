@@ -9,8 +9,12 @@ fn error(id: &Value, err: RpcError) -> Value {
     json!({"jsonrpc":"2.0","id":id,"error":err.wire()})
 }
 fn close(core: &Core, id: u64, code: u16, reason: &str) {
+    core.cancel_peer_listener(id);
     core.peers.lock().unwrap().remove(&id);
     let _ = core.emit(json!({"kind":"close","id":id,"code":code,"reason":reason}));
+}
+pub(crate) fn close_peer(core: &Core, id: u64, code: u16, reason: &str) {
+    close(core, id, code, reason);
 }
 pub(super) fn incoming(core: &Core, mut frame: Value) {
     let Some(id) = frame["id"].as_u64() else {
@@ -41,6 +45,7 @@ pub(super) fn incoming(core: &Core, mut frame: Value) {
             );
         }
         Some("close") => {
+            core.cancel_peer_listener(id);
             core.peers.lock().unwrap().remove(&id);
         }
         Some("binary" | "text") => {
@@ -95,18 +100,21 @@ pub(super) fn incoming(core: &Core, mut frame: Value) {
                     }
                 } else { None };
                 let mut result = if restricted {
-                    chat::independent::restricted(&core,id,method,params).await
+                    chat::independent::restricted(&core, id, key, method, params).await
                 } else if params.is_object() {
-                    route(&core, id, device.as_deref(), method, params).await
+                    route(&core, id, device.as_deref(), method, params).await.map(Some)
                 } else {
                     Err(RpcError::invalid("Expected named parameters"))
                 };
+                if let Ok(Some(value)) = &mut result {
+                    enrich_presence(&core, value);
+                }
                 // A paired device never receives internal caller identity, not
                 // even from a single-session reply such as `session.rename`,
                 // `group.update`, `group.setWorkspace` or `group.member.*`.
                 // Local desktop/CLI replies and errors stay untouched.
                 if device.is_some()
-                    && let Ok(value) = &mut result
+                    && let Ok(Some(value)) = &mut result
                 {
                     strip_internal(value);
                 }
@@ -123,10 +131,12 @@ pub(super) fn incoming(core: &Core, mut frame: Value) {
                 let shutdown = method == "core.shutdown" && result.is_ok() && device.is_none();
                 if request.get("id").is_some() {
                     let body = match result {
-                        Ok(result) => json!({"jsonrpc":"2.0","id":key,"result":result}),
-                        Err(err) => error(key, err),
+                        Ok(Some(result)) => Some(json!({"jsonrpc":"2.0","id":key,"result":result})),
+                        Ok(None) => None,
+                        Err(err) => Some(error(key, err)),
                     };
-                    if device.as_ref().is_none_or(|d| core.mobile.valid(d))
+                    if let Some(body) = body
+                        && device.as_ref().is_none_or(|d| core.mobile.valid(d))
                         && core.peers.lock().unwrap().contains_key(&id)
                     {
                         let control=matches!(method, "agent.cancel"|"core.ping"|"core.shutdown"|"group.work.cancel"|"group.step.end"|"group.step.skip"|"group.job.kill");
@@ -293,7 +303,7 @@ pub(super) fn check_mobile(core: &Core, device: &str, method: &str, params: &Val
     Ok(())
 }
 
-pub(super) async fn route(core: &Core, id: u64, device: Option<&str>, method: &str, p: &Value) -> RpcResult {
+pub(crate) async fn route(core: &Core, id: u64, device: Option<&str>, method: &str, p: &Value) -> RpcResult {
     tools::ready(method, p).await;
     let permit = device;
     let resolved = device
@@ -355,7 +365,7 @@ pub(super) async fn route(core: &Core, id: u64, device: Option<&str>, method: &s
                 .await
                 .ok_or_else(unknown)?
         }
-        "caller.register"|"caller.list"|"caller.revoke"|"caller.policy.set" if device.is_none()=>chat::independent::admin(core,method,p),
+        "caller.register"|"caller.list"|"caller.revoke"|"caller.policy.set"|"caller.direct.open" if device.is_none()=>chat::independent::admin(core,method,p),
         "group.archive"|"group.restore" if device.is_none()=>store::handle(core,method,p).await.ok_or_else(unknown)?,
         "group.reading" => chat::brief::rpc(core, permit, p).await,
         "group.list" if device.is_none()=>{
@@ -365,6 +375,9 @@ pub(super) async fn route(core: &Core, id: u64, device: Option<&str>, method: &s
             if let Some(groups)=page["groups"].as_array_mut(){
                 for g in groups {
                     g["hasVideoJobs"] = json!(video_groups.contains(g["id"].as_str().unwrap_or("")));
+                    if g["directExternal"] == true {
+                        continue;
+                    }
                     let mut available=vec![];
                     for a in data["callers"].as_array().into_iter().flatten().filter(|a|a["revokedAt"].is_null()){
                         if !g["externalParticipants"].as_array().into_iter().flatten().any(|m|m["revokedAt"].is_null() && m["callerId"]==a["callerId"]){available.push(a.clone())}
@@ -376,6 +389,7 @@ pub(super) async fn route(core: &Core, id: u64, device: Option<&str>, method: &s
         }
         "group.list" | "session.list" if device.is_some() => {
             let mut page = store::handle(core, method, p).await.ok_or_else(unknown)??;
+            enrich_presence(core, &mut page);
             filter_group_links(
                 &mut page[if method == "group.list" {
                     "groups"
@@ -603,9 +617,35 @@ pub(super) fn scope_seed(id:&str)->String{
 /// response. Only `createdByCallerId` and `archivedById` are dropped: the
 /// readable display name `createdByCallerName` and every other archive field
 /// stay, and the rest of the link filtering remains in `filter_group_links`.
-fn strip_internal(value: &mut Value) {
+fn enrich_presence(core: &Core, value: &mut Value) {
     match value {
         Value::Object(map) => {
+            if let Some(cid) = map.get("callerId").and_then(Value::as_str).map(str::to_owned) {
+                let is_independent = map
+                    .get("sourceKind")
+                    .and_then(Value::as_str)
+                    .is_none_or(|k| k == "independent");
+                if is_independent && !map.contains_key("online") {
+                    map.insert("online".into(), json!(core.is_caller_online(&cid)));
+                }
+            }
+            for child in map.values_mut() {
+                enrich_presence(core, child);
+            }
+        }
+        Value::Array(items) => {
+            for child in items {
+                enrich_presence(core, child);
+            }
+        }
+        _ => {}
+    }
+}
+
+pub(crate) fn strip_internal(value: &mut Value) {
+    match value {
+        Value::Object(map) => {
+            map.remove("callerId");
             map.remove("createdByCallerId");
             map.remove("archivedById");
             // A paired device can read live progress but never skip a step.
@@ -646,15 +686,22 @@ fn filter_group_links(rows: &mut Value) {
         .collect();
     let allowed = |v: &Value| v.as_str().is_some_and(|id| visible.contains(id));
     for group in groups {
-        // Internal caller identity never crosses to a paired device.
-        strip_internal(group);
         if !allowed(&group["parentGroupId"]) {
             group["parentGroupId"] = Value::Null;
+        }
+        if let Some(dp) = group.get_mut("directParticipant").and_then(Value::as_object_mut)
+            && dp.get("sourceKind").and_then(Value::as_str) == Some("independent")
+            && let Some(cid) = dp.get("callerId").and_then(Value::as_str)
+            && !cid.is_empty()
+        {
+            dp.insert("avatarSeed".into(), json!(scope_seed(cid)));
         }
         if let Some(items) = group["externalParticipants"].as_array_mut() {
             for p in items {
                 if p["sourceKind"]=="independent" {
-                    p["avatarSeed"]=json!(scope_seed(p["callerId"].as_str().unwrap_or_default()));
+                    if let Some(cid) = p["callerId"].as_str().filter(|s| !s.is_empty()) {
+                        p["avatarSeed"] = json!(scope_seed(cid));
+                    }
                     p.as_object_mut().unwrap().remove("callerId");
                 }
                 if !p["revokedAt"].is_null() || !allowed(&p["sourceGroupId"]) {
@@ -664,6 +711,8 @@ fn filter_group_links(rows: &mut Value) {
                 }
             }
         }
+        // Internal caller identity never crosses to a paired device.
+        strip_internal(group);
         if let Some(records) = group["delegations"].as_array_mut() {
             records.retain(|r| allowed(&r["groupId"]) && allowed(&r["sourceGroupId"]));
             for row in records {

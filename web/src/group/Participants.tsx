@@ -92,7 +92,21 @@ export function Participants({memberAvatars={},group,sessions,client,onReload,on
         <button type="button" className="w-full text-left" aria-expanded={show} onClick={()=>select(show?'':p.id)}>
           <span className="float-right text-muted">{show?'▴':'▾'}</span>
           <span className="float-left mr-2"><Avatar {...image} size={avatarSizes.member} label={p.name} testId={'participant-avatar-'+p.id}/></span>
-          <strong className="text-sm">{p.name}</strong>{owner&&<span className="ml-2 text-accent">外部群主</span>}
+          <strong className="text-sm">{p.name}</strong>
+          {outside && (
+            <span
+              data-testid={'participant-presence-' + p.id}
+              data-online={p.online ? 'true' : 'false'}
+              className={p.online ? 'ml-2 inline-flex items-center gap-1 text-accent' : 'ml-2 inline-flex items-center gap-1 text-muted'}
+            >
+              <span
+                aria-hidden="true"
+                className={p.online ? 'inline-block h-2 w-2 rounded-full bg-ok' : 'inline-block h-2 w-2 rounded-full bg-muted'}
+              />
+              {p.online ? '在线' : '离线'}
+            </span>
+          )}
+          {owner&&<span className="ml-2 text-accent">外部群主</span>}
           <span className="mt-1 block truncate text-muted" title={source?.title}>{outside?'应用外':source?'来自 '+source.title:'外部参与者'}</span>
         </button>
         {show&&<div className="mt-2 space-y-2" data-participant={p.id} data-target-group={group.id}>

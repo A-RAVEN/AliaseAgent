@@ -23,7 +23,8 @@ public sealed record GroupCompletionNotice(
     string? DelegationRequestId,
     bool ViewedInActiveDesktop,
     string? WorkId = null,
-    string? WorkTitle = null);
+    string? WorkTitle = null,
+    string? SenderName = null);
 
 /// <summary>桌面托盘气泡呈现数据（由策略生成，不携带正文与敏感信息）。</summary>
 public sealed record DelegationBalloon(
@@ -75,6 +76,7 @@ public static class GroupCompletionNoticeParser
                          vProp.ValueKind == JsonValueKind.True;
             var workId = ReadString(notice, "workId");
             var workTitle = ReadString(notice, "workTitle");
+            var senderName = ReadString(notice, "senderName");
             return new GroupCompletionNotice(
                 kind.Trim(),
                 groupId.Trim(),
@@ -83,7 +85,8 @@ public static class GroupCompletionNoticeParser
                 string.IsNullOrWhiteSpace(delegationRequestId) ? null : delegationRequestId.Trim(),
                 viewed,
                 string.IsNullOrWhiteSpace(workId) ? null : workId.Trim(),
-                string.IsNullOrWhiteSpace(workTitle) ? null : workTitle.Trim());
+                string.IsNullOrWhiteSpace(workTitle) ? null : workTitle.Trim(),
+                string.IsNullOrWhiteSpace(senderName) ? null : senderName.Trim());
         }
         catch
         {
@@ -306,6 +309,9 @@ public sealed class DelegationBalloonPolicy
         var workLabel = string.IsNullOrWhiteSpace(notice.WorkTitle)
             ? (notice.WorkId ?? "正式任务")
             : Truncate(notice.WorkTitle, 40);
+        var senderLabel = string.IsNullOrWhiteSpace(notice.SenderName)
+            ? "外部 Agent"
+            : Truncate(notice.SenderName, 24);
 
         return notice.Kind switch
         {
@@ -322,6 +328,11 @@ public sealed class DelegationBalloonPolicy
             "work_completed" => new DelegationBalloon(
                 "群任务已完成",
                 $"「{groupLabel}」的任务「{workLabel}」已完成。点击查看。",
+                ToolTipIcon.Info,
+                notice.GroupId),
+            "external_message" => new DelegationBalloon(
+                $"{senderLabel}发来新消息",
+                $"「{groupLabel}」有来自 {senderLabel} 的新消息。点击查看。",
                 ToolTipIcon.Info,
                 notice.GroupId),
             _ => null,

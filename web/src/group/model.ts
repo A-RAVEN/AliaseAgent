@@ -29,6 +29,7 @@ export interface GroupTimelineItem {
   presentation?: Message['presentation'];
   clientSendId?: string;
   messageId?: string;
+  attachments?: string[];
   attachmentIds?: string[];
   videoIds?: string[];
   seq: number | null;
@@ -220,6 +221,7 @@ export function splitGroupMessages(
       ...(message.hasProcess ? { hasProcess: true } : {}),
       ...(message.dispatchIssue ? { dispatchIssue: message.dispatchIssue } : {}),
       ...(message.clientSendId ? { clientSendId: message.clientSendId } : {}),
+      ...(message.attachments?.length ? { attachments: message.attachments } : {}),
       ...(message.videoIds?.length ? {videoIds:message.videoIds}:{}),
       ...(message.attachment_ids?.length ? { attachmentIds: message.attachment_ids } : {}),
       seq: message.seq,
@@ -259,10 +261,15 @@ export function validateSpeaker(args: {
   text: string;
   viewMessages: Message[];
   reactionsEnabled?: boolean;
+  directExternal?: boolean;
 }): SpeakerError | null {
   const speaker = args.speaker?.trim() ?? '';
   const reactionsEnabled = args.reactionsEnabled ?? false;
   const hasText = args.text.trim().length > 0;
+  if (args.directExternal) {
+    if (hasText) return null;
+    return { code: 'no_trigger', message: '请输入消息或选择附件后再发送' };
+  }
   if (speaker.length === 0) {
     if (reactionsEnabled) {
       if (hasText) return null;

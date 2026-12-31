@@ -2519,3 +2519,54 @@ fn windows_spawn_breakaway_survives_job_close_and_falls_back_when_denied() {
     assert!(in_job_2, "fallback grandchild stays inside J_test");
     assert!(!alive_2, "fallback grandchild should be reaped when J_test closes");
 }
+
+#[test]
+fn participant_listen_args_help_and_external_guide() {
+    assert!(participant::allowed_action("listen"));
+    let parsed = participant::parse_listen_args(&args(
+        "--once --wait-ms 500 --cursor caller:c1:3 --group-id g1 --caller-id c1",
+    ))
+    .unwrap();
+    assert_eq!(parsed.caller_id.as_deref(), Some("c1"));
+    assert_eq!(parsed.cursor.as_deref(), Some("caller:c1:3"));
+    assert_eq!(parsed.group_id.as_deref(), Some("g1"));
+    assert_eq!(parsed.max_wait_ms(), 500);
+    assert_eq!(
+        parsed.to_input(),
+        json!({"cursor":"caller:c1:3","groupId":"g1","maxWaitMs":500})
+    );
+
+    let stream = participant::parse_listen_args(&args("--group dev")).unwrap();
+    assert_eq!(stream.max_wait_ms(), 0);
+    assert_eq!(stream.to_input(), json!({"group":"dev"}));
+
+    let once_default = participant::parse_listen_args(&args("--once")).unwrap();
+    assert_eq!(once_default.max_wait_ms(), 60_000);
+
+    // Reject conflicting or malformed options without ever touching stdin.
+    for bad in [
+        "--group a --group-id b",
+        "--wait-ms 0",
+        "--wait-ms nope",
+        "--once --once",
+        "--unknown 1",
+        "--cursor",
+    ] {
+        assert!(
+            participant::parse_listen_args(&args(bad)).is_err(),
+            "expected invalid listen args: {bad}"
+        );
+    }
+
+    let help = usage();
+    assert!(help.contains("participant listen"), "usage missing listen");
+    assert!(help.contains("caller.direct.open"), "usage missing caller.direct.open");
+
+    let prompt = external_guide::render_external_agent_prompt("dev", "dev");
+    assert!(prompt.contains("participant listen"), "guide missing listen");
+    assert!(prompt.contains("caller.direct.open"), "guide missing direct chat");
+    assert!(
+        !prompt.to_ascii_lowercase().contains("mcp-server"),
+        "guide must never reference retired mcp-server"
+    );
+}

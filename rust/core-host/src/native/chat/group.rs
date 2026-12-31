@@ -373,6 +373,63 @@ fn mentions(text: &str, members: &[Member]) -> Vec<String> {
     }
     found
 }
+fn external_mentions(text: &str, participants: &[(String, String, String)]) -> Vec<(String, String)> {
+    const PUNCTUATION: &str = "，。！？、；：,.!?;:'\"“”‘’()（）[]【】<>《》…—-";
+    let mut found: Vec<(String, String)> = Vec::new();
+    let mut rest = text;
+    while let Some((_, after)) = rest.split_once('@') {
+        rest = after;
+        if let Some((pid, cid, name)) = participants
+            .iter()
+            .filter(|(_, _, name)| {
+                !name.is_empty()
+                    && after.strip_prefix(name.as_str()).is_some_and(|tail| {
+                        tail.chars()
+                            .next()
+                            .is_none_or(|ch| ch.is_whitespace() || PUNCTUATION.contains(ch))
+                    })
+            })
+            .max_by_key(|(_, _, name)| name.len())
+        {
+            rest = &after[name.len()..];
+            if !found.iter().any(|(id, _)| id == pid) {
+                found.push((pid.clone(), cid.clone()));
+            }
+        }
+    }
+    found
+}
+fn readable_callers(conn: &Connection, sid: &str) -> Result<Vec<(String, String, String)>, RpcError> {
+    let mut q = conn.prepare(
+        "SELECT id, member, name FROM external_participants
+         WHERE target=?1 AND source='@caller' AND revoked IS NULL AND can_read=1
+         ORDER BY rowid",
+    )?;
+    Ok(q.query_map([sid], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?
+        .collect::<rusqlite::Result<Vec<_>>>()?)
+}
+fn settle_delivered_send(
+    conn: &Connection,
+    sid: &str,
+    client: Option<&str>,
+    stop_reason: &str,
+    user_seq: Option<i64>,
+) -> Result<(), RpcError> {
+    if let Some(client) = client {
+        let result = json!({
+            "groupId": sid,
+            "sessionId": sid,
+            "status": "delivered",
+            "triggerSeq": user_seq,
+        });
+        ledger::finish(conn, sid, client, &result)?;
+        conn.execute(
+            "UPDATE group_tasks SET status='completed', stop_reason=?3 WHERE group_id=?1 AND client_send_id=?2",
+            params![sid, client, stop_reason],
+        )?;
+    }
+    Ok(())
+}
 impl Chain {
     pub(super) fn discard_pauses(&mut self, core: &Core, sid: &str) {
         if self.pauses.is_empty() {
@@ -1496,7 +1553,52 @@ async fn send(
     {
         return Ok(saved);
     }
-    let (members, owner, reactions, parallel, rounds, latest) = {
+    // Zero-internal-member 1-on-1 external direct chat room path:
+    // persist message (text + optional image/file attachments), wake the bound
+    // external caller immediately, and settle with zero Chain or model calls.
+    let direct_external = {
+        let conn = db(core)?;
+        store::cross::direct_external_info(&conn, sid)?
+    };
+    if let Some((caller_id, participant_id, _caller_name, revoked_at)) = direct_external {
+        if revoked_at.is_some() {
+            return Err(invalid("external_caller_revoked: 此外部 Agent 已撤销，历史记录仍可只读查看"));
+        }
+        if external.is_some() || speaker.is_some() || !videos.is_empty() || !experiment.is_empty() {
+            return Err(invalid("外部直聊房仅支持发送文本与附件"));
+        }
+        if text.is_empty() && paths.is_empty() {
+            return Err(invalid("no_trigger: 缺少文本或附件"));
+        }
+        for path in &paths {
+            crate::native::resources::files::validate_direct_attachment(core, path)?;
+        }
+        let user_seq = ledger::accept(
+            core,
+            sid,
+            Some(text),
+            &paths,
+            false,
+            receipt.as_ref(),
+            ledger::Target::DirectExternal,
+        )?;
+        let client = receipt.as_ref().map(|r| r.client.clone());
+        let response = {
+            let conn = db(core)?;
+            if let Some(seq) = user_seq {
+                participation::mention(&conn, sid, &participant_id, seq)?;
+            }
+            settle_delivered_send(&conn, sid, client.as_deref(), "external_direct", user_seq)?;
+            let mut resp = json!({"groupId":sid,"sessionId":sid,"status":"delivered","triggerSeq":user_seq});
+            if let Some(client) = &client {
+                resp["receipt"] = ledger::status(&conn, sid, client)?;
+            }
+            resp
+        };
+        core.wake_caller(&caller_id);
+        return Ok(response);
+    }
+    let (members, owner, reactions, parallel, rounds, latest, ext_callers) = {
         let conn = db(core)?;
         let members = roster(&conn, sid)?;
         let owner = owner(&conn, sid)?;
@@ -1524,7 +1626,12 @@ async fn send(
                 latest = Some(seq);
             }
         }
-        (members, owner, reactions, parallel, rounds, latest)
+        let ext_callers = if external.is_none() {
+            readable_callers(&conn, sid)?
+        } else {
+            vec![]
+        };
+        (members, owner, reactions, parallel, rounds, latest, ext_callers)
     };
     let solo = members.len() == 1;
     let reactions = reactions || solo;
@@ -1550,6 +1657,48 @@ async fn send(
     };
 
     let mut mentioned = mentions(text, &members);
+    let ext_mentioned = if external.is_none() {
+        external_mentions(text, &ext_callers)
+    } else {
+        vec![]
+    };
+    // External-only @mention short-circuit MUST run before external_owner / !reactions /
+    // chain.revision checks so mentioning only external caller(s) never fails or wakes
+    // internal models.
+    if external.is_none() && !ext_mentioned.is_empty() && mentioned.is_empty() && speaker.is_none() {
+        let user_seq = ledger::accept(
+            core,
+            sid,
+            Some(text),
+            &paths,
+            images,
+            receipt.as_ref(),
+            if !videos.is_empty() {
+                ledger::Target::Videos(&videos, p["_videoScope"].as_str().unwrap_or("local"))
+            } else {
+                ledger::Target::Group
+            },
+        )?;
+        let client = receipt.as_ref().map(|r| r.client.clone());
+        let response = {
+            let conn = db(core)?;
+            if let Some(seq) = user_seq {
+                for (pid, _) in &ext_mentioned {
+                    participation::mention(&conn, sid, pid, seq)?;
+                }
+            }
+            settle_delivered_send(&conn, sid, client.as_deref(), "external_only", user_seq)?;
+            let mut resp = json!({"groupId":sid,"sessionId":sid,"status":"delivered","triggerSeq":user_seq});
+            if let Some(client) = &client {
+                resp["receipt"] = ledger::status(&conn, sid, client)?;
+            }
+            resp
+        };
+        for (_, cid) in &ext_mentioned {
+            core.wake_caller(cid);
+        }
+        return Ok(response);
+    }
     let external_owner = !members.iter().any(|m| Some(&m.id) == owner.as_ref());
     let reactions = reactions && !external_owner;
     if let Some((_, d)) = external
@@ -1594,6 +1743,19 @@ async fn send(
             None => ledger::Target::Group,
         },
     )?;
+    if !ext_mentioned.is_empty()
+        && let Some(seq) = user_seq
+    {
+        {
+            let conn = db(core)?;
+            for (pid, _) in &ext_mentioned {
+                participation::mention(&conn, sid, pid, seq)?;
+            }
+        }
+        for (_, cid) in &ext_mentioned {
+            core.wake_caller(cid);
+        }
+    }
     if chain.run.is_none() {
         *chain = Chain {
             epoch: new_id(),
@@ -5053,8 +5215,43 @@ pub(super) async fn independent_send(core:&Core,id:&str,action:&str,p:&Value)->R
  let (d,replay)=independent::prepare(&*db(core)?,id,action,p)?;
  if replay{return Ok(d)}
  if action=="post"{
-   ledger::accept(core,sid,Some(required(p,"text")?),&[],false,None,ledger::Target::External(None,&d))?;
+   let seq = ledger::accept(core,sid,Some(required(p,"text")?),&[],false,None,ledger::Target::External(None,&d))?;
    participation::dispatch(core);
+   if let Some(seq) = seq {
+       let (group_title, sender_name) = {
+           let conn = db(core)?;
+           let title: String = conn
+               .query_row("SELECT title FROM sessions WHERE id=?1", [sid], |r| r.get(0))
+               .unwrap_or_default();
+           let sender: String = conn
+               .query_row(
+                   "SELECT name FROM external_participants WHERE id=?1",
+                   [d["participantId"].as_str().unwrap_or_default()],
+                   |r| r.get(0),
+               )
+               .unwrap_or_default();
+           (title, sender)
+       };
+       let live_busy = core.is_busy(sid);
+       let active = running(sid).len();
+       let live_running = if active > 0 { active } else { usize::from(live_busy) };
+       core.notify_session_activity(
+           sid,
+           json!({
+               "busy": live_busy,
+               "runningCount": live_running,
+               "latestPublicSeq": seq,
+               "completionNotice": {
+                   "kind": "external_message",
+                   "groupId": sid,
+                   "groupTitle": group_title,
+                   "senderName": sender_name,
+                   "dedupeKey": format!("external:{seq}"),
+                   "delegationRequestId": Value::Null,
+               }
+           }),
+       );
+   }
  }else{
    let args=json!({"text":required(p,"text")?,"clientSendId":d["clientSendId"]});
    send(core,sid,&args,&mut chain,false,Some((None,&d))).await?;

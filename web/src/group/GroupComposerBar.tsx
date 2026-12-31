@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
-import { pendingImageFromDataUrl } from '../chat/attachments';
+import { pendingAttachmentFromDataUrl, pendingImageFromDataUrl } from '../chat/attachments';
 import { readFileAsDataUrl } from '../avatars/upload';
 import { DraftStore } from '../chat/drafts';
 import type { SendTracker } from '../chat/sendTracker';
@@ -82,8 +82,16 @@ export function GroupComposerBar({
   const [composerExpanded, setComposerExpanded] = useState(initialExpanded);
   const [speakerError, setSpeakerError] = useState<string | null>(null);
   const [sending, setSendingState] = useState(false);
+  const [mentionDismissed, setMentionDismissed] = useState(false);
   const sendingRef = useRef<symbol | null>(null);
   const pendingMention = useRef<GroupComposerDraft | null>(null);
+
+  const directExternal = group.directExternal === true;
+  const directParticipant =
+    group.directParticipant ??
+    group.externalParticipants?.find((participant) => participant.sourceKind === 'independent') ??
+    null;
+  const directRevoked = directExternal && (!directParticipant || directParticipant.revokedAt !== null);
 
   const setSending = (value: boolean) => {
     setSendingState(value);
@@ -93,6 +101,41 @@ export function GroupComposerBar({
   const drafts = useSyncExternalStore(groupDraftStore.subscribe, groupDraftStore.getSnapshot);
   const { text: draft, speaker, pinned, images = [], videos = [] } = drafts.get(group.id) ?? emptyGroupDraft;
   const activeSpeaker = activeMembers.some((member) => member.id === speaker) ? speaker : '';
+
+  const mentionCandidates = directExternal
+    ? []
+    : [
+        ...activeMembers.map((member) => ({
+          id: member.id,
+          name: member.name,
+          external: false,
+          online: false,
+        })),
+        ...(group.externalParticipants ?? [])
+          .filter(
+            (participant) =>
+              participant.sourceKind === 'independent' && participant.revokedAt === null && participant.read,
+          )
+          .map((participant) => ({
+            id: participant.id,
+            name: participant.name,
+            external: true,
+            online: participant.online === true,
+          })),
+      ];
+  const mentionMatch = !directExternal && !mentionDismissed ? /(?:^|\s)@([^\s@]*)$/.exec(draft) : null;
+  const mentionQuery = mentionMatch ? mentionMatch[1].toLowerCase() : null;
+  const visibleMentionCandidates =
+    mentionQuery === null
+      ? []
+      : mentionCandidates.filter((candidate) => candidate.name.toLowerCase().includes(mentionQuery));
+  const insertMention = (name: string) => {
+    const next = draft.replace(/(^|\s)@([^\s@]*)$/, `$1@${name} `);
+    setDraft(next);
+    setMentionDismissed(false);
+    setSpeakerError(null);
+    draftInputRef.current?.focus();
+  };
 
   const setDraft = (text: string) =>
     groupDraftStore.update(group.id, (current) => ({
@@ -184,14 +227,18 @@ export function GroupComposerBar({
   const attach = async (files: File[]) => {
     try {
       const added = await Promise.all(
-        files.map(async (file) => pendingImageFromDataUrl(file.name, await readFileAsDataUrl(file))),
+        files.map(async (file) =>
+          directExternal
+            ? pendingAttachmentFromDataUrl(file.name, await readFileAsDataUrl(file))
+            : pendingImageFromDataUrl(file.name, await readFileAsDataUrl(file)),
+        ),
       );
       groupDraftStore.update(group.id, (current) => ({
         ...(current ?? emptyGroupDraft),
         images: [...(current?.images ?? []), ...added],
       }));
     } catch (error) {
-      onError('读取图片失败。' + String(error));
+      onError((directExternal ? '读取附件失败。' : '读取图片失败。') + String(error));
     }
   };
 
@@ -199,6 +246,78 @@ export function GroupComposerBar({
     if (sendingRef.current || sendBlocked || videoDraft.busy) return;
     const snapshot = draft;
     const original = drafts.get(group.id);
+    if (directExternal) {
+      if (directRevoked) {
+        setSpeakerError('该外部调用者已被撤销，直聊房当前仅可只读查看。');
+        return;
+      }
+      const directError = validateSpeaker({
+        speaker: null,
+        text: snapshot || (images.length ? '[附件]' : ''),
+        viewMessages: [],
+        directExternal: true,
+      });
+      if (directError) {
+        setSpeakerError(directError.message);
+        return;
+      }
+      setSpeakerError(null);
+      const token = Symbol();
+      sendingRef.current = token;
+      const unlock = () => {
+        if (sendingRef.current !== token) return;
+        sendingRef.current = null;
+        setSending(false);
+      };
+      const consumeDraft = () =>
+        groupDraftStore.update(group.id, (current) =>
+          current === original ? { text: '', speaker: '' } : current ?? emptyGroupDraft,
+        );
+      setSending(true);
+      onBeforeSend();
+      try {
+        const params: Record<string, unknown> = {
+          groupId: group.id,
+          text: snapshot,
+        };
+        if (sendTracker) {
+          const submission = sendTracker.submit(
+            'group.send',
+            group.id,
+            params,
+            images.length
+              ? images.map((item) => ({ filename: item.name, base64: item.base64, allowAnyFile: true }))
+              : undefined,
+          );
+          consumeDraft();
+          queueMicrotask(unlock);
+          await submission;
+        } else {
+          if (images.length) {
+            const uploaded: string[] = [];
+            for (const item of images) {
+              const { path } = await client.request<{ path: string }>('attachment.upload', {
+                filename: item.name,
+                base64: item.base64,
+                allowAnyFile: true,
+              });
+              uploaded.push(path);
+            }
+            params.attachments = uploaded;
+          }
+          await client.request('group.send', params);
+          consumeDraft();
+        }
+        await onReload();
+      } catch (sendError) {
+        if (sendingRef.current === token || !images.length) {
+          onError(`发送失败：${sendError instanceof Error ? sendError.message : String(sendError)}`);
+        }
+      } finally {
+        unlock();
+      }
+      return;
+    }
     if (speaker && !activeSpeaker) {
       setSpeakerError('点名的成员已离群，请取消点名或重新选择。');
       return;
@@ -365,34 +484,97 @@ export function GroupComposerBar({
       )}
       {images.length > 0 && (
         <div className="mb-1 flex flex-wrap items-center gap-2 text-xs">
-          {images.map((image, index) => (
+          {images.map((image, index) => {
+            const showPreview = image.isImage !== false && image.dataUrl.startsWith('data:image/');
+            return (
+              <button
+                type="button"
+                key={image.id + index}
+                aria-label={(showPreview ? '移除图片 ' : '移除附件 ') + image.name}
+                className="flex items-center gap-1 rounded-card border border-line bg-surface px-2 py-1"
+                onClick={() =>
+                  groupDraftStore.update(group.id, (current) => ({
+                    ...(current ?? emptyGroupDraft),
+                    images: current?.images?.filter((item) => item !== image),
+                  }))
+                }
+              >
+                {showPreview ? (
+                  <img src={image.dataUrl} className="h-8 w-8 object-cover" alt={image.name} />
+                ) : (
+                  <span data-testid="pending-file-chip" className="max-w-40 truncate text-fg">
+                    📎 {image.name}
+                  </span>
+                )}{' '}
+                ×
+              </button>
+            );
+          })}
+        </div>
+      )}
+      {visibleMentionCandidates.length > 0 && (
+        <div
+          role="listbox"
+          aria-label="提及成员或外部参与者"
+          data-testid="mention-popover"
+          className="mb-1 flex flex-wrap gap-1 rounded-card border border-line bg-surface p-1 text-xs shadow-e2"
+        >
+          {visibleMentionCandidates.map((candidate) => (
             <button
+              key={candidate.id}
               type="button"
-              key={image.id + index}
-              aria-label={'移除图片 ' + image.name}
-              className="flex items-center gap-1"
-              onClick={() =>
-                groupDraftStore.update(group.id, (current) => ({
-                  ...(current ?? emptyGroupDraft),
-                  images: current?.images?.filter((item) => item !== image),
-                }))
-              }
+              role="option"
+              data-testid={`mention-candidate-${candidate.id}`}
+              data-external={candidate.external ? 'true' : undefined}
+              onClick={() => insertMention(candidate.name)}
+              className="inline-flex items-center gap-1 rounded-card border border-line px-2 py-1 text-fg hover:border-accent hover:bg-surface-2"
             >
-              <img src={image.dataUrl} className="h-8 w-8 object-cover" alt={image.name} /> ×
+              <span>@{candidate.name}</span>
+              {candidate.external && (
+                <span className="inline-flex items-center gap-1 text-muted">
+                  <span
+                    aria-hidden="true"
+                    className={`inline-block h-1.5 w-1.5 rounded-full ${candidate.online ? 'bg-ok' : 'bg-muted'}`}
+                  />
+                  外部
+                </span>
+              )}
             </button>
           ))}
         </div>
       )}
       <div className="group-composer-row">
         <div className="group-composer-actions flex min-w-0 flex-wrap items-center gap-2">
-          <VideoPicker
-            client={client}
-            groupId={group.id}
-            disabled={busy || sending || (videoDraft.busy && !videoDraft.error)}
-            onError={onError}
-            choose={videoDraft.choose}
-          />
-          {imageTarget === capabilityKey && (
+          {!directExternal && (
+            <VideoPicker
+              client={client}
+              groupId={group.id}
+              disabled={busy || sending || (videoDraft.busy && !videoDraft.error)}
+              onError={onError}
+              choose={videoDraft.choose}
+            />
+          )}
+          {directExternal && (
+            <label
+              data-testid="direct-attach-file"
+              className="inline-flex min-h-11 min-w-11 cursor-pointer items-center justify-center rounded-card border border-line px-2 text-xs text-muted hover:text-fg"
+              title="添加图片或文件"
+            >
+              <span aria-hidden="true">＋ 附件</span>
+              <input
+                aria-label="添加图片或文件"
+                className="sr-only"
+                type="file"
+                multiple
+                disabled={busy || sending || sendBlocked || directRevoked}
+                onChange={(event) => {
+                  void attach(Array.from(event.target.files ?? []));
+                  event.target.value = '';
+                }}
+              />
+            </label>
+          )}
+          {!directExternal && imageTarget === capabilityKey && (
             <label
               className="inline-flex min-h-11 min-w-11 cursor-pointer items-center justify-center text-muted"
               title="添加图片"
@@ -412,7 +594,7 @@ export function GroupComposerBar({
               />
             </label>
           )}
-          {solo ? (
+          {directExternal ? null : solo ? (
             <label className="group-speaker relative flex items-center gap-1 text-xs text-muted" title={solo.template}>
               <span className="max-w-32 truncate">
                 {solo.name === solo.template ? solo.name : `${solo.name} · ${solo.template}`}
@@ -521,13 +703,19 @@ export function GroupComposerBar({
           data-testid="group-input"
           data-workspace-field="message"
           value={draft}
-          disabled={activeMembers.length === 0}
+          disabled={directExternal ? directRevoked : activeMembers.length === 0}
           onChange={(event) => {
             setDraft(event.target.value);
-            videoDraft.input(event.target.value, event.nativeEvent);
+            setMentionDismissed(false);
+            if (!directExternal) videoDraft.input(event.target.value, event.nativeEvent);
             setSpeakerError(null);
           }}
           onKeyDown={(event) => {
+            if (event.key === 'Escape' && visibleMentionCandidates.length > 0) {
+              event.preventDefault();
+              setMentionDismissed(true);
+              return;
+            }
             if (
               !phone &&
               shouldSendOnEnter({
@@ -541,13 +729,27 @@ export function GroupComposerBar({
               void send();
             }
           }}
-          placeholder={activeMembers.length === 0 ? '先添加第一位成员' : '输入消息'}
+          placeholder={
+            directExternal
+              ? directRevoked
+                ? '该外部调用者已被撤销，当前只读'
+                : directParticipant
+                  ? `发消息给 ${directParticipant.name}`
+                  : '输入消息'
+              : activeMembers.length === 0
+                ? '先添加第一位成员'
+                : '输入消息'
+          }
           className="group-draft min-w-0 resize-none rounded-card border border-line bg-surface px-2 py-1 text-sm"
         />
         <button
           type="button"
           data-testid="group-send"
-          disabled={busy || sending || sendBlocked || videoDraft.busy || !owner}
+          disabled={
+            directExternal
+              ? busy || sending || sendBlocked || directRevoked
+              : busy || sending || sendBlocked || videoDraft.busy || !owner
+          }
           onClick={() => void send()}
           className="group-send rounded-card bg-accent px-3 py-2 text-sm font-semibold text-bg disabled:opacity-40"
         >

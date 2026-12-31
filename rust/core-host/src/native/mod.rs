@@ -114,7 +114,18 @@ fn terminal_notification(method: &str, params: &Value) -> bool {
                 | "group.job.progress"
                 | "command.settled"
                 | "session.activity"
+                | "caller.presence"
         )
+}
+
+#[derive(Default)]
+struct CallerPresence {
+    /// caller_id -> (peer_id -> cancel notify)
+    peers: HashMap<String, HashMap<u64, Arc<Notify>>>,
+    /// peer_id -> caller_id (prevents duplicate listen on the same peer and enables O(1) close cleanup)
+    by_peer: HashMap<u64, String>,
+    /// caller_id -> wake notify for new participation_events
+    wakers: HashMap<String, Arc<Notify>>,
 }
 
 struct Peer {
@@ -156,6 +167,7 @@ pub struct Core {
     resources: Arc<resources::State>,
     codex_auth: Arc<chat::external::auth::Account>,
     contexts: Arc<Mutex<tools::contexts::State>>,
+    presence: Arc<Mutex<CallerPresence>>,
 }
 impl Core {
     async fn wait_for_debug_stall(&self) {
@@ -223,6 +235,8 @@ impl Core {
         let is_activity_notice = method == "agent.event"
             && params["type"] == "session.activity"
             && params["data"]["completionNotice"].is_object();
+        let is_caller_presence =
+            method == "agent.event" && params["type"] == "caller.presence";
         // Local peers may skip a running step; a paired mobile connection
         // never receives an actionable skip capability.
         let is_step_progress =
@@ -244,6 +258,14 @@ impl Core {
                 data.insert(capability.into(), json!(false));
             }
             desktop_params = d;
+            mobile_params = m;
+            (&desktop_params, &mobile_params)
+        } else if is_caller_presence {
+            let mut m = params.clone();
+            if let Some(obj) = m["data"].as_object_mut() {
+                obj.remove("callerId");
+            }
+            desktop_params = params.clone();
             mobile_params = m;
             (&desktop_params, &mobile_params)
         } else if is_activity_notice {
@@ -296,7 +318,7 @@ impl Core {
                     continue;
                 }
             }
-            let text = if is_mobile && (is_activity_notice || is_step_progress || is_job_progress) {
+            let text = if is_mobile && (is_activity_notice || is_caller_presence || is_step_progress || is_job_progress) {
                 if peer.compact {
                     mobile_compact
                         .get_or_insert_with(|| {
@@ -375,6 +397,163 @@ impl Core {
         self.notify(
             "agent.event",
             json!({"sessionId": id, "type": "session.activity", "data": data}),
+        );
+    }
+    pub fn is_caller_online(&self, caller_id: &str) -> bool {
+        self.presence
+            .lock()
+            .unwrap()
+            .peers
+            .get(caller_id)
+            .is_some_and(|set| !set.is_empty())
+    }
+    #[cfg(test)]
+    pub(crate) fn caller_connection_count(&self, caller_id: &str) -> usize {
+        self.presence
+            .lock()
+            .unwrap()
+            .peers
+            .get(caller_id)
+            .map_or(0, |set| set.len())
+    }
+    pub(crate) fn register_caller_listener(
+        &self,
+        caller_id: &str,
+        peer_id: u64,
+    ) -> Result<(Arc<Notify>, Arc<Notify>, bool), RpcError> {
+        let mut guard = self.presence.lock().unwrap();
+        if guard.by_peer.contains_key(&peer_id) {
+            return Err(RpcError::invalid("当前连接已在监听事件，请勿重复发起 listen"));
+        }
+        let cancel = Arc::new(Notify::new());
+        let entry = guard.peers.entry(caller_id.to_owned()).or_default();
+        let became_online = entry.is_empty();
+        entry.insert(peer_id, cancel.clone());
+        guard.by_peer.insert(peer_id, caller_id.to_owned());
+        let waker = guard
+            .wakers
+            .entry(caller_id.to_owned())
+            .or_insert_with(|| Arc::new(Notify::new()))
+            .clone();
+        Ok((cancel, waker, became_online))
+    }
+    pub(crate) fn unregister_caller_listener(&self, caller_id: &str, peer_id: u64) -> bool {
+        let mut guard = self.presence.lock().unwrap();
+        guard.by_peer.remove(&peer_id);
+        let mut became_offline = false;
+        if let Some(entry) = guard.peers.get_mut(caller_id) {
+            entry.remove(&peer_id);
+            if entry.is_empty() {
+                guard.peers.remove(caller_id);
+                guard.wakers.remove(caller_id);
+                became_offline = true;
+            }
+        }
+        became_offline
+    }
+    pub(crate) fn cancel_peer_listener(&self, peer_id: u64) {
+        let cancel = {
+            let guard = self.presence.lock().unwrap();
+            guard
+                .by_peer
+                .get(&peer_id)
+                .and_then(|cid| guard.peers.get(cid))
+                .and_then(|map| map.get(&peer_id))
+                .cloned()
+        };
+        if let Some(notify) = cancel {
+            notify.notify_waiters();
+        }
+    }
+    pub(crate) fn disconnect_caller_listeners(&self, caller_id: &str) -> Vec<u64> {
+        let (peer_ids, cancels): (Vec<u64>, Vec<Arc<Notify>>) = {
+            let guard = self.presence.lock().unwrap();
+            match guard.peers.get(caller_id) {
+                Some(map) => map.iter().map(|(&pid, n)| (pid, n.clone())).unzip(),
+                None => (vec![], vec![]),
+            }
+        };
+        for cancel in cancels {
+            cancel.notify_waiters();
+        }
+        peer_ids
+    }
+    pub(crate) fn wake_caller(&self, caller_id: &str) {
+        let waker = self.presence.lock().unwrap().wakers.get(caller_id).cloned();
+        if let Some(notify) = waker {
+            notify.notify_waiters();
+        }
+    }
+    pub(crate) fn wake_all_callers(&self) {
+        let wakers: Vec<Arc<Notify>> = self
+            .presence
+            .lock()
+            .unwrap()
+            .wakers
+            .values()
+            .cloned()
+            .collect();
+        for notify in wakers {
+            notify.notify_waiters();
+        }
+    }
+    pub(crate) fn notify_caller_presence(&self, caller_id: &str, online: bool) {
+        let (caller_name, direct_group_id, participant_ids, session_ids): (
+            String,
+            Option<String>,
+            Vec<String>,
+            Vec<String>,
+        ) = match self.db.lock() {
+            Ok(conn) => {
+                let name = conn
+                    .query_row(
+                        "SELECT name FROM independent_callers WHERE id=?1",
+                        [caller_id],
+                        |r| r.get::<_, String>(0),
+                    )
+                    .unwrap_or_default();
+                let direct_gid = conn
+                    .query_row(
+                        "SELECT d.session_id FROM external_direct_rooms d \
+                         JOIN external_participants e ON e.id = d.participant_id \
+                         LEFT JOIN session_archives a ON a.session_id = d.session_id \
+                         WHERE d.caller_id=?1 AND e.revoked IS NULL AND a.session_id IS NULL \
+                         ORDER BY d.created_at DESC LIMIT 1",
+                        [caller_id],
+                        |r| r.get::<_, String>(0),
+                    )
+                    .ok();
+                let mut pids = Vec::new();
+                let mut sids = Vec::new();
+                if let Ok(mut q) = conn.prepare(
+                    "SELECT id, target FROM external_participants WHERE source='@caller' AND member=?1",
+                ) && let Ok(rows) = q.query_map([caller_id], |r| {
+                    Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))
+                }) {
+                    for row in rows.flatten() {
+                        pids.push(row.0);
+                        if !sids.contains(&row.1) {
+                            sids.push(row.1);
+                        }
+                    }
+                }
+                (name, direct_gid, pids, sids)
+            }
+            Err(_) => (String::new(), None, vec![], vec![]),
+        };
+        self.notify(
+            "agent.event",
+            json!({
+                "type": "caller.presence",
+                "data": {
+                    "callerId": caller_id,
+                    "name": caller_name,
+                    "online": online,
+                    "directGroupId": direct_group_id,
+                    "participantIds": participant_ids,
+                    "sessionIds": session_ids,
+                }
+            }),
         );
     }
     pub fn set_busy(&self, id: &str, busy: bool) {
@@ -630,6 +809,7 @@ fn build_core(root:PathBuf,program:PathBuf,config:PathBuf,profile:String,generat
         resources: Default::default(),
         codex_auth: Default::default(),
         contexts: Default::default(),
+        presence: Default::default(),
     })
 }
 

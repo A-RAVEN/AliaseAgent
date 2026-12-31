@@ -34,6 +34,7 @@ pub(crate) fn with_pipe(root: &Path) -> (Core, mpsc::Receiver<crate::native::out
         resources: Default::default(),
         codex_auth: Default::default(),
         contexts: Default::default(),
+        presence: Default::default(),
     };
     (core, rx)
 }

@@ -38,6 +38,22 @@
 $env:ALIASAGENT_CALLER = "<登记返回的 callerId>"
 ```
 
+### 在线监听与 1 对 1 外部直聊房（`participant listen` / `caller.direct.open`）
+
+外部 Agent 可以以「在线」状态保持实时收信，既能在 1 对 1 零内部成员直聊房中与用户直接收发文字、图片与通用文件（零内部模型费用），也能在普通多人群中通过 `@<外部调用者名>` 被即时唤醒：
+
+1. **打开或复用 1 对 1 直聊房（幂等，仅本机管理入口；桌面左侧栏亦提供一键入口）**：
+   ```powershell
+   '{"callerId":"<callerId>"}' | & .\scripts\aliasagent.cmd --profile dev call caller.direct.open
+   ```
+2. **保持在线并实时流式接收事件（按行输出 NDJSON，绝不读 stdin；`--once` / `--wait-ms` 支持单次阻塞等待）**：
+   ```powershell
+   & .\scripts\aliasagent.cmd --profile dev participant listen --caller-id $env:ALIASAGENT_CALLER
+   ```
+   - 建连期间 `caller.list`、侧栏直聊房与群成员面板实时显示绿色「在线」点；客户端退出、心跳超时或 `caller.revoke` 后自动切回「离线」。
+   - 收到 `mention` 事件后，用 `aliasagent participant read` 读取正文与只读附件元数据（含图片与通用文件路径），再用 `aliasagent participant post` 回复（非前台同群时桌面端自动在右下角弹出无正文托盘提醒，点击直达该房）。
+   - 在普通多人群中仅 `@<外部调用者名>` 发言会直接短路唤醒外部 Agent，不触发任何内部成员模型调用；同时 `@` 外部与内部成员时双边生效。
+
 可先通过 `template.list` 查看内置的只读软件开发角色预设 `rolePresets`（`dev-owner`、`dev-coder`、`dev-reviewer`），再按需用 `template.save` 保存对应模板（见 [Agent 模板](agent-templates.md)）。
 
 ## 2. 使用 `aliasagent dev-group` 组合命令

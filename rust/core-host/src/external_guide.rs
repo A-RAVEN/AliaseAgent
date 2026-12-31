@@ -53,6 +53,13 @@ pub fn render_external_agent_prompt(version: &str, profile: &str) -> String {
 - 退出码：`0` 完成、`2` 输入错误、`3` 连接或身份错误、`4` 核心方法拒绝、`5` 等待超时、`6` 任务失败或证据不足、`7` 委托已收尾但仍有未结单工单（stdout 含 `incompleteWorks: true` 与 `unfinishedWorks`，请用 `dev-group resume` 续推）。
 - 默认只连接已运行核心；仅在获准自动拉起后台桌面壳时追加 `--auto-start-background`。
 
+## 2.5 实时在线监听与 1 对 1 外部直聊房（`participant listen`）
+- 保持在线并实时接收所有已授权群与直聊房事件（按行 NDJSON 推送，不读 stdin）：
+  `{cmd} participant listen [--once --wait-ms 30000] [--cursor <游标>] [--caller-id <callerId>]`
+- 管理者打开零内部成员 1 对 1 外部直聊房（幂等，零内部模型调用）：
+  `echo '{{"callerId":"<callerId>"}}' | {cmd} call caller.direct.open`
+- 收到事件后通过 `participant read` 读取正文与附件元数据，通过 `participant post` 直接回复用户。
+
 ## 3. 使用中遇到问题如何自动反馈
 如果调用 AliasAgent 时遇到 CLI 报错、协议不符、超时卡死或体验缺陷，请用统一反馈命令提交脱敏报告（绝勿包含聊天正文、凭据或密钥）：
 - 仅预览脱敏正文与 GitHub 预填链接：

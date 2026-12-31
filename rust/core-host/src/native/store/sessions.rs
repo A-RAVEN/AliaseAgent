@@ -1064,6 +1064,7 @@ fn update_group(
     current: &Value,
     p: &Value,
 ) -> RpcResult {
+    cross::reject_direct_external(db, id)?;
     let changes = [
         "ownerMemberId",
         "maxRounds",

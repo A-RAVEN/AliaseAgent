@@ -205,7 +205,14 @@ CREATE TABLE IF NOT EXISTS prompt_group_fragments (
   item_id TEXT NOT NULL,
   revision INTEGER NOT NULL,
   PRIMARY KEY (session_id, position)
-);")?;
+);
+CREATE TABLE IF NOT EXISTS external_direct_rooms (
+  session_id TEXT PRIMARY KEY REFERENCES sessions(id) ON DELETE CASCADE,
+  caller_id TEXT NOT NULL REFERENCES independent_callers(id),
+  participant_id TEXT NOT NULL UNIQUE REFERENCES external_participants(id) ON DELETE CASCADE,
+  created_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_external_direct_caller ON external_direct_rooms(caller_id);")?;
     crate::native::video_jobs::ensure_schema(&tx)?;
     tx.execute(
         "UPDATE gateway_attempts SET status='interrupted' WHERE status='pending'",

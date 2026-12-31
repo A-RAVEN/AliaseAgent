@@ -86,6 +86,7 @@ import { Avatar } from '../components/Avatar';
 import { ContextRing, MemberRing } from '../components/ContextRing';
 import { FolderPickerDialog } from '../components/FolderPickerDialog';
 import { MessageBubble } from '../components/MessageBubble';
+import { ImageThumbnail } from '../components/ImageThumbnail';
 import { PublicImageMessage } from '../components/GeneratedImage';
 import { RealContextView } from '../components/RealContextView';
 import { avatarSizes } from '../tokens';
@@ -121,6 +122,16 @@ function restoreTimelineAnchor(scroller: HTMLElement, anchor: TimelineAnchor | n
 /** 没传成员头像时的兜底：身份图案（种子 = 成员 id，不阻断渲染）。 */
 function fallbackAvatar(seed: string): AvatarData {
   return { dataUrl: null, source: 'identicon', seed };
+}
+
+function isImageAttachmentPath(path: string): boolean {
+  return /\.(png|jpe?g|gif|webp|bmp|svg)$/i.test(path);
+}
+
+function attachmentBasename(path: string): string {
+  const parts = path.split(/[\\/]/);
+  const base = parts[parts.length - 1] || path;
+  return base.replace(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}_/i, '');
 }
 
 export const VIRTUAL_TIMELINE_THRESHOLD = 40;
@@ -205,6 +216,8 @@ export interface GroupViewProps {
   memberAvatars?: Record<string, AvatarData>;
   /** 用户头像（`profile.avatar_path`，没有则身份图案）。 */
   userAvatar?: AvatarData;
+  /** 用户上传附件路径 → data URL（供直聊房/群时间线图片缩略图）。 */
+  attachments?: Record<string, string | null>;
 }
 
 export function GroupView({
@@ -250,6 +263,7 @@ export function GroupView({
   onError,
   memberAvatars = {},
   userAvatar = fallbackAvatar(''),
+  attachments = {},
 }: GroupViewProps) {
   const navigation = usePhonePages();
   const navigationRef = useRef(navigation);
@@ -509,6 +523,13 @@ export function GroupView({
     } else if (previous) setNewTimelineRows(true);
   }, [timelineTail]);
 
+  const directExternal = group.directExternal === true;
+  const directParticipant =
+    group.directParticipant ??
+    group.externalParticipants?.find((participant) => participant.sourceKind === 'independent') ??
+    null;
+  const directRevoked = directExternal && (!directParticipant || directParticipant.revokedAt !== null);
+  const directOnline = directExternal && !directRevoked && directParticipant?.online === true;
   const activeMembers = members.filter((member) => member.removedAt === null);
   const keepMembers = activeMembers.filter(gatewayMember);
   const externalOwner = group.externalParticipants?.find(p => p.id === group.ownerMemberId && p.revokedAt === null);
@@ -1398,9 +1419,42 @@ export function GroupView({
           {item.presentation?.reason==='unverified' && !item.presentation.pending && <div className="text-xs text-muted">尚未确认这条发言对应的交付，已保留原文。</div>}
           {item.videoIds?.map(id=><VideoPlayer key={id} client={client} id={id} onAttach={onAttachVideo}/>)}
           <AudioReply client={client} groupId={group.id}>
-          {isUser
-            ? <ChatMarkdown preserveLineBreaks text={item.content} scope={{seq: item.seq ?? undefined}} />
-            : display.mode==='brief' && item.presentation?.delivery?.length && item.seq!=null &&
+          {isUser ? (
+            <>
+              {item.content && <ChatMarkdown preserveLineBreaks text={item.content} scope={{seq: item.seq ?? undefined}} />}
+              {item.attachments && item.attachments.length > 0 && (
+                <div className="mt-2 flex flex-wrap gap-2" data-testid="group-user-attachments">
+                  {item.attachments.map((path) => {
+                    const name = attachmentBasename(path);
+                    const dataUrl = attachments[path];
+                    if (isImageAttachmentPath(path) && typeof dataUrl === 'string') {
+                      return (
+                        <ImageThumbnail
+                          key={path}
+                          testId="group-attachment-thumbnail"
+                          url={dataUrl}
+                          alt={`附件 ${name}`}
+                          imageTitle={name}
+                          imageClassName="h-16 w-16 rounded-card object-cover"
+                        />
+                      );
+                    }
+                    return (
+                      <span
+                        key={path}
+                        data-testid="group-attachment-chip"
+                        title={name}
+                        className="inline-flex max-w-full items-center gap-1 rounded-card border border-line bg-surface px-2 py-1 text-xs text-fg"
+                      >
+                        <span aria-hidden="true">📎</span>
+                        <span className="truncate">{name}</span>
+                      </span>
+                    );
+                  })}
+                </div>
+              )}
+            </>
+          ) : display.mode==='brief' && item.presentation?.delivery?.length && item.seq!=null &&
               !item.presentation.partial && !item.attachmentIds?.length && !item.videoIds?.length ?
               <BriefAnswer client={client} key={JSON.stringify([group.id,item.seq,item.presentation.delivery])}
                 seq={item.seq} groupId={group.id} send={item.presentation.clientSendId}
@@ -1444,6 +1498,22 @@ export function GroupView({
         </div>
       )}
 
+      {directRevoked && (
+        <p
+          data-testid="direct-revoked-banner"
+          className="border-b border-warn/40 bg-surface-2 px-4 py-2 text-xs text-warn"
+        >
+          该外部调用者已被撤销，直聊房保留历史记录（只读）。
+        </p>
+      )}
+      {directExternal && !directRevoked && !directOnline && (
+        <p
+          data-testid="direct-offline-hint"
+          className="border-b border-line px-4 py-1 text-xs text-muted"
+        >
+          当前离线，发送的消息会在对方重新上线后自动送达。
+        </p>
+      )}
       {group.createdByCallerName && (
         <p
           data-testid="group-caller-origin"
@@ -1477,7 +1547,10 @@ export function GroupView({
         {/* 第一行：临时运行提示不挤走群标题或操作 */}
         <div className="flex min-h-8 items-center justify-between gap-2 max-sm:grid max-sm:grid-cols-group-header max-sm:grid-rows-group-header">
           <div className="min-w-0 flex-1">
-            <h1 className="truncate text-xl font-semibold">{phone ? (
+            <div className="flex min-w-0 items-center gap-2">
+            <h1 className="truncate text-xl font-semibold">{directExternal ? (
+              <span>{group.title}</span>
+            ) : phone ? (
               tab === 'chat' && !membersOpen
                 ? <button type="button" ref={membersToggleRef} data-testid="phone-group-details"
                     className="max-w-full truncate" onClick={openDetails}>{group.title} <span className="text-xs text-muted">· {activeMembers.length} 人 ›</span></button>
@@ -1488,6 +1561,20 @@ export function GroupView({
                 membersPanelRef.current.querySelector('button')?.focus();
               } else setMembersOpen(true);
             }}>{group.title} ›</button>}</h1>
+            {directExternal && (
+              <span
+                data-testid="direct-presence-badge"
+                data-online={directOnline ? 'true' : 'false'}
+                className="inline-flex shrink-0 items-center gap-1 rounded-card border border-line bg-surface px-2 py-1 text-xs text-muted"
+              >
+                <span
+                  aria-hidden="true"
+                  className={`inline-block h-2 w-2 rounded-full ${directOnline ? 'bg-ok' : 'bg-muted'}`}
+                />
+                {directRevoked ? '已撤销' : directOnline ? '在线' : '离线'}
+              </span>
+            )}
+            </div>
           </div>
           <div className="flex min-w-0 max-w-group-actions items-center gap-2 max-sm:contents">
             {chainRunning && (
@@ -1510,7 +1597,7 @@ export function GroupView({
             </span>}
             {/* R.7：「成员」按钮只在群聊标签渲染/可用（成员视图里抽屉没有意义，
                 `aria-expanded` 也只会说谎）。 */}
-            {!phone && tab === 'chat' && (
+            {!directExternal && !phone && tab === 'chat' && (
               <button
                 type="button"
                 ref={membersToggleRef}
@@ -1526,8 +1613,8 @@ export function GroupView({
             </div>
           </div>
         </div>
-        {/* 第二行：标签 + 组设置 */}
-        <div className="group-view-controls mt-2 flex flex-wrap items-center justify-between gap-2">
+        {/* 第二行：标签 + 组设置（直聊房无内部成员与群主，不展示成员视图标签与群主文案） */}
+        {!directExternal && <div className="group-view-controls mt-2 flex flex-wrap items-center justify-between gap-2">
           <div role="tablist" aria-label="群聊视图" className="group-view-tabs flex items-center gap-1">
             <button
               type="button"
@@ -1586,12 +1673,12 @@ export function GroupView({
               </span>
             )}
           </div>
-        </div>
+        </div>}
       </header>
-      {sessions && onNavigate && <GroupLinks editorRequest={editorRequest} key={group.id} {...{sessions, remote, onNavigate, group, client, templates, onError, onReload}} />}
+      {!directExternal && sessions && onNavigate && <GroupLinks editorRequest={editorRequest} key={group.id} {...{sessions, remote, onNavigate, group, client, templates, onError, onReload}} />}
 
       {tab !== 'chat' && notices}
-      {!owner && <p role="status" className="border-b border-warn/40 px-4 py-2 text-sm text-warn">
+      {!directExternal && !owner && <p role="status" className="border-b border-warn/40 px-4 py-2 text-sm text-warn">
         {activeMembers.length ? '请在群设置中指定群主后再发送。' : '请添加第一位成员作为群主。'}
       </p>}
 
@@ -1652,7 +1739,13 @@ export function GroupView({
               </button>}
             </div>
             {publicRows.length === 0 &&
-              (activeMembers.length === 0 ? (
+              (directExternal ? (
+                <p className="text-sm text-muted" data-testid="direct-timeline-empty">
+                  {directRevoked
+                    ? '该外部调用者已被撤销，当前没有历史消息。'
+                    : `直接发消息或文件给 ${directParticipant?.name ?? '外部 Agent'}，无需群内成员中转。`}
+                </p>
+              ) : activeMembers.length === 0 ? (
                 <div
                   data-testid="group-empty-members"
                   className="rounded-card border border-dashed border-line bg-surface px-4 py-4 text-sm text-muted"
@@ -1798,7 +1891,8 @@ export function GroupView({
           />
         </section>
 
-        {/* 成员名单（右置；< xl 时同一份 DOM 变成右侧抽屉） */}
+        {/* 成员名单（右置；< xl 时同一份 DOM 变成右侧抽屉；直聊房零内部成员不展示右栏） */}
+        {!directExternal && (<>
         {membersOpen && !phone && (
           <div
             data-testid="group-members-backdrop"
@@ -2143,6 +2237,7 @@ export function GroupView({
               {notices}
             </div>}
         </aside>
+        </>) }
       </div>
 
       {/* 成员视图标签：选择器 + 私有过程 + 真实上下文 + 占用环（单列滚动）。 */}

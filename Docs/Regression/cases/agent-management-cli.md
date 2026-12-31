@@ -600,14 +600,14 @@
 
 ### S-da0f9211a02b49c3.aa905564a0451877 纯 CLI 持续监听与单次等待均按约定输出结构化 JSON
 
-**纯 CLI 提供 `participant listen` 实时监听与 `caller.direct.open` 直聊房管理能力** · add-external-agent-presence-and-direct-chat (ADDED)
+**纯 CLI 提供 `participant listen` 实时监听与 `caller.direct.open` 直聊房管理能力** · 主规格
 
 - **WHEN** 外部 Agent 运行 `aliasagent participant listen` 或 `aliasagent participant listen --once --wait-ms 5000`
 - **THEN** 持续模式在连接建立后保持在线并将到达的事件批次以单行 JSON（NDJSON）即时输出至 stdout；单次等待模式在收到首个事件批次或超时后输出单个 JSON 对象并以退出码 `0` 结束
 
 ### S-0d86d6316f99216f.40b73bd351a5451f 离线帮助与外部 Agent 提示词包含直聊与监听入口
 
-**纯 CLI 提供 `participant listen` 实时监听与 `caller.direct.open` 直聊房管理能力** · add-external-agent-presence-and-direct-chat (ADDED)
+**纯 CLI 提供 `participant listen` 实时监听与 `caller.direct.open` 直聊房管理能力** · 主规格
 
 - **WHEN** 离线执行 `aliasagent --help`、`aliasagent guide external-agent` 或查询 `caller.direct.open` 帮助
 - **THEN** 输出均包含 `participant listen` 与 `caller.direct.open` 的纯 CLI 用法，且不提及已移除的 `mcp-server`

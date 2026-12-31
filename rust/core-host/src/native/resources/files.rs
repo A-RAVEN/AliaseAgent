@@ -368,7 +368,7 @@ fn tool_image(core: &Core, p: &Value) -> Result<PathBuf, RpcError> {
     }
     Err(deny())
 }
-pub(super) fn handle(core: &Core, device: Option<&str>, method: &str, p: &Value) -> RpcResult {
+pub(crate) fn handle(core: &Core, device: Option<&str>, method: &str, p: &Value) -> RpcResult {
     let dir = core.root.join("attachments");
     match method {
         "reference.preview" => preview::read(core, p),
@@ -377,6 +377,7 @@ pub(super) fn handle(core: &Core, device: Option<&str>, method: &str, p: &Value)
             Ok(json!({"mediaType":info["mediaType"],"base64":STANDARD.encode(data)}))
         }
         "attachment.upload" => {
+            let allow_any = p.get("allowAnyFile").and_then(Value::as_bool).unwrap_or(false);
             let name = field(p, "filename")?
                 .rsplit(['\\', '/'])
                 .next()
@@ -394,8 +395,28 @@ pub(super) fn handle(core: &Core, device: Option<&str>, method: &str, p: &Value)
                 .collect();
             let data = STANDARD
                 .decode(field(p, "base64")?)
-                .map_err(|_| RpcError::invalid("无效图片编码"))?;
-            let mut info = probe(&data)?;
+                .map_err(|_| RpcError::invalid(if allow_any { "无效附件编码" } else { "无效图片编码" }))?;
+            let mut info = if allow_any {
+                if data.is_empty() || data.len() > MAX_IMAGE {
+                    return Err(RpcError::invalid("附件为空或超过 32 MB 上限"));
+                }
+                match probe(&data) {
+                    Ok(mut img) => {
+                        img["kind"] = json!("image");
+                        img["name"] = json!(safe);
+                        img["size"] = json!(data.len());
+                        img
+                    }
+                    Err(_) => json!({
+                        "kind": "file",
+                        "mediaType": guess_mime_from_name(&safe),
+                        "name": safe,
+                        "size": data.len(),
+                    }),
+                }
+            } else {
+                probe(&data)?
+            };
             fs::create_dir_all(&dir)?;
             if !within(&core.root, &dir) {
                 return Err(RpcError::invalid("无效附件目录"));
@@ -431,4 +452,41 @@ pub(super) fn handle(core: &Core, device: Option<&str>, method: &str, p: &Value)
         }
         _ => Err(RpcError::new(-32601, "Method not found")),
     }
+}
+
+pub(crate) fn guess_mime_from_name(name: &str) -> &'static str {
+    let ext = Path::new(name)
+        .extension()
+        .and_then(|e| e.to_str())
+        .unwrap_or("")
+        .to_ascii_lowercase();
+    match ext.as_str() {
+        "png" => "image/png",
+        "jpg" | "jpeg" => "image/jpeg",
+        "gif" => "image/gif",
+        "webp" => "image/webp",
+        "svg" => "image/svg+xml",
+        "pdf" => "application/pdf",
+        "json" => "application/json",
+        "md" | "markdown" => "text/markdown",
+        "txt" | "log" => "text/plain",
+        "csv" => "text/csv",
+        "html" | "htm" => "text/html",
+        "xml" => "application/xml",
+        "zip" => "application/zip",
+        _ => "application/octet-stream",
+    }
+}
+
+pub(crate) fn validate_direct_attachment(core: &Core, raw: &str) -> Result<(), RpcError> {
+    let dir = core.root.join("attachments");
+    let path = PathBuf::from(raw);
+    if !local_name(raw) || !path.starts_with(&dir) || !within(&dir, &path) {
+        return Err(RpcError::invalid("附件路径超出允许的附件目录"));
+    }
+    let meta = fs::metadata(&path).map_err(|_| RpcError::invalid("附件文件不存在或无法读取"))?;
+    if !meta.is_file() || meta.len() as usize > MAX_IMAGE {
+        return Err(RpcError::invalid("附件不是有效文件或超出大小限制"));
+    }
+    Ok(())
 }

@@ -9,6 +9,45 @@ fn group(c: &Connection, id: &str) -> RpcResult {
     }
     Ok(row)
 }
+pub(crate) fn is_direct_external(c: &Connection, id: &str) -> Result<bool, RpcError> {
+    Ok(c.query_row(
+        "SELECT EXISTS(SELECT 1 FROM external_direct_rooms WHERE session_id=?1)",
+        [id],
+        |r| r.get(0),
+    )?)
+}
+
+pub(crate) fn direct_external_info(
+    c: &Connection,
+    id: &str,
+) -> Result<Option<(String, String, String, Option<i64>)>, RpcError> {
+    Ok(c.query_row(
+        "SELECT r.caller_id, r.participant_id, e.name, e.revoked
+         FROM external_direct_rooms r
+         JOIN external_participants e ON e.id = r.participant_id
+         WHERE r.session_id = ?1",
+        [id],
+        |r| {
+            Ok((
+                r.get::<_, String>(0)?,
+                r.get::<_, String>(1)?,
+                r.get::<_, String>(2)?,
+                r.get::<_, Option<i64>>(3)?,
+            ))
+        },
+    )
+    .optional()?)
+}
+
+pub(crate) fn reject_direct_external(c: &Connection, id: &str) -> Result<(), RpcError> {
+    if is_direct_external(c, id)? {
+        return Err(invalid(
+            "direct_room_fixed_participants: 外部直聊房参与者固定，不支持此操作",
+        ));
+    }
+    Ok(())
+}
+
 pub(crate) fn owner(c: &Connection, id: &str) -> Result<Option<String>, RpcError> {
     Ok(c.query_row("SELECT owner_member_id FROM sessions s WHERE s.id=?1 AND s.kind='group' AND
  (EXISTS(SELECT 1 FROM group_members m WHERE m.group_session_id=s.id AND m.id=s.owner_member_id AND m.removed_at IS NULL)
@@ -49,8 +88,23 @@ pub(super) fn decorate(c: &Connection, g: &mut Value) -> Result<(), RpcError> {
     for d in g["delegations"].as_array_mut().unwrap() {
         if d["sourceGroupId"]=="@caller"{d["sourceGroupId"]=Value::Null;d["sourceKind"]=json!("independent");}
     }
+    let direct = direct_external_info(c, field(g, "id"))?;
     g["externalParticipants"] = Value::Array(participants);
-    g["ownerKind"] = json!(if external { "external" } else { "internal" });
+    if let Some((caller_id, participant_id, name, revoked_at)) = direct {
+        g["directExternal"] = json!(true);
+        g["ownerRequired"] = json!(false);
+        g["ownerKind"] = json!("none");
+        g["directParticipant"] = json!({
+            "id": participant_id,
+            "name": name,
+            "callerId": caller_id,
+            "revokedAt": revoked_at,
+            "avatarSeed": crate::native::rpc::scope_seed(&caller_id),
+        });
+    } else {
+        g["directExternal"] = json!(false);
+        g["ownerKind"] = json!(if external { "external" } else { "internal" });
+    }
     // Archive state and the immutable creator travel with every row, so the
     // list and single-session views never disagree.
     let id = field(g, "id");
@@ -299,6 +353,7 @@ pub(crate) fn create(c: &Connection, cfg: &Value, p: &Value) -> RpcResult {
     let member = text(p, "sourceMemberId")?;
     let client = text(p, "clientRequestId")?;
     group(c, src)?;
+    reject_direct_external(c, src)?;
     // An archived parent may not grow new children.
     require_active(c, src)?;
     let mut payload = p.clone();
@@ -415,6 +470,7 @@ pub(crate) fn create(c: &Connection, cfg: &Value, p: &Value) -> RpcResult {
 fn change(c: &Connection, method: &str, p: &Value) -> RpcResult {
     let id = text(p, "groupId")?;
     let g = group(c, id)?;
+    reject_direct_external(c, id)?;
     match method {
         "group.parent.set" => {
             if p.get("expectedParentGroupId") != Some(&g["parentGroupId"]) {
@@ -426,6 +482,7 @@ fn change(c: &Connection, method: &str, p: &Value) -> RpcResult {
             let parent = optional(p, "parentGroupId")?;
             if let Some(a) = parent {
                 group(c, a)?;
+                reject_direct_external(c, a)?;
                 // An archived group may not receive new children.
                 require_active(c, a)?;
                 if c.query_row(

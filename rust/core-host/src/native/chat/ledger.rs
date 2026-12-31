@@ -34,7 +34,8 @@ pub(super) fn replay(core: &Core, sid: &str, r: &Receipt) -> Result<Option<Value
     }
     let receipt = status(&conn, sid, &r.client)?;
     let mut response = if r.kind == "group" {
-        json!({"groupId":sid,"sessionId":sid,"status":"started","triggerSeq":receipt["userSeq"]})
+        let status = receipt["result"]["status"].as_str().unwrap_or("started");
+        json!({"groupId":sid,"sessionId":sid,"status":status,"triggerSeq":receipt["userSeq"]})
     } else if receipt["result"].is_object() {
         receipt["result"].clone()
     } else {
@@ -91,6 +92,7 @@ pub(super) enum Target<'a> {
     Single(&'a str),
     External(Option<&'a Turn>, &'a Value),
     Group,
+    DirectExternal,
     Videos(&'a [String], &'a str),
 }
 pub(super) fn accept(
@@ -104,7 +106,7 @@ pub(super) fn accept(
 ) -> Result<Option<i64>, RpcError> {
     let group = !matches!(target, Target::Single(_));
     let mut prepared_blocks = Vec::with_capacity(paths.len());
-    if text.is_some() {
+    if text.is_some() && !matches!(target, Target::DirectExternal) {
         for path in paths {
             prepared_blocks.push((path.as_str(), model::projection::attachment_block(core, path)?));
         }
@@ -131,7 +133,7 @@ pub(super) fn accept(
         // A single turn is keyed by the same user ID in live updates and history.
         let id = match target {
             Target::Single(id) => id.to_owned(),
-            Target::Group | Target::Videos(..) | Target::External(..) => new_id(),
+            Target::Group | Target::DirectExternal | Target::Videos(..) | Target::External(..) => new_id(),
         };
         let now = now_ms();
         let mut links: Vec<_> = paths.iter().map(|p| json!({"path":p})).collect();

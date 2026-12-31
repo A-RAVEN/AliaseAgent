@@ -229,6 +229,12 @@
 
 > **状态**：**已完成全部实现、全仓 Rust 6-crate `-D warnings` 0 警告单测（CLI 38/38、Core 642/642、音频/音乐 14/14）、唯一开发版真实路径/双实窗截图验收与独立后审（`b41de19c` `VERDICT: PASS`）并归档**（[2026-12-31-add-code-symbol-lookup-and-dev-group-resume](../openspec/changes/archive/2026-12-31-add-code-symbol-lookup-and-dev-group-resume/execution.md)，前审 `86f59d2e`）。唯一开发版原群 `阶段S·符号定位与续跑实测`（`cd179266-bb1f-43fb-89f1-556a4e8233f2`）实证真实 `deepseek/deepseek-flash` 同轮并行调用 `find_symbol` 查 `resolve_output` 定义（`model.rs:228`）与 `symbols.rs` 单文件大纲（`seq=10196..10197`），以及 `dev-group resume` 空闲幂等零写入、`--dry-run` 零写入与真实续跑交付（`requestId=f8e78541`，`seq=10200`），双实窗截图 `stage-s-find-symbol-accept.png` / `stage-s-resume-accept.png`，`desktop.alert = 0`，端口 `16706` 释放。
 
+### 阶段 S 增量 · 已完成、独立后审 PASS 并归档（2026-12-31）：修复 Issue #1（未结单工单退出码 `7`、外部预设沙箱提示与 Windows Job Object 脱管）与外部 Agent 实时在线态 + 零内部成员 1 对 1 直聊房
+
+> **状态**：**两项 OpenSpec change 均已完成实施、通过独立前审与独立后审（`VERDICT: PASS` × 2）、全量离线单测与唯一开发版实路径/实窗截图验收并归档**。
+> - **Issue #1 修复（[2026-12-31-fix-dev-group-open-work-and-job-breakaway](../openspec/changes/archive/2026-12-31-fix-dev-group-open-work-and-job-breakaway/execution.md)，前审 `9d68b83a` PASS，后审 `0dd8737a` PASS，提交 `14b98f7`）**：`dev-group delegate-wait`/`wait`/`resume`（含跨轮 `group.work.list` 复核）在存在未结单工单时返回退出码 `7` 与 `incompleteWorks: true` / `unfinishedWorks`；`dev-group open` 保留真实 `omittedTools` 并对外部执行器补充只读沙箱工具桥修复 `hint`；Windows `--auto-start-background` 优先 `CREATE_BREAKAWAY_FROM_JOB` 并在 `ERROR_ACCESS_DENIED` 时自动回退提示；已通过 Rust 全仓单测（CLI 41/41、Core 642/642）与唯一开发版真实 Job Object 脱管/未结单退出码 `7` 实测。
+> - **外部 Agent 实时在线态与零成员 1 对 1 直聊房（[2026-12-31-add-external-agent-presence-and-direct-chat](../openspec/changes/archive/2026-12-31-add-external-agent-presence-and-direct-chat/execution.md)，前审 `920ac879` PASS，后审 `f09fdd62` PASS）**：新增 `external_direct_rooms` 增量表、`bridge.rs` 15s Ping/Pong 保活、内存引用计数 `CallerPresence`、`participant listen`（流式 NDJSON + `--once`/`--wait-ms`、零 stdin、`notify_waiters()` 多连接广播唤醒）、`caller.direct.open` 幂等建房与固定边界守卫、直聊房文本/图片/通用文件零模型直传与 `participant read` 附件隔离、普通群仅 `@外部Agent` 短路唤醒与混合 `@` 双生效、桌面壳 `external_message` 无正文气泡，以及 Web 侧栏/顶栏实时绿灰在线点、一键直聊入口与 `@外部` 候选弹层；通过全量 Rust（CLI 42/42、Core 648/648，`-D warnings`）、Shell（224/224）、Web（75 文件 / 897 用例、`tokens.test.ts` 0 违规）及唯一开发版实路径验收 A/B 与三张实窗只读截图（`direct-chat-online-accept.png` / `direct-chat-reply-accept.png` / `direct-chat-offline-accept.png`，`gatewayAttempts` 增量 0、`desktop.alert = 0`）。
+
 ### 候选方向 · 免 PAT 浏览器一键授权与本地外部服务连接器（未立项，2026-12-31 用户拍板记入 RoadMap）
 
 > **状态**：**候选方向（未立项，不阻塞当前 Issue #1 修复与外部 Agent 零成员直聊房）**。

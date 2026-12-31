@@ -24,7 +24,7 @@ export interface TrackedSend {
   error?: string;
   reasonCode?: string;
   retryConfirmed?: true;
-  pendingUploads?: { filename: string; base64: string }[];
+  pendingUploads?: { filename: string; base64: string; allowAnyFile?: boolean }[];
   updatedAt?: number;
 }
 

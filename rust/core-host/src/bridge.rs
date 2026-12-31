@@ -294,7 +294,22 @@ impl Bridge {
                 permit.release = None;
             }
             let (mut writer, mut reader) = socket.split();
+            let missed_pongs = Arc::new(std::sync::atomic::AtomicU8::new(0));
+            let missed_for_write = missed_pongs.clone();
+            let missed_for_read = missed_pongs.clone();
+            let ping_every = participant_ping_interval();
             let write = async {
+                let mut ping_tick = if participant {
+                    let mut iv = tokio::time::interval(ping_every);
+                    iv.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+                    Some(iv)
+                } else {
+                    None
+                };
+                if let Some(iv) = &mut ping_tick {
+                    // Consume the immediate first tick so the first Ping fires after one full interval.
+                    iv.tick().await;
+                }
                 loop {
                     let terminal = closed.borrow_and_update().clone();
                     if let Some(Terminal::Drop(frame)) = terminal {
@@ -305,10 +320,48 @@ impl Bridge {
                         .await;
                         break;
                     }
-                    let next = tokio::select! {
-                        biased;
-                        Ok(()) = closed.changed() => continue,
-                        next = rx.recv() => next,
+                    enum WriteEvent {
+                        ClosedChanged,
+                        Message(Option<ToClient>),
+                        Ping,
+                    }
+                    let ev = if let Some(iv) = &mut ping_tick {
+                        tokio::select! {
+                            biased;
+                            Ok(()) = closed.changed() => WriteEvent::ClosedChanged,
+                            next = rx.recv() => WriteEvent::Message(next),
+                            _ = iv.tick() => WriteEvent::Ping,
+                        }
+                    } else {
+                        tokio::select! {
+                            biased;
+                            Ok(()) = closed.changed() => WriteEvent::ClosedChanged,
+                            next = rx.recv() => WriteEvent::Message(next),
+                        }
+                    };
+                    let next = match ev {
+                        WriteEvent::ClosedChanged => continue,
+                        WriteEvent::Ping => {
+                            if missed_for_write.fetch_add(1, std::sync::atomic::Ordering::Relaxed) >= 2 {
+                                let _ = progressing(
+                                    || connection.written(),
+                                    writer.send(Message::Close(Some(close(1001, "ping timeout")))),
+                                )
+                                .await;
+                                break;
+                            }
+                            if progressing(
+                                || connection.written(),
+                                writer.send(Message::Ping(Vec::new().into())),
+                            )
+                            .await
+                            .is_err()
+                            {
+                                break;
+                            }
+                            continue;
+                        }
+                        WriteEvent::Message(next) => next,
                     };
                     let Some(next) = next else {
                         if let Some(Terminal::Drain(frame)) = terminal {
@@ -361,7 +414,11 @@ impl Bridge {
                             text: text.to_string(),
                         },
                         Message::Binary(_) => HostFrame::Binary { id },
-                        Message::Ping(_) | Message::Pong(_) => continue,
+                        Message::Pong(_) => {
+                            missed_for_read.store(0, std::sync::atomic::Ordering::Relaxed);
+                            continue;
+                        }
+                        Message::Ping(_) => continue,
                         _ => break,
                     };
                     if self.forward(frame).await.is_err() {
@@ -402,6 +459,23 @@ impl Drop for MobilePermit {
             });
         }
     }
+}
+
+const DEFAULT_PARTICIPANT_PING_MS: u64 = 15_000;
+static PARTICIPANT_PING_MS: std::sync::atomic::AtomicU64 =
+    std::sync::atomic::AtomicU64::new(DEFAULT_PARTICIPANT_PING_MS);
+
+fn participant_ping_interval() -> Duration {
+    Duration::from_millis(
+        PARTICIPANT_PING_MS
+            .load(std::sync::atomic::Ordering::Relaxed)
+            .max(10),
+    )
+}
+
+#[cfg(test)]
+pub(crate) fn set_participant_ping_ms_for_test(ms: u64) -> u64 {
+    PARTICIPANT_PING_MS.swap(ms, std::sync::atomic::Ordering::Relaxed)
 }
 
 fn close(code: u16, reason: &'static str) -> CloseFrame {
@@ -705,5 +779,73 @@ mod tests {
                 .await
                 .is_err()
         );
+    }
+
+    #[tokio::test]
+    async fn participant_ping_timeout_closes_unresponsive_socket() {
+        use axum::{Router, extract::ws::WebSocketUpgrade, routing::get};
+        use tokio::net::TcpListener;
+        let prev = set_participant_ping_ms_for_test(25);
+        struct ResetPing(u64);
+        impl Drop for ResetPing {
+            fn drop(&mut self) {
+                set_participant_ping_ms_for_test(self.0);
+            }
+        }
+        let _reset = ResetPing(prev);
+
+        let (bridge, mut to_worker, _failed) = Bridge::new();
+        let b = bridge.clone();
+        let app = Router::new().route(
+            "/ws",
+            get(move |ws: WebSocketUpgrade| {
+                let b = b.clone();
+                async move {
+                    ws.on_upgrade(move |socket| async move {
+                        b.serve_socket(
+                            socket,
+                            ConnectionInfo::default(),
+                            false,
+                            true,
+                            false,
+                            99,
+                            None,
+                        )
+                        .await;
+                    })
+                }
+            }),
+        );
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let server = tokio::spawn(async move {
+            let _ = axum::serve(listener, app).await;
+        });
+
+        // Connect as a WebSocket client, then drop nothing and NEVER read frames so Ping is unanswered.
+        let (ws_client, _) = tokio_tungstenite::connect_async(format!("ws://{addr}/ws"))
+            .await
+            .unwrap();
+        let _keep_unresponsive = ws_client;
+
+        let open = tokio::time::timeout(Duration::from_secs(2), to_worker.recv())
+            .await
+            .expect("open frame")
+            .unwrap();
+        let conn_id = match open.frame {
+            HostFrame::Open {
+                id,
+                participant: true,
+                ..
+            } => id,
+            _ => panic!("expected participant open frame"),
+        };
+
+        let close_frame = tokio::time::timeout(Duration::from_secs(2), to_worker.recv())
+            .await
+            .expect("dead participant socket should close after missed pongs")
+            .unwrap();
+        assert!(matches!(close_frame.frame, HostFrame::Close { id } if id == conn_id));
+        server.abort();
     }
 }

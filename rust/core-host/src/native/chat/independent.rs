@@ -644,9 +644,85 @@ pub(in crate::native) fn admin(core: &Core, method: &str, p: &Value) -> RpcResul
                 let id = row["callerId"].as_str().unwrap_or_default().to_owned();
                 row["policy"] = policy(&tx, &id)?;
                 row["activeOwnedGroups"] = json!(active_owned(&tx, &id)?);
+                row["online"] = json!(core.is_caller_online(&id));
+                let direct_gid: Option<String> = tx
+                    .query_row(
+                        "SELECT r.session_id
+                         FROM external_direct_rooms r
+                         JOIN external_participants e ON e.id = r.participant_id
+                         LEFT JOIN session_archives a ON a.session_id = r.session_id
+                         WHERE r.caller_id = ?1 AND e.revoked IS NULL AND a.session_id IS NULL
+                         ORDER BY r.created_at DESC LIMIT 1",
+                        [&id],
+                        |r| r.get(0),
+                    )
+                    .optional()?;
+                row["directGroupId"] = json!(direct_gid);
                 callers.push(row);
             }
             return Ok(json!({"callers":callers}));
+        }
+        "caller.direct.open" => {
+            only(p, "callerId title")?;
+            let id = required(p, "callerId")?;
+            let caller_name = caller(&tx, id)?;
+            let existing: Option<(String, String)> = tx
+                .query_row(
+                    "SELECT r.session_id, r.participant_id
+                     FROM external_direct_rooms r
+                     JOIN external_participants e ON e.id = r.participant_id
+                     LEFT JOIN session_archives a ON a.session_id = r.session_id
+                     WHERE r.caller_id = ?1 AND e.revoked IS NULL AND a.session_id IS NULL
+                     ORDER BY r.created_at DESC LIMIT 1",
+                    [id],
+                    |r| Ok((r.get(0)?, r.get(1)?)),
+                )
+                .optional()?;
+            let (gid, pid, created) = if let Some((gid, pid)) = existing {
+                (gid, pid, false)
+            } else {
+                let title = opt(p, "title")?
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .unwrap_or(&caller_name);
+                if title.chars().any(char::is_control) {
+                    return Err(invalid("直聊房标题不能包含控制字符"));
+                }
+                let gid = new_id();
+                let pid = new_id();
+                let now = now_ms();
+                tx.execute(
+                    "INSERT INTO sessions(id,title,auto_title,agent_type,created_at,updated_at,kind,reactions_enabled,parallel_enabled,owner_member_id)
+                     VALUES(?1,?2,0,'general',?3,?3,'group',0,0,NULL)",
+                    params![gid, title, now],
+                )?;
+                tx.execute(
+                    "INSERT INTO external_participants(id,target,source,member,name,can_read,can_send,can_delegate,after_seq)
+                     VALUES(?1,?2,'@caller',?3,?4,1,1,0,0)",
+                    params![pid, gid, id, caller_name],
+                )?;
+                tx.execute(
+                    "INSERT INTO external_direct_rooms(session_id,caller_id,participant_id,created_at)
+                     VALUES(?1,?2,?3,?4)",
+                    params![gid, id, pid, now],
+                )?;
+                (gid, pid, true)
+            };
+            let cfg = store::load_config(core)?;
+            let group_row = store::group_view(&tx, &cfg, &gid)?;
+            let out = json!({
+                "groupId": gid,
+                "participantId": pid,
+                "callerId": id,
+                "created": created,
+                "group": group_row,
+            });
+            tx.commit()?;
+            drop(c);
+            if created {
+                event(core, &gid, true, None, "session.list.changed", json!({}));
+            }
+            return Ok(out);
         }
         "caller.policy.set" => policy_set(&tx, &cfg, p)?,
         "caller.revoke" => {
@@ -659,21 +735,42 @@ pub(in crate::native) fn admin(core: &Core, method: &str, p: &Value) -> RpcResul
                 params![now, id],
             )?;
             let n=tx.execute("UPDATE external_participants SET revoked=? WHERE source='@caller' AND member=? AND revoked IS NULL",params![now,id])?;
-            json!({"revoked":true,"groups":n})
+            json!({"revoked":true,"groups":n,"callerId":id})
         }
         _ => return Err(invalid(DENIED)),
     };
     tx.commit()?;
     drop(c);
+    if method == "caller.revoke"
+        && let Some(revoked_id) = v["callerId"].as_str()
+    {
+        for peer_id in core.disconnect_caller_listeners(revoked_id) {
+            crate::native::rpc::close_peer(core, peer_id, 4003, "revoked");
+        }
+    }
     event(core,"",false,None,"session.list.changed",json!({"participantsChanged":true}));
     Ok(v)
 }
+struct PresenceGuard {
+    core: Core,
+    caller_id: String,
+    peer_id: u64,
+}
+impl Drop for PresenceGuard {
+    fn drop(&mut self) {
+        if self.core.unregister_caller_listener(&self.caller_id, self.peer_id) {
+            self.core.notify_caller_presence(&self.caller_id, false);
+        }
+    }
+}
+
 pub(in crate::native) async fn restricted(
     core: &Core,
     peer: u64,
+    req_id: &Value,
     method: &str,
     p: &Value,
-) -> RpcResult {
+) -> Result<Option<Value>, RpcError> {
     let (id, nonce) = {
         let mut peers = core.peers.lock().unwrap();
         let ch = peers
@@ -687,9 +784,9 @@ pub(in crate::native) async fn restricted(
             }
             ch.id = Some(id.to_owned());
             ch.challenge = Some(new_id());
-            return Ok(
+            return Ok(Some(
                 json!({"profile":core.profile,"rootTag":crate::caller_key::root_tag(&core.root),"challenge":ch.challenge}),
-            );
+            ));
         }
         if method != "participant.invoke" {
             return Err(invalid("调用者不能使用管理接口"));
@@ -710,15 +807,271 @@ pub(in crate::native) async fn restricted(
     ) {
         return Err(invalid(DENIED));
     }
-    invoke(core, &id, action, &p["input"]).await
+    if action == "listen" {
+        return listen(core, peer, req_id, &id, &p["input"]).await;
+    }
+    invoke(core, &id, action, &p["input"]).await.map(Some)
+}
+
+fn parse_caller_cursor(
+    c: &Connection,
+    caller_id: &str,
+    filter_pid: Option<&str>,
+    cursor: Option<&str>,
+) -> Result<i64, RpcError> {
+    let Some(cursor) = cursor else {
+        return Ok(0);
+    };
+    let caller_prefix = format!("caller:{caller_id}:");
+    if let Some(rest) = cursor.strip_prefix(&caller_prefix) {
+        let after = rest
+            .parse::<i64>()
+            .ok()
+            .filter(|n| *n >= 0)
+            .ok_or_else(|| invalid("游标格式无效"))?;
+        if after > 0
+            && !c.query_row(
+                "SELECT EXISTS(SELECT 1 FROM participation_events n
+                 JOIN external_participants e ON e.id = n.participant
+                 WHERE e.source='@caller' AND e.member=?1 AND n.seq=?2)",
+                params![caller_id, after],
+                |r| r.get::<_, bool>(0),
+            )?
+        {
+            return Err(invalid("事件游标已失效"));
+        }
+        return Ok(after);
+    }
+    if let Some(pid) = filter_pid
+        && let Some(rest) = cursor.strip_prefix(&format!("{pid}:"))
+    {
+        let after = rest
+            .parse::<i64>()
+            .ok()
+            .filter(|n| *n >= 0)
+            .ok_or_else(|| invalid("游标与当前参与身份不符"))?;
+        if after > 0
+            && !c.query_row(
+                "SELECT EXISTS(SELECT 1 FROM participation_events WHERE participant=?1 AND seq=?2)",
+                params![pid, after],
+                |r| r.get::<_, bool>(0),
+            )?
+        {
+            return Err(invalid("事件游标已失效"));
+        }
+        return Ok(after);
+    }
+    Err(invalid("游标与当前参与身份不符"))
+}
+
+fn query_caller_events(
+    c: &Connection,
+    caller_id: &str,
+    filter_pid: Option<&str>,
+    after: i64,
+) -> Result<(Vec<Value>, i64), RpcError> {
+    let mut q = c.prepare(
+        "SELECT n.seq, n.participant, e.target, s.title,
+                EXISTS(SELECT 1 FROM external_direct_rooms r WHERE r.session_id = e.target),
+                n.kind, n.ref, n.request, n.outcome
+         FROM participation_events n
+         JOIN external_participants e ON e.id = n.participant
+         JOIN sessions s ON s.id = e.target
+         LEFT JOIN session_archives a ON a.session_id = e.target
+         WHERE e.source = '@caller'
+           AND e.member = ?1
+           AND e.revoked IS NULL
+           AND a.session_id IS NULL
+           AND (?2 IS NULL OR e.id = ?2)
+           AND n.seq > ?3
+           AND ((n.kind = 'mention' AND e.can_read = 1 AND CAST(n.ref AS INTEGER) > e.after_seq)
+                OR (n.kind = 'result' AND e.can_send = 1))
+         ORDER BY n.seq
+         LIMIT 100",
+    )?;
+    let rows = q
+        .query_map(params![caller_id, filter_pid, after], |r| {
+            Ok(json!({
+                "eventId": r.get::<_, i64>(0)?,
+                "participantId": r.get::<_, String>(1)?,
+                "groupId": r.get::<_, String>(2)?,
+                "groupTitle": r.get::<_, String>(3)?,
+                "directExternal": r.get::<_, bool>(4)?,
+                "event": r.get::<_, String>(5)?,
+                "ref": r.get::<_, String>(6)?,
+                "requestId": r.get::<_, Option<String>>(7)?,
+                "status": r.get::<_, Option<String>>(8)?,
+            }))
+        })?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    let next = rows
+        .last()
+        .and_then(|m| m["eventId"].as_i64())
+        .unwrap_or(after);
+    Ok((rows, next))
+}
+
+async fn listen(
+    core: &Core,
+    peer: u64,
+    req_id: &Value,
+    caller_id: &str,
+    input: &Value,
+) -> Result<Option<Value>, RpcError> {
+    let p = if input.is_null() { json!({}) } else { input.clone() };
+    only(&p, "cursor group groupId maxWaitMs")?;
+    let max_wait_ms = match p.get("maxWaitMs") {
+        None | Some(Value::Null) => 0u64,
+        Some(v) => v
+            .as_u64()
+            .ok_or_else(|| invalid("maxWaitMs 必须是非负整数"))?,
+    };
+    let (filter_pid, mut after) = {
+        let c = db(core)?;
+        caller(&c, caller_id)?;
+        let mut resolved_gid = opt(&p, "groupId")?.map(str::to_owned);
+        if let Some(title) = opt(&p, "group")? {
+            if resolved_gid.is_some() {
+                return Err(invalid("请选择一个群"));
+            }
+            let opts: Vec<_> = groups(&c, caller_id)?
+                .into_iter()
+                .filter(|g| g["title"] == title)
+                .collect();
+            if opts.len() > 1 {
+                return Err(invalid(format!("有同名群，请按 groupId 选择 {}", json!(opts))));
+            }
+            resolved_gid = Some(
+                opts.first()
+                    .and_then(|g| g["groupId"].as_str())
+                    .ok_or_else(|| invalid(DENIED))?
+                    .to_owned(),
+            );
+        }
+        let filter_pid = if let Some(gid) = &resolved_gid {
+            let mut probe = json!({"groupId": gid});
+            let a = access(&c, caller_id, &probe, "read")
+                .or_else(|_| access(&c, caller_id, &probe, "delegate"))?;
+            probe["participantId"] = a["id"].clone();
+            Some(required(&a, "id")?.to_owned())
+        } else {
+            None
+        };
+        let after = parse_caller_cursor(&c, caller_id, filter_pid.as_deref(), opt(&p, "cursor")?)?;
+        (filter_pid, after)
+    };
+    let (cancel, waker, became_online) = core.register_caller_listener(caller_id, peer)?;
+    let _guard = PresenceGuard {
+        core: core.clone(),
+        caller_id: caller_id.to_owned(),
+        peer_id: peer,
+    };
+    if became_online {
+        core.notify_caller_presence(caller_id, true);
+    }
+    let format_cursor = |seq: i64| format!("caller:{caller_id}:{seq}");
+
+    if max_wait_ms > 0 {
+        let deadline = tokio::time::Instant::now() + std::time::Duration::from_millis(max_wait_ms);
+        loop {
+            let notified = waker.notified();
+            tokio::pin!(notified);
+            notified.as_mut().enable();
+            let (rows, next) = {
+                let c = db(core)?;
+                if caller(&c, caller_id).is_err() {
+                    return Err(invalid(DENIED));
+                }
+                query_caller_events(&c, caller_id, filter_pid.as_deref(), after)?
+            };
+            if !rows.is_empty() {
+                after = next;
+                return Ok(Some(json!({
+                    "events": rows,
+                    "cursor": format_cursor(after),
+                    "timedOut": false,
+                })));
+            }
+            if tokio::time::Instant::now() >= deadline {
+                return Ok(Some(json!({
+                    "events": [],
+                    "cursor": format_cursor(after),
+                    "timedOut": true,
+                })));
+            }
+            tokio::select! {
+                biased;
+                _ = cancel.notified() => return Err(invalid(DENIED)),
+                _ = &mut notified => {}
+                _ = tokio::time::sleep_until(deadline) => {
+                    return Ok(Some(json!({
+                        "events": [],
+                        "cursor": format_cursor(after),
+                        "timedOut": true,
+                    })));
+                }
+            }
+        }
+    }
+
+    // Persistent streaming mode: send initial JSON-RPC result first while holding PresenceGuard.
+    let initial = json!({
+        "jsonrpc": "2.0",
+        "id": req_id,
+        "result": {
+            "listening": true,
+            "callerId": caller_id,
+            "cursor": format_cursor(after),
+            "online": true,
+        }
+    })
+    .to_string();
+    core.reply(peer, req_id, &initial, true).await;
+
+    loop {
+        let notified = waker.notified();
+        tokio::pin!(notified);
+        notified.as_mut().enable();
+        let batch = {
+            let c = db(core)?;
+            if caller(&c, caller_id).is_err() {
+                break;
+            }
+            query_caller_events(&c, caller_id, filter_pid.as_deref(), after)?
+        };
+        if !batch.0.is_empty() {
+            after = batch.1;
+            let frame = json!({
+                "jsonrpc": "2.0",
+                "method": "participant.events",
+                "params": {
+                    "events": batch.0,
+                    "cursor": format_cursor(after),
+                }
+            })
+            .to_string();
+            if !core.peers.lock().unwrap().contains_key(&peer) {
+                break;
+            }
+            core.send_text(peer, &frame, true);
+            continue;
+        }
+        tokio::select! {
+            biased;
+            _ = cancel.notified() => break,
+            _ = &mut notified => {}
+        }
+    }
+    Ok(None)
 }
 fn groups(c: &Connection, id: &str) -> Result<Vec<Value>, RpcError> {
     let mut q=c.prepare("SELECT e.target,s.title,e.id,e.can_read,e.can_send,e.can_delegate,e.after_seq,
-        EXISTS(SELECT 1 FROM session_ownership o WHERE o.session_id=e.target AND o.created_by_caller_id=e.member)
+        EXISTS(SELECT 1 FROM session_ownership o WHERE o.session_id=e.target AND o.created_by_caller_id=e.member),
+        EXISTS(SELECT 1 FROM external_direct_rooms r WHERE r.session_id=e.target)
         FROM external_participants e JOIN sessions s ON s.id=e.target
         LEFT JOIN session_archives a ON a.session_id=e.target
         WHERE e.source='@caller' AND e.member=? AND e.revoked IS NULL AND a.session_id IS NULL ORDER BY e.rowid")?;
-    Ok(q.query_map([id],|r|Ok(json!({"groupId":r.get::<_,String>(0)?,"title":r.get::<_,String>(1)?,"participantId":r.get::<_,String>(2)?,"read":r.get::<_,bool>(3)?,"send":r.get::<_,bool>(4)?,"delegate":r.get::<_,bool>(5)?,"historyAfterSeq":r.get::<_,i64>(6)?,"createdBySelf":r.get::<_,bool>(7)?})))?.collect::<rusqlite::Result<_>>()?)
+    Ok(q.query_map([id],|r|Ok(json!({"groupId":r.get::<_,String>(0)?,"title":r.get::<_,String>(1)?,"participantId":r.get::<_,String>(2)?,"read":r.get::<_,bool>(3)?,"send":r.get::<_,bool>(4)?,"delegate":r.get::<_,bool>(5)?,"historyAfterSeq":r.get::<_,i64>(6)?,"createdBySelf":r.get::<_,bool>(7)?,"directExternal":r.get::<_,bool>(8)?})))?.collect::<rusqlite::Result<_>>()?)
 }
 /// Narrow capability summary: the same numbers the local policy view reports.
 fn capabilities(c: &Connection, id: &str) -> Result<Value, RpcError> {
@@ -901,12 +1254,17 @@ pub(super) async fn invoke(core: &Core, id: &str, action: &str, input: &Value) -
             p.as_object_mut().unwrap().remove("group");
         }
         if action == "events" {
+            if p.get("groupId").is_none() {
+                let after = parse_caller_cursor(&c, id, None, opt(&p, "cursor")?)?;
+                let (rows, next) = query_caller_events(&c, id, None, after)?;
+                return Ok(json!({"events": rows, "cursor": format!("caller:{id}:{next}")}));
+            }
             let a = access(&c, id, &p, "read").or_else(|_| access(&c, id, &p, "delegate"))?;
             return events(&c, &a, &p);
         }
         if action == "read" {
             let a = access(&c, id, &p, "read")?;
-            let mut v = cross::public_read(&c, &a, &p, false)?;
+            let mut v = cross::public_read(&c, &a, &p, false, true)?;
             let mut q=c.prepare("SELECT id,name FROM external_participants WHERE target=? AND revoked IS NULL AND can_read AND id<>?")?;
             let targets = q
                 .query_map(params![p["groupId"].as_str(), a["id"].as_str()], |r| {

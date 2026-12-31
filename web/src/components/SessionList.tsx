@@ -12,7 +12,7 @@ import { ArchiveRestore, ChevronRight, Pencil, Plus, RotateCcw, Trash2 } from 'l
 import { useLayoutEffect, useMemo, useRef, useState } from 'react';
 
 import { sessionKindBadge, sessionKindLabel } from '../layout/model';
-import type { Session } from '../protocol';
+import type { CallerSummary, Session } from '../protocol';
 import { ancestors, sessionTree, visibleRows } from './sessionTree';
 import {
   aggregateSessionVisualStates,
@@ -53,6 +53,10 @@ export interface SessionListProps {
   onRestoreArchived?: (sessionId: string) => void;
   /** 已归档列表正在加载。 */
   archivedLoading?: boolean;
+  /** 已登记的外部 Agent 调用者（仅桌面端传入，供一键直聊与在线点展示）。 */
+  externalCallers?: CallerSummary[];
+  /** 一键打开/复用该外部调用者的 1 对 1 直聊房。 */
+  onOpenDirectCaller?: (callerId: string) => void;
 }
 
 export function SessionList({
@@ -70,6 +74,8 @@ export function SessionList({
   onLoadArchived,
   onRestoreArchived,
   archivedLoading = false,
+  externalCallers = [],
+  onOpenDirectCaller,
 }: SessionListProps) {
   const scrollRef = useRef<HTMLDivElement | null>(null);
   const [menu, setMenu] = useState<string | null>(null);
@@ -303,6 +309,15 @@ export function SessionList({
                               {badge}
                             </span>
                           )}
+                          {session.directExternal && session.directParticipant && (
+                            <span
+                              data-testid={`session-direct-presence-${session.id}`}
+                              data-online={session.directParticipant.online ? 'true' : 'false'}
+                              title={session.directParticipant.online ? '在线' : '离线'}
+                              aria-label={session.directParticipant.online ? '在线' : '离线'}
+                              className={`inline-block h-2 w-2 shrink-0 rounded-full ${session.directParticipant.online ? 'bg-ok' : 'bg-muted'}`}
+                            />
+                          )}
                           <span
                             data-testid="session-title"
                             className="min-w-0 flex-1 truncate"
@@ -375,6 +390,35 @@ export function SessionList({
           </div>
         )}
       </div>
+
+      {onOpenDirectCaller && externalCallers.filter((caller) => !caller.revokedAt).length > 0 && (
+        <div className="shrink-0 border-t border-line px-2 py-1" data-testid="direct-callers-section">
+          <div className="px-2 pb-1 text-xs font-semibold uppercase tracking-wide text-muted">外部 Agent 直聊</div>
+          <div className="max-h-36 space-y-1 overflow-y-auto">
+            {externalCallers
+              .filter((caller) => !caller.revokedAt)
+              .map((caller) => (
+                <button
+                  key={caller.callerId}
+                  type="button"
+                  data-testid={`open-direct-caller-${caller.callerId}`}
+                  data-online={caller.online ? 'true' : 'false'}
+                  disabled={disabled}
+                  onClick={() => onOpenDirectCaller(caller.callerId)}
+                  title={`与 ${caller.name} 1 对 1 直聊（${caller.online ? '在线' : '离线'}）`}
+                  className="flex w-full items-center gap-2 rounded-card px-2 py-1 text-left text-xs text-muted hover:bg-surface-2 hover:text-fg disabled:opacity-40"
+                >
+                  <span
+                    aria-hidden="true"
+                    className={`inline-block h-2 w-2 shrink-0 rounded-full ${caller.online ? 'bg-ok' : 'bg-muted'}`}
+                  />
+                  <span className="min-w-0 flex-1 truncate text-fg">{caller.name}</span>
+                  <span className="shrink-0 text-muted">{caller.online ? '在线' : '离线'}</span>
+                </button>
+              ))}
+          </div>
+        </div>
+      )}
 
       {/* 已归档（N）：放在虚拟滚动容器 `scrollRef` 的**外部下方**（change
           `add-isolated-caller-group-lifecycle` D6）——绝不混入 `useVirtualizer` 的行数组，

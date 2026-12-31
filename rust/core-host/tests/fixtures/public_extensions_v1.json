@@ -126,6 +126,7 @@
     "methods": [
       "caller.register",
       "caller.list",
+      "caller.direct.open",
       "caller.revoke",
       "caller.policy.set"
     ]

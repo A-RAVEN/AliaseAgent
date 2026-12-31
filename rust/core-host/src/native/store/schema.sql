@@ -491,3 +491,12 @@ CREATE TABLE IF NOT EXISTS prompt_group_fragments (
  revision INTEGER NOT NULL,
  PRIMARY KEY (session_id, position)
 );
+-- Zero-internal-member 1-on-1 external direct chat rooms. Mirrored in
+-- database.rs so existing v37 roots receive the same additive table.
+CREATE TABLE IF NOT EXISTS external_direct_rooms (
+ session_id TEXT PRIMARY KEY REFERENCES sessions(id) ON DELETE CASCADE,
+ caller_id TEXT NOT NULL REFERENCES independent_callers(id),
+ participant_id TEXT NOT NULL UNIQUE REFERENCES external_participants(id) ON DELETE CASCADE,
+ created_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_external_direct_caller ON external_direct_rooms(caller_id);
