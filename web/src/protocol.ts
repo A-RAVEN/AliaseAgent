@@ -69,6 +69,13 @@ export interface Session {
   /** 统筹群显式开关：是否允许该群成员拉起隔离 Git Worktree 子群（默认 `false`）。 */
   workspaceIsolationEnabled?: boolean;
   /**
+   * 会话级隔离工作区摘要（`session.list` 对隔离子群下发；普通群缺席或 `null`）。
+   *
+   * 配对移动端由核心剥离 `sourceRoot` / `workspacePath` 本机绝对路径，客户端只读取
+   * `mode` / `state` / `branch` 等脱敏字段，不假定本机路径存在。
+   */
+  workspaceIsolation?: GroupWorkspaceIsolation | null;
+  /**
    * 工作路径**设置值**（change `custom-workspace` D6 / D8）。
    *
    * `null` = 未设置 ⇒ 用缺省 `ConfigService.homeDir`，界面显示「缺省（应用主目录）」。

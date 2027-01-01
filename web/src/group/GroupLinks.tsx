@@ -1,5 +1,6 @@
 import { failureReason } from './Participants';
 import { childMemberName } from './childMemberName';
+import { ChildWorktreeBadge, isWorktreeIsolation, useChildWorktreeStatuses } from './ChildWorktreeBadges';
 import { useEffect, useRef, useState } from 'react';
 import type { GroupSummary } from '../protocol';
 import type { GroupViewProps } from './GroupView';
@@ -52,6 +53,8 @@ export function GroupLinks({ editorRequest, group, sessions = [], remote, onNavi
   const others = sessions.filter(g => g.kind === 'group' && g.id !== groupId);
   const parent = others.find(g => g.id === group.parentGroupId);
   const children = others.filter(g => g.parentGroupId === groupId);
+  const { statuses: childWorktreeStatuses, refreshing, refresh } = useChildWorktreeStatuses(groupId, children, client);
+  const hasActiveWorktreeChild = children.some(g => isWorktreeIsolation(g.workspaceIsolation) && g.workspaceIsolation.state === 'active');
   const visitors = group.externalParticipants?.filter(p => !p.revokedAt) ?? [];
   const host = visitors.find(p => p.id === group.ownerMemberId);
   const history = group.delegations ?? [];
@@ -76,7 +79,19 @@ export function GroupLinks({ editorRequest, group, sessions = [], remote, onNavi
     <div className="flex flex-wrap items-center gap-x-3 gap-y-1 [overflow-wrap:anywhere]">
       {remote && host && <strong>外部群主 · {host.name}</strong>}
       {parent && go(parent.id, '↑ ' + parent.title)}
-      {children.map(g => go(g.id, '子群 · ' + g.title))}
+      {children.map(g => {
+        const isolation = isWorktreeIsolation(g.workspaceIsolation) ? g.workspaceIsolation : null;
+        if (!isolation) return go(g.id, '子群 · ' + g.title);
+        return <span key={g.id} className="inline-flex items-center gap-1">
+          {go(g.id, '子群 · ' + g.title)}
+          <ChildWorktreeBadge groupId={g.id} isolation={isolation} status={childWorktreeStatuses[g.id]} />
+        </span>;
+      })}
+      {hasActiveWorktreeChild && <button type="button" data-testid="refresh-child-worktrees"
+        aria-busy={refreshing || undefined} title="刷新各隔离子群的只读分支状态"
+        onClick={refresh} className={control + ' text-muted hover:text-fg'}>
+        刷新分支状态
+      </button>}
       {!!history.length && <span>{history[0].previousRequestId ? '追问' : '委托'} · {status[history[0].status] ?? history[0].status}</span>}
     </div>
     <details ref={disclosure} className="max-h-group-links overflow-auto" onToggle={event => {

@@ -282,3 +282,79 @@ describe('已归档（N）折叠区', () => {
     expect(onSelect).toHaveBeenCalledWith('旧群');
   });
 });
+
+describe('隔离子群只读 Worktree 标记', () => {
+  const worktreeSession = (
+    id: string,
+    state: 'active' | 'reclaimed',
+    extra: Partial<Session> = {},
+  ): Session => ({
+    ...session,
+    id,
+    title: id,
+    kind: 'group',
+    workspaceIsolation: {
+      mode: 'git_worktree',
+      state,
+      branch: `aliasagent/${id}`,
+      baseRef: 'main',
+      sourceRoot: 'C:\\repo',
+      workspacePath: `C:\\repo-worktrees\\${id}`,
+      createdAt: 1,
+      reclaimedAt: state === 'reclaimed' ? 2 : null,
+    },
+    ...extra,
+  });
+
+  it('活跃隔离子群显示「隔离」与 title 分支提示，已回收显示「已回收」，不挤占既有状态指示', () => {
+    const active = worktreeSession('子群A', 'active', {
+      busy: true,
+      runningCount: 1,
+      latestPublicSeq: 5,
+    });
+    const reclaimed = worktreeSession('子群B', 'reclaimed');
+    const plain: Session = { ...session, id: '普通群', title: '普通群', kind: 'group' };
+    const isolatedDir: Session = {
+      ...session,
+      id: '目录群',
+      title: '目录群',
+      kind: 'group',
+      workspaceIsolation: { mode: 'isolated_dir', state: 'active', branch: 'aliasagent/目录群' },
+    };
+    render(
+      <SessionList
+        sessions={[active, reclaimed, plain, isolatedDir]}
+        currentSessionId="子群A"
+        onSelect={vi.fn()}
+        onCreate={vi.fn()}
+        onRename={vi.fn()}
+        onDelete={vi.fn()}
+        readState={{
+          baselineInitialized: true,
+          readSeq: { 子群A: 5, 子群B: 0, 普通群: 0, 目录群: 0 },
+          dismissedAttention: {},
+        }}
+      />,
+    );
+    const rowFor = (id: string) =>
+      screen.getAllByTestId('session-row').find(row => row.dataset.sessionId === id)!;
+    const badgeFor = (id: string) => rowFor(id).querySelector('[data-testid="session-worktree-badge"]');
+
+    const activeRow = rowFor('子群A');
+    expect(badgeFor('子群A')?.textContent).toBe('隔离');
+    expect(badgeFor('子群A')?.getAttribute('data-state')).toBe('active');
+    expect(activeRow.getAttribute('title')).toContain('隔离分支 aliasagent/子群A');
+    expect(activeRow.querySelector('[data-testid="session-status-indicator"]')?.getAttribute('data-status')).toBe('working');
+
+    const reclaimedRow = rowFor('子群B');
+    expect(badgeFor('子群B')?.textContent).toBe('已回收');
+    expect(badgeFor('子群B')?.getAttribute('data-state')).toBe('reclaimed');
+    expect(reclaimedRow.getAttribute('title')).toContain('工作区已回收');
+
+    expect(badgeFor('普通群')).toBeNull();
+    expect(badgeFor('目录群')).toBeNull();
+    expect(rowFor('普通群').getAttribute('title')).not.toContain('隔离');
+    expect(screen.getByTestId('session-list').innerHTML).not.toContain('C:\\repo');
+    expect(screen.getByTestId('session-list').innerHTML).not.toContain('repo-worktrees');
+  });
+});
