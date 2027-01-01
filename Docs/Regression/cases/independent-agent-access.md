@@ -166,12 +166,12 @@
 - **WHEN** 已登记的独立调用者通过 `?chat=participant` 完成 `participant.hello` 与 `participant.invoke(action="listen")` 验签并进入持续监听，随后其已授权的直聊房或群写入新的 `participation_events`
 - **THEN** 核心将该调用者标记为在线并广播 `caller.presence(online=true)`，同时在同一 WebSocket 连接上即时推送包含 `groupId`、`groupTitle`、`directExternal`、`event`、`ref` 与更新后调用者级 `cursor` 的无正文事件批次，无需轮询重连
 
-### S-0ba5e9c26c2e9e9f.52b4a2b8ffc60220 同一调用者多连接并存、全部断开或被撤销时准确切回离线
+### S-0c6faa10b9aab1d1.217e1b4fb37bdf83 同一调用者不同单群多连接并存、全部断开或被撤销时准确切回离线
 
 **独立调用者支持统一长连接监听与实时在线状态广播** · 主规格
 
-- **WHEN** 同一调用者先建立两条活跃监听连接，断开其中一条后再断开最后一条，或在监听中由管理员执行 `caller.revoke`
-- **THEN** 断开首条连接时在线状态保持 `online=true`；最后一条连接断开或执行 `caller.revoke` 主动断连时，核心立即将在线状态切为 `online=false` 并广播 `caller.presence(online=false)`
+- **WHEN** 同一调用者先针对两个不同授权群分别建立两条活跃单群监听连接（`groupId=g1` 与 `groupId=g2`），断开其中一条后再断开最后一条，或在监听中由管理员执行 `caller.revoke`
+- **THEN** 两条不同单群连接不冲突且并存；断开首条连接时在线状态保持 `online=true`；最后一条连接断开或执行 `caller.revoke` 主动断连时，核心立即将在线状态切为 `online=false` 并广播 `caller.presence(online=false)`
 
 ### S-218caae85e410d64.b1469e51f14939bb 单次阻塞等待模式在有事件或超时后干净返回
 
@@ -207,3 +207,24 @@
 
 - **WHEN** 独立调用者通过 `participant post` 向活跃直聊房或群发送消息
 - **THEN** 桌面端与已配对移动端实时收到 `user.message` 与 `session.activity(latestPublicSeq)`；桌面端额外收到不含正文与路径的 `completionNotice(kind="external_message")`，已配对移动端不接收 `completionNotice`
+
+### S-d2988adf45e6fd81.02e5968027a712a9 同一工作区幂等复用专属调用者，不同工作区自动隔离为独立调用者
+
+**按工作区确定性绑定专属外部调用者（`caller.ensure`）** · 主规格
+
+- **WHEN** 依次对目录 `RepoA` 调用两次 `caller.ensure`，再对目录 `RepoB` 调用 `caller.ensure`，最后经配对移动端调用 `caller.ensure`
+- **THEN** `RepoA` 两次调用返回同一个 `callerId`（首次 `created: true`、第二次 `created: false`，策略 `allowedWorkspaces` 含 `RepoA`）；`RepoB` 返回另一个不同的 `callerId`（`created: true`，策略 `allowedWorkspaces` 含 `RepoB`）；移动端调用返回 `-32601`
+
+### S-01637e5c95e32742.22e8d9a947fddee2 绑定 RepoA 的外部调用者被服务端硬拒绝接入或操作 RepoB 的群，且未授权探测不泄露路径
+
+**核心层强制校验外部调用者工作区范围（授权与运行时双拦）** · 主规格
+
+- **WHEN** 调用者 `CallerA` 的 `allowedWorkspaces` 为 `[RepoA]`，尝试将其 `group.participant.grant` 加入工作区为 `RepoB`（含前缀相似 `RepoA2`）的群、未获授权直接调用 `participant read` 探测 `RepoB` 群、以及对其已加入的群变更工作区至 `RepoB` 后调用 `participant post` / `delegate` / `read`
+- **THEN** `group.participant.grant` 与变更工作区后的运行时调用均被确定性拒绝并返回 `caller_workspace_mismatch`；未获授权探测 `RepoB` 群仍返回统一 `DENIED` 不泄露路径；对 `RepoA`、已回收的 `RepoA` worktree 子群以及 `CallerA` 自身直聊房的合法访问均正常放行
+
+### S-48068db8622860d8.2c07c9a22c2b2a31 同 callerId 重复全局监听被硬拒，带 `--takeover` 接管后旧连接断开且新连接保持在线
+
+**同一外部调用者并发监听冲突硬拒与显式 `--takeover` 接管** · 主规格
+
+- **WHEN** 进程 1 以 `CallerA` 建立全局 `participant listen` 后，进程 2 以同一 `CallerA` 不带 `takeover` 发起全局或单群 `listen`，随后进程 2 带 `takeover: true` 重试
+- **THEN** 进程 2 首次请求被确定性拒绝（`caller_listener_conflict`）且进程 1 不受影响；进程 2 带 `takeover: true` 重试后成功接管，进程 1 连接收到 `4008` 关闭帧断开，`CallerA` 全程保持在线不闪烁，后续事件仅送达进程 2

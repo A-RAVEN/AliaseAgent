@@ -653,3 +653,10 @@
 
 - **WHEN** 外部 Agent 调用 `aliasagent guide external-agent`（无论 `--profile daily` 或 `--profile dev`）并照第 1 节命令示例执行建群、委托与续等
 - **THEN** 指南以对应 `{cmd}` 展示 `caller.list`/`ALIASAGENT_CALLER` 说明以及 `open`/`delegate-wait`/`wait`/`resume` 的 `--caller-id` 参数，避免建出 `callerId: null` 的群或在首次 `delegate-wait` 触发退出码 `2`
+
+### S-fe50709f76031e0c.e26edae151ff0d22 `dev-group open --workspace` 与后续 `delegate-wait` 不传 `--caller-id` 自动绑定专属身份
+
+**`dev-group` 按工作区与目标群确定性自动解析专属调用者，`participant listen` 支持 `--takeover`** · 主规格
+
+- **WHEN** 外部 Agent 在未设置 `ALIASAGENT_CALLER` 且未传 `--caller-id` 时，先后对 `RepoA` 执行 `dev-group open --workspace <RepoA>` 与 `dev-group delegate-wait --group <gid>`
+- **THEN** `open` 自动调用 `caller.ensure` 为 `RepoA` 绑定专属 `callerId` 并授权入群（不再建出 `callerId: null` 的群），随后 `delegate-wait` 自动解析同一 `callerId` 成功委托；若另一项目传入 `RepoA` 的 `callerId` 去开 `RepoB` 的群，服务端在授权阶段即返回 `caller_workspace_mismatch`

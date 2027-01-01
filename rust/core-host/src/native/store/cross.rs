@@ -202,7 +202,9 @@ fn grant(
     p: &Value,
 ) -> Result<String, RpcError> {
     let name: String = if source=="@caller" {
-        c.query_row("SELECT name FROM independent_callers WHERE id=? AND revoked IS NULL",[member],|r|r.get(0)).optional()?.ok_or_else(||invalid("此调用者已失效"))?
+        let n: String = c.query_row("SELECT name FROM independent_callers WHERE id=? AND revoked IS NULL",[member],|r|r.get(0)).optional()?.ok_or_else(||invalid("此调用者已失效"))?;
+        crate::native::chat::independent::enforce_caller_workspace_scope(c, member, target)?;
+        n
     } else {
     group(c, source)?;
     c

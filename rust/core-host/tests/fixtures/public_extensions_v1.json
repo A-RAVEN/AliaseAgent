@@ -128,6 +128,7 @@
     "after": false,
     "methods": [
       "caller.register",
+      "caller.ensure",
       "caller.list",
       "caller.direct.open",
       "caller.revoke",

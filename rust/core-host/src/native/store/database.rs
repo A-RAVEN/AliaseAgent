@@ -230,7 +230,13 @@ CREATE TABLE IF NOT EXISTS external_direct_rooms (
   participant_id TEXT NOT NULL UNIQUE REFERENCES external_participants(id) ON DELETE CASCADE,
   created_at INTEGER NOT NULL
 );
-CREATE INDEX IF NOT EXISTS idx_external_direct_caller ON external_direct_rooms(caller_id);")?;
+CREATE INDEX IF NOT EXISTS idx_external_direct_caller ON external_direct_rooms(caller_id);
+CREATE TABLE IF NOT EXISTS caller_workspace_bindings (
+  workspace_key TEXT PRIMARY KEY,
+  workspace_path TEXT NOT NULL,
+  caller_id TEXT NOT NULL UNIQUE REFERENCES independent_callers(id) ON DELETE CASCADE,
+  created_at INTEGER NOT NULL
+);")?;
     crate::native::video_jobs::ensure_schema(&tx)?;
     tx.execute(
         "UPDATE gateway_attempts SET status='interrupted' WHERE status='pending'",

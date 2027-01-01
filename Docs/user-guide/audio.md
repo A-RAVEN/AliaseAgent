@@ -29,6 +29,14 @@
 - 用 `music.midi` 传相同范围、可选校正列表 `edits`（如 `[{"index":0,"midi":61}]`）和本机新文件 `dest`。省略校正即原版，换版本要换文件名。私有草稿不会自动发送。
 - `music.parts` 列出可选引擎。有可用引擎时传 `kind`（stems、instruments、polyphony、style），分轨另传从零起的 `index` 和 `dest` 可另存 WAV。本构建未随附这些引擎权重。群中可用 `music_notes`、`music_parts`。成员的 `music_midi` 默认关闭，启用后仍需工作授权，先保存为私有成品。
 
+## 结构化 MIDI 编曲
+
+无需外部 Python 环境，可直接按「曲速、拍号、轨名、GM 乐器/通道 10 打击乐、小节拍点、音符或和弦、力度与踏板 CC」生成标准多轨 Format 1 `.mid`，并按轨与小节范围局部修订既有草稿。
+
+- 本机 CLI 使用 `music.compose` 传入 `groupId`、`score`（或平铺顶层乐谱字段，以及可选 `baseMidiId`、`patchTracks`、`renderPreview`），生成不可变 `.mid` 私有成品返回 `attachmentId`；原创 `.mid` 无需原音频来源（`origins = []`），再次传入自己的未分享 `baseMidiId` 与 `patchTracks` 可只替换指定小节区间而保持其余小节不变。
+- 若本机已自行安装 FluidSynth 与 `.sf2` 音色库，可通过桌面独占 RPC `music.midi.setPreviewConfig` 显式配置 `fluidsynthPath` 与 `soundfontPath`，再用 `music.midi.render`（或在 `music.compose` 中传 `renderPreview: true`）渲染试听 WAV；未配置时绝不自动扫描或下载引擎，`.mid` 编曲照常可用且 `renderPreview: true` 自动降级并返回 `previewSkippedReason` 说明原因。
+- 群成员工具 `music_compose_midi` 默认关闭，需在模板中显式启用并在活跃群工作授权内调用；产出先保存为成员私有 `.mid`，只有成员在公开回复中显式附带 `attachment_ids` 后才对群成员可见并可下载。配对移动端仅支持只读查看与下载，拒绝调用写配置与编曲渲染 RPC。
+
 ## 剪辑与混音
 
 直接说出要求，例如“保留第一版，把结尾淡出，再发一份 WAV”。收到成品后可以播放或下载。自己在本机存过版本的原件会出现「我的混音」。按时间、时长选择版本，循环试听可连续听三遍，下载只保存一遍。选择「加入草稿」后还需发送。若下载失败，确认来源仍可用，再换位置保存。

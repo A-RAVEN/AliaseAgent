@@ -1859,17 +1859,44 @@ async fn participant_listen_streaming_timeout_refcount_revoke_and_mobile_strip()
     }
     assert!(saw_push, "streaming listener must receive pushed participant.events");
 
-    // 3. Second streaming listener refcount: closing peer 51 keeps online=true; caller.revoke kicks peer 52 -> online=false.
-    let listen2 = tokio::spawn(open_and_listen(core.clone(), 52, json!({})));
+    // 3. Second conflicting global listener is rejected with caller_listener_conflict;
+    //    takeover: true replaces peer 51 cleanly without offline flicker, and two distinct group-filtered
+    //    listeners keep refcount=2 until both close or caller.revoke kicks them.
+    let conflict_err = open_and_listen(core.clone(), 52, json!({}))
+        .await
+        .unwrap_err();
+    assert!(
+        conflict_err.message.contains("caller_listener_conflict"),
+        "{conflict_err}"
+    );
+    assert_eq!(core.caller_connection_count(&cid), 1);
+
+    let listen_takeover = tokio::spawn(open_and_listen(core.clone(), 53, json!({"takeover": true})));
+    tokio::time::timeout(std::time::Duration::from_secs(2), listen1)
+        .await
+        .expect("evicted peer 51 must exit promptly on takeover")
+        .unwrap()
+        .unwrap();
+    assert_eq!(core.caller_connection_count(&cid), 1);
+    assert!(core.is_caller_online(&cid));
+    crate::native::rpc::incoming(&core, json!({"id": 53, "kind": "close"}));
+    listen_takeover.await.unwrap().unwrap();
+    assert!(!core.is_caller_online(&cid));
+
+    // Distinct single-group listeners coexist (refcount=2) and keep online=true when first closes.
+    let g2 = tracked_group(&core);
+    grant(&core, &g2, &cid, false).await;
+    let listen_g1 = tokio::spawn(open_and_listen(core.clone(), 54, json!({"groupId": gid})));
+    let listen_g2 = tokio::spawn(open_and_listen(core.clone(), 55, json!({"groupId": g2})));
     tokio::time::sleep(std::time::Duration::from_millis(80)).await;
     assert_eq!(core.caller_connection_count(&cid), 2);
-    crate::native::rpc::incoming(&core, json!({"id": 51, "kind": "close"}));
-    listen1.await.unwrap().unwrap();
+    crate::native::rpc::incoming(&core, json!({"id": 54, "kind": "close"}));
+    listen_g1.await.unwrap().unwrap();
     assert_eq!(core.caller_connection_count(&cid), 1);
     assert!(core.is_caller_online(&cid));
 
     admin(&core, "caller.revoke", &json!({"callerId": cid})).unwrap();
-    tokio::time::timeout(std::time::Duration::from_secs(2), listen2)
+    tokio::time::timeout(std::time::Duration::from_secs(2), listen_g2)
         .await
         .expect("revoked caller listener must exit promptly")
         .unwrap()
@@ -1956,4 +1983,263 @@ async fn multi_listener_broadcast_wakes_second_group_filtered_listener_immediate
     while frames.try_recv().is_ok() {}
     drop(frames);
     drop(core);
+}
+
+#[tokio::test]
+async fn caller_ensure_workspace_scope_enforcement_and_event_scan_no_starvation() {
+    let tmp = Scratch::new();
+    let repo_a = tmp.0.join("RepoA");
+    let repo_a2 = tmp.0.join("RepoA2");
+    let repo_b = tmp.0.join("RepoB");
+    let worktree_a = tmp.0.join("RepoA-worktrees").join("wt1");
+    std::fs::create_dir_all(&repo_a).unwrap();
+    std::fs::create_dir_all(&repo_a2).unwrap();
+    std::fs::create_dir_all(&repo_b).unwrap();
+    std::fs::create_dir_all(&worktree_a).unwrap();
+
+    let (core, _frames) = fixture::with_pipe(&tmp.0);
+
+    // 1. caller.ensure idempotent for RepoA, separate for RepoB, and boundWorkspace visible in caller.list
+    let ensured_a1 = admin(&core, "caller.ensure", &json!({"workspace": repo_a})).unwrap();
+    assert_eq!(ensured_a1["created"], true);
+    let cid_a = ensured_a1["callerId"].as_str().unwrap().to_owned();
+    assert_eq!(ensured_a1["policy"]["canCreateGroup"], false);
+    assert_eq!(
+        ensured_a1["policy"]["allowedWorkspaces"].as_array().unwrap().len(),
+        1
+    );
+
+    let ensured_a2 = admin(
+        &core,
+        "caller.ensure",
+        &json!({"workspace": repo_a, "name": "IgnoredNewName"}),
+    )
+    .unwrap();
+    assert_eq!(ensured_a2["created"], false);
+    assert_eq!(ensured_a2["callerId"], cid_a);
+    assert_eq!(ensured_a2["name"], ensured_a1["name"]);
+
+    let ensured_b = admin(&core, "caller.ensure", &json!({"workspace": repo_b})).unwrap();
+    assert_eq!(ensured_b["created"], true);
+    assert_ne!(ensured_b["callerId"], cid_a);
+
+    let listed = admin(&core, "caller.list", &json!({})).unwrap();
+    let row_a = listed["callers"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|r| r["callerId"] == cid_a)
+        .unwrap();
+    assert!(row_a["boundWorkspace"].as_str().is_some());
+
+    // 2. Create groups in RepoA, RepoA2 (prefix trap!), RepoB, and reclaimed worktree of RepoA
+    let make_group = |ws: Option<&std::path::Path>| -> String {
+        let gid = new_id();
+        let mid = new_id();
+        let conn = db(&core).unwrap();
+        conn.execute(
+            "INSERT INTO sessions(id,title,kind,created_at,updated_at,owner_member_id,workspace) VALUES(?1,'G','group',1,1,?2,?3)",
+            params![gid, mid, ws.map(|p| p.to_string_lossy().into_owned())],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO group_members(id,group_session_id,name,template_name,created_at) VALUES(?1,?2,'A','general',1)",
+            params![mid, gid],
+        )
+        .unwrap();
+        gid
+    };
+    let g_a = make_group(Some(&repo_a));
+    let g_a2 = make_group(Some(&repo_a2));
+    let g_b = make_group(Some(&repo_b));
+    let g_wt = make_group(Some(&worktree_a));
+    {
+        let conn = db(&core).unwrap();
+        conn.execute(
+            "INSERT INTO group_workspaces(session_id,mode,source_root,workspace_path,branch,base_ref,state,created_at,reclaimed_at)
+             VALUES(?1,'git_worktree',?2,?3,'aliasagent/wt1','master','active',1,NULL)",
+            params![
+                g_wt,
+                repo_a.to_string_lossy().into_owned(),
+                worktree_a.to_string_lossy().into_owned()
+            ],
+        )
+        .unwrap();
+    }
+
+    // Granting CallerA to RepoA and RepoA's worktree succeeds; RepoA2 & RepoB fail with caller_workspace_mismatch
+    let p_a = store::handle(
+        &core,
+        "group.participant.grant",
+        &json!({"groupId": g_a, "callerId": cid_a, "read": true, "send": true, "delegate": true}),
+    )
+    .await
+    .unwrap()
+    .unwrap();
+    assert!(p_a["participantId"].as_str().is_some());
+
+    store::handle(
+        &core,
+        "group.participant.grant",
+        &json!({"groupId": g_wt, "callerId": cid_a, "read": true, "send": true, "delegate": false}),
+    )
+    .await
+    .unwrap()
+    .unwrap();
+
+    for foreign in [&g_a2, &g_b] {
+        let err = store::handle(
+            &core,
+            "group.participant.grant",
+            &json!({"groupId": foreign, "callerId": cid_a, "read": true, "send": true, "delegate": true}),
+        )
+        .await
+        .unwrap()
+        .unwrap_err();
+        assert!(
+            err.message.contains("caller_workspace_mismatch"),
+            "expected workspace mismatch for foreign group, got {err}"
+        );
+    }
+
+    // 3. Unauthorized probe of RepoB returns unified DENIED (never leaks workspace path!)
+    let probe_err = invoke(&core, &cid_a, "read", &json!({"groupId": g_b}))
+        .await
+        .unwrap_err();
+    assert_eq!(probe_err.message, DENIED);
+
+    // 4. Reclaimed worktree (directory deleted on disk, source_root still RepoA) still allows read!
+    std::fs::remove_dir_all(&worktree_a).unwrap();
+    let wt_read = invoke(&core, &cid_a, "read", &json!({"groupId": g_wt}))
+        .await
+        .unwrap();
+    assert_eq!(wt_read["groupId"], g_wt);
+
+    // 5. Caller's own 1-on-1 direct room (workspace=NULL) is allowed
+    let direct = admin(&core, "caller.direct.open", &json!({"callerId": cid_a})).unwrap();
+    let g_direct = direct["groupId"].as_str().unwrap().to_owned();
+    let direct_read = invoke(&core, &cid_a, "read", &json!({"groupId": g_direct}))
+        .await
+        .unwrap();
+    assert_eq!(direct_read["groupId"], g_direct);
+
+    // 6. Changing a previously granted group's workspace to RepoB blocks runtime access AND
+    //    >= 105 mismatched events in that group do NOT starve subsequent valid RepoA events!
+    let g_moved = make_group(Some(&repo_a));
+    let p_moved = store::handle(
+        &core,
+        "group.participant.grant",
+        &json!({"groupId": g_moved, "callerId": cid_a, "read": true, "send": true, "delegate": false}),
+    )
+    .await
+    .unwrap()
+    .unwrap();
+    let pid_moved = p_moved["participantId"].as_str().unwrap().to_owned();
+    let pid_a = p_a["participantId"].as_str().unwrap().to_owned();
+    {
+        let conn = db(&core).unwrap();
+        conn.execute(
+            "UPDATE sessions SET workspace=?1 WHERE id=?2",
+            params![repo_b.to_string_lossy().into_owned(), g_moved],
+        )
+        .unwrap();
+        for i in 1..=105i64 {
+            conn.execute(
+                "INSERT INTO participation_events(participant,kind,ref) VALUES(?1,'mention',?2)",
+                params![pid_moved, i.to_string()],
+            )
+            .unwrap();
+        }
+        conn.execute(
+            "INSERT INTO participation_events(participant,kind,ref) VALUES(?1,'mention','999')",
+            params![pid_a],
+        )
+        .unwrap();
+    }
+    let moved_err = invoke(&core, &cid_a, "read", &json!({"groupId": g_moved}))
+        .await
+        .unwrap_err();
+    assert!(
+        moved_err.message.contains("caller_workspace_mismatch"),
+        "{moved_err}"
+    );
+    // Regression: events and listen with groupId on (read=true, delegate=false) MUST also return
+    // caller_workspace_mismatch rather than swallowing it into DENIED.
+    let events_moved_err = invoke(&core, &cid_a, "events", &json!({"groupId": g_moved}))
+        .await
+        .unwrap_err();
+    assert!(
+        events_moved_err.message.contains("caller_workspace_mismatch"),
+        "{events_moved_err}"
+    );
+    let listen_moved_err = listen(
+        &core,
+        901,
+        &json!(1),
+        &cid_a,
+        &json!({"groupId": g_moved, "maxWaitMs": 50}),
+    )
+    .await
+    .unwrap_err();
+    assert!(
+        listen_moved_err.message.contains("caller_workspace_mismatch"),
+        "{listen_moved_err}"
+    );
+    // Non-boolean takeover MUST be rejected with -32602.
+    let bad_takeover = listen(
+        &core,
+        902,
+        &json!(2),
+        &cid_a,
+        &json!({"takeover": "yes", "maxWaitMs": 50}),
+    )
+    .await
+    .unwrap_err();
+    assert_eq!(bad_takeover.code, -32602);
+
+    // Same-peer duplicate listen(takeover=true) must NOT self-kick.
+    let reg1 = core
+        .register_caller_listener(&cid_a, 910, None, false)
+        .unwrap();
+    let self_err = core
+        .register_caller_listener(&cid_a, 910, None, true)
+        .err()
+        .expect("same-peer duplicate listen must fail");
+    assert!(self_err.message.contains("请勿重复发起 listen"));
+    assert!(!reg1.cancel.is_cancelled());
+
+    // Latched cancel regression: takeover fired BEFORE the evicted listener polls cancel.cancelled()
+    // must still resolve immediately (no lost-wakeup race / task hang).
+    let reg2 = core
+        .register_caller_listener(&cid_a, 911, None, true)
+        .unwrap();
+    assert_eq!(reg2.evicted_peers, vec![910]);
+    assert!(reg1.cancel.is_cancelled());
+    tokio::time::timeout(std::time::Duration::from_millis(200), reg1.cancel.cancelled())
+        .await
+        .expect("latched cancel must resolve immediately even when polled after eviction");
+    core.unregister_caller_listener(&cid_a, 911);
+
+    // Drive-root fallback & name collision suffix tests for derive_workspace_caller_name.
+    {
+        let conn = db(&core).unwrap();
+        let root_name = derive_workspace_caller_name(&conn, r"E:\").unwrap();
+        assert!(root_name.starts_with("Agent-"), "got {root_name}");
+        assert!(!root_name.ends_with('-'), "got {root_name}");
+        // Collide with existing RepoA caller name ("Agent-RepoA") -> deterministic suffix
+        let dup_name = derive_workspace_caller_name(&conn, &repo_a.to_string_lossy()).unwrap();
+        assert_ne!(dup_name, "Agent-RepoA");
+        assert!(dup_name.starts_with("Agent-RepoA-"), "got {dup_name}");
+    }
+
+    let (ev_rows, _next) = query_caller_events(&db(&core).unwrap(), &cid_a, None, 0).unwrap();
+    assert_eq!(ev_rows.len(), 1);
+    assert_eq!(ev_rows[0]["groupId"], g_a);
+    assert_eq!(ev_rows[0]["ref"], "999");
+
+    // 7. Revoking CallerA allows caller.ensure to cleanly re-bind RepoA to a fresh callerId
+    admin(&core, "caller.revoke", &json!({"callerId": cid_a})).unwrap();
+    let ensured_a3 = admin(&core, "caller.ensure", &json!({"workspace": repo_a})).unwrap();
+    assert_eq!(ensured_a3["created"], true);
+    assert_ne!(ensured_a3["callerId"], cid_a);
 }

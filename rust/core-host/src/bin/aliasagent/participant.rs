@@ -31,6 +31,7 @@ pub(super) struct ListenArgs {
     pub group_id: Option<String>,
     pub once: bool,
     pub wait_ms: Option<u64>,
+    pub takeover: bool,
 }
 
 impl ListenArgs {
@@ -59,6 +60,9 @@ impl ListenArgs {
         if max_wait > 0 {
             obj.insert("maxWaitMs".into(), json!(max_wait));
         }
+        if self.takeover {
+            obj.insert("takeover".into(), json!(true));
+        }
         Value::Object(obj)
     }
 }
@@ -70,6 +74,7 @@ pub(super) fn parse_listen_args(args: &[String]) -> Result<ListenArgs> {
     let mut group_id = None;
     let mut once = false;
     let mut wait_ms = None;
+    let mut takeover = false;
     let mut i = 0;
     while i < args.len() {
         let flag = args[i].as_str();
@@ -78,6 +83,14 @@ pub(super) fn parse_listen_args(args: &[String]) -> Result<ListenArgs> {
                 return Err(Error::Input("选项 --once 不能重复传入".into()));
             }
             once = true;
+            i += 1;
+            continue;
+        }
+        if flag == "--takeover" {
+            if takeover {
+                return Err(Error::Input("选项 --takeover 不能重复传入".into()));
+            }
+            takeover = true;
             i += 1;
             continue;
         }
@@ -129,6 +142,7 @@ pub(super) fn parse_listen_args(args: &[String]) -> Result<ListenArgs> {
         group_id,
         once,
         wait_ms,
+        takeover,
     })
 }
 
@@ -336,7 +350,14 @@ async fn run_listen(endpoint: &Endpoint, args: ListenArgs) -> Result<u8> {
                 }
             }
             Message::Ping(_) | Message::Pong(_) => continue,
-            Message::Close(_) => break,
+            Message::Close(frame) => {
+                if let Some(close) = frame
+                    && u16::from(close.code) == 4008
+                {
+                    eprintln!("监听连接已被同调用者的新连接（--takeover）接管并关闭");
+                }
+                break;
+            }
             _ => return Err(connection("核心返回了非文本消息")),
         }
     }

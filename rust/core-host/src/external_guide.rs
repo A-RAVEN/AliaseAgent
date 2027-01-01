@@ -35,8 +35,8 @@ pub fn render_external_agent_prompt(version: &str, profile: &str) -> String {
 {env_note}
 
 ## 1. 标准协作流程（`dev-group`）
-0. **确认已登记调用者身份（首次必做）**：
-   先运行 `{cmd} call caller.list --empty` 查看已授权的 `<callerId>`；可在后续命令统一传 `--caller-id <callerId>`，或设置环境变量 `ALIASAGENT_CALLER`（PowerShell：`$env:ALIASAGENT_CALLER = "<callerId>"`）。若建群与委托时未提供 `--caller-id` 且未设 `ALIASAGENT_CALLER`，`dev-group open` 会建出 `callerId: null` 的群，紧接着 `dev-group delegate-wait` 会以退出码 `2` 失败。
+0. **按工作区隔离调用者身份（程序层硬约束）**：
+   使用 `{cmd} dev-group open --workspace "<项目目录>"` 时，若未传 `--caller-id` 且未设 `ALIASAGENT_CALLER`，CLI 会自动调用 `caller.ensure` 为该目录绑定专属 `<callerId>` 并锁定工作区范围（后续 `delegate-wait`/`wait`/`resume` 也可按目标群自动解析唯一外部委托方，或显式传 `--caller-id <callerId>` / 设置 `$env:ALIASAGENT_CALLER = "<callerId>"`）。也可运行 `{cmd} call caller.list --empty` 查看既有调用者及其 `boundWorkspace`；跨工作区借用他项目专属调用者会被服务端直接拒绝（`caller_workspace_mismatch`）。
 1. **查看当前工作区是否已有开发群**：
    `{cmd} dev-group list --workspace "<项目目录>"`
 2. **首次创建开发群（可带内置角色预设 `dev-owner` / `dev-coder` / `dev-reviewer`）**：
@@ -59,7 +59,7 @@ pub fn render_external_agent_prompt(version: &str, profile: &str) -> String {
 
 ## 2.5 实时在线监听与 1 对 1 外部直聊房（`participant listen`）
 - 保持在线并实时接收所有已授权群与直聊房事件（按行 NDJSON 推送，不读 stdin）：
-  `{cmd} participant listen [--once --wait-ms 30000] [--cursor <游标>] [--caller-id <callerId>]`
+  `{cmd} participant listen [--once --wait-ms 30000] [--cursor <游标>] [--caller-id <callerId>] [--takeover]`
 - 管理者打开零内部成员 1 对 1 外部直聊房（幂等，零内部模型调用）：
   `echo '{{"callerId":"<callerId>"}}' | {cmd} call caller.direct.open`
 - 收到事件后通过 `participant read` 读取正文与附件元数据，通过 `participant post` 直接回复用户。
@@ -262,7 +262,9 @@ mod tests {
             assert!(prompt.contains("桌面窗口或托盘"));
             assert!(prompt.contains("--allow-daily-shutdown"));
             assert!(prompt.contains(&format!("{cmd} call caller.list --empty")), "{profile}");
+            assert!(prompt.contains("caller.ensure"), "{profile}");
             assert!(prompt.contains("ALIASAGENT_CALLER"), "{profile}");
+            assert!(prompt.contains("--takeover"), "{profile}");
             assert!(prompt.contains(&format!("{cmd} dev-group open --caller-id <callerId>")), "{profile}");
             assert!(
                 prompt.contains(&format!("{cmd} dev-group delegate-wait --group <groupId> --caller-id <callerId>")),

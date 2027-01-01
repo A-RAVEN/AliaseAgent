@@ -263,6 +263,175 @@ fn path_parts(plain: &str) -> Vec<String> {
         .map(str::to_lowercase)
         .collect()
 }
+fn strip_verbatim(text: String) -> String {
+    match text.strip_prefix(r"\\?\UNC\") {
+        Some(rest) => format!(r"\\{rest}"),
+        None => text
+            .strip_prefix(r"\\?\")
+            .map(str::to_owned)
+            .unwrap_or(text),
+    }
+}
+/// Normalizes a workspace path for containment checks: uses `canonical_dir` when
+/// the directory still exists on disk (eliminating Windows 8.3 short paths and
+/// symlinks), and falls back to lexical normalization when a reclaimed worktree
+/// directory no longer exists on disk.
+fn normalize_workspace_for_check(raw: &str) -> Option<String> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    if let Ok(canon) = canonical_dir(trimmed) {
+        return Some(canon);
+    }
+    let clean = strip_verbatim(trimmed.to_owned());
+    let path = std::path::Path::new(&clean);
+    if !path.is_absolute() {
+        return None;
+    }
+    let mut normalized = std::path::PathBuf::new();
+    for comp in path.components() {
+        match comp {
+            std::path::Component::CurDir => {}
+            std::path::Component::ParentDir => {
+                normalized.pop();
+            }
+            other => normalized.push(other.as_os_str()),
+        }
+    }
+    let out = normalized.to_string_lossy().into_owned();
+    if out.is_empty() { None } else { Some(out) }
+}
+fn workspace_key(canonical: &str) -> String {
+    path_parts(canonical).join("/")
+}
+fn path_in_allowed(candidate: &str, allowed: &[String]) -> bool {
+    let target = path_parts(candidate);
+    if target.is_empty() {
+        return false;
+    }
+    allowed.iter().any(|base| {
+        let base_norm = normalize_workspace_for_check(base).unwrap_or_else(|| base.clone());
+        let base_parts = path_parts(&base_norm);
+        !base_parts.is_empty()
+            && target.len() >= base_parts.len()
+            && target[..base_parts.len()] == base_parts[..]
+    })
+}
+fn derive_workspace_caller_name(c: &Connection, canonical: &str) -> Result<String, RpcError> {
+    let base_label = std::path::Path::new(canonical)
+        .file_name()
+        .and_then(|s| s.to_str())
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_owned)
+        .unwrap_or_else(|| {
+            let trimmed = canonical
+                .trim_matches(['\\', '/', ':'])
+                .chars()
+                .filter(|ch| ch.is_ascii_alphanumeric() || *ch == '-' || *ch == '_')
+                .collect::<String>();
+            if trimmed.is_empty() {
+                "workspace".to_owned()
+            } else {
+                format!("drive-{}", trimmed.to_lowercase())
+            }
+        });
+    let base_name = format!("Agent-{base_label}");
+    let exists = |name: &str| -> Result<bool, RpcError> {
+        Ok(c.query_row(
+            "SELECT EXISTS(SELECT 1 FROM independent_callers WHERE name=? AND revoked IS NULL)",
+            [name],
+            |r| r.get::<_, bool>(0),
+        )?)
+    };
+    if !exists(&base_name)? {
+        return Ok(base_name);
+    }
+    let short_hash: String = digest(&json!(workspace_key(canonical)))
+        .chars()
+        .take(4)
+        .collect();
+    let hashed = format!("{base_name}-{short_hash}");
+    if !exists(&hashed)? {
+        return Ok(hashed);
+    }
+    for idx in 2..=9999u32 {
+        let candidate = format!("{hashed}-{idx}");
+        if !exists(&candidate)? {
+            return Ok(candidate);
+        }
+    }
+    Err(invalid("无法为该工作区生成唯一调用者名称"))
+}
+/// Enforces workspace scope for a caller whose `allowedWorkspaces` is non-empty.
+/// Always allows the caller's own 1-on-1 direct room (`external_direct_rooms`),
+/// and checks both `sessions.workspace` and `group_workspaces.source_root` so
+/// active and reclaimed `git_worktree` child groups remain authorized.
+pub(in crate::native) fn enforce_caller_workspace_scope(
+    c: &Connection,
+    caller_id: &str,
+    group_id: &str,
+) -> Result<(), RpcError> {
+    let pol = policy(c, caller_id)?;
+    let allowed: Vec<String> = pol["allowedWorkspaces"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+        .map(str::to_owned)
+        .collect();
+    if allowed.is_empty() {
+        return Ok(());
+    }
+    let is_own_direct = c.query_row(
+        "SELECT EXISTS(SELECT 1 FROM external_direct_rooms WHERE session_id=?1 AND caller_id=?2)",
+        params![group_id, caller_id],
+        |r| r.get::<_, bool>(0),
+    )?;
+    if is_own_direct {
+        return Ok(());
+    }
+    let group_ws: Option<String> = c
+        .query_row(
+            "SELECT workspace FROM sessions WHERE id=?1",
+            [group_id],
+            |r| r.get(0),
+        )
+        .optional()?
+        .flatten();
+    let source_root: Option<String> = c
+        .query_row(
+            "SELECT source_root FROM group_workspaces WHERE session_id=?1",
+            [group_id],
+            |r| r.get(0),
+        )
+        .optional()?
+        .flatten();
+    let candidates: Vec<&str> = [group_ws.as_deref(), source_root.as_deref()]
+        .into_iter()
+        .flatten()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .collect();
+    if candidates.is_empty() {
+        return Err(invalid(format!(
+            "caller_workspace_mismatch: 调用者受限于工作区 {}，禁止访问无工作区的目标群",
+            json!(allowed)
+        )));
+    }
+    let matched = candidates.iter().any(|raw| {
+        normalize_workspace_for_check(raw).is_some_and(|norm| path_in_allowed(&norm, &allowed))
+    });
+    if !matched {
+        return Err(invalid(format!(
+            "caller_workspace_mismatch: 调用者受限于工作区 {}，禁止跨工作区操作目标群工作区 {}",
+            json!(allowed),
+            json!(candidates)
+        )));
+    }
+    Ok(())
+}
 fn member_name(raw: &Value) -> Result<String, RpcError> {
     match raw["name"].as_str().map(str::trim).filter(|s| !s.is_empty()) {
         Some(name) => Ok(name.to_owned()),
@@ -639,6 +808,92 @@ pub(in crate::native) fn admin(core: &Core, method: &str, p: &Value) -> RpcResul
             }
             json!({"callerId":id,"name":name})
         }
+        "caller.ensure" => {
+            only(p, "workspace name")?;
+            let canonical = canonical_dir(required(p, "workspace")?)?;
+            let key = workspace_key(&canonical);
+            let requested_name = match p.get("name") {
+                None | Some(Value::Null) => None,
+                Some(Value::String(raw)) => {
+                    let trimmed = raw.trim();
+                    if trimmed.is_empty() || trimmed.chars().any(char::is_control) {
+                        return Err(invalid("请使用可区分的单行名称"));
+                    }
+                    Some(trimmed.to_owned())
+                }
+                _ => return Err(invalid("name 必须是字符串")),
+            };
+            let existing: Option<(String, String, String, Option<i64>)> = tx
+                .query_row(
+                    "SELECT b.caller_id, b.workspace_path, c.name, c.revoked
+                     FROM caller_workspace_bindings b
+                     JOIN independent_callers c ON c.id = b.caller_id
+                     WHERE b.workspace_key = ?1",
+                    [&key],
+                    |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+                )
+                .optional()?;
+            if let Some((cid, ws_path, cname, revoked)) = existing {
+                if revoked.is_none() {
+                    let pol = policy(&tx, &cid)?;
+                    tx.commit()?;
+                    drop(c);
+                    return Ok(json!({
+                        "callerId": cid,
+                        "name": cname,
+                        "workspace": ws_path,
+                        "created": false,
+                        "policy": pol,
+                    }));
+                }
+                tx.execute(
+                    "DELETE FROM caller_workspace_bindings WHERE workspace_key = ?1",
+                    [&key],
+                )?;
+            }
+            let name = match requested_name {
+                Some(n) => {
+                    if tx.query_row(
+                        "SELECT EXISTS(SELECT 1 FROM independent_callers WHERE name=? AND revoked IS NULL)",
+                        [&n],
+                        |r| r.get::<_, bool>(0),
+                    )? {
+                        return Err(invalid("请使用可区分的单行名称"));
+                    }
+                    n
+                }
+                None => derive_workspace_caller_name(&tx, &canonical)?,
+            };
+            let id = new_id();
+            let now = now_ms();
+            let workspaces_json = json!([canonical]).to_string();
+            tx.execute(
+                "INSERT INTO independent_callers(id,name,created) VALUES(?,?,?)",
+                params![id, name, now],
+            )?;
+            tx.execute(
+                "INSERT INTO caller_workspace_bindings(workspace_key,workspace_path,caller_id,created_at) VALUES(?,?,?,?)",
+                params![key, canonical, id, now],
+            )?;
+            tx.execute(
+                "INSERT INTO caller_group_policies(caller,can_create_group,can_archive_own_group,max_active_groups,allowed_workspaces_json,allowed_templates_json,updated_at)
+                 VALUES(?,0,0,?,?,?,?)",
+                params![id, DEFAULT_MAX_ACTIVE_GROUPS, workspaces_json, "[]", now],
+            )?;
+            if !crate::caller_key::create(&core.profile, &id) {
+                return Err(invalid(
+                    "无法创建 Windows 本机绑定，请核对当前系统账户的凭据存储",
+                ));
+            }
+            let pol = policy(&tx, &id)?;
+            json!({
+                "callerId": id,
+                "name": name,
+                "workspace": canonical,
+                "created": true,
+                "policy": pol,
+            })
+        }
         "caller.list" => {
             let mut q =
                 tx.prepare("SELECT id,name,revoked FROM independent_callers ORDER BY rowid")?;
@@ -650,6 +905,14 @@ pub(in crate::native) fn admin(core: &Core, method: &str, p: &Value) -> RpcResul
                 row["policy"] = policy(&tx, &id)?;
                 row["activeOwnedGroups"] = json!(active_owned(&tx, &id)?);
                 row["online"] = json!(core.is_caller_online(&id));
+                let bound_ws: Option<String> = tx
+                    .query_row(
+                        "SELECT workspace_path FROM caller_workspace_bindings WHERE caller_id = ?1",
+                        [&id],
+                        |r| r.get(0),
+                    )
+                    .optional()?;
+                row["boundWorkspace"] = json!(bound_ws);
                 let direct_gid: Option<String> = tx
                     .query_row(
                         "SELECT r.session_id
@@ -894,25 +1157,60 @@ fn query_caller_events(
          ORDER BY n.seq
          LIMIT 100",
     )?;
-    let rows = q
-        .query_map(params![caller_id, filter_pid, after], |r| {
-            Ok(json!({
-                "eventId": r.get::<_, i64>(0)?,
-                "participantId": r.get::<_, String>(1)?,
-                "groupId": r.get::<_, String>(2)?,
-                "groupTitle": r.get::<_, String>(3)?,
-                "directExternal": r.get::<_, bool>(4)?,
-                "event": r.get::<_, String>(5)?,
-                "ref": r.get::<_, String>(6)?,
-                "requestId": r.get::<_, Option<String>>(7)?,
-                "status": r.get::<_, Option<String>>(8)?,
-            }))
-        })?
-        .collect::<rusqlite::Result<Vec<_>>>()?;
+    let mut allowed_cache: std::collections::HashMap<String, bool> =
+        std::collections::HashMap::new();
+    let mut rows = Vec::new();
+    let mut scan_after = after;
+    loop {
+        let raw_batch = q
+            .query_map(params![caller_id, filter_pid, scan_after], |r| {
+                Ok((
+                    r.get::<_, i64>(0)?,
+                    r.get::<_, String>(2)?,
+                    json!({
+                        "eventId": r.get::<_, i64>(0)?,
+                        "participantId": r.get::<_, String>(1)?,
+                        "groupId": r.get::<_, String>(2)?,
+                        "groupTitle": r.get::<_, String>(3)?,
+                        "directExternal": r.get::<_, bool>(4)?,
+                        "event": r.get::<_, String>(5)?,
+                        "ref": r.get::<_, String>(6)?,
+                        "requestId": r.get::<_, Option<String>>(7)?,
+                        "status": r.get::<_, Option<String>>(8)?,
+                    }),
+                ))
+            })?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        if raw_batch.is_empty() {
+            break;
+        }
+        let batch_len = raw_batch.len();
+        let mut raw_last_seq = scan_after;
+        for (seq, gid, item) in raw_batch {
+            raw_last_seq = seq;
+            let allowed = *allowed_cache
+                .entry(gid.clone())
+                .or_insert_with(|| enforce_caller_workspace_scope(c, caller_id, &gid).is_ok());
+            if allowed {
+                rows.push(item);
+                if rows.len() >= 100 {
+                    let next = rows
+                        .last()
+                        .and_then(|m| m["eventId"].as_i64())
+                        .unwrap_or(raw_last_seq);
+                    return Ok((rows, next));
+                }
+            }
+        }
+        scan_after = raw_last_seq;
+        if batch_len < 100 {
+            break;
+        }
+    }
     let next = rows
         .last()
         .and_then(|m| m["eventId"].as_i64())
-        .unwrap_or(after);
+        .unwrap_or(scan_after);
     Ok((rows, next))
 }
 
@@ -924,12 +1222,17 @@ async fn listen(
     input: &Value,
 ) -> Result<Option<Value>, RpcError> {
     let p = if input.is_null() { json!({}) } else { input.clone() };
-    only(&p, "cursor group groupId maxWaitMs")?;
+    only(&p, "cursor group groupId maxWaitMs takeover")?;
     let max_wait_ms = match p.get("maxWaitMs") {
         None | Some(Value::Null) => 0u64,
         Some(v) => v
             .as_u64()
             .ok_or_else(|| invalid("maxWaitMs 必须是非负整数"))?,
+    };
+    let takeover = match p.get("takeover") {
+        None | Some(Value::Null) => false,
+        Some(Value::Bool(b)) => *b,
+        _ => return Err(invalid("takeover 必须是布尔值")),
     };
     let (filter_pid, mut after) = {
         let c = db(core)?;
@@ -955,8 +1258,7 @@ async fn listen(
         }
         let filter_pid = if let Some(gid) = &resolved_gid {
             let mut probe = json!({"groupId": gid});
-            let a = access(&c, caller_id, &probe, "read")
-                .or_else(|_| access(&c, caller_id, &probe, "delegate"))?;
+            let a = access_read_or_delegate(&c, caller_id, &probe)?;
             probe["participantId"] = a["id"].clone();
             Some(required(&a, "id")?.to_owned())
         } else {
@@ -965,7 +1267,11 @@ async fn listen(
         let after = parse_caller_cursor(&c, caller_id, filter_pid.as_deref(), opt(&p, "cursor")?)?;
         (filter_pid, after)
     };
-    let (cancel, waker, became_online) = core.register_caller_listener(caller_id, peer)?;
+    let reg = core.register_caller_listener(caller_id, peer, filter_pid.clone(), takeover)?;
+    for old_peer in reg.evicted_peers {
+        crate::native::rpc::close_peer(core, old_peer, 4008, "taken_over");
+    }
+    let (cancel, waker, became_online) = (reg.cancel, reg.waker, reg.became_online);
     let _guard = PresenceGuard {
         core: core.clone(),
         caller_id: caller_id.to_owned(),
@@ -979,6 +1285,9 @@ async fn listen(
     if max_wait_ms > 0 {
         let deadline = tokio::time::Instant::now() + std::time::Duration::from_millis(max_wait_ms);
         loop {
+            if cancel.is_cancelled() {
+                return Err(invalid(DENIED));
+            }
             let notified = waker.notified();
             tokio::pin!(notified);
             notified.as_mut().enable();
@@ -989,6 +1298,9 @@ async fn listen(
                 }
                 query_caller_events(&c, caller_id, filter_pid.as_deref(), after)?
             };
+            if cancel.is_cancelled() {
+                return Err(invalid(DENIED));
+            }
             if !rows.is_empty() {
                 after = next;
                 return Ok(Some(json!({
@@ -996,6 +1308,9 @@ async fn listen(
                     "cursor": format_cursor(after),
                     "timedOut": false,
                 })));
+            }
+            if next > after {
+                after = next;
             }
             if tokio::time::Instant::now() >= deadline {
                 return Ok(Some(json!({
@@ -1006,7 +1321,7 @@ async fn listen(
             }
             tokio::select! {
                 biased;
-                _ = cancel.notified() => return Err(invalid(DENIED)),
+                _ = cancel.cancelled() => return Err(invalid(DENIED)),
                 _ = &mut notified => {}
                 _ = tokio::time::sleep_until(deadline) => {
                     return Ok(Some(json!({
@@ -1019,6 +1334,9 @@ async fn listen(
         }
     }
 
+    if cancel.is_cancelled() {
+        return Ok(None);
+    }
     // Persistent streaming mode: send initial JSON-RPC result first while holding PresenceGuard.
     let initial = json!({
         "jsonrpc": "2.0",
@@ -1034,6 +1352,9 @@ async fn listen(
     core.reply(peer, req_id, &initial, true).await;
 
     loop {
+        if cancel.is_cancelled() {
+            break;
+        }
         let notified = waker.notified();
         tokio::pin!(notified);
         notified.as_mut().enable();
@@ -1044,6 +1365,9 @@ async fn listen(
             }
             query_caller_events(&c, caller_id, filter_pid.as_deref(), after)?
         };
+        if cancel.is_cancelled() {
+            break;
+        }
         if !batch.0.is_empty() {
             after = batch.1;
             let frame = json!({
@@ -1061,9 +1385,12 @@ async fn listen(
             core.send_text(peer, &frame, true);
             continue;
         }
+        if batch.1 > after {
+            after = batch.1;
+        }
         tokio::select! {
             biased;
-            _ = cancel.notified() => break,
+            _ = cancel.cancelled() => break,
             _ = &mut notified => {}
         }
     }
@@ -1090,8 +1417,23 @@ fn capabilities(c: &Connection, id: &str) -> Result<Value, RpcError> {
 }
 fn access(c: &Connection, id: &str, p: &Value, right: &str) -> RpcResult {
     caller(c, id)?;
-    participation::access(c, SOURCE, id, required(p, "groupId")?, right)
-        .map_err(|_| invalid(DENIED))
+    let gid = required(p, "groupId")?;
+    let a = participation::access(c, SOURCE, id, gid, right).map_err(|_| invalid(DENIED))?;
+    enforce_caller_workspace_scope(c, id, gid)?;
+    Ok(a)
+}
+/// Resolve participation for `events` / `listen` where either `read` or `delegate`
+/// suffices, checking participation BEFORE workspace scope so unauthorized probes
+/// return `DENIED` while authorized `(read && !delegate)` callers on a mismatched
+/// workspace deterministically receive `caller_workspace_mismatch`.
+fn access_read_or_delegate(c: &Connection, id: &str, p: &Value) -> RpcResult {
+    caller(c, id)?;
+    let gid = required(p, "groupId")?;
+    let a = participation::access(c, SOURCE, id, gid, "read")
+        .or_else(|_| participation::access(c, SOURCE, id, gid, "delegate"))
+        .map_err(|_| invalid(DENIED))?;
+    enforce_caller_workspace_scope(c, id, gid)?;
+    Ok(a)
 }
 fn events(c: &Connection, a: &Value, p: &Value) -> RpcResult {
     let pid = required(a, "id")?;
@@ -1264,7 +1606,7 @@ pub(super) async fn invoke(core: &Core, id: &str, action: &str, input: &Value) -
                 let (rows, next) = query_caller_events(&c, id, None, after)?;
                 return Ok(json!({"events": rows, "cursor": format!("caller:{id}:{next}")}));
             }
-            let a = access(&c, id, &p, "read").or_else(|_| access(&c, id, &p, "delegate"))?;
+            let a = access_read_or_delegate(&c, id, &p)?;
             return events(&c, &a, &p);
         }
         if action == "read" {

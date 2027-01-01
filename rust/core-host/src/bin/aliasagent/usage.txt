@@ -40,15 +40,15 @@ dev-group status 的顶层 backgroundJobs 给出在途作业的 jobId、memberId
 通过 call video.upload 传入 {"path":"clip.mp4"}，CLI 自动分块。用 video.overview 概览，video.frames 查看指定毫秒区间。
 
 应用外参与者（Windows 本机，独立于普通 call）
-管理者使用 caller.register 登记，再用 group.participant.grant 授予指定群权限。
+管理者使用 caller.ensure（按工作区自动绑定并锁定 allowedWorkspaces）或 caller.register 登记，再用 group.participant.grant 授予指定群权限；dev-group open --workspace 省略 --caller-id 时自动调用 caller.ensure 绑定该工作区专属身份，dev-group delegate-wait / wait / resume 省略时自动解析目标群唯一外部委托方。
 在调用环境设置 ALIASAGENT_CALLER 为登记返回的 callerId。只向调用者提供以下受限入口。
   aliasagent --profile dev participant whoami
   aliasagent --profile dev participant templates
   aliasagent --profile dev participant read | post | delegate | receipt | events
-  aliasagent --profile dev participant listen [--once] [--wait-ms 毫秒] [--cursor 游标] [--group 群名 | --group-id ID] [--caller-id ID]
+  aliasagent --profile dev participant listen [--once] [--wait-ms 毫秒] [--cursor 游标] [--group 群名 | --group-id ID] [--caller-id ID] [--takeover]
   aliasagent --profile dev participant create | archive
 read / post / delegate / receipt / events 五项从标准输入读取 JSON。用 group 选唯一群名，或用 groupId（events 省略 group/groupId 时按调用者级游标跨全部授权房间拉取）。read 可传 afterSeq、requestId，并返回用户发送的图片/文件附件元数据。
-listen 仅使用命令行参数（不读标准输入），复用既有本机绑定保持「在线」状态并实时按行（NDJSON）推送新事件；加 --once 或 --wait-ms 为单次阻塞等待；断开或 Ctrl+C 自动切回「离线」。
+listen 仅使用命令行参数（不读标准输入），复用既有本机绑定保持「在线」状态并实时按行（NDJSON）推送新事件；加 --once 或 --wait-ms 为单次阻塞等待；同一 callerId 存在作用域冲突的活跃监听连接时默认硬拒（防抢答），传 --takeover 可显式原子接管旧连接；断开或 Ctrl+C 自动切回「离线」。
 管理者可用 call caller.direct.open 为已登记调用者幂等打开零内部成员 1 对 1 外部直聊房（零模型调用，支持文本与附件）；普通群用户仅 @外部参与者 时同样唤醒外部监听者且不触发内部模型。
 post 仅发言，可传 notifyParticipantId。delegate 请求群内模型答复，可能计费，可传 previousRequestId。
 两者均需 text 和 clientRequestId。只在相同请求重试时复用键。receipt 传 clientRequestId 或 requestId（至少其一，同传须指向同一条回执）。

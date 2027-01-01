@@ -4,10 +4,29 @@ use hmac::{Hmac, Mac};
 use serde_json::{Value, json};
 use sha2::Sha256;
 
+#[cfg(all(test, windows))]
+fn test_store() -> &'static std::sync::Mutex<std::collections::HashMap<String, [u8; 32]>> {
+    static STORE: std::sync::OnceLock<
+        std::sync::Mutex<std::collections::HashMap<String, [u8; 32]>>,
+    > = std::sync::OnceLock::new();
+    STORE.get_or_init(|| std::sync::Mutex::new(std::collections::HashMap::new()))
+}
+
 #[cfg(windows)]
 fn local(profile: &str, id: &str, create: bool) -> Option<[u8; 32]> {
     use windows_sys::Win32::Security::Credentials::*;
     uuid::Uuid::parse_str(id).ok()?;
+    #[cfg(test)]
+    if profile == "test" {
+        let key_name = format!("AliasAgent/{profile}/participant/{id}");
+        let mut guard = test_store().lock().unwrap();
+        if create {
+            let key = rand::random::<[u8; 32]>();
+            guard.insert(key_name, key);
+            return Some(key);
+        }
+        return guard.get(&key_name).copied();
+    }
     let mut target: Vec<u16> = format!("AliasAgent/{profile}/participant/{id}\0")
         .encode_utf16()
         .collect();

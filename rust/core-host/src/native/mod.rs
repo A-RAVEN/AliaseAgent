@@ -119,9 +119,52 @@ fn terminal_notification(method: &str, params: &Value) -> bool {
 }
 
 #[derive(Default)]
+pub(crate) struct ListenerCancel {
+    cancelled: AtomicBool,
+    notify: Notify,
+}
+
+impl ListenerCancel {
+    pub(crate) fn cancel(&self) {
+        self.cancelled.store(true, Ordering::Release);
+        self.notify.notify_waiters();
+    }
+    pub(crate) fn is_cancelled(&self) -> bool {
+        self.cancelled.load(Ordering::Acquire)
+    }
+    pub(crate) async fn cancelled(&self) {
+        loop {
+            let fut = self.notify.notified();
+            tokio::pin!(fut);
+            fut.as_mut().enable();
+            if self.is_cancelled() {
+                return;
+            }
+            fut.await;
+        }
+    }
+}
+
+struct ListenerEntry {
+    scope: Option<String>,
+    cancel: Arc<ListenerCancel>,
+}
+
+pub(crate) struct ListenerRegistration {
+    pub(crate) cancel: Arc<ListenerCancel>,
+    pub(crate) waker: Arc<Notify>,
+    pub(crate) became_online: bool,
+    pub(crate) evicted_peers: Vec<u64>,
+}
+
+fn listener_scopes_conflict(a: &Option<String>, b: &Option<String>) -> bool {
+    a.is_none() || b.is_none() || a == b
+}
+
+#[derive(Default)]
 struct CallerPresence {
-    /// caller_id -> (peer_id -> cancel notify)
-    peers: HashMap<String, HashMap<u64, Arc<Notify>>>,
+    /// caller_id -> (peer_id -> listener entry)
+    peers: HashMap<String, HashMap<u64, ListenerEntry>>,
     /// peer_id -> caller_id (prevents duplicate listen on the same peer and enables O(1) close cleanup)
     by_peer: HashMap<u64, String>,
     /// caller_id -> wake notify for new participation_events
@@ -420,34 +463,97 @@ impl Core {
         &self,
         caller_id: &str,
         peer_id: u64,
-    ) -> Result<(Arc<Notify>, Arc<Notify>, bool), RpcError> {
-        let mut guard = self.presence.lock().unwrap();
-        if guard.by_peer.contains_key(&peer_id) {
-            return Err(RpcError::invalid("当前连接已在监听事件，请勿重复发起 listen"));
+        scope: Option<String>,
+        takeover: bool,
+    ) -> Result<ListenerRegistration, RpcError> {
+        let (reg, evicted_cancels) = {
+            let mut guard = self.presence.lock().unwrap();
+            if guard.by_peer.contains_key(&peer_id) {
+                return Err(RpcError::invalid(
+                    "当前连接已在监听事件，请勿重复发起 listen",
+                ));
+            }
+            let conflicting: Vec<u64> = guard
+                .peers
+                .get(caller_id)
+                .map(|map| {
+                    map.iter()
+                        .filter(|(_, item)| listener_scopes_conflict(&item.scope, &scope))
+                        .map(|(&pid, _)| pid)
+                        .collect()
+                })
+                .unwrap_or_default();
+            if !conflicting.is_empty() && !takeover {
+                return Err(RpcError::invalid(
+                    "caller_listener_conflict: 该外部调用者已有活跃监听连接（防止并发抢答），请为不同 Agent 分配独立 callerId 或显式传入 --takeover 接管",
+                ));
+            }
+            let was_empty = guard
+                .peers
+                .get(caller_id)
+                .is_none_or(|map| map.is_empty());
+            let mut evicted_peers = Vec::new();
+            let mut evicted_cancels = Vec::new();
+            if !conflicting.is_empty() {
+                for old_pid in conflicting {
+                    guard.by_peer.remove(&old_pid);
+                    if let Some(map) = guard.peers.get_mut(caller_id)
+                        && let Some(removed) = map.remove(&old_pid)
+                    {
+                        evicted_peers.push(old_pid);
+                        evicted_cancels.push(removed.cancel);
+                    }
+                }
+            }
+            let cancel = Arc::new(ListenerCancel::default());
+            guard
+                .peers
+                .entry(caller_id.to_owned())
+                .or_default()
+                .insert(
+                    peer_id,
+                    ListenerEntry {
+                        scope,
+                        cancel: cancel.clone(),
+                    },
+                );
+            guard.by_peer.insert(peer_id, caller_id.to_owned());
+            let waker = guard
+                .wakers
+                .entry(caller_id.to_owned())
+                .or_insert_with(|| Arc::new(Notify::new()))
+                .clone();
+            (
+                ListenerRegistration {
+                    cancel,
+                    waker,
+                    became_online: was_empty,
+                    evicted_peers,
+                },
+                evicted_cancels,
+            )
+        };
+        for cancel in evicted_cancels {
+            cancel.cancel();
         }
-        let cancel = Arc::new(Notify::new());
-        let entry = guard.peers.entry(caller_id.to_owned()).or_default();
-        let became_online = entry.is_empty();
-        entry.insert(peer_id, cancel.clone());
-        guard.by_peer.insert(peer_id, caller_id.to_owned());
-        let waker = guard
-            .wakers
-            .entry(caller_id.to_owned())
-            .or_insert_with(|| Arc::new(Notify::new()))
-            .clone();
-        Ok((cancel, waker, became_online))
+        Ok(reg)
     }
     pub(crate) fn unregister_caller_listener(&self, caller_id: &str, peer_id: u64) -> bool {
         let mut guard = self.presence.lock().unwrap();
-        guard.by_peer.remove(&peer_id);
         let mut became_offline = false;
-        if let Some(entry) = guard.peers.get_mut(caller_id) {
-            entry.remove(&peer_id);
+        let removed_from_peers = if let Some(entry) = guard.peers.get_mut(caller_id) {
+            let removed = entry.remove(&peer_id).is_some();
             if entry.is_empty() {
                 guard.peers.remove(caller_id);
                 guard.wakers.remove(caller_id);
-                became_offline = true;
+                became_offline = removed;
             }
+            removed
+        } else {
+            false
+        };
+        if removed_from_peers {
+            guard.by_peer.remove(&peer_id);
         }
         became_offline
     }
@@ -459,22 +565,25 @@ impl Core {
                 .get(&peer_id)
                 .and_then(|cid| guard.peers.get(cid))
                 .and_then(|map| map.get(&peer_id))
-                .cloned()
+                .map(|item| item.cancel.clone())
         };
-        if let Some(notify) = cancel {
-            notify.notify_waiters();
+        if let Some(cancel) = cancel {
+            cancel.cancel();
         }
     }
     pub(crate) fn disconnect_caller_listeners(&self, caller_id: &str) -> Vec<u64> {
-        let (peer_ids, cancels): (Vec<u64>, Vec<Arc<Notify>>) = {
+        let (peer_ids, cancels): (Vec<u64>, Vec<Arc<ListenerCancel>>) = {
             let guard = self.presence.lock().unwrap();
             match guard.peers.get(caller_id) {
-                Some(map) => map.iter().map(|(&pid, n)| (pid, n.clone())).unzip(),
+                Some(map) => map
+                    .iter()
+                    .map(|(&pid, item)| (pid, item.cancel.clone()))
+                    .unzip(),
                 None => (vec![], vec![]),
             }
         };
         for cancel in cancels {
-            cancel.notify_waiters();
+            cancel.cancel();
         }
         peer_ids
     }

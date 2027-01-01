@@ -1625,9 +1625,16 @@ export default function App() {
       if (!isCurrent()) return;
       setSessions(sessionsResult.sessions);
       const nextArchivedCount = sessionsResult.archivedCount ?? 0;
+      const prevArchivedCount = archivedCountRef.current;
       archivedCountRef.current = nextArchivedCount;
       setArchivedCount(nextArchivedCount);
-      if (!remoteMobile && nextArchivedCount > 0 && archivedSessionsRef.current.length === 0) {
+      if (nextArchivedCount === 0) {
+        archivedSessionsRef.current = [];
+        setArchivedSessions([]);
+      } else if (
+        !remoteMobile &&
+        (archivedSessionsRef.current.length === 0 || prevArchivedCount !== nextArchivedCount)
+      ) {
         void loadArchived();
       }
       if (!sessionId || !isCurrent()) return;

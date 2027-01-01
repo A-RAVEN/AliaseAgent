@@ -837,7 +837,7 @@
 
 ### S-ee63203d99a33731.6f314f94828a94f4 桌面端勾选统筹群模式、选定工作区并套用预设建群
 
-**桌面新建群表单支持统筹群快捷模式与预设套用** · add-coordinator-quick-create-and-archive-view (ADDED)
+**桌面新建群表单支持统筹群快捷模式与预设套用** · 主规格
 
 - **WHEN** 桌面用户在新建群表单勾选「开启统筹群模式」、选择有效工作区目录、为成员选择 `coordinator-owner` 与 `coordinator-planner` 并提交
 - **THEN** `group.create` 请求携带 `workspaceIsolationEnabled: true`、`workspace` 及含 `toolsSubset`/`systemPromptAppend`/`writablePaths` 的 `overrides`；未勾选时表单与提交载荷与既有行为完全一致；配对移动端不渲染统筹群建群控件

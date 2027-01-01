@@ -430,7 +430,7 @@ pub(crate) async fn route(core: &Core, id: u64, device: Option<&str>, method: &s
                 .await
                 .ok_or_else(unknown)?
         }
-        "caller.register"|"caller.list"|"caller.revoke"|"caller.policy.set"|"caller.direct.open" if device.is_none()=>chat::independent::admin(core,method,p),
+        "caller.register"|"caller.ensure"|"caller.list"|"caller.revoke"|"caller.policy.set"|"caller.direct.open" if device.is_none()=>chat::independent::admin(core,method,p),
         "group.archive"|"group.restore" if device.is_none()=>store::handle(core,method,p).await.ok_or_else(unknown)?,
         "group.workspace.status" => store::group_workspace_status(core, p, device.is_some()),
         "group.workspace.merge" if device.is_none() => store::merge_group_workspace(core, p, false),
@@ -927,6 +927,7 @@ mod cross_access {
             "music.midi.render",
             "music.midi.setPreviewConfig",
             "caller.policy.set",
+            "caller.ensure",
             "context.usage.list",
             "group.external.send",
             "group.step.skip",

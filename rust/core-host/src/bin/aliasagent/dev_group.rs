@@ -1564,8 +1564,30 @@ pub(super) async fn run_open(endpoint: &Endpoint, args: OpenArgs) -> Result<Valu
         .as_str()
         .ok_or_else(|| Error::Method(json!("group.create 未返回 group.id")))?
         .to_owned();
+    let mut resolved_caller_id = args.caller_id.clone();
+    let mut caller_ensured = false;
+    if resolved_caller_id.is_none() {
+        let ensure_ws = created["group"]["workspaceIsolation"]["sourceRoot"]
+            .as_str()
+            .filter(|s| !s.trim().is_empty())
+            .or_else(|| {
+                created["group"]["workspace"]
+                    .as_str()
+                    .filter(|s| !s.trim().is_empty())
+            })
+            .or(args.workspace.as_deref());
+        if let Some(ws) = ensure_ws {
+            let ensured = call(endpoint, "caller.ensure", &json!({"workspace": ws}), false).await?;
+            let cid = ensured["callerId"]
+                .as_str()
+                .ok_or_else(|| Error::Method(json!("caller.ensure 未返回 callerId")))?
+                .to_owned();
+            resolved_caller_id = Some(cid);
+            caller_ensured = true;
+        }
+    }
     let mut participant_id = Value::Null;
-    if let Some(caller_id) = &args.caller_id {
+    if let Some(caller_id) = &resolved_caller_id {
         let grant_params = build_grant_params(&group_id, caller_id);
         let granted = call(endpoint, "group.participant.grant", &grant_params, false).await?;
         participant_id = granted["participantId"].clone();
@@ -1581,10 +1603,13 @@ pub(super) async fn run_open(endpoint: &Endpoint, args: OpenArgs) -> Result<Valu
         "workspace": created["group"]["workspace"],
         "ownerMemberId": created["group"]["ownerMemberId"],
         "members": members,
-        "callerId": args.caller_id,
+        "callerId": resolved_caller_id,
         "participantId": participant_id,
         "clientRequestId": args.client_request_id,
     });
+    if caller_ensured {
+        out["callerEnsured"] = json!(true);
+    }
     if let Some(iso) = created["group"].get("workspaceIsolation")
         && !iso.is_null()
     {
@@ -1860,16 +1885,162 @@ where
     Ok((final_code, out))
 }
 
+fn normalize_path_segments_for_match(raw: &str) -> Vec<String> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return Vec::new();
+    }
+    let canonical = std::fs::canonicalize(trimmed)
+        .ok()
+        .map(|p| {
+            let s = p.to_string_lossy().into_owned();
+            if let Some(rest) = s.strip_prefix(r"\\?\UNC\") {
+                format!(r"\\{rest}")
+            } else {
+                s.strip_prefix(r"\\?\").map(str::to_owned).unwrap_or(s)
+            }
+        })
+        .unwrap_or_else(|| trimmed.to_owned());
+    canonical
+        .split(['\\', '/'])
+        .filter(|part| !part.is_empty())
+        .map(str::to_lowercase)
+        .collect()
+}
+
+fn workspace_contains_for_match(base: &str, candidate: &str) -> bool {
+    let base_parts = normalize_path_segments_for_match(base);
+    let cand_parts = normalize_path_segments_for_match(candidate);
+    !base_parts.is_empty()
+        && cand_parts.len() >= base_parts.len()
+        && cand_parts[..base_parts.len()] == base_parts[..]
+}
+
+pub(super) async fn resolve_group_caller_id_with<F, Fut>(
+    command_label: &str,
+    group_id: &str,
+    explicit: Option<&str>,
+    include_archived_fallback: bool,
+    mut rpc_invoke: F,
+) -> Result<String>
+where
+    F: FnMut(&'static str, Value) -> Fut,
+    Fut: std::future::Future<Output = Result<Value>>,
+{
+    if let Some(id) = explicit.map(str::trim).filter(|s| !s.is_empty()) {
+        return Ok(id.to_owned());
+    }
+    let listed = rpc_invoke("group.list", json!({})).await?;
+    let mut target_group = listed["groups"]
+        .as_array()
+        .and_then(|arr| arr.iter().find(|g| g["id"].as_str() == Some(group_id)))
+        .cloned();
+    if target_group.is_none() && include_archived_fallback {
+        let archived = rpc_invoke("group.list", json!({"includeArchived": true})).await?;
+        target_group = archived["groups"]
+            .as_array()
+            .and_then(|arr| arr.iter().find(|g| g["id"].as_str() == Some(group_id)))
+            .cloned();
+    }
+    let Some(group) = target_group else {
+        return Err(Error::Input(format!(
+            "{command_label} 无法在当前群列表中定位目标群 {group_id}，请显式传入 --caller-id 或设置 ALIASAGENT_CALLER"
+        )));
+    };
+    let delegators: Vec<(String, String)> = group["externalParticipants"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|ep| {
+            ep["revokedAt"].is_null()
+                && ep["sourceKind"].as_str() == Some("independent")
+                && ep["delegate"] == true
+        })
+        .filter_map(|ep| {
+            let cid = ep["callerId"].as_str()?.trim();
+            if cid.is_empty() {
+                return None;
+            }
+            let name = ep["name"].as_str().unwrap_or("").to_owned();
+            Some((cid.to_owned(), name))
+        })
+        .collect();
+    if delegators.is_empty() {
+        return Err(Error::Input(format!(
+            "{command_label} 未在群 {group_id} 找到已授权的外部委托方，请先授予外部调用者权限并传入 --caller-id 或设置 ALIASAGENT_CALLER"
+        )));
+    }
+    if delegators.len() == 1 {
+        return Ok(delegators[0].0.clone());
+    }
+    let group_paths: Vec<&str> = [
+        group["workspaceIsolation"]["sourceRoot"].as_str(),
+        group["workspace"].as_str(),
+    ]
+    .into_iter()
+    .flatten()
+    .map(str::trim)
+    .filter(|s| !s.is_empty())
+    .collect();
+    if !group_paths.is_empty() {
+        let callers = rpc_invoke("caller.list", json!({})).await?;
+        let mut bound_map: std::collections::HashMap<String, String> =
+            std::collections::HashMap::new();
+        for row in callers["callers"].as_array().into_iter().flatten() {
+            if let (Some(cid), Some(ws)) = (
+                row["callerId"].as_str(),
+                row["boundWorkspace"].as_str().filter(|s| !s.trim().is_empty()),
+            ) {
+                bound_map.insert(cid.to_owned(), ws.to_owned());
+            }
+        }
+        let matched: Vec<&(String, String)> = delegators
+            .iter()
+            .filter(|(cid, _)| {
+                bound_map.get(cid).is_some_and(|bound| {
+                    group_paths
+                        .iter()
+                        .any(|gp| workspace_contains_for_match(bound, gp))
+                })
+            })
+            .collect();
+        if matched.len() == 1 {
+            return Ok(matched[0].0.clone());
+        }
+    }
+    let candidates = delegators
+        .iter()
+        .map(|(cid, name)| {
+            if name.is_empty() {
+                cid.clone()
+            } else {
+                format!("{name} ({cid})")
+            }
+        })
+        .collect::<Vec<_>>()
+        .join("、");
+    Err(Error::Input(format!(
+        "{command_label} 在群 {group_id} 中发现多位外部委托方且无法按工作区唯一消歧，请显式传入 --caller-id：{candidates}"
+    )))
+}
+
 async fn run_delegate_wait(
     endpoint: &Endpoint,
     args: DelegateWaitArgs,
 ) -> Result<(u8, Value)> {
     // Resolve text (file/stdin/BOM/blank checks) before connecting to the core.
     let text = resolve_delegate_text(&args.text)?;
-    let caller_id = args.caller_id.ok_or_else(|| {
-        Error::Input("dev-group delegate-wait 需要 --caller-id 或设置 ALIASAGENT_CALLER".into())
-    })?;
     ensure_background_ready(endpoint, args.auto_start_background).await?;
+    let caller_id = resolve_group_caller_id_with(
+        "dev-group delegate-wait",
+        &args.group,
+        args.caller_id.as_deref(),
+        false,
+        |method: &'static str, params: Value| async move {
+            call(endpoint, method, &params, false).await
+        },
+    )
+    .await?;
     let mut delegate_input = json!({
         "groupId": args.group,
         "clientRequestId": args.client_request_id,
@@ -1906,10 +2077,17 @@ async fn run_delegate_wait(
 }
 
 pub(super) async fn run_wait(endpoint: &Endpoint, args: WaitArgs) -> Result<(u8, Value)> {
-    let caller_id = args.caller_id.ok_or_else(|| {
-        Error::Input("dev-group wait 需要 --caller-id 或设置 ALIASAGENT_CALLER".into())
-    })?;
     ensure_background_ready(endpoint, args.auto_start_background).await?;
+    let caller_id = resolve_group_caller_id_with(
+        "dev-group wait",
+        &args.group,
+        args.caller_id.as_deref(),
+        true,
+        |method: &'static str, params: Value| async move {
+            call(endpoint, method, &params, false).await
+        },
+    )
+    .await?;
     let caller_owned = caller_id.clone();
     let (code, out) = wait_for_delegation_with(
         &args.group,
@@ -2709,14 +2887,21 @@ where
     }
 }
 
-pub(super) async fn run_resume(endpoint: &Endpoint, args: ResumeArgs) -> Result<(u8, Value)> {
-    if !args.dry_run && args.caller_id.is_none() {
-        return Err(Error::Input(
-            "dev-group resume 需要 --caller-id 或设置 ALIASAGENT_CALLER（仅预览可传 --dry-run）"
-                .into(),
-        ));
-    }
+pub(super) async fn run_resume(endpoint: &Endpoint, mut args: ResumeArgs) -> Result<(u8, Value)> {
     ensure_background_ready(endpoint, args.auto_start_background).await?;
+    if !args.dry_run && args.caller_id.is_none() {
+        let resolved = resolve_group_caller_id_with(
+            "dev-group resume",
+            &args.group,
+            None,
+            false,
+            |method: &'static str, params: Value| async move {
+                call(endpoint, method, &params, false).await
+            },
+        )
+        .await?;
+        args.caller_id = Some(resolved);
+    }
     let caller_owned = args.caller_id.clone().unwrap_or_default();
     let (code, out) = run_resume_with(
         &args,
@@ -2849,5 +3034,119 @@ pub(super) async fn execute(endpoint: &Endpoint, args: &[String]) -> Result<u8> 
             "dev-group open | list | delegate-wait | wait | status | summary | resume | workspace-status | workspace-merge | workspace-reclaim。详见 --help。"
                 .into(),
         )),
+    }
+}
+
+#[cfg(test)]
+mod caller_resolution_tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn resolve_group_caller_picks_unique_or_bound_workspace_and_rejects_ambiguity() {
+        // 1. Unique active independent delegator resolves directly without caller.list
+        let mut calls = Vec::new();
+        let resolved = resolve_group_caller_id_with(
+            "dev-group delegate-wait",
+            "g1",
+            None,
+            false,
+            |method, _params| {
+                calls.push(method);
+                async move {
+                    Ok(json!({
+                        "groups": [{
+                            "id": "g1",
+                            "workspace": "E:\\Projects\\RepoA",
+                            "externalParticipants": [
+                                {"callerId": "c1", "name": "Agent-RepoA", "sourceKind": "independent", "delegate": true, "revokedAt": null},
+                                {"callerId": "c2", "name": "ReadOnly", "sourceKind": "independent", "delegate": false, "revokedAt": null}
+                            ]
+                        }]
+                    }))
+                }
+            },
+        )
+        .await
+        .unwrap();
+        assert_eq!(resolved, "c1");
+        assert_eq!(calls, vec!["group.list"]);
+
+        // 2. Multiple delegators on a git_worktree group disambiguate via caller.list boundWorkspace vs sourceRoot
+        let resolved_wt = resolve_group_caller_id_with(
+            "dev-group wait",
+            "g-wt",
+            None,
+            true,
+            |method, params| async move {
+                match method {
+                    "group.list" if params.get("includeArchived").is_none() => {
+                        Ok(json!({"groups": []}))
+                    }
+                    "group.list" => Ok(json!({
+                        "groups": [{
+                            "id": "g-wt",
+                            "workspace": "E:\\Projects\\RepoA-worktrees\\slug",
+                            "workspaceIsolation": {"mode": "git_worktree", "sourceRoot": "E:\\Projects\\RepoA"},
+                            "externalParticipants": [
+                                {"callerId": "c-other", "name": "Agent-RepoB", "sourceKind": "independent", "delegate": true, "revokedAt": null},
+                                {"callerId": "c-repoa", "name": "Agent-RepoA", "sourceKind": "independent", "delegate": true, "revokedAt": null}
+                            ]
+                        }]
+                    })),
+                    "caller.list" => Ok(json!({
+                        "callers": [
+                            {"callerId": "c-other", "boundWorkspace": "E:\\Projects\\RepoB"},
+                            {"callerId": "c-repoa", "boundWorkspace": "E:\\Projects\\RepoA"}
+                        ]
+                    })),
+                    other => panic!("unexpected rpc {other}"),
+                }
+            },
+        )
+        .await
+        .unwrap();
+        assert_eq!(resolved_wt, "c-repoa");
+
+        // 3. Ambiguous delegators with no unique boundWorkspace match fail cleanly with exit-2 Input error listing candidates
+        let err = resolve_group_caller_id_with(
+            "dev-group resume",
+            "g-amb",
+            None,
+            false,
+            |method, _params| async move {
+                match method {
+                    "group.list" => Ok(json!({
+                        "groups": [{
+                            "id": "g-amb",
+                            "workspace": "E:\\Projects\\RepoC",
+                            "externalParticipants": [
+                                {"callerId": "c1", "name": "Alpha", "sourceKind": "independent", "delegate": true, "revokedAt": null},
+                                {"callerId": "c2", "name": "Beta", "sourceKind": "independent", "delegate": true, "revokedAt": null}
+                            ]
+                        }]
+                    })),
+                    "caller.list" => Ok(json!({"callers": []})),
+                    other => panic!("unexpected rpc {other}"),
+                }
+            },
+        )
+        .await
+        .unwrap_err();
+        let msg = format!("{err:?}");
+        assert!(msg.contains("Alpha (c1)") && msg.contains("Beta (c2)"), "{msg}");
+    }
+
+    #[test]
+    fn participant_listen_parses_takeover_flag_and_rejects_duplicate() {
+        let parsed = participant::parse_listen_args(&[
+            "--caller-id".into(),
+            "cid-1".into(),
+            "--takeover".into(),
+        ])
+        .unwrap();
+        assert!(parsed.takeover);
+        assert_eq!(parsed.to_input()["takeover"], json!(true));
+        let dup = participant::parse_listen_args(&["--takeover".into(), "--takeover".into()]);
+        assert!(dup.is_err());
     }
 }

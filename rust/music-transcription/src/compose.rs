@@ -845,6 +845,7 @@ pub fn compile(spec: &MidiScoreSpec) -> Result<ComposeOutput, String> {
             if (change.bpm - spec.bpm).abs() > 1e-9 {
                 warnings.push("tempoChanges 覆盖了初始 bpm".into());
             }
+            tempos.insert(0u64, micros);
             continue;
         }
         if tempos.insert(tick, micros).is_some() {
@@ -1895,5 +1896,23 @@ mod tests {
         .write_std(&mut bytes)
         .unwrap();
         assert!(parse_midi(&bytes).is_err());
+    }
+
+    #[test]
+    fn tempo_change_at_bar_1_beat_1_overrides_initial_bpm() {
+        let spec = parse_spec(&json!({
+            "bpm": 120,
+            "timeSignature": "4/4",
+            "tempoChanges": [{"bar": 1, "beat": 1, "bpm": 96}],
+            "tracks": [{
+                "name": "Lead",
+                "events": [{"bar": 1, "beat": 1, "durationBeats": 2, "pitch": "C4"}]
+            }]
+        }))
+        .unwrap();
+        let out = compile(&spec).unwrap();
+        assert!(out.warnings.iter().any(|w| w.contains("覆盖了初始 bpm")));
+        let parsed = parse_midi(&out.midi).unwrap();
+        assert!((parsed.bpm - 96.0).abs() < 0.05, "expected 96 BPM, got {}", parsed.bpm);
     }
 }

@@ -40,11 +40,14 @@ function installSocket(
   calls: Call[],
   resolve: (method: string, params: Record<string, unknown>) => unknown,
 ) {
+  const sockets: Array<{ close: () => void; triggerDisconnect: () => void }> = [];
   class Socket {
     readyState = 1;
     onopen?: () => void;
+    onclose?: (event?: unknown) => void;
     onmessage?: (event: { data: string }) => void;
     constructor() {
+      sockets.push(this);
       queueMicrotask(() => this.onopen?.());
     }
     send(data: string) {
@@ -59,8 +62,13 @@ function installSocket(
     close() {
       this.readyState = 3;
     }
+    triggerDisconnect() {
+      this.readyState = 3;
+      this.onclose?.({ code: 1006, reason: 'disconnect' });
+    }
   }
   vi.stubGlobal('WebSocket', Socket);
+  return sockets;
 }
 
 it('桌面新建群表单透传 rolePresets、remote 与 listWorkspaceDirs，统筹群提交携带 workspaceIsolationEnabled 与预设 overrides', async () => {
@@ -235,4 +243,98 @@ it('桌面端 archivedCount > 0 自动加载归档列表并按父群归组，展
   fireEvent.click(childRow);
   await waitFor(() => expect(screen.getByTestId('group-archive-banner')).toBeTruthy());
   expect(screen.getByTestId('group-archive-banner').textContent).toContain('该群已归档');
+});
+
+it('desktop reconnect clears stale archivedSessions when archivedCount drops to 0 and reloads on count change', async () => {
+  const calls: Call[] = [];
+  const parent = {
+    id: 'g-parent',
+    title: '统筹父群',
+    kind: 'group',
+    agentType: 'general',
+    createdAt: 1,
+    updatedAt: 2,
+    ownerMemberId: 'm1',
+    members: [],
+  };
+  const archivedChild1 = {
+    id: 'g-archived-1',
+    title: '旧子群1',
+    kind: 'group',
+    agentType: 'general',
+    createdAt: 1,
+    updatedAt: 2,
+    parentGroupId: 'g-parent',
+    archivedAt: 100,
+    archivedByKind: 'caller',
+    ownerMemberId: 'm2',
+    members: [],
+  };
+  const archivedChild2 = {
+    id: 'g-archived-2',
+    title: '旧子群2',
+    kind: 'group',
+    agentType: 'general',
+    createdAt: 1,
+    updatedAt: 3,
+    parentGroupId: 'g-parent',
+    archivedAt: 110,
+    archivedByKind: 'caller',
+    ownerMemberId: 'm3',
+    members: [],
+  };
+  let phase: 'one' | 'two' | 'zero' = 'one';
+  const responses: Record<string, unknown> = {
+    'core.ping': { profile: 'test', dataRoot: 'test-archive-reconnect', sessionListEvents: true },
+    'template.list': {
+      templates: [template],
+      tools: template.tools,
+      providers: ['gateway'],
+      defaultTools: [],
+      thinkingEfforts: [],
+    },
+    'config.get': { missing: false, providers: { gateway: { models: [] } } },
+    'group.chain': { status: 'idle', runningMemberIds: [], steps: [] },
+    'group.work.list': { work: [] },
+    'message.query': { messages: [], hasEarlier: false, earlierCursor: null },
+  };
+  const sockets = installSocket(calls, (method, params) => {
+    if (method === 'session.list') {
+      if (phase === 'one') {
+        return params.archivedOnly === true
+          ? { sessions: [archivedChild1], archivedCount: 1 }
+          : { sessions: [parent], archivedCount: 1 };
+      }
+      if (phase === 'two') {
+        return params.archivedOnly === true
+          ? { sessions: [archivedChild1, archivedChild2], archivedCount: 2 }
+          : { sessions: [parent], archivedCount: 2 };
+      }
+      return { sessions: [parent], archivedCount: 0 };
+    }
+    if (method === 'group.list') {
+      return { groups: [parent], archivedCount: phase === 'zero' ? 0 : phase === 'one' ? 1 : 2 };
+    }
+    return responses[method] ?? {};
+  });
+
+  render(<App />);
+  const toggle1 = await screen.findByTestId('archived-children-toggle');
+  expect(toggle1.textContent).toContain('已归档子群 (1)');
+
+  // Reconnect with count 1 -> 2 must trigger fresh archivedOnly reload
+  phase = 'two';
+  sockets[sockets.length - 1]!.triggerDisconnect();
+  await waitFor(
+    () => expect(screen.getByTestId('archived-children-toggle').textContent).toContain('已归档子群 (2)'),
+    { timeout: 5000 },
+  );
+
+  // Reconnect with count 2 -> 0 must clear stale archivedSessions so toggle disappears
+  phase = 'zero';
+  sockets[sockets.length - 1]!.triggerDisconnect();
+  await waitFor(
+    () => expect(screen.queryByTestId('archived-children-toggle')).toBeNull(),
+    { timeout: 5000 },
+  );
 });

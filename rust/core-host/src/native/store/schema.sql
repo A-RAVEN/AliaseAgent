@@ -500,3 +500,11 @@ CREATE TABLE IF NOT EXISTS external_direct_rooms (
  created_at INTEGER NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_external_direct_caller ON external_direct_rooms(caller_id);
+-- Deterministic workspace -> dedicated external caller bindings. Mirrored in
+-- database.rs so existing roots receive the same additive table on reopen.
+CREATE TABLE IF NOT EXISTS caller_workspace_bindings (
+ workspace_key TEXT PRIMARY KEY,
+ workspace_path TEXT NOT NULL,
+ caller_id TEXT NOT NULL UNIQUE REFERENCES independent_callers(id) ON DELETE CASCADE,
+ created_at INTEGER NOT NULL
+);
