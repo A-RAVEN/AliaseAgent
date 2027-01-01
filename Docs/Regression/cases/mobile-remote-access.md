@@ -184,3 +184,10 @@
 
 - **WHEN** a paired mobile client invokes `videoAnalysis.setDefault`
 - **THEN** the core accepts the request under the same mobile management policy as `videoGeneration.setDefault` and `imageGeneration.setDefault`.
+
+### S-f7b73e445f7acc9f.2b56d8523571ed93 配对移动端查看设置页与含音乐生成记录的群聊
+
+**外部音乐生成配置与作业控制的移动端只读边界** · generate-music-from-references (ADDED)
+
+- **WHEN** 配对移动端打开设置页、查询 `config.get`/`music.generation.catalog` 或尝试调用桌面独占音乐生成写 RPC
+- **THEN** 设置页不展示外部音乐生成配置表单；只读查询响应不含内部 `baseUrl` 或凭据字段；所有写/提交/取消/恢复 RPC 均返回 `-32601`，群聊仅只读展示公开状态与已公开音频

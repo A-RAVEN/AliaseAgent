@@ -78,3 +78,17 @@
 
 - **WHEN** 侧车 `dispatch_web_search` 在无可用后端时被调用，或请求的 `providers` 均不在已配置清单中
 - **THEN** 返回 SHALL 保持 `ok: false` 与原有错误前缀（`No search providers configured` / `None of the requested providers are configured`），并附带可配后端列表或当前可用后端名，SHALL NOT 包含任何密钥或凭据值
+
+### S-f1ee9928b73caa3c.790250a1532904f8 同一搜索后端并发收到两次搜索请求
+
+**多后端并发搜索与单后端无网络阻塞锁** · relax-web-search-provider-concurrency (ADDED)
+
+- **WHEN** 两个并发调用同时通过 `dispatch_web_search` 请求同一已配置搜索 provider
+- **THEN** 两次请求的 `provider->search` 能够同时进入执行而不互相串行阻塞，且均正确返回各自结果
+
+### S-2fac66b111ff1a4d.9d1cddafdfa5d17e 并发搜索期间原子切换后端配置
+
+**多后端并发搜索与单后端无网络阻塞锁** · relax-web-search-provider-concurrency (ADDED)
+
+- **WHEN** 多个线程正在执行同一后端的 `search()` 时另一线程并发调用原子 `configure()` 切换凭据或将 DeepSeek 地址切为非 DeepSeek 地址
+- **THEN** 进行中的请求使用入口一致快照完成执行，不发生数据竞争、撕裂读或将非 DeepSeek 凭据误发，后续请求生效新配置

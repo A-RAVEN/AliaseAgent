@@ -29,3 +29,17 @@
 
 - **WHEN** 桌面用户在隔离工作区群打开工作区管理入口查看状态并确认回收，随后在移动端查看同一群
 - **THEN** 桌面端先展示实时改动与提交摘要，回收完成后群头部更新为已回收只读标识且历史聊天正常浏览；移动端不显示回收按钮并仅展示脱敏后的只读状态。
+
+### S-8c3da141a7a62597.011200314798509e 非 Git 目录下创建隔离目录并守住只读源边界
+
+**群级隔离工作区元数据与创建** · add-isolated-dir-workspace-backend (MODIFIED)
+
+- **WHEN** 用户在非 Git 目录下创建 `workspaceIsolation = { mode: "isolated_dir" }` 的群并由成员在隔离目录写入产出文件或尝试向 `source_root` 写入
+- **THEN** 隔离目录产出正常写入，向 `source_root` 的写入被程序层确定性拒绝，源目录保持完全未修改
+
+### S-5a22613f71c074e3.f6a42b7316c9fd8b 同名冲突保护、显式覆盖推广与无 force 回收闭环
+
+**`isolated_dir` 产物状态检查、受控推广与已推广安全回收** · add-isolated-dir-workspace-backend (ADDED)
+
+- **WHEN** 隔离目录包含与 `source_root` 同名的产出文件，先默认 `overwrite: false` 推广，再以 `overwrite: true` 推广，随后以 `force: false` 回收
+- **THEN** 首次推广返回 `promoted: false, conflicted: true, conflictFiles` 且源目录不变；第二次推广成功写回并标记 `promoted_at`；随后 `reclaim(force: false)` 移除隔离目录并切为只读历史态，聊天原件完整保留

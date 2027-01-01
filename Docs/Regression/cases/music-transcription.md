@@ -36,3 +36,24 @@
 
 - **WHEN** 同一旋律在局部或全部区间左右反相，或只存在于非首声道
 - **THEN** 不得仅凭算术平均接近零判作休止。真正无能量的片段仍应标记为休止，不伪造音符
+
+### S-01889039f46efdc8.bfc3aaa44daa5788 多轨结构化编曲输出有效 MIDI
+
+**结构化多轨 MIDI 编曲与局部小节修订** · add-structured-midi-composition (ADDED)
+
+- **WHEN** 用户经 CLI `music.compose` 或已获授权的群成员调用 `music_compose_midi` 提交包含旋律轨、和弦轨与通道 10 鼓轨的结构化乐谱
+- **THEN** 模块生成可解析的 Format 1 `.mid` 文件并保存为发起方私有成品，返回准确的轨数、小节数、音符数与预计时长；仅经显式分享操作后才进入群公开消息供附件卡片查看与下载
+
+### S-39ad2d1a2873ca62.51ce33e429474230 基于既有私有或公开 MIDI 局部修订指定小节
+
+**结构化多轨 MIDI 编曲与局部小节修订** · add-structured-midi-composition (ADDED)
+
+- **WHEN** 调用方提供本群有权访问或本人创建的未分享私有 `baseMidiId` 并指定仅替换某轨第 5–8 小节
+- **THEN** 其他轨道与第 1–4 小节音符保持不变，生成新的不可变 `.mid` 版本并记录与 `baseMidiId` 的来源关系；对越界音高、非法音名或跨群/他员私有 `baseMidiId` 明确拒绝且不写盘
+
+### S-e5508f989c58cb93.69f9ae45e3a10702 未配置 FluidSynth 时优雅降级
+
+**可选显式本机 FluidSynth WAV 试听渲染与移动端边界** · add-structured-midi-composition (ADDED)
+
+- **WHEN** 未配置 `midi_preview` 路径时发起 `music.compose(renderPreview: true)` 或 `music.midi.render(midiId)`
+- **THEN** `music.compose` 正常产出标准 `.mid` 并附 `previewSkippedReason` 提示；`music.midi.render` 明确返回未配置原因，不扫描磁盘或网络下载任何引擎与音色库

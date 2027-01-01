@@ -1,25 +1,66 @@
 ## Context
 
-参考的可能是鼓点、质感或编排。不同生成器接受的条件不同，单凭 audio 输入声明不能确认可以参考原曲。 对应[提案](proposal.md)和[共享模块契约](../../../Docs/audio-modules.md)。
+本地音频读取（`audio-local`）、音乐分析与 A/B 对比（`music-analysis`）、音符转写（`music-transcription`）与音频剪辑（`audio-edit`）均已归档，宿主也已在 `video_jobs.rs` 与 `audio_outputs.rs` 沉淀了成熟的异步生成作业与受控媒体交付模式。本设计将外部音乐生成以同一架构接入，并以独立部署的 **ACE-Step 1.5 REST API** 作为首个真实可验证外部后端。
 
 ## Goals / Non-Goals
 
-把选定原声交给已配置且支持对应条件的外部服务，生成后能试听、对比和恢复。保留创作计划，避免默认购买生成或用文字代替原声。
+- **Goals**：
+  1. 将纯协议请求构造/响应解析与同源下载路径校验封装在独立可选 crate `rust/music-generation`（HTTP I/O 归宿主 `music_jobs.rs`），零数据库/聊天上下文/模型权重耦合；
+  2. 以显式配置与显式能力声明区分「风格参考（`style_reference`）」「源曲改编（`source_adaptation`）」「纯文本（`text_only`）」与多来源需求；
+  3. 仅裁切并上传已授权精确区间 `[startMs, endMs)`，提交前持久化幂等占位，支持断线恢复、重新取回与 `audio::probe` 校验后私有试听/原段对比/显式分享。
+- **Non-Goals**：
+  - 不在 AliasAgent 内打包、下载、启动、停止或监控 ACE-Step 或任何音乐模型推理进程；
+  - 不自动探测本机 8001 等端口或自动改写模式/自动重试计费生成；
+  - 不修改既有 `config.save` 的 `providers` 整表替换契约。
 
 ## Decisions
 
-1. music-generation 只实现服务客户端。宿主复用已有 Provider 配置、授权与受控网络通道。以服务接口实际声明区分风格参考、源曲改编、鼓轨或速度控制、多参考、输出与恢复能力。禁止用模型名或通用音频声明推断能力。应用与插件不探测本机生成环境、不安装或启停服务。将来自行部署的服务也只通过显式配置的接口访问，适用相同的外发和费用规则。
+### 1. 独立纯协议 Crate `rust/music-generation` 与 ACE-Step 1.5 映射
 
-2. music.plan 先在本地生成可见计划，分别列明来源、区间、保留项、变更项、后端、外发内容和费用状态。受限授权绑定计划版本与来源。无匹配引擎时保留计划并指出缺失能力。用户可更换来源、模式或目标后重算差异。
+`rust/music-generation` 仅依赖 `serde`/`serde_json`/`audio-contract`，由纯 Rust 构造 RFC 7578 `multipart/form-data` 请求体字节（无需给 `core-host` 的 `reqwest` 额外启用 `multipart` feature），实际 HTTP 收发由宿主 `music_jobs.rs` 执行。
+- `AdapterCapabilities`：`style_reference`、`source_adaptation`、`rhythm_control`、`multi_source`、`text_only`、`remote_cancel`、`async_recovery`、`supported_formats`（`wav`/`mp3`/`flac`）。
+- 首个实现 **`acestep_v15`**（经实核本机 `E:\AI-Tools\ACE-Step-1.5` 源码契约）：
+  - 声明：`style_reference=true`、`source_adaptation=true`、`rhythm_control=true`（`bpm`/`time_signature`/`key_scale`）、`multi_source=false`、`text_only=true`、`remote_cancel=false`（上游无 `/cancel` 路由）、`async_recovery=true`。
+  - 健康与模型发现：仅在 `music.generation.probe` 被主动调用时依次请求 `GET /health` 与 **`GET /v1/model_inventory`**（主模型清单，兼容回退 `GET /v1/models` 并同时解析原生 `data.models` 与 OpenRouter `data[]` 两种结构，避免 `route_setup.py` 中 OpenRouter 路由抢先命中导致懒加载前误判无模型）。
+  - 请求映射（`POST /release_task`）：
+    - `style_reference`：`multipart/form-data`，上传已裁切选段至 `reference_audio`，`task_type="text2music"`，`audio_format="wav"`，附 `prompt`/`lyrics`/`bpm`/`key_scale`/`time_signature`/`audio_duration`/`thinking`/`model`；
+    - `source_adaptation`：`multipart/form-data`，上传已裁切选段至 `src_audio`，`task_type="cover"`（附 `audio_cover_strength`）或 `task_type="repaint"`（附 `repainting_start`/`repainting_end`/`chunk_mask_mode="explicit"`）；
+    - `text_only`：`application/json`，`task_type="text2music"`，不传音频；
+    - 可选认证：配置了 `apiKey` 时走 `Authorization: Bearer <key>`，绝不落库明文或写入错误日志。
+  - 轮询与取回：`POST /query_result`（`{"task_id_list": [remote_task_id]}`）解析 `status`（`0=running`, `1=succeeded`, `2=failed`）与 `result` JSON 中的同源 `/v1/audio?path=...` 相对路径，拒绝非同源 URL，再经 `GET /v1/audio?path=...` 下载音频字节。
 
-3. music.generate、music.status、music.cancel、music.recover 与群工具共用作业。提交与取消按工作权限执行。宿主持久化操作键、提供方作业号与结果摘要。断线时按原作业恢复。受理状态未知且无法查找时禁止自动重试。远端取消以确认结果为准。
+### 2. 专用配置与探测 RPC（与 `config.save` 解耦、移动端 `-32601` 拦截与脱敏）
 
-4. 取回后校验媒体，先私有试听，再用已有原子交付路径分享。进度只在原消息出现，失败保留已有作品和可执行的恢复方式。详情记录实际送达范围、费用回执和输入版本，不落凭据。比较入口回用本地分析，不自动生成下一版。
+- `config.json` 新增顶层可选 `music_generation` 配置段；
+- 新增仅本机桌面端专用的 `music.generation.config.save`（新增/修改/停用/删除后端，支持 `keepApiKey` 保留既有密钥，不碰 `config.save`）与 `music.generation.probe`（对指定已配置后端执行一次显式健康与模型探测，绝不扫描未配置端口）；
+- `check_mobile` 白名单严格**不纳入** `music.generation.config.save`、`music.generation.probe`、`music.plan`、`music.generate`、`music.generation.cancel`、`music.generation.recover`（配对移动端调用统一返回 `-32601`，与 `codex.auth.*`/`feedback.*`/`group.workspace.merge` 保持一致）；
+- `config.get` 与 `music.generation.catalog` 对配对移动端（`device.is_some()`）脱敏隐藏 `baseUrl`（内部主机/端口）与凭据字段，仅返回 `{ configured, enabled, adapter, label, capabilities }` 公共摘要。
+
+### 3. 零冲突作业 RPC 与状态机
+
+沿用 `video_jobs.rs` 模式，不与既有本地分析 `music.cancel` 冲突：
+- `music.generation.catalog`、`music.plan`、`music.generate`、`music.generation.list`、`music.generation.get`、`music.generation.cancel`、`music.generation.recover`；
+- `music.plan` 持久化 `music_plans` 表，绑定 `sources[{audioId, track, startMs, endMs, sha256, role, keep, change}]`、`mode`、`backendId`、`capabilityCheck`、`outboundSummary`（含拟裁切时长与区间）、`costSummary`、`planVersion`、`authBindingHash`；修改任一来源或模式即递增 `planVersion` 并令旧绑定失效；
+- `music.generate` 复核权限、计划版本与来源可见性，经既有 FFmpeg 通道仅裁切 `[startMs, endMs)` 为临时 WAV 字节（并在作业持久化 `outboundSummary` 中记录实际裁切区间与上传字节数），在 `music_jobs` 按 `(sid, client_send_id)` 落库 `submitting` 占位后再发唯一一次请求；
+- 重启时 `store/database.rs` 将残留 `work_audit` 中 `tool='music_generate'` 的 `started` 置为 `unknown`（与 `generate_video` 一致），断线恢复只按 `remote_task_id` 查证或重下，绝不自动重投；`remote_cancel=false` 后端调用取消时停止本地自动轮询并标 `cancel_unconfirmed` 诚实提示。
+
+### 4. 媒体校验、所有权闭环与 `MusicPanel` 私有试听
+
+- 下载字节经公开 `audio::probe(core, &bytes)`（及 RIFF/FLAC/MP3 头校验与体积上限）验证有效音轨后落盘：
+  - **用户直接经 CLI/桌面发起**：落盘为本机草稿（`videos.session_id = NULL, author = NULL`），并写入 `audio_outputs`（`origins` 记录参考选段；`text_only` 允许 `origins = []`），用户可私有试听、`MusicPanel` A/B 对比并经 `group.send(videoIds)` 显式公开分享；
+  - **群成员经 `music_generate` 工具发起**：落盘为成员私有成品（`videos.session_id = sid, author = member, message_id = NULL`）并绑定 `audio_outputs.execution`；扩展 `audio_outputs::sources` 放行合法 `origins = []`（保留非数组拒绝与跨群 `target != sid` 守卫），并在本机桌面上下文允许预览本群已生成 `music_jobs` 私有成品（对无权成员与跨群严格拒绝），经 `group_react` / `group_route` `attachment_ids` 显式分享。
+- `audio.capabilities` 可选补充 `generationModule` / `generationStatus` 以反映 `generation` feature 启停状态。
+
+### 5. Opt-in 成员工具注册清单
+
+新增默认关闭的 opt-in 群工具 `music_plan`、`music_generate`、`music_generation_status`、`music_generation_cancel`、`music_generation_recover`，完整注册于 `tool_definitions.json`、`store/template_fields.json`、`store/video_tools.rs`（同步排除于 `cross_default` `ordinary` 与旧模板默认集）、`tools.rs`、`chat/model.rs`（含单聊过滤与 `wait_for_tool`）、`chat/work.rs`、`chat/ledger.rs`，并同步 `bin/aliasagent/methods.json` 与 `tests/fixtures/public_extensions_v1.json`。
 
 ## Risks / Trade-offs
 
-当前没有已确认的可用后端，生成交付部分保留未验证状态。计划、模拟和文本生成均不足以证明参考生效。适配器停用后保留旧作业与历史作品，恢复时不能改走其他提供方。
+- **本机 8 GB 显存下 ACE-Step 推理耗时**：首次懒加载模型可能需 20–60 秒，轮询超时有界且可由 `music.generation.recover` 续查，绝不因超时重投。
+- **ACE-Step 1.5 不支持双音频独立多源与远端取消**：在能力声明与 UI/CLI 状态中如实暴露 `multiSource=false` 与 `remoteCancel=false`。
 
 ## Migration Plan
 
-按能力增量注册，版本不兼容时隔离该实现，保留原始资料和既有历史。关闭本项后前序能力仍可用。按[本机取证条件](../../../Docs/audio-modules.md)经 CLI 对照真实窗口、实际媒体和同一引用。模拟只验证协议，未核实的真实上游、模型决策和设备不作通过结论。
+- SQLite 增量建表 `music_plans`、`music_jobs`、`music_job_events`（`CREATE TABLE IF NOT EXISTS`）；
+- 禁用 `generation` feature 或不配置 `music_generation` 时，核心、CLI、Web 与既有本地音乐功能行为不变。

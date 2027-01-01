@@ -2,44 +2,44 @@
 
 [全测说明](../README.md) · [规格目录](../specs.md)。禁止额外采集对话数据。以下为用例合同，旧版或在途合同不授权执行与当前规则冲突的操作。
 
-### S-2ba0dfc3225d766e.880c78531c3e4d49 未配置服务或暂时离线
+### S-ee27de6efcc5e5c2.9dfbcd3c31c6d9c4 未配置服务或暂时离线
 
-**音乐生成只调用独立外部服务** · generate-music-from-references (ADDED)
+**音乐生成只调用显式配置的独立外部服务** · generate-music-from-references (ADDED)
 
-- **WHEN** 用户打开音乐功能而没有可用的外部生成服务
-- **THEN** 已有的本地分析、编辑、回听和创作计划不受影响。仅在需要生成时说明不可用原因，不扫描本机生成环境、不触发安装或自动转发
+- **WHEN** 用户或 Agent 使用音乐功能而未配置外部生成服务或配置服务暂时不可达
+- **THEN** 已有的本地音频分析、转写、剪辑、回听、历史作品与本地创作计划不受影响；仅在需要提交生成时返回明确不可用原因，不扫描本机端口、不触发下载安装、不自动转发到其他服务
 
-### S-5fe3bf89c7737a29.b85fb0e9d893c53c 外部服务与应用位于同一台机器
+### S-cf695e620b73800b.b4d13b59fd6444d1 外部服务与应用位于同一台机器
 
-**音乐生成只调用独立外部服务** · generate-music-from-references (ADDED)
+**音乐生成只调用显式配置的独立外部服务** · generate-music-from-references (ADDED)
 
-- **WHEN** 用户单独部署了兼容服务并显式配置接口
-- **THEN** 仍按授权范围传送素材。取消作业或移除配置不得改变服务进程、权重和运行环境
+- **WHEN** 用户独立运行本机 ACE-Step 1.5 API（如 `http://127.0.0.1:8001`）并在设置中显式配置该接口
+- **THEN** 宿主仍按选段授权范围裁切并发送素材；取消作业、禁用或移除配置不得影响外部服务进程、权重或历史已交付作品的可播放性
 
-### S-2ae1bd3aa8a6b004.b28a9062a029b94a 保留律动重新写旋律
+### S-0df9e3e483bfdf92.124975e5f347009f 保留质感另写旋律与改编隔离
 
-**创作计划区分参考与改编** · generate-music-from-references (ADDED)
+**适配器独立能力声明与本地创作计划** · generate-music-from-references (ADDED)
 
-- **WHEN** 用户选中参考段而当前后端只接受文字或保留源旋律
-- **THEN** 展示欠缺的条件并保存本地计划，可更换来源或目标。不发送媒体、不切换模式、不收费，不将计划当成成品
+- **WHEN** 用户选中参考音频片段并指定 `style_reference`（另写旋律）或 `source_adaptation`（翻唱/局部重绘）
+- **THEN** `acestep_v15` 适配器分别映射到隔离字段（`reference_audio` + `task_type=text2music` 对照 `src_audio` + `task_type=cover|repaint`）；若目标后端缺少所选模式能力，则本地保存计划并标出缺口，不发送媒体、不静默切换模式、不把计划当作已成曲
 
-### S-b76324591d893130.0ebad78cb394e6c8 多个来源
+### S-141f4b9d5451ee8f.15af2b886fbde5c3 多来源超出单参考后端能力
 
-**创作计划区分参考与改编** · generate-music-from-references (ADDED)
+**适配器独立能力声明与本地创作计划** · generate-music-from-references (ADDED)
 
-- **WHEN** 用户选一段鼓和另一段音色
-- **THEN** 分别显示实际条件及去向，不能静默丢弃一份或上传未选全曲。修改来源后重新核验授权与费用
+- **WHEN** 用户通过 `music.plan` 同时选择两份音频片段（如 `theme.wav` 鼓点与 `variation.wav` 音色）而目标后端声明 `multiSource=false`
+- **THEN** 计划保留两份来源并明确报告缺失 `multiSource` 能力与不可提交状态，绝不静默丢弃任一来源或上传未选全曲；修改任一来源或区间后递增计划版本并令旧授权绑定失效
 
-### S-45aeecf7dd72c647.0da62eee72a22516 提交后连接中断
+### S-02ed808027c703c0.404ea40352ab905f 提交中断、重连与无远端取消能力的诚实状态
 
-**异步提交须可核查和恢复** · generate-music-from-references (ADDED)
+**受控裁切提交、幂等占位与可恢复异步作业** · generate-music-from-references (ADDED)
 
-- **WHEN** 已受理或是否受理未知时重连
-- **THEN** 只查找原作业，无法确认时明确说明，禁止自动重投。取消请求未获确认时不声称已取消或免单
+- **WHEN** 上游提交响应超时导致受理未知，或用户在 `remoteCancel=false` 后端（如 ACE-Step 1.5）发起取消
+- **THEN** 受理未知时仅标记 `unknown` 并禁止自动重投；恢复仅按已保存的 `remoteTaskId` 查询或重新取回媒体；无远端取消接口时停止本地自动轮询并明确报告远端未确认取消、仍可能继续执行，禁止声称已取消或免单
 
-### S-cba788ed930d830e.724aca4d859504c1 完成或取回失败
+### S-2134c6aeb8f10851.eab9696e34946356 取回损坏或未分享时的隔离
 
-**交付可播放的真实成曲** · generate-music-from-references (ADDED)
+**成曲校验、私有试听与原声 A/B 对照交付** · generate-music-from-references (ADDED)
 
-- **WHEN** 收到作业完成事件或取回异常
-- **THEN** 仅有效媒体可在群中分享试听并与原选段比较，失败可恢复。保留输入实际送达与作品版本依据，不以模拟响应、文字或预览顶替成曲，不自动再次付费
+- **WHEN** 远端返回无效媒体字节、下载中断或作业完成后尚未显式分享
+- **THEN** 损坏/中断标记为 `retrieval_failed` 并支持仅恢复取回而不重新生成；有效成曲在显式分享前保持私有，其他成员与跨群无权访问，绝不以模拟响应或文字说明顶替真实成曲

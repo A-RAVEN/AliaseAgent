@@ -834,3 +834,10 @@
 
 - **WHEN** 群成员运行中收到 `group.step.progress`（`correctionsUsed = 2`、耗时 ≥ 10s，尚无工具卡片），本机用户点击「跳过该成员」
 - **THEN** 过程行正常挂载并实时展示「自动纠正第 2 次」与已耗时，点击后仅发送一次 `group.step.skip` 且按钮防重入禁用，完成后默认聊天视图与过程行均清晰显示「已由用户跳过」而不展示故障框或模态框；配对移动端不渲染跳过按钮。
+
+### S-ee63203d99a33731.6f314f94828a94f4 桌面端勾选统筹群模式、选定工作区并套用预设建群
+
+**桌面新建群表单支持统筹群快捷模式与预设套用** · add-coordinator-quick-create-and-archive-view (ADDED)
+
+- **WHEN** 桌面用户在新建群表单勾选「开启统筹群模式」、选择有效工作区目录、为成员选择 `coordinator-owner` 与 `coordinator-planner` 并提交
+- **THEN** `group.create` 请求携带 `workspaceIsolationEnabled: true`、`workspace` 及含 `toolsSubset`/`systemPromptAppend`/`writablePaths` 的 `overrides`；未勾选时表单与提交载荷与既有行为完全一致；配对移动端不渲染统筹群建群控件
