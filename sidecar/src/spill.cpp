@@ -499,7 +499,15 @@ std::string read_request(const context::Context& ctx, const std::string& request
         preview > std::numeric_limits<long long>::max() / 2
             ? std::numeric_limits<long long>::max()
             : preview * 2;
-    const long long limit = int_field(req, "limit", default_limit, 1);
+    long long limit = int_field(req, "limit", default_limit, 1);
+    bool limit_clamped = false;
+    if (req.contains("max_limit_bytes") && !req["max_limit_bytes"].is_null()) {
+        const long long max_limit = int_field(req, "max_limit_bytes", 0, 1);
+        if (max_limit > 0 && limit > max_limit) {
+            limit = max_limit;
+            limit_clamped = true;
+        }
+    }
 
     // ① 根目录得能读（不可读时给一条与其它情况都不同的说法）
     const std::string root_dir = root();
@@ -596,9 +604,11 @@ std::string read_request(const context::Context& ctx, const std::string& request
     buf.resize(got_total);
 
     // ⑤ 切点必须落在字符边界上（否则返回的会是半个字符），失败时提供确定性的最近合法偏移。
+    // 若本次 limit 是由宿主窗口上限夹紧的，则自动向前回退到合法 UTF-8 边界避免误报。
     const size_t slice_start = lookbehind;
-    const size_t slice_end = slice_start + static_cast<size_t>(u_limit);
-    if (u_offset > 0 && static_cast<size_t>(u_limit) > 0 && !is_char_start(buf, slice_start)) {
+    uint64_t effective_limit = u_limit;
+    size_t slice_end = slice_start + static_cast<size_t>(effective_limit);
+    if (u_offset > 0 && static_cast<size_t>(effective_limit) > 0 && !is_char_start(buf, slice_start)) {
         size_t back = 1;
         while (back <= lookbehind && !is_char_start(buf, slice_start - back)) ++back;
         const uint64_t nearest =
@@ -610,11 +620,11 @@ std::string read_request(const context::Context& ctx, const std::string& request
     }
     if (need_lookahead && buf.size() > slice_end && !is_char_start(buf, slice_end)) {
         size_t back = 1;
-        const size_t max_back = std::min<size_t>(3, static_cast<size_t>(u_limit));
+        const size_t max_back = std::min<size_t>(3, static_cast<size_t>(effective_limit));
         while (back <= max_back && !is_char_start(buf, slice_end - back)) ++back;
         uint64_t nearest = u_offset;
         if (back <= max_back && is_char_start(buf, slice_end - back)) {
-            nearest = u_offset + u_limit - back;
+            nearest = u_offset + effective_limit - back;
         }
         // If limit was smaller than the single code point starting at u_offset, advance to its end.
         if (nearest <= u_offset) {
@@ -623,27 +633,35 @@ std::string read_request(const context::Context& ctx, const std::string& request
                    !is_char_start(buf, slice_end + fwd)) {
                 ++fwd;
             }
-            nearest = u_offset + u_limit + fwd;
+            nearest = u_offset + effective_limit + fwd;
             if (nearest > u_total) nearest = u_total;
         }
-        return json{{"ok", false},
-                    {"error", "区间末尾落在多字节字符中间：offset+limit=" +
-                                  std::to_string(u_offset + u_limit)},
-                    {"nearest_valid_offset", static_cast<long long>(nearest)}}
-            .dump(-1, ' ', false, json::error_handler_t::replace);
+        if (limit_clamped && nearest > u_offset) {
+            effective_limit = nearest - u_offset;
+            slice_end = slice_start + static_cast<size_t>(effective_limit);
+        } else {
+            return json{{"ok", false},
+                        {"error", "区间末尾落在多字节字符中间：offset+limit=" +
+                                      std::to_string(u_offset + effective_limit)},
+                        {"nearest_valid_offset", static_cast<long long>(nearest)}}
+                .dump(-1, ' ', false, json::error_handler_t::replace);
+        }
     }
 
-    const std::string slice = buf.substr(slice_start, static_cast<size_t>(u_limit));
+    const std::string slice = buf.substr(slice_start, static_cast<size_t>(effective_limit));
     const json next_offset =
-        (u_offset + u_limit < u_total)
-            ? json(static_cast<long long>(u_offset + u_limit))
+        (u_offset + effective_limit < u_total)
+            ? json(static_cast<long long>(u_offset + effective_limit))
             : json(nullptr);
-    return json{{"ok", true},
+    json out = {{"ok", true},
                 {"text", slice},
                 {"bytes_read", static_cast<long long>(slice.size())},
                 {"total_bytes", total},
-                {"next_offset", next_offset}}
-        .dump(-1, ' ', false, json::error_handler_t::replace);
+                {"next_offset", next_offset}};
+    if (limit_clamped) {
+        out["limit_clamped"] = true;
+    }
+    return out.dump(-1, ' ', false, json::error_handler_t::replace);
 }
 
 namespace {

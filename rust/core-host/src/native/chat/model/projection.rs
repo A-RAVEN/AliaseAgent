@@ -324,7 +324,24 @@ pub(in crate::native::chat) fn render_row(
         }
     }
     let mut results = vec![];
-    for call in row["toolCalls"].as_array().into_iter().flatten() {
+    let calls_slice = row["toolCalls"].as_array();
+    let total_calls = calls_slice
+        .map(|arr| {
+            arr.iter()
+                .filter(|c| {
+                    c["id"].is_string()
+                        && (c["toolName"].is_string() || c["name"].is_string())
+                })
+                .count()
+        })
+        .unwrap_or(0);
+    let per_call_cap = continuation::per_call_budget(cfg);
+    let per_turn_cap = continuation::per_turn_budget(cfg);
+    let min_floor = (per_turn_cap / total_calls.max(1)).clamp(64, 256);
+    let mut remaining_turn = per_turn_cap;
+    let msg_id = row["id"].as_str();
+    let mut call_idx = 0usize;
+    for call in calls_slice.into_iter().flatten() {
         let Some(id) = call["id"].as_str() else {
             continue;
         };
@@ -335,7 +352,24 @@ pub(in crate::native::chat) fn render_row(
             json!({})
         } else { call["input"].clone() };
         content.push(json!({"type":"tool_use","id":id,"name":name,"input":input}));
-        let text = result_text(call);
+        let raw_text = result_text(call);
+        let siblings_left = total_calls.saturating_sub(call_idx + 1);
+        call_idx += 1;
+        let reserved_for_siblings = siblings_left.saturating_mul(min_floor);
+        let call_budget = remaining_turn
+            .saturating_sub(reserved_for_siblings)
+            .min(per_call_cap)
+            .max(min_floor);
+        let text = continuation::project_text_result(
+            turn,
+            call,
+            name,
+            &raw_text,
+            msg_id,
+            call_budget,
+        )?;
+        let used = continuation::serialized_text_bytes(&text);
+        remaining_turn = remaining_turn.saturating_sub(used);
         let body = if cfg.images
             && name == "read_image"
             && call["status"] == "done"

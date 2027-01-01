@@ -45,6 +45,16 @@ struct Admission {
     max_rounds: u64,
 }
 
+#[derive(Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct DelegationWake {
+    member: String,
+    execution: String,
+    work: String,
+    claim_seq: Option<i64>,
+    event_seq: i64,
+}
+
 #[derive(Clone)]
 struct Candidate {
     member: String,
@@ -459,7 +469,13 @@ impl Group {
 
     #[cfg(test)]
     fn next(&mut self) -> Value {
-        self.next_with_work(&HashMap::new(), &HashMap::new(), &HashSet::new())
+        self.next_with_work(
+            &HashMap::new(),
+            &HashMap::new(),
+            &HashSet::new(),
+            &HashSet::new(),
+            &HashMap::new(),
+        )
     }
 
     fn next_with_work(
@@ -467,6 +483,8 @@ impl Group {
         pending: &HashMap<String, BTreeMap<String, String>>,
         commands: &HashMap<String, Vec<String>>,
         running: &HashSet<String>,
+        delegations_running: &HashSet<String>,
+        delegations_ready: &HashMap<String, Vec<DelegationWake>>,
     ) -> Value {
         let mut dispatch = Vec::new();
         let mut busy: HashSet<_> = self.active.keys().cloned().collect();
@@ -475,16 +493,18 @@ impl Group {
         let mut owner_barrier = false;
         for _ in 0..count {
             let mut request = self.requests.pop_front().unwrap();
-            let request_id = &request.admission.request_id;
+            let request_id = request.admission.request_id.clone();
             let had_active = self
                 .active
                 .values()
-                .any(|lease| &lease.request == request_id);
+                .any(|lease| lease.request == request_id);
             // An empty list still pins a send while a command runs. A settled
             // member is removed by the worker only after receiving its lease.
-            let waiting_commands = commands.get(request_id);
-            let has_running = running.contains(request_id);
-            let remaining = pending.get(request_id).filter(|jobs| !jobs.is_empty());
+            let waiting_commands = commands.get(&request_id);
+            let has_running = running.contains(&request_id);
+            let has_delegations_running = delegations_running.contains(&request_id);
+            let ready_delegations = delegations_ready.get(&request_id);
+            let remaining = pending.get(&request_id).filter(|jobs| !jobs.is_empty());
             request.retain_open(remaining, &self.active);
             if earlier_busy && !request.admission.parallel {
                 self.requests.push_back(request);
@@ -567,22 +587,136 @@ impl Group {
                     self.active.insert(member.clone(), lease);
                 }
             }
+            let mut waiting_delegation = false;
+            if !request.stopped
+                && !request.capped
+                && !request.serial_failed
+                && !request.speaker_pending
+                && !matches!(request.routing, Routing::Failed)
+                && let Some(wakes) = ready_delegations
+                && !wakes.is_empty()
+            {
+                for wake in wakes {
+                    if !request.has_member(&wake.member) {
+                        continue;
+                    }
+                    // A member already running or just dispatched for this request
+                    // will consume the pending delegation reminder in that step.
+                    if self
+                        .active
+                        .get(&wake.member)
+                        .is_some_and(|lease| lease.request == request_id)
+                    {
+                        continue;
+                    }
+                    let is_owner = request.admission.owner_id.as_deref()
+                        == Some(wake.member.as_str())
+                        && request.admission.reactions_enabled
+                        && !request.admission.external_owner;
+                    let blocked_by_wave = request.wave_pending(&self.active)
+                        || (is_owner
+                            && (owner_barrier || (had_active && !request.admission.parallel)));
+                    let blocked_by_busy = busy.contains(&wake.member)
+                        || ((!request.admission.parallel
+                            || (!request.admission.reactions_enabled
+                                && !request.admission.external_owner))
+                            && !busy.is_empty());
+                    if blocked_by_wave || blocked_by_busy {
+                        waiting_delegation = true;
+                        continue;
+                    }
+                    if request.rounds >= request.admission.max_rounds {
+                        request.capped = true;
+                        break;
+                    }
+                    if let Some((seq, _)) = request.last_message.take() {
+                        request.visibility = request.visibility.max(seq);
+                    }
+                    if let Some(through) = self.work_through {
+                        request.visibility = request.visibility.max(through);
+                    }
+                    request.wave += 1;
+                    request.author = None;
+                    request.resume_from.clear();
+                    request.handoffs.assigned.clear();
+                    request.planned.clear();
+                    request.routing = if is_owner {
+                        Routing::Waiting
+                    } else {
+                        Routing::Ready(Some(Vec::new()))
+                    };
+                    let candidate = Candidate {
+                        member: wake.member.clone(),
+                        source: "delegation-settled",
+                        mode: if is_owner { "owner" } else { "reaction" },
+                        forced: false,
+                    };
+                    request.planned.insert(candidate.member.clone());
+                    let before_rounds = request.rounds;
+                    request.charge(&candidate);
+                    if request.rounds == before_rounds {
+                        request.rounds += 1;
+                    }
+                    request.started += 1;
+                    let mut lease = self.lease(&request, candidate);
+                    lease.value["delegationWake"] = json!({
+                        "execution": wake.execution,
+                        "work": wake.work,
+                        "claimSeq": wake.claim_seq,
+                        "eventSeq": wake.event_seq,
+                    });
+                    if is_owner {
+                        let mut results = std::mem::take(&mut request.handoffs.results);
+                        results.retain(|v| {
+                            remaining
+                                .and_then(|m| m.get(v["workId"].as_str()?))
+                                .is_some_and(|state| state == "open")
+                        });
+                        if !results.is_empty() {
+                            lease.value["handoffResults"] = Value::Array(results);
+                        }
+                    }
+                    busy.insert(wake.member.clone());
+                    dispatch.push(lease.value.clone());
+                    eprintln!("[rust-core] host_group_orchestration=v1 group_dispatch");
+                    self.active.insert(wake.member.clone(), lease);
+                }
+            }
             if request.ordinal == self.ordinal {
                 self.rounds = request.rounds;
                 self.trigger = request.trigger;
             }
-            if had_active
+            let active_or_waiting = had_active
                 || dispatch.len() > dispatched_before
-                || request.waiting(&busy, owner_barrier)
+                || request.waiting(&busy, owner_barrier);
+            let has_eligible_ready_delegation = ready_delegations
+                .is_some_and(|w| w.iter().any(|item| request.has_member(&item.member)));
+            if !active_or_waiting
+                && !request.stopped
+                && !request.capped
+                && !request.serial_failed
+                && !matches!(request.routing, Routing::Failed)
+                && (waiting_delegation || has_delegations_running || has_eligible_ready_delegation)
+                && request.rounds >= request.admission.max_rounds
             {
+                request.capped = true;
+            }
+            let delegation_sleep = !request.stopped
+                && !request.capped
+                && !request.serial_failed
+                && !matches!(request.routing, Routing::Failed)
+                && request.rounds < request.admission.max_rounds
+                && (waiting_delegation || has_delegations_running);
+            if active_or_waiting {
                 earlier_busy = true;
                 owner_barrier |= request.blocks_later_owner(&self.active);
                 self.requests.push_back(request);
             } else if waiting_notice
                 || has_running
                 || waiting_commands.is_some_and(|v| v.is_empty())
+                || delegation_sleep
             {
-                // Sleeping jobs do not take the serial floor from a later user send.
+                // Sleeping jobs and in-flight delegations do not take the serial floor from a later user send.
                 self.requests.push_back(request);
             } else {
                 let status = request.status();
@@ -1065,7 +1199,23 @@ impl Group {
                         .map_err(|_| "invalid_running_commands")?,
                     None => HashSet::new(),
                 };
-                Ok(self.next_with_work(&pending, &jobs, &running))
+                let delegations_running = match params.get("delegationsRunning") {
+                    Some(value) => serde_json::from_value(value.clone())
+                        .map_err(|_| "invalid_running_delegations")?,
+                    None => HashSet::new(),
+                };
+                let delegations_ready = match params.get("delegationsReady") {
+                    Some(value) => serde_json::from_value(value.clone())
+                        .map_err(|_| "invalid_ready_delegations")?,
+                    None => HashMap::new(),
+                };
+                Ok(self.next_with_work(
+                    &pending,
+                    &jobs,
+                    &running,
+                    &delegations_running,
+                    &delegations_ready,
+                ))
             }
             "startMention" => self.start_mention(params),
             "preparePublication" => self.prepare(params),
@@ -1279,5 +1429,275 @@ pub(crate) fn test_group_host(sid: String, epoch: String) -> impl FnMut(&Value) 
             Ok(v) => json!({"kind":"groupReply","id":id,"result":v}),
             Err(e) => json!({"kind":"groupReply","id":id,"error":e}),
         }
+    }
+}
+
+#[cfg(test)]
+mod delegation_tests {
+    use super::*;
+
+    fn setup_group(parallel: bool, max_rounds: u64) -> Group {
+        let mut g = Group::new("coord".to_owned(), "ep-1".to_owned());
+        let members = ["owner", "reader", "reviewer"]
+            .map(|id| json!({"id": id, "configRevision": 1}));
+        g.admit(json!({
+            "groupId": "coord",
+            "requestId": "req-1",
+            "clientSendId": "send-1",
+            "userSeq": 1,
+            "visibilitySeq": 1,
+            "rosterRevision": 1,
+            "members": members,
+            "mentionedIds": [],
+            "ownerId": "owner",
+            "parallel": parallel,
+            "reactionsEnabled": true,
+            "maxRounds": max_rounds,
+        }))
+        .unwrap();
+        g
+    }
+
+    #[test]
+    fn delegation_sleep_dual_children_wake_reviewer_twice_and_settle() {
+        let mut g = setup_group(true, 10);
+        // Wave 1: owner runs, dispatches two child groups, routes [].
+        let w1 = g.next();
+        let owner1 = w1["dispatch"][0].clone();
+        assert_eq!(owner1["memberId"], "owner");
+        assert_eq!(owner1["mode"], "owner");
+        g.complete(json!({"lease": owner1, "status": "passed", "routeIds": []}))
+            .unwrap();
+
+        // Both child groups running -> parent sleeps without settling or spending rounds.
+        let sleep = g
+            .handle(
+                "next",
+                json!({
+                    "workThroughSeq": 2,
+                    "delegationsRunning": ["req-1"],
+                    "delegationsReady": {},
+                }),
+            )
+            .unwrap();
+        assert_eq!(sleep["idle"], false);
+        assert_eq!(sleep["status"], "running");
+        assert!(sleep["dispatch"].as_array().unwrap().is_empty());
+        assert_eq!(sleep["rounds"], 1);
+
+        // Child A settles -> wakes owner in wave 2 with mode="owner", source="delegation-settled".
+        let wake_a = g
+            .handle(
+                "next",
+                json!({
+                    "workThroughSeq": 3,
+                    "delegationsRunning": ["req-1"],
+                    "delegationsReady": {
+                        "req-1": [{
+                            "member": "owner",
+                            "execution": "exec-1",
+                            "work": "W1",
+                            "claimSeq": 5,
+                            "eventSeq": 10,
+                        }]
+                    }
+                }),
+            )
+            .unwrap();
+        assert_eq!(wake_a["dispatch"].as_array().unwrap().len(), 1);
+        let owner2 = wake_a["dispatch"][0].clone();
+        assert_eq!(owner2["memberId"], "owner");
+        assert_eq!(owner2["mode"], "owner");
+        assert_eq!(owner2["source"], "delegation-settled");
+        assert_eq!(owner2["waveId"], "1-2");
+        assert_eq!(owner2["visibilitySeq"], 3);
+        assert_eq!(owner2["delegationWake"]["work"], "W1");
+        assert_eq!(owner2["delegationWake"]["claimSeq"], 5);
+        g.complete(json!({"lease": owner2, "status": "passed", "routeIds": ["reviewer"]}))
+            .unwrap();
+
+        // Reviewer is dispatched for Child A.
+        let rev1_resp = g
+            .handle("next", json!({"delegationsRunning": ["req-1"]}))
+            .unwrap();
+        assert_eq!(rev1_resp["dispatch"].as_array().unwrap().len(), 1);
+        let rev1 = rev1_resp["dispatch"][0].clone();
+        assert_eq!(rev1["memberId"], "reviewer");
+
+        // While reviewer is still busy, Child B settles -> MUST NOT clobber active wave.
+        let while_busy = g
+            .handle(
+                "next",
+                json!({
+                    "workThroughSeq": 4,
+                    "delegationsRunning": [],
+                    "delegationsReady": {
+                        "req-1": [{
+                            "member": "owner",
+                            "execution": "exec-1",
+                            "work": "W1",
+                            "claimSeq": 5,
+                            "eventSeq": 11,
+                        }]
+                    }
+                }),
+            )
+            .unwrap();
+        assert!(while_busy["dispatch"].as_array().unwrap().is_empty());
+        assert_eq!(while_busy["idle"], false);
+
+        // Reviewer finishes (passed) -> wave settles -> owner wakes for Child B in wave 3.
+        g.complete(json!({"lease": rev1, "status": "passed", "routeIds": null}))
+            .unwrap();
+        let wake_b = g
+            .handle(
+                "next",
+                json!({
+                    "workThroughSeq": 5,
+                    "delegationsRunning": [],
+                    "delegationsReady": {
+                        "req-1": [{
+                            "member": "owner",
+                            "execution": "exec-1",
+                            "work": "W1",
+                            "claimSeq": 5,
+                            "eventSeq": 11,
+                        }]
+                    }
+                }),
+            )
+            .unwrap();
+        assert_eq!(wake_b["dispatch"].as_array().unwrap().len(), 1);
+        let owner3 = wake_b["dispatch"][0].clone();
+        assert_eq!(owner3["memberId"], "owner");
+        assert_eq!(owner3["mode"], "owner");
+        assert_eq!(owner3["source"], "delegation-settled");
+        assert_eq!(owner3["waveId"], "1-3");
+        g.complete(json!({"lease": owner3, "status": "passed", "routeIds": ["reviewer"]}))
+            .unwrap();
+
+        // Reviewer can be routed a SECOND time because planned was cleared by wave 3.
+        let rev2_resp = g.next();
+        assert_eq!(rev2_resp["dispatch"].as_array().unwrap().len(), 1);
+        let rev2 = rev2_resp["dispatch"][0].clone();
+        assert_eq!(rev2["memberId"], "reviewer");
+        g.complete(json!({"lease": rev2, "status": "passed", "routeIds": null}))
+            .unwrap();
+
+        // All delegations done -> parent settles naturally.
+        let done = g.next();
+        assert_eq!(done["idle"], true);
+        assert_eq!(done["status"], "completed");
+        assert_eq!(done["reason"], "all_passed");
+    }
+
+    #[test]
+    fn delegation_ready_with_public_reply_avoids_duplicate_owner_dispatch() {
+        let mut g = setup_group(true, 10);
+        let owner1 = g.next()["dispatch"][0].clone();
+        g.complete(json!({"lease": owner1, "status": "passed", "routeIds": ["reviewer"]}))
+            .unwrap();
+        let rev = g.next()["dispatch"][0].clone();
+        g.prepare(json!({"lease": rev})).unwrap();
+        g.ack(json!({"lease": rev, "publicSeq": 20})).unwrap();
+        g.complete(json!({"lease": rev, "status": "replied", "routeIds": null}))
+            .unwrap();
+
+        // Both a public reply wave and a ready delegation target "owner" -> single ordinary owner lease.
+        let next = g
+            .handle(
+                "next",
+                json!({
+                    "delegationsReady": {
+                        "req-1": [{
+                            "member": "owner",
+                            "execution": "exec-1",
+                            "work": "W1",
+                            "claimSeq": 5,
+                            "eventSeq": 12,
+                        }]
+                    }
+                }),
+            )
+            .unwrap();
+        let leases = next["dispatch"].as_array().unwrap();
+        assert_eq!(leases.len(), 1);
+        assert_eq!(leases[0]["memberId"], "owner");
+        assert_eq!(leases[0]["mode"], "owner");
+        assert_eq!(leases[0]["source"], "reaction");
+    }
+
+    #[test]
+    fn delegation_sleep_cancel_round_cap_and_non_owner_wake() {
+        // 1. Cancel while sleeping settles immediately as cancelled.
+        let mut g = setup_group(true, 5);
+        let owner1 = g.next()["dispatch"][0].clone();
+        g.complete(json!({"lease": owner1, "status": "passed", "routeIds": []}))
+            .unwrap();
+        assert_eq!(
+            g.handle("next", json!({"delegationsRunning": ["req-1"]}))
+                .unwrap()["idle"],
+            false
+        );
+        g.cancel(json!({"memberId": null})).unwrap();
+        let cancelled = g
+            .handle("next", json!({"delegationsRunning": ["req-1"]}))
+            .unwrap();
+        assert_eq!(cancelled["idle"], true);
+        assert_eq!(cancelled["status"], "cancelled");
+        assert_eq!(cancelled["reason"], "cancelled");
+
+        // 2. Round cap exhausted (max_rounds = 1, capped not yet set) settles as round_cap, never sleeps.
+        let mut g = setup_group(true, 1);
+        let owner1 = g.next()["dispatch"][0].clone();
+        g.complete(json!({"lease": owner1, "status": "passed", "routeIds": []}))
+            .unwrap();
+        let capped = g
+            .handle("next", json!({"delegationsRunning": ["req-1"]}))
+            .unwrap();
+        assert_eq!(capped["idle"], true);
+        assert_eq!(capped["status"], "completed");
+        assert_eq!(capped["reason"], "round_cap");
+
+        // 3. Non-owner wake runs mode="reaction", does not re-dispatch wave-1 peers, and public reply wakes owner.
+        let mut g = setup_group(true, 10);
+        let owner1 = g.next()["dispatch"][0].clone();
+        g.complete(json!({"lease": owner1, "status": "passed", "routeIds": ["reader", "reviewer"]}))
+            .unwrap();
+        let peers = g.next();
+        for lease in peers["dispatch"].as_array().unwrap() {
+            g.complete(json!({"lease": lease, "status": "passed", "routeIds": null}))
+                .unwrap();
+        }
+        let non_owner = g
+            .handle(
+                "next",
+                json!({
+                    "delegationsReady": {
+                        "req-1": [{
+                            "member": "reader",
+                            "execution": "exec-r",
+                            "work": "W2",
+                            "claimSeq": 3,
+                            "eventSeq": 20,
+                        }]
+                    }
+                }),
+            )
+            .unwrap();
+        let dispatched = non_owner["dispatch"].as_array().unwrap();
+        assert_eq!(dispatched.len(), 1);
+        assert_eq!(dispatched[0]["memberId"], "reader");
+        assert_eq!(dispatched[0]["mode"], "reaction");
+        assert_eq!(dispatched[0]["source"], "delegation-settled");
+        g.prepare(json!({"lease": dispatched[0]})).unwrap();
+        g.ack(json!({"lease": dispatched[0], "publicSeq": 30})).unwrap();
+        g.complete(json!({"lease": dispatched[0], "status": "replied", "routeIds": null}))
+            .unwrap();
+        // Next tick triggers a fresh wave for owner (not reviewer).
+        let follow = g.next();
+        assert_eq!(follow["dispatch"].as_array().unwrap().len(), 1);
+        assert_eq!(follow["dispatch"][0]["memberId"], "owner");
+        assert_eq!(follow["dispatch"][0]["mode"], "owner");
     }
 }

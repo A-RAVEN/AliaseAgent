@@ -628,3 +628,588 @@ async fn stage_n_bounded_visibility_splits_l1_and_builtin_zero_self_speaker_and_
     b.finish();
     forget(&sid);
 }
+
+#[cfg(all(test, windows))]
+#[tokio::test]
+#[ignore = "requires ALIASAGENT_TEST_GATEWAY_DLL"]
+async fn l1_overflow_splits_multi_row_batch_and_locks_indivisible_second_overflow() {
+    use crate::native::{
+        chat::tests::{Scratch, tracked_group, work_turn},
+        fixture,
+    };
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+    let root = Scratch::new();
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let url = format!("http://{addr}");
+
+    // Mock HTTP gateway:
+    // Req 1 (2-row multi-row batch) -> HTTP 400 maximum context length exceeded
+    // Req 2 & 3 (split 1-row sub-slices) -> HTTP 200 valid SSE summary
+    // Req 4 & 5 (indivisible single row, 1st & 2nd attempt) -> HTTP 422 context_length_exceeded
+    let server = tokio::spawn(async move {
+        for req_idx in 1..=5u32 {
+            let (mut sock, _) = listener.accept().await.unwrap();
+            let mut buf = vec![0u8; 65536];
+            let _ = sock.read(&mut buf).await;
+            let resp = match req_idx {
+                1 => {
+                    let body = r#"{"type":"error","error":{"type":"invalid_request_error","message":"prompt is too long: 2067992 tokens > 1000000 maximum"}}"#;
+                    format!(
+                        "HTTP/1.1 400 Bad Request\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                        body.len(),
+                        body
+                    )
+                }
+                2 | 3 => {
+                    let sse = concat!(
+                        "event: message_start\ndata: {\"type\":\"message_start\",\"message\":{\"id\":\"m1\",\"type\":\"message\",\"role\":\"assistant\",\"content\":[],\"model\":\"m\",\"usage\":{\"input_tokens\":50,\"output_tokens\":0}}}\n\n",
+                        "event: content_block_start\ndata: {\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"text\",\"text\":\"\"}}\n\n",
+                        "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\"子切片摘要已成功生成。\"}}\n\n",
+                        "event: content_block_stop\ndata: {\"type\":\"content_block_stop\",\"index\":0}\n\n",
+                        "event: message_delta\ndata: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"end_turn\"},\"usage\":{\"output_tokens\":12}}\n\n",
+                        "event: message_stop\ndata: {\"type\":\"message_stop\"}\n\n"
+                    );
+                    format!(
+                        "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                        sse.len(),
+                        sse
+                    )
+                }
+                _ => {
+                    let body = r#"{"type":"error","error":{"type":"invalid_request_error","message":"context_length_exceeded"}}"#;
+                    format!(
+                        "HTTP/1.1 422 Unprocessable Entity\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                        body.len(),
+                        body
+                    )
+                }
+            };
+            sock.write_all(resp.as_bytes()).await.unwrap();
+        }
+    });
+
+    let mut core = fixture::core(&root.0);
+    core.sidecar = std::env::var_os("ALIASAGENT_TEST_GATEWAY_DLL")
+        .unwrap()
+        .into();
+    let sid = tracked_group(&core);
+    let t = work_turn(&core, &sid, "A");
+    let mut cfg = Config::load(&core, &sid, Some("A")).unwrap();
+    cfg.provider = json!({"api_key":"synthetic-gateway-test","base_url":url});
+    cfg.model = "mock-overflow-model".into();
+    cfg.window = 20_000;
+
+    // 1) Multi-row L1 batch (2 rows) overflows once, splits cleanly, and succeeds in one call!
+    let multi = saved_inputs(
+        &t,
+        &[
+            json!({"role":"user","seq":1,"id":"row-1","proof":1,"content":"用户需求第一段"}),
+            json!({"role":"user","seq":2,"id":"row-2","proof":2,"content":"用户需求第二段"}),
+        ],
+    );
+    let (node, _) = l1(&t, &cfg, &multi, &[], None).await.unwrap();
+    assert!(node.text.contains("子切片摘要已成功生成"));
+    // Verify parent overflow claim was released (incomplete=1) and both sub-slices succeeded.
+    let parent_incomplete: i64 = db(&core)
+        .unwrap()
+        .query_row(
+            "SELECT COUNT(*) FROM summary_inputs si JOIN gateway_attempts g ON g.attempt_id=si.attempt
+             WHERE g.status='overflow' AND si.incomplete=1",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert!(parent_incomplete >= 2, "parent multi-row overflow claims should be released");
+
+    // 2) Indivisible single-row batch overflows twice -> 1st released once, 2nd stays locked!
+    let all_rows = saved_inputs(
+        &t,
+        &[json!({"role":"user","seq":3,"id":"row-single","proof":3,"content":"不可切分单条"})],
+    );
+    let single = &all_rows[all_rows.len() - 1..];
+    let single_src = single[0]["id"].to_string();
+    assert!(l1(&t, &cfg, single, &[], None).await.is_err());
+    let locked_after_first: i64 = db(&core)
+        .unwrap()
+        .query_row(
+            "SELECT COUNT(*) FROM summary_inputs WHERE source=?1 AND incomplete=0",
+            params![&single_src],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(locked_after_first, 0, "first overflow on indivisible unit released once");
+
+    assert!(l1(&t, &cfg, single, &[], None).await.is_err());
+    let locked_after_second: i64 = db(&core)
+        .unwrap()
+        .query_row(
+            "SELECT COUNT(*) FROM summary_inputs WHERE source=?1 AND incomplete=0",
+            params![&single_src],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(locked_after_second, 1, "second overflow on indivisible unit must stay locked");
+    let used = reservations(&t, "l1").unwrap();
+    assert!(used.contains_key(&single_src));
+
+    server.await.unwrap();
+    t.finish();
+    forget(&sid);
+}
+
+#[cfg(all(test, windows))]
+#[tokio::test]
+#[ignore = "requires ALIASAGENT_TEST_GATEWAY_DLL"]
+async fn mid_turn_compaction_respects_unseen_public_boundary_and_preserves_tail_and_notices() {
+    use crate::native::{
+        chat::tests::{Scratch, tracked_group, work_turn},
+        fixture,
+    };
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+    let root = Scratch::new();
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let url = format!("http://{addr}");
+
+    let server = tokio::spawn(async move {
+        while let Ok((mut sock, _)) = listener.accept().await {
+            let mut buf = vec![0u8; 65536];
+            let _ = sock.read(&mut buf).await;
+            let sse = concat!(
+                "event: message_start\ndata: {\"type\":\"message_start\",\"message\":{\"id\":\"m1\",\"type\":\"message\",\"role\":\"assistant\",\"content\":[],\"model\":\"m\",\"usage\":{\"input_tokens\":80,\"output_tokens\":0}}}\n\n",
+                "event: content_block_start\ndata: {\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"text\",\"text\":\"\"}}\n\n",
+                "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\"- <@A> 已完成前期只读检索并定位关键模块。\"}}\n\n",
+                "event: content_block_stop\ndata: {\"type\":\"content_block_stop\",\"index\":0}\n\n",
+                "event: message_delta\ndata: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"end_turn\"},\"usage\":{\"output_tokens\":20}}\n\n",
+                "event: message_stop\ndata: {\"type\":\"message_stop\"}\n\n"
+            );
+            let resp = format!(
+                "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                sse.len(),
+                sse
+            );
+            let _ = sock.write_all(resp.as_bytes()).await;
+        }
+    });
+
+    let (mut core, mut commands) = fixture::with_pipe(&root.0);
+    core.sidecar = std::env::var_os("ALIASAGENT_TEST_GATEWAY_DLL")
+        .unwrap()
+        .into();
+    let sid = tracked_group(&core);
+    let mut t = work_turn(&core, &sid, "A");
+    t.lease["visibilitySeq"] = json!(2);
+    let mut cfg = Config::load(&core, &sid, Some("A")).unwrap();
+    cfg.provider = json!({"api_key":"synthetic-gateway-test","base_url":url});
+    cfg.model = "midturn-model".into();
+    // Small window so seq 1..4 exceeds 25% L1 threshold cleanly.
+    cfg.window = 4000;
+    cfg.template["compaction_threshold_percent"] = json!(25);
+
+    {
+        let conn = db(&core).unwrap();
+        let big = "分析细节".repeat(1200);
+        conn.execute(
+            "INSERT INTO messages(id,session_id,seq,role,content,visibility,created_at)
+             VALUES('m1',?1,1,'user','原始任务开始','public',1)",
+            params![&sid],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO messages(id,session_id,seq,role,content,author,visibility,created_at)
+             VALUES('m2',?1,2,'assistant','前期结论确认','A','public',2)",
+            params![&sid],
+        )
+        .unwrap();
+        // Member A's in-turn private tool row at seq=3 BEFORE B's unseen public message at seq=5!
+        let tc3 = json!([{"id":"tc-3","name":"read_file","toolName":"read_file","input":{"path":"a.rs"},"status":"done","result":format!("FILE3_{big}")}]).to_string();
+        conn.execute(
+            "INSERT INTO messages(id,session_id,seq,role,content,tool_calls,author,visibility,created_at)
+             VALUES('m3',?1,3,'assistant','',?2,'A','private-to-author',3)",
+            params![&sid, tc3],
+        )
+        .unwrap();
+        // Unseen public message from member B at seq=5 (MUST act as ceiling so publish() passes).
+        conn.execute(
+            "INSERT INTO messages(id,session_id,seq,role,content,author,visibility,created_at)
+             VALUES('m5',?1,5,'assistant','B 的并发新公开消息','B','public',5)",
+            params![&sid],
+        )
+        .unwrap();
+        // Latest private tool exchange of A at seq=6 (MUST stay verbatim in tail).
+        let tc6 = json!([{"id":"tc-6","name":"read_file","toolName":"read_file","input":{"path":"b.rs"},"status":"done","result":format!("LATEST_RESULT_{big}")}]).to_string();
+        conn.execute(
+            "INSERT INTO messages(id,session_id,seq,role,content,tool_calls,author,visibility,created_at)
+             VALUES('m6',?1,6,'assistant','',?2,'A','private-to-author',6)",
+            params![&sid, tc6],
+        )
+        .unwrap();
+    }
+
+    // Respond to compaction.publish permit/published protocol on the pipe.
+    let core_for_host = core.clone();
+    let publisher = tokio::spawn(async move {
+        while let Some(frame) = commands.recv().await {
+            let cmd: Value = serde_json::from_slice(&frame).unwrap();
+            let send = |sequence: i64, event: Value| {
+                core_for_host.event(json!({
+                    "generation": core_for_host.generation,
+                    "run": cmd["run"],
+                    "sequence": sequence,
+                    "event": event
+                }))
+            };
+            match cmd["action"].as_str() {
+                Some("start") if cmd["payload"]["operation"] == "compaction.publish" => {
+                    send(1, json!({"kind":"compactionPermit","permit":"p-1"}));
+                }
+                Some("published") => {
+                    send(
+                        2,
+                        json!({
+                            "kind": "compactionPublished",
+                            "permit": cmd["payload"]["permit"],
+                            "nodeId": cmd["payload"]["nodeId"]
+                        }),
+                    );
+                    send(3, json!({"kind":"complete"}));
+                }
+                _ => {}
+            }
+        }
+    });
+
+    // Simulate attempt state at tool-loop step: initial DB prefix (seq 1..2) + turn instruction
+    // + loop tool round tc-3 (with notice) + latest tool round tc-6 (with media block).
+    let mut projection = Projection {
+        initial_db_messages: 2,
+        initial_max_seq: 2,
+        ..Default::default()
+    };
+    let mut messages = vec![
+        json!({"role":"user","content":"原始任务"}),
+        json!({"role":"assistant","content":"前期结论"}),
+        json!({"role":"user","content":"请根据当前可见消息和可用工具完成本轮。"}),
+        json!({"role":"assistant","content":[{"type":"tool_use","id":"tc-3","name":"read_file","input":{"path":"a.rs"}}]}),
+        json!({"role":"user","content":[{"type":"tool_result","tool_use_id":"tc-3","content":"FILE3"},{"type":"text","text":"跨群提醒：务必保留"}]}),
+        json!({"role":"assistant","content":[{"type":"tool_use","id":"tc-6","name":"read_file","input":{"path":"b.rs"}}]}),
+        json!({"role":"user","content":[{"type":"tool_result","tool_use_id":"tc-6","content":"LATEST_RESULT"},{"type":"image","source":{"type":"base64","media_type":"image/png","data":"AAAA"}}]}),
+    ];
+
+    let compacted = compact_mid_turn(&t, &cfg, "sys", &json!([]), false, &mut projection, &mut messages)
+        .await
+        .unwrap();
+    assert!(compacted, "mid-turn compaction should publish L1 cleanly before unseen public seq=5");
+
+    // Verify published L1 node did NOT cross unseen public seq=5.
+    let hi: i64 = db(&core)
+        .unwrap()
+        .query_row(
+            "SELECT MAX(covered_max_seq) FROM summary_nodes WHERE session_id=?1 AND member_id='A'",
+            [&sid],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert!(hi < 5, "L1 must stop strictly before unseen public seq=5, got hi={hi}");
+
+    let rendered = json!(messages).to_string();
+    assert!(rendered.contains("请根据当前可见消息和可用工具完成本轮。"), "must keep turn instruction");
+    assert!(rendered.contains("跨群提醒：务必保留"), "must keep notice appended to covered tool_result user msg");
+    assert!(rendered.contains("LATEST_RESULT"), "must keep last tool exchange verbatim");
+    assert!(rendered.contains("AAAA"), "must keep pending media block");
+    assert!(!rendered.contains("B 的并发新公开消息"), "must never leak unseen public message");
+    assert!(!rendered.contains("\"id\":\"tc-3\""), "covered loop tool_use tc-3 should be replaced by L1");
+    assert!(
+        projection.initial_db_tail_blocks.is_some(),
+        "tail blocks merged into trailing prefix user msg must be tracked for subsequent mid-turn compactions"
+    );
+
+    // 2nd mid-turn compaction in the same step (after removing unseen seq=5 and adding another
+    // heavy loop tool round seq=7 + tail seq=8): MUST keep turn instruction & notice AND have
+    // ZERO duplicate tool_use.id across messages!
+    {
+        let conn = db(&core).unwrap();
+        let big = "分析细节".repeat(1200);
+        conn.execute("DELETE FROM messages WHERE id='m5'", []).unwrap();
+        let tc7 = json!([{"id":"tc-7","name":"read_file","toolName":"read_file","input":{"path":"c.rs"},"status":"done","result":format!("FILE7_{big}")}]).to_string();
+        conn.execute(
+            "INSERT INTO messages(id,session_id,seq,role,content,tool_calls,author,visibility,created_at)
+             VALUES('m7',?1,7,'assistant','',?2,'A','private-to-author',7)",
+            params![&sid, tc7],
+        )
+        .unwrap();
+        let tc8 = json!([{"id":"tc-8","name":"read_file","toolName":"read_file","input":{"path":"d.rs"},"status":"done","result":"FINAL_TAIL_RESULT"}]).to_string();
+        conn.execute(
+            "INSERT INTO messages(id,session_id,seq,role,content,tool_calls,author,visibility,created_at)
+             VALUES('m8',?1,8,'assistant','',?2,'A','private-to-author',8)",
+            params![&sid, tc8],
+        )
+        .unwrap();
+    }
+    messages.push(json!({"role":"assistant","content":[{"type":"tool_use","id":"tc-7","name":"read_file","input":{"path":"c.rs"}}]}));
+    messages.push(json!({"role":"user","content":[{"type":"tool_result","tool_use_id":"tc-7","content":"FILE7"}]}));
+    messages.push(json!({"role":"assistant","content":[{"type":"tool_use","id":"tc-8","name":"read_file","input":{"path":"d.rs"}}]}));
+    messages.push(json!({"role":"user","content":[{"type":"tool_result","tool_use_id":"tc-8","content":"FINAL_TAIL_RESULT"}]}));
+
+    let compacted2 = compact_mid_turn(&t, &cfg, "sys", &json!([]), false, &mut projection, &mut messages)
+        .await
+        .unwrap();
+    assert!(compacted2, "second mid-turn compaction should publish new L1 cleanly");
+    let rendered2 = json!(messages).to_string();
+    assert!(
+        rendered2.contains("请根据当前可见消息和可用工具完成本轮。"),
+        "2nd mid-turn compaction MUST NOT lose turn-start instruction"
+    );
+    assert!(
+        rendered2.contains("跨群提醒：务必保留"),
+        "2nd mid-turn compaction MUST NOT lose preserved cross-group notice"
+    );
+    assert!(rendered2.contains("FINAL_TAIL_RESULT"), "must keep newest tool exchange verbatim");
+    // Verify zero duplicate tool_use.id across all messages.
+    let mut seen_tool_ids = std::collections::HashSet::new();
+    for msg in &messages {
+        for block in msg["content"].as_array().into_iter().flatten() {
+            if block["type"] == "tool_use"
+                && let Some(id) = block["id"].as_str()
+            {
+                assert!(
+                    seen_tool_ids.insert(id.to_owned()),
+                    "duplicate tool_use.id={id} after mid-turn compaction"
+                );
+            }
+        }
+    }
+
+    // Verify pure non-DB bounded_tool_calls_for_summary caps a 2.6 MB tool output without writing DB.
+    let giant_raw = "M".repeat(2_600_000);
+    let giant_calls = json!([{"id":"big-1","name":"grep_file","result":giant_raw}]);
+    let bounded_calls = bounded_tool_calls_for_summary(&cfg, &giant_calls);
+    let bounded_str = bounded_calls[0]["result"].as_str().unwrap();
+    assert!(
+        continuation::serialized_text_bytes(bounded_str) <= continuation::per_call_budget(&cfg),
+        "L1 pure bounded tool projection must cap 2.6MB payload to per_call_budget"
+    );
+    assert!(bounded_str.contains("truncated, total 2600000 bytes"));
+
+    publisher.abort();
+    server.abort();
+    let _ = publisher.await;
+    let _ = server.await;
+    t.finish();
+    forget(&sid);
+    drop(core);
+}
+
+#[cfg(all(test, windows))]
+#[tokio::test]
+#[ignore = "requires ALIASAGENT_TEST_GATEWAY_DLL"]
+async fn layer4_upstream_overflow_recovers_once_with_retry_of_and_updates_budget() {
+    use crate::native::{
+        chat::tests::{Scratch, tracked_group, work_turn},
+        fixture,
+    };
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+    let root = Scratch::new();
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let url = format!("http://{addr}");
+
+    let req_bodies: Arc<Mutex<Vec<String>>> = Arc::new(Mutex::new(Vec::new()));
+    let req_bodies_srv = req_bodies.clone();
+    let req_counter = Arc::new(AtomicUsize::new(0));
+    let req_counter_srv = req_counter.clone();
+
+    // Mock HTTP gateway:
+    // Req 1 (main request) -> HTTP 422 context_length_exceeded
+    // Req 2 (L1 compaction) -> HTTP 200 valid L1 summary
+    // Req 3 (Layer 4 retry with retryOf) -> HTTP 200 end_turn reply
+    let server = tokio::spawn(async move {
+        while let Ok((mut sock, _)) = listener.accept().await {
+            let mut raw = Vec::new();
+            let mut buf = [0u8; 8192];
+            let mut content_len: Option<usize> = None;
+            let mut header_end: Option<usize> = None;
+            loop {
+                let n = sock.read(&mut buf).await.unwrap_or(0);
+                if n == 0 {
+                    break;
+                }
+                raw.extend_from_slice(&buf[..n]);
+                if header_end.is_none()
+                    && let Some(pos) = raw.windows(4).position(|w| w == b"\r\n\r\n")
+                {
+                    header_end = Some(pos + 4);
+                    let hdr = String::from_utf8_lossy(&raw[..pos]);
+                    for line in hdr.lines() {
+                        if let Some((k, v)) = line.split_once(':')
+                            && k.trim().eq_ignore_ascii_case("content-length")
+                        {
+                            content_len = v.trim().parse::<usize>().ok();
+                        }
+                    }
+                }
+                if let (Some(he), Some(cl)) = (header_end, content_len)
+                    && raw.len() >= he + cl
+                {
+                    break;
+                }
+            }
+            let body_str = header_end
+                .map(|he| String::from_utf8_lossy(&raw[he..]).into_owned())
+                .unwrap_or_default();
+            req_bodies_srv.lock().unwrap().push(body_str);
+            let idx = req_counter_srv.fetch_add(1, Ordering::SeqCst) + 1;
+            let resp = match idx {
+                1 => {
+                    let body = r#"{"type":"error","error":{"type":"invalid_request_error","message":"context_length_exceeded: prompt too long"}}"#;
+                    format!(
+                        "HTTP/1.1 422 Unprocessable Entity\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                        body.len(),
+                        body
+                    )
+                }
+                2 => {
+                    let sse = concat!(
+                        "event: message_start\ndata: {\"type\":\"message_start\",\"message\":{\"id\":\"m-l1\",\"type\":\"message\",\"role\":\"assistant\",\"content\":[],\"model\":\"m\",\"usage\":{\"input_tokens\":50,\"output_tokens\":0}}}\n\n",
+                        "event: content_block_start\ndata: {\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"text\",\"text\":\"\"}}\n\n",
+                        "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\"历史已压缩为简短摘要。\"}}\n\n",
+                        "event: content_block_stop\ndata: {\"type\":\"content_block_stop\",\"index\":0}\n\n",
+                        "event: message_delta\ndata: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"end_turn\"},\"usage\":{\"output_tokens\":10}}\n\n",
+                        "event: message_stop\ndata: {\"type\":\"message_stop\"}\n\n"
+                    );
+                    format!(
+                        "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                        sse.len(),
+                        sse
+                    )
+                }
+                _ => {
+                    let sse = concat!(
+                        "event: message_start\ndata: {\"type\":\"message_start\",\"message\":{\"id\":\"m-retry\",\"type\":\"message\",\"role\":\"assistant\",\"content\":[],\"model\":\"m\",\"usage\":{\"input_tokens\":40,\"output_tokens\":0}}}\n\n",
+                        "event: content_block_start\ndata: {\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"text\",\"text\":\"\"}}\n\n",
+                        "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\"LAYER4_RECOVERED_OK\"}}\n\n",
+                        "event: content_block_stop\ndata: {\"type\":\"content_block_stop\",\"index\":0}\n\n",
+                        "event: message_delta\ndata: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"end_turn\"},\"usage\":{\"output_tokens\":10}}\n\n",
+                        "event: message_stop\ndata: {\"type\":\"message_stop\"}\n\n"
+                    );
+                    format!(
+                        "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                        sse.len(),
+                        sse
+                    )
+                }
+            };
+            let _ = sock.write_all(resp.as_bytes()).await;
+        }
+    });
+
+    let (mut core, mut commands) = fixture::with_pipe(&root.0);
+    core.sidecar = std::env::var_os("ALIASAGENT_TEST_GATEWAY_DLL")
+        .unwrap()
+        .into();
+    let sid = tracked_group(&core);
+    let t = work_turn(&core, &sid, "A");
+    let mut cfg = Config::load(&core, &sid, Some("A")).unwrap();
+    cfg.provider = json!({"api_key":"synthetic-gateway-test","base_url":url});
+    cfg.model = "layer4-model".into();
+    // Window 6000: initial ~2400 tokens is below 75% waitThreshold (4500) so pre-loop doesn't
+    // compact; upstream rejects HTTP 422 -> Layer 4 force_compact triggers and shrinks payload!
+    cfg.window = 6000;
+    cfg.template["compaction_threshold_percent"] = json!(25);
+    cfg.template["compaction_wait_threshold_percent"] = json!(75);
+
+    {
+        let conn = db(&core).unwrap();
+        let big = "详细背景数据".repeat(1500);
+        conn.execute(
+            "INSERT INTO messages(id,session_id,seq,role,content,visibility,created_at)
+             VALUES('l4-1',?1,1,'user',?2,'public',1)",
+            params![&sid, format!("首轮超长背景：{big}")],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO messages(id,session_id,seq,role,content,author,visibility,created_at)
+             VALUES('l4-2',?1,2,'assistant','已收到超长背景并记录要点。','A','public',2)",
+            params![&sid],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO messages(id,session_id,seq,role,content,visibility,created_at)
+             VALUES('l4-3',?1,3,'user','请直接简短回复确认','public',3)",
+            params![&sid],
+        )
+        .unwrap();
+    }
+
+    let core_for_host = core.clone();
+    let publisher = tokio::spawn(async move {
+        while let Some(frame) = commands.recv().await {
+            let cmd: Value = serde_json::from_slice(&frame).unwrap();
+            let send = |sequence: i64, event: Value| {
+                core_for_host.event(json!({
+                    "generation": core_for_host.generation,
+                    "run": cmd["run"],
+                    "sequence": sequence,
+                    "event": event
+                }))
+            };
+            match cmd["action"].as_str() {
+                Some("start") if cmd["payload"]["operation"] == "compaction.publish" => {
+                    send(1, json!({"kind":"compactionPermit","permit":"p-l4"}));
+                }
+                Some("published") => {
+                    send(
+                        2,
+                        json!({
+                            "kind": "compactionPublished",
+                            "permit": cmd["payload"]["permit"],
+                            "nodeId": cmd["payload"]["nodeId"]
+                        }),
+                    );
+                    send(3, json!({"kind":"complete"}));
+                }
+                _ => {}
+            }
+        }
+    });
+
+    let mut attempt = model::Attempt::default();
+    let mut meter = crate::native::chat::Meter::default();
+    let mut t_ord = t.clone();
+    t_ord.lease["mode"] = json!("ordinary");
+    let reply = model::execute(&t_ord, &cfg, &mut meter, Some(&mut attempt)).await.unwrap();
+    assert!(reply.text.contains("LAYER4_RECOVERED_OK"), "got: {}", reply.text);
+
+    // Verify 3 requests occurred: initial HTTP 422 overflow -> L1 summary -> retry strictly smaller!
+    let bodies = req_bodies.lock().unwrap().clone();
+    assert_eq!(bodies.len(), 3, "expected 3 gateway requests (overflow -> L1 -> retry)");
+    assert!(
+        bodies[2].len() < bodies[0].len(),
+        "retry payload ({}) must be strictly smaller than overflowed request ({})",
+        bodies[2].len(),
+        bodies[0].len()
+    );
+
+    // Verify first failed attempt has status='overflow' and retry record links via retryOf.
+    let report = usage::list(&core, &json!({"sessionId":sid,"memberId":"A"})).unwrap();
+    let attempts = report["attempts"].as_array().unwrap();
+    let first = attempts.iter().find(|a| a["status"] == "overflow").expect("first overflow record");
+    let retry = attempts
+        .iter()
+        .find(|a| a["retryOf"] == first["attemptId"])
+        .expect("Layer 4 retry must record retryOf pointing to first overflow attempt");
+    assert_eq!(retry["status"], "completed");
+
+    publisher.abort();
+    server.abort();
+    let _ = publisher.await;
+    let _ = server.await;
+    t.finish();
+    forget(&sid);
+    drop(core);
+}

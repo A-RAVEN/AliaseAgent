@@ -77,6 +77,24 @@ pub(super) fn read_back(
     Ok(())
 }
 
+const PENDING_FROM: &str =
+    " FROM participation_events n JOIN external_participants e ON e.id=n.participant
+ JOIN group_members m ON m.group_session_id=e.source AND m.id=e.member AND m.removed_at IS NULL";
+
+const PENDING_WHERE: &str =
+    "n.consumed IS NULL AND n.failure IS NULL AND e.revoked IS NULL AND
+ ((n.kind='mention' AND e.can_read AND CAST(n.ref AS INTEGER)>e.after_seq)
+ OR (n.kind='result' AND e.can_send)
+ OR (n.kind='delivery' AND e.can_read AND e.can_delegate AND n.version>e.after_seq AND EXISTS(
+ SELECT 1 FROM group_work w JOIN sessions s ON s.id=w.sid JOIN work_grants g ON g.work=w.id
+ JOIN work_reports r ON r.execution=g.execution JOIN messages m ON m.session_id=w.sid AND m.seq=r.seq
+ WHERE w.id=n.ref AND w.sid=e.target AND s.owner_member_id=e.id AND r.seq=n.version AND m.visibility='public'
+ AND g.scope=n.request AND w.published_seq>e.after_seq))
+ OR (n.kind='review' AND e.can_read AND e.can_delegate AND EXISTS(
+ SELECT 1 FROM group_work w JOIN sessions s ON s.id=w.sid JOIN delegations d ON d.id=w.request_id
+ WHERE w.id=n.ref AND w.sid=e.target AND w.updated=n.version AND w.state='submitted'
+ AND s.owner_member_id=e.id AND d.id=n.request AND d.status IN ('accepted','running'))))";
+
 const PENDING: &str =
     " FROM participation_events n JOIN external_participants e ON e.id=n.participant
  JOIN group_members m ON m.group_session_id=e.source AND m.id=e.member AND m.removed_at IS NULL
@@ -92,6 +110,49 @@ const PENDING: &str =
  SELECT 1 FROM group_work w JOIN sessions s ON s.id=w.sid JOIN delegations d ON d.id=w.request_id
  WHERE w.id=n.ref AND w.sid=e.target AND w.updated=n.version AND w.state='submitted'
  AND s.owner_member_id=e.id AND d.id=n.request AND d.status IN ('accepted','running'))))";
+
+#[derive(Clone, Debug)]
+pub(super) struct DelegationReady {
+    pub scope: String,
+    pub member: String,
+    pub execution: String,
+    pub work: String,
+    pub claim_seq: Option<i64>,
+    pub event_seq: i64,
+}
+
+pub(super) fn pending_delegations(
+    c: &Connection,
+    source: &str,
+) -> Result<Vec<DelegationReady>, RpcError> {
+    let mut stmt = c.prepare(&format!(
+        "SELECT wg.scope, e.member, del.execution, wg.work, wg.claim_seq, n.seq
+         {PENDING_FROM}
+         JOIN delegations del
+           ON del.id = n.request
+          AND del.source = e.source
+          AND del.member = e.member
+          AND del.operation = 'send'
+         JOIN work_grants wg
+           ON wg.execution = del.execution
+         WHERE {PENDING_WHERE}
+           AND e.source = ?1
+         ORDER BY n.seq"
+    ))?;
+    let rows = stmt
+        .query_map([source], |r| {
+            Ok(DelegationReady {
+                scope: r.get(0)?,
+                member: r.get(1)?,
+                execution: r.get(2)?,
+                work: r.get(3)?,
+                claim_seq: r.get(4)?,
+                event_seq: r.get(5)?,
+            })
+        })?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    Ok(rows)
+}
 
 pub(super) fn pending(c: &Connection, source: &str, member: &str) -> Result<bool, RpcError> {
     Ok(c.query_row(

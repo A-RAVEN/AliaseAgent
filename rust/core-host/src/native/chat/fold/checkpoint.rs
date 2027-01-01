@@ -116,6 +116,60 @@ pub(super) fn outcome(turn: &Turn, id: &str, status: &str) -> Result<(), RpcErro
     Ok(())
 }
 
+/// Release `summary_inputs` held by a confirmed HTTP `400/413/422` `overflow` attempt
+/// (never releases timeouts, cancellations, or completed checkpoints).
+pub(super) fn release_overflow_attempt(turn: &Turn, attempt_id: &str) -> Result<bool, RpcError> {
+    let conn = db(&turn.core)?;
+    let changed = conn.execute(
+        "UPDATE summary_inputs SET incomplete=1 WHERE attempt=?1 AND
+         EXISTS(SELECT 1 FROM gateway_attempts WHERE attempt_id=?1 AND status='overflow')
+         AND NOT EXISTS(SELECT 1 FROM compaction_parts WHERE attempt_id=?1)
+         AND EXISTS(SELECT 1 FROM history_events h JOIN history_bytes b ON h.payload=b.id
+             WHERE h.session_id=?2 AND h.owner=?3 AND h.attempt_id=?1 AND h.kind='http.status' AND b.codec='plain'
+               AND CAST(b.data AS TEXT) IN ('400','413','422'))",
+        params![attempt_id, &turn.sid, turn.member().unwrap_or("")],
+    )?;
+    Ok(changed > 0)
+}
+
+/// Count how many `overflow` attempts have already claimed any source row in `basis`
+/// for this `(session, member, purpose)` — used to allow a single recovery on an
+/// indivisible unit while locking it on a second failure to prevent infinite retry loops.
+pub(super) fn overflow_attempt_count(
+    turn: &Turn,
+    purpose: &str,
+    basis: &Value,
+) -> Result<i64, RpcError> {
+    let sources: Vec<String> = basis[0]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|item| item.get(0))
+        .filter(|v| !v.is_null())
+        .map(Value::to_string)
+        .collect();
+    if sources.is_empty() {
+        return Ok(0);
+    }
+    let conn = db(&turn.core)?;
+    let count: i64 = conn.query_row(
+        "SELECT COUNT(DISTINCT si.attempt)
+         FROM summary_inputs si
+         JOIN gateway_attempts g ON g.attempt_id = si.attempt
+         WHERE si.session_id=?1 AND si.member=?2 AND si.purpose=?3
+           AND g.status='overflow'
+           AND si.source IN (SELECT value FROM json_each(?4))",
+        params![
+            &turn.sid,
+            turn.member().unwrap_or(""),
+            purpose,
+            json!(sources).to_string()
+        ],
+        |r| r.get(0),
+    )?;
+    Ok(count)
+}
+
 pub(super) fn publish_error(turn: &Turn, ids: &[String], message: &str) {
     let Ok(conn) = db(&turn.core) else {
         return;
@@ -426,6 +480,26 @@ pub(super) async fn request(
                 }
                 // A terminal HTTP rejection is explicit. Missing records, timeouts
                 // and cancellations never release the claim. Stop on a second failure.
+                // For `overflow`, defer parent claim release to `summaries.rs` so multi-row
+                // batches only release after `split_at_safe_boundary()` confirms strictly smaller
+                // legal sub-slices (indivisible units lock on their second overflow).
+                let is_overflow = {
+                    let conn = db(&turn.core)?;
+                    let status: Option<String> = conn
+                        .query_row(
+                            "SELECT status FROM gateway_attempts WHERE attempt_id=?1",
+                            params![&record.id],
+                            |r| r.get(0),
+                        )
+                        .optional()?;
+                    status.as_deref() == Some("overflow")
+                };
+                if is_overflow {
+                    return Err(err.with_data(json!({
+                        "overflowAttemptId": record.id,
+                        "firstAttempt": active_parent.is_none()
+                    })));
+                }
                 if active_parent.is_none() {
                     let conn = db(&turn.core)?;
                     conn.execute("UPDATE summary_inputs SET incomplete=1 WHERE attempt=?1 AND

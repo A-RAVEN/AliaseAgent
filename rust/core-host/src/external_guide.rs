@@ -35,17 +35,19 @@ pub fn render_external_agent_prompt(version: &str, profile: &str) -> String {
 {env_note}
 
 ## 1. 标准协作流程（`dev-group`）
+0. **确认已登记调用者身份（首次必做）**：
+   先运行 `{cmd} call caller.list --empty` 查看已授权的 `<callerId>`；可在后续命令统一传 `--caller-id <callerId>`，或设置环境变量 `ALIASAGENT_CALLER`（PowerShell：`$env:ALIASAGENT_CALLER = "<callerId>"`）。若建群与委托时未提供 `--caller-id` 且未设 `ALIASAGENT_CALLER`，`dev-group open` 会建出 `callerId: null` 的群，紧接着 `dev-group delegate-wait` 会以退出码 `2` 失败。
 1. **查看当前工作区是否已有开发群**：
    `{cmd} dev-group list --workspace "<项目目录>"`
 2. **首次创建开发群（可带内置角色预设 `dev-owner` / `dev-coder` / `dev-reviewer`）**：
-   `{cmd} dev-group open --title "<任务名>" --workspace "<项目目录>" --owner "开发群主:<模板>:dev-owner" --member "编码员:<模板>:dev-coder" --member "审查员:<模板>:dev-reviewer"`
+   `{cmd} dev-group open --caller-id <callerId> --title "<任务名>" --workspace "<项目目录>" --owner "开发群主:<模板>:dev-owner" --member "编码员:<模板>:dev-coder" --member "审查员:<模板>:dev-reviewer"`
    （不确定可用模板名时先运行 `{cmd} call template.list --empty` 查看）
 3. **派发任务并等待交付（多行或含中文/引号务必用 `--text-file` 或 `--text -` 避免转义问题）**：
-   `{cmd} dev-group delegate-wait --group <groupId> --text-file <需求文件.txt> --timeout-ms 120000`
+   `{cmd} dev-group delegate-wait --group <groupId> --caller-id <callerId> --text-file <需求文件.txt> --timeout-ms 120000`
 4. **超时续等、查实时状态与取汇总**：
-   - 超时（退出码 `5`）切勿重发，改用只读续等：`{cmd} dev-group wait --group <groupId> --request-id <clientRequestId> --timeout-ms 120000`
+   - 超时（退出码 `5`）切勿重发，改用只读续等：`{cmd} dev-group wait --group <groupId> --caller-id <callerId> --request-id <clientRequestId> --timeout-ms 120000`
    - 查进度与阻塞诊断：`{cmd} dev-group status --group <groupId>`
-   - 失败/中断后安全续跑（先 `--dry-run` 预览，运行中或重启阻塞自动拦截）：`{cmd} dev-group resume --group <groupId> [--dry-run] [--note "<补充说明>"]`
+   - 失败/中断后安全续跑（先 `--dry-run` 预览，运行中或重启阻塞自动拦截）：`{cmd} dev-group resume --group <groupId> --caller-id <callerId> [--dry-run] [--note "<补充说明>"]`
    - 取交付汇总：`{cmd} dev-group summary --group <groupId>`
    - 如需在独立 Git Worktree 分支并行隔离开发：建群时加 `--isolate git-worktree [--base-ref <ref>] [--branch <name>]`，用 `{cmd} dev-group workspace-status --group <groupId>` 只读查看分支/脏树状态，用 `{cmd} dev-group workspace-merge --group <groupId>` 受控合回干净主仓，用 `{cmd} dev-group workspace-reclaim --group <groupId>` 安全回收目录（聊天与工单原件永久保留）；若要搭建多职能统筹群，建群时加 `--allow-worktree-children` 并配合 `coordinator-owner` / `coordinator-planner` / `coordinator-reviewer` 角色预设。
 
@@ -254,10 +256,26 @@ mod tests {
         assert!(dev["prompt"].as_str().unwrap().contains("aliasagent --profile dev dev-group"));
 
         for profile in ["daily", "dev", "test"] {
+            let cmd = cli_command_for(profile);
             let prompt = render_external_agent_prompt("1.0.0", profile);
             assert!(prompt.contains("禁止任何外部 Agent 关闭或重启运行中的 AliasAgent"));
             assert!(prompt.contains("桌面窗口或托盘"));
             assert!(prompt.contains("--allow-daily-shutdown"));
+            assert!(prompt.contains(&format!("{cmd} call caller.list --empty")), "{profile}");
+            assert!(prompt.contains("ALIASAGENT_CALLER"), "{profile}");
+            assert!(prompt.contains(&format!("{cmd} dev-group open --caller-id <callerId>")), "{profile}");
+            assert!(
+                prompt.contains(&format!("{cmd} dev-group delegate-wait --group <groupId> --caller-id <callerId>")),
+                "{profile}"
+            );
+            assert!(
+                prompt.contains(&format!("{cmd} dev-group wait --group <groupId> --caller-id <callerId>")),
+                "{profile}"
+            );
+            assert!(
+                prompt.contains(&format!("{cmd} dev-group resume --group <groupId> --caller-id <callerId>")),
+                "{profile}"
+            );
         }
 
         let prepared = build_sanitized_feedback("测试标题", "复现步骤", "external-agent", true, "daily", "running").unwrap();

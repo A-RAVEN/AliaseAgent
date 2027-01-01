@@ -233,12 +233,12 @@
 - **WHEN** a persisted level-1 summary is one of the accumulated inputs to a level-2 roll-up on a later turn
 - **THEN** its stored text is reused unchanged as roll-up input (no re-summarization of its original messages), and the level-2 node is persisted alongside it — the level-1 node is neither rewritten nor deleted
 
-### S-f94e32f5924c70b3.d7efc9d531546913 Oversized near tool result
+### S-ea2141c03942ec06.db2b18af462a5b94 近区大工具结果按单条与单轮总预算有界投影并可逐字续读
 
 **Near-zone oversized tool_result body elision** · 主规格
 
-- **WHEN** a kept (verbatim) near tool round has a tool_result body exceeding a size threshold
-- **THEN** keep the complete tool round or report capacity failure, never introduce a new elision
+- **WHEN** 普通网关成员近区历史包含超出单条或单轮总预算的工具结果
+- **THEN** 投影按最终序列化字节预算展示有界预览与稳定续读句柄（数据库完整原件及原始分页/续读引用无损，可通过 `read_tool_result` 或工具既有专用游标按原权限逐字拼回），不破坏既有权限校验与无重复执行约束
 
 ### S-ad025e445c3802c9.9ab0cf5ffff59a86 Round structure preserved on replay
 
@@ -1024,13 +1024,13 @@
 - **WHEN** a compaction summary fails with HTTP 401 or HTTP 500
 - **THEN** the core does not record `(base_url, model)` in the output-limit cache and does not execute a `max_tokens` fallback retry.
 
-### S-da28d956ffbbc2b0.8e2a3904685202fb 同群其他成员并发发言期间 L1 摘要仍成功落盘且回合后后台压缩纳入尾部工具轮
+### S-a029566da6844a9e.d980bb91539a7a17 多人并发群步内压缩遇他员新公开消息不触发覆盖证明冲突
 
 **群聊有界可见性下的可持久化 L1 切分与无损发布** · 主规格
 
-- **WHEN** 编码员持有 `visibilitySeq=V` 并已执行多步私有工具调用（其 `seq > V`），同时群主或审查员并发写入了 `seq > V` 的公开消息，且编码员在 `seq <= V` 的历史前缀已越过 L1 百分比阈值
-- **THEN** 本步仅对 `seq <= V` 的已落定前缀生成 L1 摘要并在 `publish()` 中一次成功写入 `summary_nodes`，不触发 `摘要覆盖范围已变更`
-- **AND** 本步结束后 `Turn::fold_when_idle` 以 `visibilitySeq = null` 运行后台压缩，后续越过阈值的 `seq > V` 私有工具消息亦可正常落盘
+- **WHEN** 编码成员在长工具循环中产生多条私有工具行期间，同群审查员发出一条 `seq > visibilitySeq` 的新公开消息，随后该编码成员触发步内前台压缩
+- **THEN** 步内压缩不泄露该未见公开消息，仅对夹入公开消息之前能通过 `publish()` 完整覆盖证明的连续区间发布 L1 摘要，保留最后一组工具交换与本步临时输入，不报 `摘要覆盖范围已变更`
+- **AND** 本步结束后 `Turn::fold_when_idle` 以 `visibilitySeq = null` 运行后台压缩，后续越过阈值的未压私有工具消息亦可正常落盘
 
 ### S-c70b1ef65629089b.77c1006a06bf3458 内置默认压缩与自定义压缩在无本人发言批次下正确抑制自指标记且失败可见
 
@@ -1038,6 +1038,20 @@
 
 - **WHEN** 群聊成员（无论使用内置默认压缩或自定义压缩模板）在某一待压缩 L1 批次中不包含任何本人发言（`"A"` 不在 `authors.names`）
 - **THEN** 摘要提示词明确禁止使用任何作者标记（绝不要求 `- <@A>`），不误触发 `unsafe_tag` / `invalid_summary_speaker`；若确有校验或发布失败，除记录尝试原件外还在 `group.view` 暴露可归因诊断状态
+
+### S-4cb35603398e50b2.56b955f3c052c16e 长工具循环越过等待线或撞上上游超窗后步内自救并保留媒体与提醒
+
+**工具循环内动态压缩、上游超窗步内自救 1 次与 `overflow` 占用释放恢复** · 主规格
+
+- **WHEN** 成员在单步长工具循环中预检越过 `waitThreshold`（或首轮遇明确 HTTP `400/413/422` 超窗）
+- **THEN** 步内压缩仅替换已压历史前缀并保留本步提醒、待发媒体与最后一组工具交换；超窗自救每步最多重试 1 次（带 `retryOf`）且仅在载荷严格缩减时发出，否则干净止损
+
+### S-d0acaa973ce1f779.0971bf64d935ccd0 历史已污染超大消息解锁后按预算恢复且不可分批次不死循环
+
+**工具循环内动态压缩、上游超窗步内自救 1 次与 `overflow` 占用释放恢复** · 主规格
+
+- **WHEN** 某成员历史中已存在数 MB 原始工具输出且此前留下 `retryOf IS NULL` 的 `status='overflow'` 僵死占用，升级后重新执行
+- **THEN** 旧版首次 `overflow` 占用释放一次，历史大工具结果在主投影与 L1 摘要装配中均转为有界投影（若 L1 被采纳则发布，若投影已足够小使 L1 评估不采纳但主请求过自身预算亦正常继续）；不可切分批次二次 `overflow` 保留占用不再跨轮死循环
 
 ### S-3a4fb5e34374a7c2.5d2b7bc04b6a9a95 非法类型不阻断发送
 

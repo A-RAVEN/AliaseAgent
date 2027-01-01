@@ -545,3 +545,35 @@ TEST_CASE("read_spill: returns next_offset until EOF and nearest_valid_offset on
 
     context::reset_registry_for_tests();
 }
+
+TEST_CASE("spill: max_limit_bytes clamps oversized limit cleanly on UTF-8 boundary", "[spill][spill_write]") {
+    TempDir root;
+    SpillRootGuard guard(root.path());
+    context::reset_registry_for_tests();
+    auto ctx = context_api::ensure_context("clamp-ctx", nullptr);
+    ctx->reset_spill_seq_for_tests();
+
+    // 10 Chinese chars = 30 bytes UTF-8. Clamp max_limit_bytes = 10 -> lands mid-char (byte 10 inside char 4 [9..12)),
+    // must snap back cleanly to 9 bytes ("你好世界测"? 3 chars) without error and report accurate next_offset.
+    const spill::Written w = spill::write_for_context(*ctx, ctx->name(), "stdout", "一二三四五六七八九十");
+    REQUIRE(w.ok);
+    REQUIRE(w.bytes == 30);
+
+    const json c1 = json::parse(spill::read_request(
+        *ctx, json{{"ref", w.path}, {"offset", 0}, {"limit", 30}, {"max_limit_bytes", 10}}.dump()));
+    INFO("c1 -> " << c1.dump());
+    REQUIRE(c1["ok"] == true);
+    REQUIRE(c1["limit_clamped"] == true);
+    REQUIRE(c1["bytes_read"] == 9);
+    REQUIRE(c1["text"] == "一二三");
+    REQUIRE(c1["next_offset"] == 9);
+
+    const json c2 = json::parse(spill::read_request(
+        *ctx, json{{"ref", w.path}, {"offset", 9}, {"limit", 21}, {"max_limit_bytes", 100}}.dump()));
+    REQUIRE(c2["ok"] == true);
+    REQUIRE_FALSE(c2.contains("limit_clamped"));
+    REQUIRE(c2["text"] == "四五六七八九十");
+    REQUIRE(c2["next_offset"].is_null());
+
+    context::reset_registry_for_tests();
+}

@@ -447,6 +447,25 @@ impl Binding {
         if entered_closing {
             return Ok(text("同一操作反复失败，请说明已完成的部分和限制。", true));
         }
+        if let Ok(mut value) = result {
+            if !self.available() {
+                return Err(failed("工具请求已失效"));
+            }
+            if value["isError"] != true && self.turn.member().is_some() {
+                if let Some(content) = value["content"].as_array_mut() {
+                    let before_len = self.turn.reminders.lock().unwrap().len();
+                    let notices = participation::take(&self.turn)?;
+                    if !self.available() {
+                        self.turn.reminders.lock().unwrap().truncate(before_len);
+                        return Err(failed("工具请求已失效"));
+                    }
+                    for notice in notices {
+                        content.push(json!({"type": "text", "text": notice}));
+                    }
+                }
+            }
+            return Ok(value);
+        }
         result
     }
 
@@ -1209,5 +1228,137 @@ mod tests {
         assert_eq!(response["content"][1]["data"], "AA==");
         assert_eq!(response["content"][1]["mimeType"], "image/png");
         assert_eq!(response["content"][0]["text"], "已读取图片 attachment:id");
+    }
+
+    #[tokio::test]
+    async fn external_bridge_injects_mid_turn_participation_notices_safely() {
+        use crate::native::chat::tests::{Scratch, publish_then_claim, tracked_group, work_turn};
+        let scratch = Scratch::new();
+        let core = crate::native::fixture::core(&scratch.0);
+        let sid = tracked_group(&core);
+        let child = new_id();
+        let now = now_ms();
+        {
+            let conn = db(&core).unwrap();
+            conn.execute(
+                "INSERT INTO sessions(id,title,kind,agent_type,created_at,updated_at)
+                 VALUES(?1,'子群','group','general',?2,?2)",
+                params![child, now],
+            )
+            .unwrap();
+            conn.execute(
+                "INSERT INTO external_participants(id,target,source,member,name,can_read,can_send,can_delegate,after_seq)
+                 VALUES('p-a',?1,?2,'A','群主A',1,1,1,0),
+                       ('p-b',?1,?2,'B','成员B',1,1,1,0)",
+                params![child, sid],
+            )
+            .unwrap();
+            conn.execute(
+                "INSERT INTO delegations(id,source,member,client_key,fingerprint,operation,target,participant,target_send,trigger_seq,status,created)
+                 VALUES('d-1',?2,'A','ck-1','fp-1','send',?1,'p-a','ts-1',1,'completed',?3),
+                       ('d-2',?2,'A','ck-2','fp-2','send',?1,'p-a','ts-2',1,'completed',?3)",
+                params![child, sid, now],
+            )
+            .unwrap();
+        }
+        let mut turn = work_turn(&core, &sid, "A");
+        turn.lease["mode"] = json!("owner");
+        publish_then_claim(&turn, "coord", "统筹");
+        let mut cfg = model::Config::load(&core, &sid, Some("A")).unwrap();
+        cfg.provider["kind"] = json!("codex");
+        let (mut system, mut defs) = cfg.surface(&turn);
+        work::configure(&turn, &mut system, &mut defs).unwrap();
+        let guard = Guard::register(&turn, &cfg, &defs);
+        guard.start();
+
+        // 1. Mid-turn notice for A is appended after content[0] (content[0] stays valid JSON),
+        //    while notice for B is strictly isolated from A.
+        {
+            let conn = db(&core).unwrap();
+            conn.execute(
+                "INSERT INTO participation_events(participant,kind,ref,version,request,outcome)
+                 VALUES('p-a','result','d-1',0,'d-1','completed'),
+                       ('p-b','result','d-b',0,'d-b','completed')",
+                [],
+            )
+            .unwrap();
+        }
+        let res1 = guard
+            .binding
+            .call(&json!("c1"), &json!({"name":"group_work","arguments":{"action":"list"}}))
+            .await
+            .unwrap();
+        assert_eq!(res1["isError"], false, "{res1}");
+        let blocks = res1["content"].as_array().unwrap();
+        assert_eq!(blocks.len(), 2, "{res1}");
+        let parsed: Value = serde_json::from_str(blocks[0]["text"].as_str().unwrap()).unwrap();
+        assert!(parsed.is_array());
+        let note = blocks[1]["text"].as_str().unwrap();
+        assert!(note.contains("[跨群私有提醒]"), "{note}");
+        assert!(note.contains("d-1"), "{note}");
+        assert!(!note.contains("d-b"), "{note}");
+
+        // 2. Subsequent call does not duplicate already-staged reminder.
+        let res2 = guard
+            .binding
+            .call(&json!("c2"), &json!({"name":"group_work","arguments":{"action":"list"}}))
+            .await
+            .unwrap();
+        assert_eq!(res2["content"].as_array().unwrap().len(), 1, "{res2}");
+
+        // 3. Notice already consumed via read_back (as group_external_read does) is NOT duplicated.
+        {
+            let conn = db(&core).unwrap();
+            conn.execute(
+                "INSERT INTO participation_events(participant,kind,ref,version,request,outcome)
+                 VALUES('p-a','result','d-2',0,'d-2','completed')",
+                [],
+            )
+            .unwrap();
+            let a = participation::access(&conn, &sid, "A", &child, "read").unwrap();
+            participation::read_back(&conn, &a, Some("d-2"), Some("completed"), &[], &[]).unwrap();
+        }
+        let res3 = guard
+            .binding
+            .call(&json!("c3"), &json!({"name":"group_work","arguments":{"action":"list"}}))
+            .await
+            .unwrap();
+        assert_eq!(res3["content"].as_array().unwrap().len(), 1, "{res3}");
+
+        // 4. Error / entered_closing MUST NOT inject or stage pending notices.
+        {
+            let conn = db(&core).unwrap();
+            conn.execute(
+                "INSERT INTO participation_events(participant,kind,ref,version,request,outcome)
+                 VALUES('p-a','result','d-close',0,'d-close','completed')",
+                [],
+            )
+            .unwrap();
+        }
+        let staged_before = turn.reminders.lock().unwrap().len();
+        let err1 = guard
+            .binding
+            .call(&json!("e1"), &json!({"name":"unlisted","arguments":{}}))
+            .await
+            .unwrap();
+        assert_eq!(err1["isError"], true);
+        assert_eq!(turn.reminders.lock().unwrap().len(), staged_before);
+        let err2 = guard
+            .binding
+            .call(&json!("e2"), &json!({"name":"unlisted","arguments":{}}))
+            .await
+            .unwrap();
+        assert_eq!(err2["isError"], true);
+        assert!(guard.closing());
+        assert_eq!(turn.reminders.lock().unwrap().len(), staged_before);
+        assert!(!err2.to_string().contains("d-close"), "{err2}");
+        assert!(
+            participation::pending(&db(&core).unwrap(), &sid, "A").unwrap(),
+            "closing refusal must not swallow pending notice"
+        );
+
+        drop(guard);
+        turn.finish();
+        crate::native::chat::forget(&sid);
     }
 }

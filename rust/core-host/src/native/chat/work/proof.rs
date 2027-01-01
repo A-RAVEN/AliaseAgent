@@ -93,12 +93,18 @@ fn resource_fields(tool: &str) -> &'static [&'static str] {
 
 fn identity(tool: &str, args: &Value) -> (String, String) {
     let mut defaults;
-    let args = if matches!(tool, "glob_file" | "grep_file")
-        && args.is_object()
-        && args.get("root").is_none()
-    {
+    let args = if matches!(tool, "glob_file" | "grep_file") && args.is_object() {
         defaults = args.clone();
-        defaults["root"] = json!(".");
+        let _ = crate::native::tools::normalize_search_args(tool, &mut defaults);
+        if defaults
+            .get("root")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .unwrap_or("")
+            .is_empty()
+        {
+            defaults["root"] = json!(".");
+        }
         &defaults
     } else if tool == "find_symbol"
         && args.is_object()

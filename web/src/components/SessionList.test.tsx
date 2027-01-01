@@ -190,17 +190,30 @@ describe('会话树', () => {
         ?.querySelector('[data-testid="session-status-indicator"]');
 
     expect(indicatorFor('idle群')).toBeNull();
-    expect(indicatorFor('工作群')?.getAttribute('data-status')).toBe('working');
-    expect(indicatorFor('工作群')?.getAttribute('aria-label')).toContain('2 位成员');
+    const workingIndicator = indicatorFor('工作群');
+    expect(workingIndicator?.getAttribute('data-status')).toBe('working');
+    expect(workingIndicator?.getAttribute('aria-label')).toContain('2 位成员');
+    expect(workingIndicator?.querySelector('.status-spinner-running')).toBeTruthy();
+    expect(workingIndicator?.textContent).toContain('2 运行中');
+    expect(workingIndicator?.innerHTML).not.toContain('animate-pulse');
     expect(indicatorFor('失败群')?.getAttribute('data-status')).toBe('attention');
     expect(indicatorFor('未读群')?.getAttribute('data-status')).toBe('unread');
     expect(indicatorFor('父群')).toBeNull();
 
-    // 折叠父群后，子群忙的状态上卷到父群
+    // 子群忙单成员显示「运行中」可见胶囊
+    const childWorking = indicatorFor('子群忙');
+    expect(childWorking?.getAttribute('data-status')).toBe('working');
+    expect(childWorking?.textContent).toContain('运行中');
+    expect(childWorking?.textContent).not.toContain('1 运行中');
+
+    // 折叠父群后，子群忙的状态上卷到父群并保留可见胶囊与旋转指示器
     fireEvent.click(button('折叠 父群'));
-    expect(indicatorFor('父群')?.getAttribute('data-status')).toBe('working');
-    expect(indicatorFor('父群')?.getAttribute('data-from-descendant')).toBe('true');
-    expect(indicatorFor('父群')?.getAttribute('aria-label')).toBe('含子群正在工作');
+    const rolledUp = indicatorFor('父群');
+    expect(rolledUp?.getAttribute('data-status')).toBe('working');
+    expect(rolledUp?.getAttribute('data-from-descendant')).toBe('true');
+    expect(rolledUp?.getAttribute('aria-label')).toBe('含子群正在工作');
+    expect(rolledUp?.querySelector('.status-spinner-running')).toBeTruthy();
+    expect(rolledUp?.textContent).toContain('运行中');
   });
 });
 

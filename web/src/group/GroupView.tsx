@@ -73,7 +73,12 @@ import {
   ringDenominator,
   routingNotice,
 } from './model';
-import { memberPanelControls, memberRunState } from './cards';
+import {
+  groupReactionSummary,
+  memberActivityDisplay,
+  memberPanelControls,
+  type MemberActivityDisplay,
+} from './cards';
 import {
   initialGroupPanelState,
   selectGroupMember,
@@ -981,11 +986,55 @@ export function GroupView({
   };
   const selectedMember =
     members.find((member) => member.id === selectedMemberId) ?? null;
-  const runningIds = new Set([
-    ...streamingMembers,
-    ...(chain?.status === 'running' ? chain.runningMemberIds ?? [] : []),
-    ...(group.runningMemberIds ?? []),
-    ...(group.runningMemberId ? [group.runningMemberId] : []),
+  const activeChainRunningMemberIds = useMemo(
+    () =>
+      chain?.status === 'running' || chain?.status === 'queued'
+        ? chain.runningMemberIds ?? []
+        : [],
+    [chain?.status, chain?.runningMemberIds],
+  );
+  const activeRunningSteps = runningSteps;
+  const activeBackgroundJobs = useMemo(
+    () => backgroundJobs.filter((job) => job.terminal !== true),
+    [backgroundJobs],
+  );
+  const runningStepMemberIds = useMemo(
+    () => activeRunningSteps.map((step) => step.memberId),
+    [activeRunningSteps],
+  );
+  const showReactionIndicator =
+    chainRunning || activeRunningSteps.length > 0 || activeBackgroundJobs.length > 0;
+  const memberActivityById = useMemo(() => {
+    const map = new Map<string, MemberActivityDisplay>();
+    const parallelRunningIds = group.parallelEnabled ? group.runningMemberIds : undefined;
+    for (const member of members) {
+      map.set(
+        member.id,
+        memberActivityDisplay({
+          memberId: member.id,
+          streamingMembers,
+          runningMemberId: group.runningMemberId,
+          runningMemberIds: parallelRunningIds,
+          runningStepMemberIds,
+          chainRunningMemberIds: activeChainRunningMemberIds,
+          backgroundJobs: activeBackgroundJobs,
+          memberPhases,
+          runningUnknown,
+        }),
+      );
+    }
+    return map;
+  }, [
+    members,
+    streamingMembers,
+    group.runningMemberId,
+    group.parallelEnabled,
+    group.runningMemberIds,
+    runningStepMemberIds,
+    activeChainRunningMemberIds,
+    activeBackgroundJobs,
+    memberPhases,
+    runningUnknown,
   ]);
   const openMemberFromStatus = (memberId: string, trigger: HTMLElement) => {
     if (phone) {
@@ -1054,10 +1103,33 @@ export function GroupView({
     noticesBySend.set(key, items);
   });
   const runningNotices = members
-    .filter(member => runningIds.has(member.id) && (tab === 'chat' || member.id === selectedMemberId))
-    .map(member => <p key={member.id} role="status" className="my-2 text-xs text-accent">
-      {member.name} · 响应中
-    </p>);
+    .filter((member) => {
+      const activity = memberActivityById.get(member.id);
+      return activity?.state === 'running' && (tab === 'chat' || member.id === selectedMemberId);
+    })
+    .map((member) => {
+      const activity = memberActivityById.get(member.id)!;
+      return (
+        <p
+          key={member.id}
+          role="status"
+          data-activity={activity.kind}
+          className={
+            activity.kind === 'background'
+              ? 'my-2 inline-flex items-center gap-1 text-xs text-accent'
+              : 'my-2 inline-flex items-center gap-1 text-xs text-ok'
+          }
+        >
+          <span
+            aria-hidden="true"
+            className="status-spinner-running inline-block h-3 w-3 shrink-0 animate-spin rounded-full border-2 border-current border-t-transparent"
+          />
+          <span>
+            {member.name} · {activity.label}
+          </span>
+        </p>
+      );
+    });
   const selectedLane =
     selectedMemberId === null
       ? null
@@ -1112,32 +1184,18 @@ export function GroupView({
   const snapshotState =
     selectedMemberId === null ? undefined : snapshots[selectedMemberId];
 
-  // 头部反应指示：追加正在流式的成员名；成员间隙用 `runningMemberId` 回退。
-  // **来源不变**（D7：streamingMembers / 回退 runningMemberId）——多成员徽标由成员卡的
-  // `runningMemberIds` 集合负责，头部这里不换来源。
-  const streamingNames = streamingMembers
-    .map((memberId) => {
-      const name = members.find((member) => member.id === memberId)?.name ?? memberId;
-      if (!name) return '';
-      const phase = memberPhases[memberId];
-      return phase ? `${name}（${phase}）` : name;
-    })
-    .filter((name) => name.length > 0);
-  const fallbackName =
-    streamingNames.length === 0 && group.runningMemberId !== null
-      ? (() => {
-          const name = members.find((member) => member.id === group.runningMemberId)?.name ?? null;
-          if (!name) return null;
-          const phase = memberPhases[group.runningMemberId];
-          return phase ? `${name}（${phase}）` : name;
-        })()
-      : null;
-  const reactingNames =
-    streamingNames.length > 0 ? streamingNames : fallbackName !== null ? [fallbackName] : [];
-  const reactionText =
-    reactingNames.length > 0
-      ? `回复中 · ${reactingNames.join('、')}`
-      : '正在处理…';
+  // 头部反应指示：统一汇总模型活跃成员与未终态后台作业成员（纯函数收口到 cards.ts）。
+  const reactionText = groupReactionSummary({
+    members,
+    streamingMembers,
+    runningSteps: activeRunningSteps,
+    chainStatus: chain?.status ?? null,
+    chainRunningMemberIds: activeChainRunningMemberIds,
+    runningMemberIds: group.runningMemberIds,
+    runningMemberId: group.runningMemberId,
+    backgroundJobs: activeBackgroundJobs,
+    memberPhases,
+  });
 
   const switchTab = (nextTab: 'chat' | 'members') => {
     if (panelState.tab === 'chat' && nextTab === 'members') {
@@ -1648,9 +1706,19 @@ export function GroupView({
             </div>
           </div>
           <div className="flex min-w-0 max-w-group-actions items-center gap-2 max-sm:contents">
-            {chainRunning && (
-              <span className="min-w-0 overflow-x-auto whitespace-nowrap text-xs text-accent [scrollbar-width:none] max-sm:col-span-2 max-sm:row-start-2" title={reactionText} data-testid="reaction-active">
-                {reactionText}
+            {showReactionIndicator && (
+              <span
+                className="inline-flex min-w-0 max-w-full items-center gap-1 rounded-full border border-accent/40 bg-accent/10 px-2 py-0 text-xs font-medium text-accent max-sm:col-span-2 max-sm:row-start-2 max-sm:justify-self-start"
+                title={reactionText}
+                data-testid="reaction-active"
+              >
+                <span
+                  aria-hidden="true"
+                  className="status-spinner-running inline-block h-3 w-3 shrink-0 animate-spin rounded-full border-2 border-current border-t-transparent"
+                />
+                <span className="min-w-0 overflow-x-auto whitespace-nowrap [scrollbar-width:none]">
+                  {reactionText}
+                </span>
               </span>
             )}
             <div className="flex shrink-0 items-center gap-2">
@@ -2061,17 +2129,13 @@ export function GroupView({
           </div>
           <ul className="space-y-2" data-testid="group-members-list">
             {members.map((member) => {
-              const signal = memberRunState({
-                memberId: member.id,
-                streamingMembers,
-                runningMemberId: group.runningMemberId,
-                // 并行组按 `runningMemberIds` 集合判定（D7 优先级条款）；串行组不传，
-                // 保持既有回退（流式事件 / 单数 runningMemberId）。
-                runningMemberIds:
-                  group.parallelEnabled ? group.runningMemberIds : undefined,
-              });
-              const runState = runningUnknown && signal === 'idle' ? 'unknown' : signal;
-              const statusLabel = runState === 'running' ? '运行中' : runState === 'unknown' ? '状态待更新' : '空闲';
+              const activity = memberActivityById.get(member.id) ?? {
+                state: runningUnknown ? ('unknown' as const) : ('idle' as const),
+                kind: runningUnknown ? ('unknown' as const) : ('idle' as const),
+                label: runningUnknown ? '状态待更新' : '空闲',
+              };
+              const runState = activity.state;
+              const statusLabel = activity.label;
               const controls = memberPanelControls({ removed: member.removedAt !== null });
               const selectedTemplate = templateDraft[member.id] ?? member.template;
               const target = templateSummaries?.find(t => t.name === selectedTemplate);
@@ -2084,7 +2148,13 @@ export function GroupView({
                 <li
                   key={member.id}
                   aria-label={`成员卡片：${member.name}`}
-                  className="rounded-card border border-line bg-bg/40 p-2"
+                  className={
+                    activity.kind === 'active'
+                      ? 'rounded-card border border-ok/60 bg-ok/10 p-2'
+                      : activity.kind === 'background'
+                        ? 'rounded-card border border-accent/60 bg-accent/10 p-2'
+                        : 'rounded-card border border-line bg-bg/40 p-2'
+                  }
                 >
                   <div className="flex items-center gap-2">
                     <Avatar
@@ -2133,23 +2203,46 @@ export function GroupView({
                             外部
                           </span>
                         )}
-                        {/* 状态点：running 绿点带脉冲 / idle 灰点；运行中不只靠颜色表达。 */}
+                      </div>
+                      {/* 等高常驻状态槽位：三态共用固定单行，避免状态切换时行高与焦点抖动。 */}
+                      <div className="mt-1 flex min-w-0 items-center">
                         <span
                           data-testid={`member-status-${member.id}`}
                           data-state={runState}
+                          data-activity={activity.kind}
                           title={statusLabel}
                           aria-label={statusLabel}
                           className={
-                            runState === 'running'
-                              ? 'status-dot-running inline-block h-2 w-2 shrink-0 rounded-full bg-ok animate-pulse'
-                              : 'inline-block h-2 w-2 shrink-0 rounded-full bg-muted'
+                            activity.kind === 'active'
+                              ? 'inline-flex max-w-full items-center gap-1 rounded-full border border-ok/40 bg-ok/15 px-2 py-0 text-xs font-medium text-ok'
+                              : activity.kind === 'background'
+                                ? 'inline-flex max-w-full items-center gap-1 rounded-full border border-accent/40 bg-accent/15 px-2 py-0 text-xs font-medium text-accent'
+                                : 'inline-flex max-w-full items-center gap-1 rounded-full border border-transparent px-0 py-0 text-xs text-muted'
                           }
-                        />
-                        {runState === 'running' && (
-                          <span className="sr-only" data-testid={`member-streaming-${member.id}`}>
-                            {memberPhases[member.id] ?? '正在反应…'}
-                          </span>
-                        )}
+                        >
+                          {runState === 'running' ? (
+                            <>
+                              <span
+                                aria-hidden="true"
+                                className="status-spinner-running inline-block h-3 w-3 shrink-0 animate-spin rounded-full border-2 border-current border-t-transparent"
+                              />
+                              <span
+                                className="truncate"
+                                data-testid={`member-streaming-${member.id}`}
+                              >
+                                {activity.label}
+                              </span>
+                            </>
+                          ) : (
+                            <>
+                              <span
+                                aria-hidden="true"
+                                className="inline-block h-2 w-2 shrink-0 rounded-full bg-muted"
+                              />
+                              <span className="truncate">{activity.label}</span>
+                            </>
+                          )}
+                        </span>
                       </div>
                       {Array.isArray(member.overrides?.writablePaths) && (
                         <div
@@ -2386,31 +2479,47 @@ export function GroupView({
               群里还没有成员：先在「群聊」标签右侧的成员名单里加入成员。
             </p>
           )}
-          {members.map((member) => (
-            <button
-              key={member.id}
-              type="button"
-              data-testid={`member-select-${member.id}`}
-              aria-pressed={selectedMemberId === member.id}
-              onClick={event => {
-                if (phone && member.id !== selectedMemberId) openMember(member.id, event.currentTarget);
-                else setPanelState((previous) => selectGroupMember(previous, member.id, members));
-              }}
-              className={
-                selectedMemberId === member.id
-                  ? 'flex min-h-6 items-center gap-1 rounded-card border border-accent bg-surface-2 px-2 py-1 text-xs text-fg'
-                  : 'flex min-h-6 items-center gap-1 rounded-card border border-line px-2 py-1 text-xs text-muted hover:text-fg'
-              }
-            >
-              {member.name}
-              {member.removedAt !== null && (
-                <span className="text-warn">（已移除）</span>
-              )}
-              {streamingMembers.includes(member.id) && (
-                <span className="text-accent">{memberPhases[member.id] ?? '正在反应…'}</span>
-              )}
-            </button>
-          ))}
+          {members.map((member) => {
+            const activity = memberActivityById.get(member.id);
+            return (
+              <button
+                key={member.id}
+                type="button"
+                data-testid={`member-select-${member.id}`}
+                aria-pressed={selectedMemberId === member.id}
+                onClick={event => {
+                  if (phone && member.id !== selectedMemberId) openMember(member.id, event.currentTarget);
+                  else setPanelState((previous) => selectGroupMember(previous, member.id, members));
+                }}
+                className={
+                  selectedMemberId === member.id
+                    ? 'flex min-h-6 items-center gap-1 rounded-card border border-accent bg-surface-2 px-2 py-1 text-xs text-fg'
+                    : 'flex min-h-6 items-center gap-1 rounded-card border border-line px-2 py-1 text-xs text-muted hover:text-fg'
+                }
+              >
+                {member.name}
+                {member.removedAt !== null && (
+                  <span className="text-warn">（已移除）</span>
+                )}
+                {activity?.state === 'running' && (
+                  <span
+                    data-activity={activity.kind}
+                    className={
+                      activity.kind === 'background'
+                        ? 'inline-flex items-center gap-1 text-accent'
+                        : 'inline-flex items-center gap-1 text-ok'
+                    }
+                  >
+                    <span
+                      aria-hidden="true"
+                      className="status-spinner-running inline-block h-3 w-3 shrink-0 animate-spin rounded-full border-2 border-current border-t-transparent"
+                    />
+                    {activity.label}
+                  </span>
+                )}
+              </button>
+            );
+          })}
         </div>
 
         {unknownLanes.length > 0 && (

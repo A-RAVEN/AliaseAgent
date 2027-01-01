@@ -350,9 +350,17 @@ export function SessionList({
                               className="ml-1 flex shrink-0 items-center gap-1"
                             >
                               {agg.state === 'working' && (
-                                <span className="flex items-center gap-1 text-xs text-accent">
-                                  <span className="inline-block h-2 w-2 animate-pulse rounded-full bg-accent" aria-hidden="true" />
-                                  {agg.runningCount > 1 && <span aria-hidden="true">{agg.runningCount}</span>}
+                                <span
+                                  data-testid="session-working-badge"
+                                  className="inline-flex items-center gap-1 rounded-full border border-accent/40 bg-accent/15 px-1 py-0 text-xs leading-none font-medium text-accent"
+                                >
+                                  <span
+                                    className="status-spinner-running inline-block h-2.5 w-2.5 shrink-0 animate-spin rounded-full border-2 border-current border-t-transparent"
+                                    aria-hidden="true"
+                                  />
+                                  <span aria-hidden="true">
+                                    {agg.runningCount > 1 ? `${agg.runningCount} 运行中` : '运行中'}
+                                  </span>
                                 </span>
                               )}
                               {agg.state === 'attention' && (

@@ -2619,3 +2619,131 @@ it('配对移动端不渲染「停止命令」按钮（桌面端仍可见）', (
   expect(screen.getByTestId('group-process-jobs').textContent).toContain('已静默');
   expect(screen.queryByRole('button', { name: '停止命令' })).toBeNull();
 });
+
+describe('GroupView：成员实时活动归属与可见工作状态胶囊', () => {
+  it('backgroundJobs 非空而 runningMemberIds 为空时，成员卡高亮归属、顶栏点名且成员视图同步', () => {
+    const members = [member('a', '甲'), member('rev', '独立审查员')];
+    const group = {
+      ...groupOf(members),
+      busy: true,
+      runningMemberId: null,
+      runningMemberIds: [],
+    };
+    const { update } = renderGroup({
+      members,
+      backgroundJobs: [{ ...backgroundJob, memberId: 'rev', memberName: '独立审查员', kind: 'command' }],
+      chain: {
+        groupId: 'g-1',
+        sessionId: 'g-1',
+        status: 'running',
+        triggerSeq: 1,
+        rounds: 1,
+        stopReason: null,
+        runningMemberIds: [],
+        steps: [],
+      },
+    });
+    update({ group });
+
+    const revStatus = screen.getByTestId('member-status-rev');
+    expect(revStatus.dataset.state).toBe('running');
+    expect(revStatus.dataset.activity).toBe('background');
+    const revStreaming = screen.getByTestId('member-streaming-rev');
+    expect(revStreaming.textContent).toBe('后台命令中');
+    expect(revStreaming.className).not.toContain('sr-only');
+    expect(revStatus.closest('li')?.className).toContain('border-accent/60');
+
+    const idleStatus = screen.getByTestId('member-status-a');
+    expect(idleStatus.dataset.state).toBe('idle');
+    expect(idleStatus.dataset.activity).toBe('idle');
+    expect(screen.queryByTestId('member-streaming-a')).toBeNull();
+
+    const header = screen.getByTestId('reaction-active');
+    expect(header.textContent).toBe('后台运行中 · 独立审查员（后台命令）');
+    expect(header.title).toBe('后台运行中 · 独立审查员（后台命令）');
+    expect(header.querySelector('.status-spinner-running')).toBeTruthy();
+
+    fireEvent.click(screen.getByTestId('group-tab-members'));
+    const selectRev = screen.getByTestId('member-select-rev');
+    expect(selectRev.textContent).toContain('后台命令中');
+    fireEvent.click(selectRev);
+    const notices = screen.getAllByRole('status').map((el) => el.textContent);
+    expect(notices.some((text) => text?.includes('独立审查员 · 后台命令中'))).toBe(true);
+  });
+
+  it('群重载失败但仍保留在途后台作业时，顶栏保持可见点名且取消按钮不误启', () => {
+    const members = [member('a', '甲'), member('rev', '独立审查员')];
+    const invalid = invalidateRunning({
+      ...groupOf(members),
+      busy: true,
+      runningMemberId: 'a',
+      runningMemberIds: ['a'],
+    })!;
+    const { update } = renderGroup({
+      members,
+      backgroundJobs: [{ ...backgroundJob, memberId: 'rev', memberName: '独立审查员', kind: 'command' }],
+    });
+    update({ group: invalid, runningUnknown: true, chain: null, error: '群历史读取失败' });
+
+    expect(screen.getByTestId('reaction-active').textContent).toBe('后台运行中 · 独立审查员（后台命令）');
+    expect(screen.queryByTestId('group-cancel')).toBeNull();
+    expect(screen.getByTestId('member-status-rev').dataset.state).toBe('running');
+    expect(screen.getByTestId('member-status-rev').dataset.activity).toBe('background');
+    expect(screen.getByTestId('member-status-a').dataset.state).toBe('unknown');
+    expect(screen.getByTestId('member-status-a').dataset.activity).toBe('unknown');
+    expect(screen.queryByTestId('member-streaming-a')).toBeNull();
+  });
+
+  it('模型反应成员展示直接可见状态胶囊（无 sr-only），终态链和 terminal 作业不伪造运行态', () => {
+    const members = [member('a', '甲'), member('b', '乙')];
+    const { update } = renderGroup({ members });
+    update({
+      group: { ...groupOf(members), busy: true, runningMemberId: 'a', runningMemberIds: ['a', 'b'] },
+      streamingMembers: ['a'],
+      memberPhases: { a: '正在启动外部执行器…' },
+      chain: {
+        groupId: 'g-1',
+        sessionId: 'g-1',
+        status: 'running',
+        triggerSeq: 1,
+        rounds: 1,
+        stopReason: null,
+        runningMemberIds: ['a', 'b'],
+        steps: [],
+      },
+    });
+
+    const streamA = screen.getByTestId('member-streaming-a');
+    const streamB = screen.getByTestId('member-streaming-b');
+    expect(streamA.textContent).toBe('正在启动外部执行器…');
+    expect(streamB.textContent).toBe('正在反应…');
+    expect(streamA.className).not.toContain('sr-only');
+    expect(streamB.className).not.toContain('sr-only');
+    expect(screen.getByTestId('member-status-a').dataset.activity).toBe('active');
+    expect(screen.getByTestId('member-status-a').closest('li')?.className).toContain('border-ok/60');
+    expect(screen.getByTestId('reaction-active').textContent).toBe('回复中 · 甲（正在启动外部执行器…）、乙');
+
+    // 终态链残留 runningMemberIds 与 terminal: true 的后台作业都不应伪造运行态。
+    update({
+      group: { ...groupOf(members), busy: false, runningMemberId: null, runningMemberIds: [] },
+      streamingMembers: [],
+      memberPhases: {},
+      backgroundJobs: [{ ...backgroundJob, memberId: 'a', terminal: true }],
+      chain: {
+        groupId: 'g-1',
+        sessionId: 'g-1',
+        status: 'completed',
+        triggerSeq: 1,
+        rounds: 1,
+        stopReason: 'all_passed',
+        runningMemberIds: ['a', 'b'],
+        steps: [],
+      },
+    });
+    expect(screen.queryByTestId('reaction-active')).toBeNull();
+    expect(screen.getByTestId('member-status-a').dataset.state).toBe('idle');
+    expect(screen.getByTestId('member-status-b').dataset.state).toBe('idle');
+    expect(screen.queryByTestId('member-streaming-a')).toBeNull();
+    expect(screen.queryByTestId('member-streaming-b')).toBeNull();
+  });
+});

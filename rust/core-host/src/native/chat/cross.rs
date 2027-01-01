@@ -393,15 +393,63 @@ fn attachment_metadata_list(raw: Option<&str>) -> Vec<Value> {
     out
 }
 
+const REPEAT_POLL_WAIT: Duration = Duration::from_millis(1500);
+const REPEAT_POLL_STEP: Duration = Duration::from_millis(150);
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct ReadPollSnapshot {
+    status: String,
+    after_seq: Option<i64>,
+    msg_count: usize,
+    has_more: bool,
+    work_versions: Vec<(String, String, i64)>,
+}
+
+impl ReadPollSnapshot {
+    fn from_read(v: &Value) -> Self {
+        let messages = v["messages"].as_array();
+        let work_versions = v["work"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .map(|j| {
+                (
+                    j["id"].as_str().unwrap_or_default().to_owned(),
+                    j["state"].as_str().unwrap_or_default().to_owned(),
+                    j["updatedAt"].as_i64().unwrap_or(0),
+                )
+            })
+            .collect();
+        Self {
+            status: v["status"].as_str().unwrap_or_default().to_owned(),
+            after_seq: v["afterSeq"].as_i64(),
+            msg_count: messages.map_or(0, Vec::len),
+            has_more: v["hasMore"] == true,
+            work_versions,
+        }
+    }
+}
+
 pub(super) fn public_read(c:&Connection,a:&Value,p:&Value,consume:bool,include_attachments:bool)->RpcResult{
+    public_read_with_origin(c, a, p, consume, include_attachments).map(|(v, _)| v)
+}
+
+fn public_read_with_origin(
+    c: &Connection,
+    a: &Value,
+    p: &Value,
+    consume: bool,
+    include_attachments: bool,
+) -> Result<(Value, bool), RpcError> {
     let sid = required(p, "groupId")?;
     let request = opt(p, "requestId")?;
     let mut status = None;
+    let mut is_origin_sender = false;
 
     if let Some(id) = request {
-        status = Some(
-            c.query_row(
-                "SELECT d.status
+        let (st, origin_match): (String, bool) = c
+            .query_row(
+                "SELECT d.status, d.participant = caller.id
                  FROM delegations d
                  JOIN external_participants caller
                    ON caller.id = ?2 AND caller.target = ?3 AND caller.revoked IS NULL
@@ -424,11 +472,12 @@ pub(super) fn public_read(c:&Connection,a:&Value,p:&Value,consume:bool,include_a
                      )
                    )",
                 params![id, a["id"].as_str(), sid],
-                |r| r.get::<_, String>(0),
+                |r| Ok((r.get(0)?, r.get(1)?)),
             )
             .optional()?
-            .ok_or_else(|| invalid("invalid_reference"))?,
-        );
+            .ok_or_else(|| invalid("invalid_reference"))?;
+        status = Some(st);
+        is_origin_sender = origin_match;
     }
     let jobs=if a["delegate"]==true && admin::owner(c,sid)?.as_deref()==a["id"].as_str(){
         work::external_list(c,sid,required(a,"id")?,request)?.as_array().cloned().unwrap_or_default()
@@ -478,9 +527,10 @@ pub(super) fn public_read(c:&Connection,a:&Value,p:&Value,consume:bool,include_a
         messages.push(row);
     }
     if consume {participation::read_back(c,a,request,status.as_deref(),&jobs,&messages)?;}
-    Ok(
+    Ok((
         json!({"source":"external_public_data","groupId":sid,"requestId":request,"status":status,"work":jobs,"afterSeq":messages.last().map(|v|&v["seq"]),"hasMore":more,"messages":messages}),
-    )
+        is_origin_sender,
+    ))
 }
 fn wait_duration(p:&Value)->Result<Duration,RpcError>{
     let ms=match p.get("waitMs"){
@@ -491,17 +541,140 @@ fn wait_duration(p:&Value)->Result<Duration,RpcError>{
     Ok(Duration::from_millis(ms))
 }
 
+fn finalize_read(
+    tx: &Connection,
+    t: &Turn,
+    call: &Value,
+    a: &Value,
+    mut v: Value,
+    is_origin: bool,
+    unchanged: bool,
+) -> RpcResult {
+    let in_flight = matches!(v["status"].as_str(), Some("accepted" | "running"));
+    if is_origin && in_flight {
+        v["autoWakeOnTerminal"] = json!(true);
+    }
+    if unchanged {
+        v["unchanged"] = json!(true);
+    }
+    let jobs = v["work"].as_array().unwrap();
+    let messages = v["messages"].as_array().unwrap();
+    let scope = json!({
+        "groupId": call["input"]["groupId"],
+        "participant": a,
+        "execution": t.work_execution,
+        "jobs": !jobs.is_empty(),
+    });
+    continuation::save(tx, t, call, &v.to_string(), scope, None)?;
+    t.check()?;
+    participation::read_back(
+        tx,
+        a,
+        v["requestId"].as_str(),
+        v["status"].as_str(),
+        jobs,
+        messages,
+    )?;
+    Ok(v)
+}
+
+fn record_read_poll(t: &Turn, group_id: &str, request_id: &str, v: &Value) {
+    let key = (group_id.to_owned(), request_id.to_owned());
+    let mut polls = t.external_read_polls.lock().unwrap();
+    if matches!(v["status"].as_str(), Some("accepted" | "running")) {
+        polls.insert(key, ReadPollSnapshot::from_read(v));
+    } else {
+        polls.remove(&key);
+    }
+}
+
+async fn wait_repeat_zero(
+    t: &Turn,
+    call: &Value,
+    group_id: &str,
+    request_id: &str,
+    prev_snap: ReadPollSnapshot,
+    start: tokio::time::Instant,
+) -> RpcResult {
+    let p = &call["input"];
+    let mut stop = t.stop.clone();
+    loop {
+        if *stop.borrow() {
+            return Err(failed("cancelled"));
+        }
+        let pause = REPEAT_POLL_WAIT
+            .saturating_sub(start.elapsed())
+            .min(REPEAT_POLL_STEP);
+        if !pause.is_zero() {
+            tokio::select! {
+                biased;
+                _ = stop.changed() => return Err(failed("cancelled")),
+                _ = tokio::time::sleep(pause) => {}
+            }
+        }
+        let mut conn = db(&t.core)?;
+        let tx = conn.transaction()?;
+        let a = access(&tx, t, p, "read")?;
+        let (v, is_origin) = public_read_with_origin(&tx, &a, p, false, false)?;
+        let snap = ReadPollSnapshot::from_read(&v);
+        let in_flight = matches!(v["status"].as_str(), Some("accepted" | "running"));
+        let changed = snap != prev_snap || !in_flight;
+        if changed || start.elapsed() >= REPEAT_POLL_WAIT {
+            let unchanged = !changed && in_flight;
+            let out = finalize_read(&tx, t, call, &a, v, is_origin, unchanged)?;
+            tx.commit()?;
+            record_read_poll(t, group_id, request_id, &out);
+            return Ok(out);
+        }
+    }
+}
+
 async fn wait(t:&Turn,call:&Value)->RpcResult {
     let p=&call["input"];
     let duration=wait_duration(p)?;
+    let req_key = opt(p, "requestId")?
+        .and_then(|req| required(p, "groupId").ok().map(|gid| (gid.to_owned(), req.to_owned())));
+    if duration.is_zero()
+        && let Some((group_id, request_id)) = &req_key
+    {
+        let prev_snap = t
+            .external_read_polls
+            .lock()
+            .unwrap()
+            .get(&(group_id.clone(), request_id.clone()))
+            .cloned();
+        if let Some(prev) = prev_snap {
+            let start = tokio::time::Instant::now();
+            let should_wait = {
+                let mut conn = db(&t.core)?;
+                let tx = conn.transaction()?;
+                let a = access(&tx, t, p, "read")?;
+                let (v, is_origin) = public_read_with_origin(&tx, &a, p, false, false)?;
+                let snap = ReadPollSnapshot::from_read(&v);
+                let in_flight = matches!(v["status"].as_str(), Some("accepted" | "running"));
+                if snap == prev && in_flight {
+                    true
+                } else {
+                    let out = finalize_read(&tx, t, call, &a, v, is_origin, false)?;
+                    tx.commit()?;
+                    record_read_poll(t, group_id, request_id, &out);
+                    return Ok(out);
+                }
+            };
+            if should_wait {
+                return wait_repeat_zero(t, call, group_id, request_id, prev, start).await;
+            }
+        }
+    }
     let start=tokio::time::Instant::now();
     let mut initial=None;
+    let mut stop = t.stop.clone();
     loop {
         {
             let mut conn=db(&t.core)?;
             let tx=conn.transaction()?;
             let a=access(&tx,t,p,"read")?;
-            let v=public_read(&tx,&a,p,false,false)?;
+            let (v, is_origin)=public_read_with_origin(&tx,&a,p,false,false)?;
             let jobs=v["work"].as_array().unwrap();
             let messages=v["messages"].as_array().unwrap();
             let latest=messages.last().and_then(|m|m["seq"].as_i64()).unwrap_or(0);
@@ -510,16 +683,23 @@ async fn wait(t:&Turn,call:&Value)->RpcResult {
                 || (v["status"].is_string() && !matches!(v["status"].as_str(),Some("running"|"accepted")))
                 || jobs.iter().any(|j|matches!(j["state"].as_str(),Some("proposed")))
                 || ((!v["status"].is_string() || p.get("afterSeq").is_some()) && !messages.is_empty()) {
-                let scope=json!({"groupId":p["groupId"],"participant":a,"execution":t.work_execution,"jobs":!jobs.is_empty()});
-                continuation::save(&tx,t,call,&v.to_string(),scope,None)?;
-                t.check()?;
-                participation::read_back(&tx,&a,v["requestId"].as_str(),v["status"].as_str(),jobs,messages)?;
+                let out = finalize_read(&tx, t, call, &a, v, is_origin, false)?;
                 tx.commit()?;
-                return Ok(v)
+                if let Some((group_id, request_id)) = &req_key {
+                    record_read_poll(t, group_id, request_id, &out);
+                }
+                return Ok(out)
             }
         }
+        if *stop.borrow() {
+            return Err(failed("cancelled"));
+        }
         let pause=duration.saturating_sub(start.elapsed()).min(Duration::from_millis(200));
-        tokio::time::sleep(pause).await;
+        tokio::select! {
+            biased;
+            _ = stop.changed() => return Err(failed("cancelled")),
+            _ = tokio::time::sleep(pause) => {}
+        }
     }
 }
 pub(super) fn verify_decision(c: &Connection, t: &Turn, p: &Value, cancel: bool) -> RpcResult {
@@ -1196,6 +1376,169 @@ mod tests {
         assert_eq!(delegation_still_authorized(&c, "req-1").unwrap(), None);
         assert_eq!(delegation_still_authorized(&c, "missing").unwrap(), None);
         drop(c);
+        drop(core);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[tokio::test]
+    async fn group_external_read_auto_wake_and_repeat_zero_wait_suppression() {
+        let root = std::env::temp_dir().join(format!("aa-cross-poll-{}", new_id()));
+        std::fs::create_dir_all(&root).unwrap();
+        let core = crate::native::fixture::core(&root);
+        let now = now_ms();
+        let (owner_rev, rev_rev) = {
+            let c = db(&core).unwrap();
+            for (sid, title, owner_id) in [
+                ("parent", "统筹群", Some("m-owner")),
+                ("child", "子群", Some("p-owner")),
+            ] {
+                c.execute(
+                    "INSERT INTO sessions(id,title,kind,agent_type,created_at,updated_at,owner_member_id)
+                     VALUES(?1,?2,'group','general',?3,?3,?4)",
+                    params![sid, title, now, owner_id],
+                )
+                .unwrap();
+            }
+            c.execute(
+                "INSERT INTO group_members(id,group_session_id,name,template_name,created_at)
+                 VALUES('m-owner','parent','统筹群主','general',1),
+                       ('m-rev','parent','审查员','general',2)",
+                [],
+            )
+            .unwrap();
+            c.execute(
+                "INSERT INTO external_participants(id,target,source,member,name,can_read,can_send,can_delegate,after_seq)
+                 VALUES('p-owner','child','parent','m-owner','统筹群主',1,1,1,0),
+                       ('p-rev','child','parent','m-rev','审查员',1,0,0,0)",
+                [],
+            )
+            .unwrap();
+            c.execute(
+                "INSERT INTO send_receipts(session_id,client_send_id,kind,fingerprint,user_seq,status)
+                 VALUES('child','t-send-1','group','fp-1',1,'accepted')",
+                [],
+            )
+            .unwrap();
+            c.execute(
+                "INSERT INTO delegations(id,source,member,source_send,execution,client_key,fingerprint,operation,target,participant,target_send,trigger_seq,status,created)
+                 VALUES('req-1','parent','m-owner','p-send-1','exec-owner','ck-1','fp-1','send','child','p-owner','t-send-1',1,'running',?1)",
+                params![now],
+            )
+            .unwrap();
+            c.execute(
+                "INSERT INTO messages(id,session_id,seq,role,content,visibility,created_at,author)
+                 VALUES('m1','child',1,'assistant','进度1','public',?1,'c1'),
+                       ('m2','child',2,'assistant','进度2','public',?1,'c1')",
+                params![now],
+            )
+            .unwrap();
+            c.execute(
+                "INSERT INTO group_task_evidence(group_id,client_send_id,kind,ref)
+                 VALUES('child','t-send-1','publicMessages','1'),
+                       ('child','t-send-1','publicMessages','2')",
+                [],
+            )
+            .unwrap();
+            c.execute(
+                "INSERT INTO group_work(id,sid,title,publisher,state,runner,execution,updated)
+                 VALUES('W-owner','parent','统筹','m-owner','active','m-owner','exec-owner',?1),
+                       ('W-rev','parent','审查','m-owner','active','m-rev','exec-rev',?1)",
+                params![now],
+            )
+            .unwrap();
+            c.execute(
+                "INSERT INTO work_grants(execution,work,member,claim_seq,scope,step,live,same_instance,started_at)
+                 VALUES('exec-owner','W-owner','m-owner',1,'scope-p','step-o',1,1,?1),
+                       ('exec-rev','W-rev','m-rev',2,'scope-p','step-r',1,1,?1)",
+                params![now],
+            )
+            .unwrap();
+            let roster = group::roster(&c, "parent").unwrap();
+            let o = roster.iter().find(|m| m.id == "m-owner").unwrap().revision.clone();
+            let r = roster.iter().find(|m| m.id == "m-rev").unwrap().revision.clone();
+            (o, r)
+        };
+
+        let mut owner_turn = Turn::begin(
+            &core,
+            "parent",
+            json!({"mode":"owner","memberId":"m-owner","configRevision":owner_rev,"requestId":"scope-p","stepId":"step-o","clientSendId":"p-send-1"}),
+        )
+        .unwrap();
+        owner_turn.work_execution = Some("exec-owner".into());
+
+        let mut rev_turn = Turn::begin(
+            &core,
+            "parent",
+            json!({"mode":"reaction","memberId":"m-rev","configRevision":rev_rev,"requestId":"scope-p","stepId":"step-r","clientSendId":"p-send-1"}),
+        )
+        .unwrap();
+        rev_turn.work_execution = Some("exec-rev".into());
+
+        // 1. Same-parent read-only reviewer does NOT receive autoWakeOnTerminal.
+        let rev_call = json!({"id":"rev-1","name":"group_external_read","input":{"groupId":"child","requestId":"req-1","limit":1}});
+        let rev_res = wait(&rev_turn, &rev_call).await.unwrap();
+        assert_eq!(rev_res["status"], "running");
+        assert!(rev_res.get("autoWakeOnTerminal").is_none(), "{rev_res}");
+
+        // 2. Origin sender 1st zero-wait call returns immediately with autoWakeOnTerminal=true (even with hasMore=true).
+        let call1 = json!({"id":"own-1","name":"group_external_read","input":{"groupId":"child","requestId":"req-1","limit":1}});
+        let t0 = tokio::time::Instant::now();
+        let res1 = wait(&owner_turn, &call1).await.unwrap();
+        assert!(t0.elapsed() < Duration::from_millis(800), "first call must not throttle");
+        assert_eq!(res1["status"], "running");
+        assert_eq!(res1["hasMore"], true);
+        assert_eq!(res1["autoWakeOnTerminal"], true);
+        assert!(res1.get("unchanged").is_none(), "{res1}");
+
+        // 3. Origin sender 2nd zero-wait call on identical unchanged state (even with hasMore=true)
+        //    sleeps ~1500ms and writes both autoWakeOnTerminal and unchanged BEFORE saving receipt.
+        let call2 = json!({"id":"own-2","name":"group_external_read","input":{"groupId":"child","requestId":"req-1","limit":1}});
+        let t1 = tokio::time::Instant::now();
+        let res2 = wait(&owner_turn, &call2).await.unwrap();
+        assert!(
+            t1.elapsed() >= Duration::from_millis(1300),
+            "repeat unchanged zero-wait should wait ~1500ms, got {:?}",
+            t1.elapsed()
+        );
+        assert_eq!(res2["autoWakeOnTerminal"], true);
+        assert_eq!(res2["unchanged"], true);
+        let saved_body: String = db(&core)
+            .unwrap()
+            .query_row(
+                "SELECT body FROM tool_deliveries WHERE call_id='own-2' AND tool='group_external_read'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        let saved_json: Value = serde_json::from_str(&saved_body).unwrap();
+        assert_eq!(saved_json["autoWakeOnTerminal"], true);
+        assert_eq!(saved_json["unchanged"], true);
+
+        // 4. 3rd zero-wait call exits early when child transitions to terminal during the 1500ms window.
+        let core_bg = core.clone();
+        tokio::spawn(async move {
+            tokio::time::sleep(Duration::from_millis(220)).await;
+            db(&core_bg)
+                .unwrap()
+                .execute("UPDATE delegations SET status='completed' WHERE id='req-1'", [])
+                .unwrap();
+        });
+        let call3 = json!({"id":"own-3","name":"group_external_read","input":{"groupId":"child","requestId":"req-1","limit":1}});
+        let t2 = tokio::time::Instant::now();
+        let res3 = wait(&owner_turn, &call3).await.unwrap();
+        assert!(
+            t2.elapsed() < Duration::from_millis(1200),
+            "state change should wake early, got {:?}",
+            t2.elapsed()
+        );
+        assert_eq!(res3["status"], "completed");
+        assert!(res3.get("autoWakeOnTerminal").is_none(), "{res3}");
+        assert!(res3.get("unchanged").is_none(), "{res3}");
+
+        owner_turn.finish();
+        rev_turn.finish();
+        crate::native::chat::forget("parent");
         drop(core);
         let _ = std::fs::remove_dir_all(&root);
     }

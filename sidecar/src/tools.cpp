@@ -1990,7 +1990,24 @@ bool classify_grep_regex_error(const std::string& stderr_data) {
          lower.find("regex parse") != std::string::npos;
 }
 
-/// Build a grep match entry `{path, line?, text?}` from an `--json` match
+constexpr size_t MAX_GREP_LINE_BYTES = 512;
+
+static std::string truncate_utf8_line(const std::string& raw, bool& was_truncated) {
+  if (raw.size() <= MAX_GREP_LINE_BYTES) {
+    was_truncated = false;
+    return raw;
+  }
+  size_t cut = MAX_GREP_LINE_BYTES;
+  // Back up across UTF-8 continuation bytes (10xxxxxx) to land on a code-point boundary.
+  while (cut > 0 && (static_cast<unsigned char>(raw[cut]) & 0xC0) == 0x80) {
+    --cut;
+  }
+  was_truncated = true;
+  const size_t omitted = raw.size() - cut;
+  return raw.substr(0, cut) + " ...[line truncated, " + std::to_string(omitted) + " bytes omitted]";
+}
+
+/// Build a grep match entry `{path, line?, text?, line_truncated?}` from an `--json` match
 /// message's `data` object, de-rooting the path. Degrades gracefully when
 /// fields are absent (path via `bytes` base64, missing line_number omitted).
 /// The field schema is verified in Docs/ripgrepDoc.md section 1.1. Exposed for
@@ -2012,10 +2029,21 @@ json build_match_entry(const json& data, const std::string& root) {
     }
     if (data.contains("lines") && data["lines"].is_object()) {
       const auto& linesobj = data["lines"];
+      bool has_line = false;
+      std::string raw_line;
       if (linesobj.contains("text") && linesobj["text"].is_string()) {
-        entry["text"] = linesobj["text"].get<std::string>();
+        raw_line = linesobj["text"].get<std::string>();
+        has_line = true;
       } else if (linesobj.contains("bytes") && linesobj["bytes"].is_string()) {
-        entry["text"] = base64_decode(linesobj["bytes"].get<std::string>());
+        raw_line = base64_decode(linesobj["bytes"].get<std::string>());
+        has_line = true;
+      }
+      if (has_line) {
+        bool line_truncated = false;
+        entry["text"] = truncate_utf8_line(raw_line, line_truncated);
+        if (line_truncated) {
+          entry["line_truncated"] = true;
+        }
       }
     }
   }

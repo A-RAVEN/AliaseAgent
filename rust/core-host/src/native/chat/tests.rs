@@ -2923,13 +2923,20 @@ async fn long_result_delivery_is_exact_scoped_and_recoverable() {
     let full=v.to_string();
     let call=json!({"name":"group_read","id":"first","input":{},"runId":a.run_id,"result":full,"status":"done"});
     let row=ledger::assistant(&a,&Reply::default(),true,&[call.clone()]).unwrap();
+    // Database original remains lossless; normal-gateway projection bounds oversized 44 KB result
+    // using the pre-receipted `group_read` reference (reproducible across turns).
+    assert_eq!(row["toolCalls"][0]["result"],full);
     let messages=model::render_row(&a,&cfg,&row).unwrap();
-    assert_eq!(messages[1]["content"][0]["content"],full);
+    let projected_str=messages[1]["content"][0]["content"].as_str().unwrap();
+    let projected_page:Value=serde_json::from_str(projected_str).unwrap();
+    assert_eq!(projected_page["partial"],true);
+    assert_eq!(projected_page["tool"],"read_tool_result");
+    assert!(continuation::serialized_text_bytes(projected_str)<=continuation::per_call_budget(&cfg));
     let mut small=cfg.clone();
     small.window=512;
     let initial=continuation::bridge(&a,&small,&call,full.clone()).unwrap();
     let mut page:Value=serde_json::from_str(&initial).unwrap();
-    assert_eq!(messages[1]["content"][0]["content"],full);
+    assert_eq!(projected_page["reference"],page["reference"]);
     let mut joined=page["text"].as_str().unwrap().to_owned();
     let mut request=json!({"id":"read","name":"read_tool_result","input":{"reference":page["reference"],"offset":0,"limit":1031}});
     assert!(continuation::read(&b,&cfg,&request).is_err());
@@ -3714,4 +3721,171 @@ async fn layered_prompt_assembly_orders_files_fragments_and_keeps_l3_only_snapsh
     assert_eq!(skipped["reason"], "workspace_instructions_disabled");
     forget(&sid);
 }
+
+#[tokio::test]
+async fn universal_tool_projection_bounds_single_and_parallel_paginated_calls() {
+    let scratch = Scratch::new();
+    let core = fixture::core(&scratch.0);
+    let sid = tracked_group(&core);
+    let a = work_turn(&core, &sid, "A");
+    let mut cfg = model::Config::load(&core, &sid, Some("A")).unwrap();
+    cfg.window = 128_000;
+    let per_call = continuation::per_call_budget(&cfg);
+    let per_turn = continuation::per_turn_budget(&cfg);
+    assert_eq!(per_call, 4096);
+    assert_eq!(per_turn, 8192);
+
+    // 1. Single oversized read_file result: bounded in projection, stable across turns, DB lossless.
+    let big_body = format!("HEAD_{}_TAIL", "X".repeat(25_000));
+    let call = json!({
+        "id": "call-big-1",
+        "name": "read_file",
+        "toolName": "read_file",
+        "input": {"path": "big.txt"},
+        "status": "done",
+        "result": big_body
+    });
+    let row = ledger::assistant(&a, &Reply::default(), true, &[call]).unwrap();
+    assert_eq!(row["toolCalls"][0]["result"], big_body);
+    let m1 = model::render_row(&a, &cfg, &row).unwrap();
+    let mut a2 = a.clone();
+    a2.run_id = "different-run-id".into();
+    let m2 = model::render_row(&a2, &cfg, &row).unwrap();
+    let s1 = m1[1]["content"][0]["content"].as_str().unwrap();
+    let s2 = m2[1]["content"][0]["content"].as_str().unwrap();
+    assert!(continuation::serialized_text_bytes(s1) <= per_call);
+    let p1: Value = serde_json::from_str(s1).unwrap();
+    let p2: Value = serde_json::from_str(s2).unwrap();
+    // Reference token stays identical across different turns (no KV cache drift).
+    assert_eq!(p1["reference"], p2["reference"]);
+    assert_eq!(p1["partial"], true);
+    // Recover full original verbatim via read_tool_result.
+    let mut joined = p1["text"].as_str().unwrap().to_owned();
+    let mut cur = p1;
+    while cur["nextOffset"].is_number() {
+        let req = json!({
+            "id": "cont",
+            "name": "read_tool_result",
+            "input": {"reference": cur["reference"], "offset": cur["nextOffset"], "limit": 4096}
+        });
+        let r = continuation::read(&a, &cfg, &req).unwrap();
+        cur = serde_json::from_str(r["content"].as_str().unwrap()).unwrap();
+        joined += cur["text"].as_str().unwrap();
+    }
+    assert_eq!(joined, big_body);
+
+    // 2. 15 parallel paginated tool calls in one turn (read_tool_result + read_spill + read_file)
+    //    must stay within per_turn budget and NEVER recursively wrap read_tool_result or read_spill.
+    let mut parallel_calls = Vec::new();
+    for i in 0..5 {
+        let rtr = json!({
+            "partial": true,
+            "reference": format!("tok-{i}"),
+            "offset": 0,
+            "nextOffset": 3000,
+            "totalBytes": 10000,
+            "text": "R".repeat(3000),
+            "tool": "read_tool_result"
+        })
+        .to_string();
+        parallel_calls.push(json!({
+            "id": format!("rtr-{i}"),
+            "name": "read_tool_result",
+            "toolName": "read_tool_result",
+            "input": {"reference": format!("tok-{i}"), "offset": 0},
+            "status": "done",
+            "result": rtr
+        }));
+    }
+    for i in 0..5 {
+        let spill = json!({
+            "ok": true,
+            "text": "S".repeat(3000),
+            "bytes_read": 3000,
+            "total_bytes": 12000,
+            "next_offset": 3000
+        })
+        .to_string();
+        parallel_calls.push(json!({
+            "id": format!("spill-{i}"),
+            "name": "read_spill",
+            "toolName": "read_spill",
+            "input": {"ref": "x", "offset": 0, "limit": 3000},
+            "status": "done",
+            "result": spill
+        }));
+    }
+    for i in 0..5 {
+        parallel_calls.push(json!({
+            "id": format!("rf-{i}"),
+            "name": "read_file",
+            "toolName": "read_file",
+            "input": {"path": format!("f{i}.txt")},
+            "status": "done",
+            "result": "F".repeat(3000)
+        }));
+    }
+    let row_par = ledger::assistant(&a, &Reply::default(), true, &parallel_calls).unwrap();
+    let msgs_par = model::render_row(&a, &cfg, &row_par).unwrap();
+    let results = msgs_par[1]["content"].as_array().unwrap();
+    assert_eq!(results.len(), 15);
+    let total_ser: usize = results
+        .iter()
+        .map(|b| continuation::serialized_text_bytes(b["content"].as_str().unwrap()))
+        .sum();
+    assert!(total_ser <= per_turn, "total_ser={total_ser} > per_turn={per_turn}");
+    // Verify read_tool_result kept original reference (no recursive wrapping) and accurate nextOffset.
+    for i in 0..5 {
+        let body: Value = serde_json::from_str(results[i]["content"].as_str().unwrap()).unwrap();
+        assert_eq!(body["reference"], format!("tok-{i}"));
+        let kept = body["text"].as_str().unwrap().len();
+        assert_eq!(body["nextOffset"], kept);
+    }
+    // Verify read_spill kept native schema (not wrapped in read_tool_result) and accurate next_offset.
+    for i in 5..10 {
+        let body: Value = serde_json::from_str(results[i]["content"].as_str().unwrap()).unwrap();
+        assert_eq!(body["ok"], true);
+        assert!(body.get("reference").is_none());
+        let kept = body["text"].as_str().unwrap().len();
+        assert_eq!(body["bytes_read"], kept);
+        assert_eq!(body["next_offset"], kept);
+    }
+    forget(&sid);
+}
+
+#[test]
+fn resolve_output_clamps_conservatively_without_degenerating_to_null() {
+    let scratch = Scratch::new();
+    let core = fixture::core(&scratch.0);
+    let sid = tracked_group(&core);
+    let mut cfg = model::Config::load(&core, &sid, Some("A")).unwrap();
+    cfg.window = 100_000;
+    cfg.provider = json!({
+        "base_url": "https://api.anthropic.com",
+        "models": [{"id": cfg.model, "max_output_tokens": 16_000}]
+    });
+    // candidate > localInput while local_remaining > 0: shrinks requestedMaxTokens, never null.
+    let mut b = json!({
+        "inputTokens": 90_000,
+        "localInputTokens": 90_000,
+        "candidateTokens": 98_500,
+        "reservedOutputTokens": 16_000,
+        "fits": true
+    });
+    cfg.resolve_output(&mut b, false);
+    assert_eq!(b["requestedMaxTokens"], 1_500);
+    assert_eq!(b["fits"], true);
+
+    // Even when candidate >= window while local_remaining > 0, clamps to 1 instead of null.
+    let mut b2 = json!({
+        "inputTokens": 90_000,
+        "localInputTokens": 90_000,
+        "candidateTokens": 120_000,
+        "reservedOutputTokens": 8_000,
+        "fits": true
+    });
+    cfg.resolve_output(&mut b2, false);
+    assert_eq!(b2["requestedMaxTokens"], 1);
+}
+
 

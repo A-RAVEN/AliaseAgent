@@ -757,7 +757,13 @@ fn cross_group_cancel_only_one_and_preserve_ordinary_close() {
         "one".to_owned(),
         BTreeMap::from([("work".to_owned(), "submitted".to_owned())]),
     )]);
-    let next = g.next_with_work(&pending, &HashMap::new(), &HashSet::new());
+    let next = g.next_with_work(
+        &pending,
+        &HashMap::new(),
+        &HashSet::new(),
+        &HashSet::new(),
+        &HashMap::new(),
+    );
     assert_eq!(next["idle"],true);
     let closed=next["settled"].as_array().unwrap();
     assert_eq!(closed.len(),2);

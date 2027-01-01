@@ -561,3 +561,49 @@ TEST_CASE("search root selects a sibling with the same filename", "[glob_file][g
     REQUIRE(parse_result(tools::grep_file(R"({"pattern":"outer"})"))["count"] == 0);
     REQUIRE(parse_result(tools::glob_file(R"({"root":"shared.txt","pattern":"*"})"))["ok"] == false);
 }
+
+TEST_CASE("grep_file: truncates megabyte single line and preserves UTF-8 boundaries", "[grep_file]") {
+    TempDir tmp;
+    // 1 MB ASCII single-line payload (mimics ASCII FBX embedded Base64 texture)
+    std::string giant = "PREFIX_NEEDLE_" + std::string(1024 * 1024, 'A') + "\n";
+    tmp.write("giant.fbx", giant);
+    // Multi-byte UTF-8 long line (> 512 bytes)
+    std::string utf8_line = "中文命中_";
+    for (int i = 0; i < 200; ++i) utf8_line += "汉字测试";
+    utf8_line += "\n";
+    tmp.write("utf8_long.txt", utf8_line);
+    tmp.write("short.txt", "PREFIX_NEEDLE_short\n");
+    WorkspaceGuard ws(tmp.path());
+
+    auto j1 = parse_result(tools::grep_file(R"({"pattern":"PREFIX_NEEDLE"})"));
+    if (is_rg_missing(j1)) { WARN("rg not installed — skipping functional assertion"); SUCCEED(); return; }
+    REQUIRE(j1["ok"] == true);
+    REQUIRE(j1["count"] == 2);
+    bool saw_giant = false, saw_short = false;
+    for (const auto& m : j1["matches"]) {
+        if (m["path"] == "giant.fbx") {
+            saw_giant = true;
+            REQUIRE(m["line"] == 1);
+            REQUIRE(m["line_truncated"] == true);
+            const auto text = m["text"].get<std::string>();
+            REQUIRE(text.size() < 600);
+            REQUIRE(text.find("PREFIX_NEEDLE_") == 0);
+            REQUIRE(text.find("line truncated") != std::string::npos);
+        } else if (m["path"] == "short.txt") {
+            saw_short = true;
+            REQUIRE_FALSE(m.contains("line_truncated"));
+            REQUIRE(m["text"] == "PREFIX_NEEDLE_short\n");
+        }
+    }
+    REQUIRE(saw_giant);
+    REQUIRE(saw_short);
+
+    auto j2 = parse_result(tools::grep_file(R"({"pattern":"中文命中"})"));
+    REQUIRE(j2["ok"] == true);
+    REQUIRE(j2["count"] == 1);
+    REQUIRE(j2["matches"][0]["line_truncated"] == true);
+    const std::string utf8_text = j2["matches"][0]["text"].get<std::string>();
+    REQUIRE(utf8_text.size() < 600);
+    // Re-serializing with strict UTF-8 handler confirms no split code point.
+    REQUIRE_NOTHROW(json(utf8_text).dump());
+}

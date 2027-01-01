@@ -233,14 +233,23 @@ impl Config {
             needs_output_limit(&self.provider)
         };
         let ceiling = self.catalog_output();
-        let remaining = self.window.saturating_sub(budget["inputTokens"].as_i64().unwrap_or(self.window));
-        let requested = (remaining > 0 && (required || (!summary && ceiling.is_some())))
+        let input = budget["inputTokens"].as_i64().unwrap_or(self.window);
+        let remaining = self.window.saturating_sub(input);
+        let orig_requested = (remaining > 0 && (required || (!summary && ceiling.is_some())))
             .then(|| ceiling.unwrap_or(remaining).min(remaining));
+        let candidate = budget["candidateTokens"].as_i64();
+        let requested = match (orig_requested, candidate) {
+            (Some(orig), Some(cand)) if cand > input => {
+                Some(orig.min(self.window.saturating_sub(cand).max(1)))
+            }
+            _ => orig_requested,
+        };
         budget["requestedMaxTokens"] = json!(requested);
-        if let Some(n) = requested
+        if let Some(n) = orig_requested
             && !summary && budget["reservedOutputTokens"].as_i64().is_some_and(|r| r > n)
         {
-            budget["reservedOutputTokens"] = json!(n);
+            let reserve = requested.unwrap_or(n);
+            budget["reservedOutputTokens"] = json!(reserve);
             budget["outputSource"] = json!("remainingWindow");
             budget["excessTokens"] = json!(0);
             budget["fits"] = json!(true);
@@ -1804,6 +1813,9 @@ async fn dispatch(turn: &Turn, cfg: &Config, call: &Value) -> RpcResult {
     if name == "generate_image" {
         template["_requestId"] = json!(turn.lease["requestId"].as_str().unwrap_or(&turn.run_id));
     }
+    if name == "read_spill" {
+        template["_maxSpillBytes"] = json!(continuation::per_call_budget(cfg));
+    }
     if matches!(name, "write_file" | "edit_file")
         && let Some(patterns) = cfg.writable_paths.as_deref()
     {
@@ -2382,6 +2394,8 @@ pub(super) async fn execute(
     let mut premature_stop_nudged = false;
     // 本步是否已发生成功的写盘/命令或工单释放/完成/撤回：发生后就绝不强拉。
     let mut had_mutating_or_release = false;
+    // Layer 4：上游明确 HTTP 400/413/422 超窗步内自救，每步硬限最多 1 次。
+    let mut overflow_recovered = false;
 
 
     let mut previous_corrections = 0;
@@ -2479,7 +2493,25 @@ pub(super) async fn execute(
         }
         media::attach_results(turn,&mut attempt.messages);
         media::fit_media(cfg, &system, &defs, &mut attempt.messages)?;
-        let budget = attempt.projection.fit(
+        // Layer 3: Mid-turn dynamic foreground compaction BEFORE final `fit()` rejection.
+        if purpose == "tool" {
+            let pre = attempt
+                .projection
+                .precheck(turn, cfg, &system, &attempt.messages, &defs, purpose)?;
+            if pre["shouldCompact"] == true {
+                let _ = fold::compact_mid_turn(
+                    turn,
+                    cfg,
+                    &system,
+                    &defs,
+                    false,
+                    &mut attempt.projection,
+                    &mut attempt.messages,
+                )
+                .await?;
+            }
+        }
+        let mut budget = attempt.projection.fit(
             turn,
             cfg,
             &system,
@@ -2503,8 +2535,77 @@ pub(super) async fn execute(
                 reviews: attempt.reviews,
             },
         )?;
-        let response = request(turn, cfg, &system, &attempt.messages, &defs, &mut record,
-            || attempt.projection.check(turn)).await;
+        let before_bytes = serde_json::to_vec(&attempt.messages)?.len();
+        let mut response = request(
+            turn,
+            cfg,
+            &system,
+            &attempt.messages,
+            &defs,
+            &mut record,
+            || attempt.projection.check(turn),
+        )
+        .await;
+        // Layer 4: Max 1 mid-turn self-recovery per step on explicit HTTP 400/413/422 overflow.
+        // Delay `media::release()` until after the retry decision so pending media blocks survive.
+        if !overflow_recovered
+            && let Err(ref err) = response
+            && fold::overflow(&err.message)
+        {
+            overflow_recovered = true;
+            let first_id = record.id.clone();
+            if fold::compact_mid_turn(
+                turn,
+                cfg,
+                &system,
+                &defs,
+                true,
+                &mut attempt.projection,
+                &mut attempt.messages,
+            )
+            .await?
+            {
+                let after_bytes = serde_json::to_vec(&attempt.messages)?.len();
+                if after_bytes < before_bytes
+                    && let Ok(retry_budget) = attempt.projection.fit(
+                        turn,
+                        cfg,
+                        &system,
+                        &mut attempt.messages,
+                        &defs,
+                        None,
+                        purpose,
+                        Some(&first_id),
+                    )
+                {
+                    let mut retry_record = usage::Record::begin_with_prefix(
+                        turn,
+                        cfg,
+                        purpose,
+                        &retry_budget,
+                        Some(&first_id),
+                        usage::PrefixInput {
+                            system: &system,
+                            defs: &defs,
+                            closing,
+                            reviews: attempt.reviews,
+                        },
+                    )?;
+                    response = request(
+                        turn,
+                        cfg,
+                        &system,
+                        &attempt.messages,
+                        &defs,
+                        &mut retry_record,
+                        || attempt.projection.check(turn),
+                    )
+                    .await;
+                    budget = retry_budget;
+                    record = retry_record;
+                }
+            }
+        }
         media::release(&mut attempt.messages);
 
         let Output {
@@ -2629,7 +2730,8 @@ pub(super) async fn execute(
             if call["name"]=="read_tool_result" {
                 let left=cfg.window.saturating_sub(budget["inputTokens"].as_i64().unwrap_or(cfg.window))
                     .saturating_sub(budget["reservedOutputTokens"].as_i64().unwrap_or_default());
-                call["pageBytes"]=json!(left.saturating_sub(256).max(1));
+                let cap = continuation::per_call_budget(cfg) as i64;
+                call["pageBytes"]=json!(left.saturating_sub(256).min(cap).max(1));
             }
             if call["name"] == "read_context_source" {
                 let left = cfg
@@ -2638,7 +2740,8 @@ pub(super) async fn execute(
                     .saturating_sub(budget["reservedOutputTokens"].as_i64().unwrap_or_default())
                     .saturating_sub(256)
                     .max(0);
-                call["sourceBudgetBytes"] = json!(left.min(8192));
+                let cap = continuation::per_call_budget(cfg) as i64;
+                call["sourceBudgetBytes"] = json!(left.min(8192).min(cap));
             }
             let is_control = structured && call["name"] == ctl;
             record_dispatch(turn,&call)?;

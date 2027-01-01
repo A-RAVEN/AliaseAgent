@@ -367,6 +367,7 @@ struct Turn {
     active_attempt: Arc<Mutex<Option<String>>>,
     read_evidence: Arc<Mutex<work::automatic::ReadEvidence>>,
     speech: Option<Arc<speech::Speech>>,
+    external_read_polls: Arc<Mutex<HashMap<(String, String), cross::ReadPollSnapshot>>>,
     delegated_by: Option<Arc<Turn>>,
     running: Option<Arc<group::RunningStep>>,
 }
@@ -449,6 +450,7 @@ impl Turn {
             active_attempt: Default::default(),
             read_evidence: Default::default(),
             speech: None,
+            external_read_polls: Default::default(),
             delegated_by: None,
             running: None,
         };

@@ -214,7 +214,8 @@ fn batch<'a>(
             line.push_str(&format!("\n[thinking]\n{}", item["thinking"]))
         }
         if !item["toolCalls"].is_null() {
-            line.push_str(&format!("\n[tools]\n{}", item["toolCalls"]))
+            let bounded_calls = bounded_tool_calls_for_summary(cfg, &item["toolCalls"]);
+            line.push_str(&format!("\n[tools]\n{bounded_calls}"))
         }
         if let Some(member) = turn.member() {
             let speaker = if author == member {
@@ -516,7 +517,7 @@ async fn summarize(
         turn.check()?;
         let validate = || validate_source(turn, source, refs, level);
         validate()?;
-        let output = checkpoint::request(
+        let output = match checkpoint::request(
             turn,
             cfg,
             purpose,
@@ -526,7 +527,44 @@ async fn summarize(
             None,
             validate,
         )
-        .await?;
+        .await
+        {
+            Ok(out) => out,
+            Err(err) => {
+                if let Some(attempt_id) = err
+                    .data
+                    .as_ref()
+                    .and_then(|d| d["overflowAttemptId"].as_str())
+                {
+                    // Confirm strictly smaller valid sub-slices BEFORE releasing parent claim.
+                    if let Ok(cut) = split_at_safe_boundary(input.source, level) {
+                        let (left, right) = input.source.split_at(cut);
+                        if !left.is_empty() && !right.is_empty() {
+                            let _ = checkpoint::release_overflow_attempt(turn, attempt_id)?;
+                            for slice in [right, left] {
+                                let part = batch(turn, cfg, slice, refs, level)?;
+                                if !part.fits {
+                                    return Err(failed("split_summary_capacity"));
+                                }
+                                inputs.push(part);
+                            }
+                            continue;
+                        }
+                    }
+                    // Indivisible unit: release once on first overflow; lock on second failure.
+                    let first = err
+                        .data
+                        .as_ref()
+                        .is_some_and(|d| d["firstAttempt"] == true);
+                    if first
+                        && checkpoint::overflow_attempt_count(turn, purpose, &input.basis)? <= 1
+                    {
+                        let _ = checkpoint::release_overflow_attempt(turn, attempt_id)?;
+                    }
+                }
+                return Err(err);
+            }
+        };
         if output.truncated {
             let cut = split_at_safe_boundary(input.source, level)?;
             let (left, right) = input.source.split_at(cut);
@@ -611,6 +649,45 @@ async fn summarize(
 pub(super) fn summary_block(text: &str, level: i64) -> Value {
     let marker = summary_marker(level);
     json!({"type":"text","text":format!("{marker}\n\n{text}")})
+}
+
+/// Pure, non-DB-writing bounded tool-call projection for L1 summary assembly.
+fn bounded_tool_calls_for_summary(cfg: &Config, calls: &Value) -> Value {
+    let Some(arr) = calls.as_array() else {
+        return calls.clone();
+    };
+    let total = arr.len();
+    if total == 0 {
+        return calls.clone();
+    }
+    let per_call = continuation::per_call_budget(cfg);
+    let per_turn = continuation::per_turn_budget(cfg);
+    let min_floor = (per_turn / total.max(1)).clamp(64, 256);
+    let mut remaining = per_turn;
+    let mut out = Vec::with_capacity(total);
+    for (idx, call) in arr.iter().enumerate() {
+        let mut cloned = call.clone();
+        if let Some(obj) = cloned.as_object_mut() {
+            obj.remove("hunks");
+            let siblings_left = total.saturating_sub(idx + 1);
+            let reserved = siblings_left.saturating_mul(min_floor);
+            let budget = remaining
+                .saturating_sub(reserved)
+                .min(per_call)
+                .max(min_floor);
+            for key in ["result", "resultPreview"] {
+                if let Some(raw) = obj.get(key).and_then(Value::as_str) {
+                    let bounded = continuation::pure_bounded_text(raw, budget);
+                    let used = continuation::serialized_text_bytes(&bounded);
+                    remaining = remaining.saturating_sub(used);
+                    obj.insert(key.into(), json!(bounded));
+                    break;
+                }
+            }
+        }
+        out.push(cloned);
+    }
+    Value::Array(out)
 }
 
 fn projected(cfg: &Config, messages: &[Value]) -> Result<i64, RpcError> {

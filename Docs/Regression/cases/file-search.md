@@ -225,3 +225,10 @@
 
 - **WHEN** 某成员的生效工具集合排除了 `find_symbol`
 - **THEN** 该成员的模型请求工具清单中 SHALL NOT 出现 `find_symbol`，也不影响其他开放该工具的成员
+
+### S-1c9e77c925ae96fa.400e2e84c716d422 传入 `path` 搜索子目录且命中超长单行文本
+
+**`grep_file` 与 `glob_file` 兼容 `path` 目录别名与单行截断** · 主规格
+
+- **WHEN** 模型调用 `grep_file` 传入 `{"path": "sub/dir", "pattern": "RTV"}` 且目录内包含数十万字符的纯文本超长行（如 ASCII FBX / 压缩 JS）
+- **THEN** 搜索严格限定在 `sub/dir` 内（不扫描兄弟目录），命中超长行时返回含正确 `path`、`line` 与 `line_truncated: true` 的有界文本，不返回数 MB 完整单行

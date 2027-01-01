@@ -12,7 +12,9 @@ import { ringSegments } from '../chat/ring';
 import type { SnapshotEventData } from '../protocol';
 import type { MemberSnapshotState } from './model';
 import {
+  groupReactionSummary,
   kMemberPanelFields,
+  memberActivityDisplay,
   memberPanelControls,
   memberRingState,
   memberRunState,
@@ -173,6 +175,249 @@ describe('成员工作状态', () => {
     console.log('[成员状态] 串行单数', { running, other });
     expect(running).toBe('running');
     expect(other).toBe('idle');
+  });
+
+  it('runningStepMemberIds / backgroundJobMemberIds / 活跃 chainRunningMemberIds 任一命中均判 running', () => {
+    expect(
+      memberRunState({
+        memberId: 'm-step',
+        streamingMembers: [],
+        runningMemberId: null,
+        runningMemberIds: [],
+        runningStepMemberIds: ['m-step'],
+      }),
+    ).toBe('running');
+    expect(
+      memberRunState({
+        memberId: 'm-bg',
+        streamingMembers: [],
+        runningMemberId: null,
+        runningMemberIds: [],
+        backgroundJobMemberIds: ['m-bg'],
+      }),
+    ).toBe('running');
+    expect(
+      memberRunState({
+        memberId: 'm-chain',
+        streamingMembers: [],
+        runningMemberId: null,
+        runningMemberIds: [],
+        chainRunningMemberIds: ['m-chain'],
+      }),
+    ).toBe('running');
+    expect(
+      memberRunState({
+        memberId: 'm-idle',
+        streamingMembers: [],
+        runningMemberId: null,
+        runningMemberIds: [],
+        runningStepMemberIds: ['m-step'],
+        backgroundJobMemberIds: ['m-bg'],
+        chainRunningMemberIds: ['m-chain'],
+      }),
+    ).toBe('idle');
+  });
+});
+
+describe('成员可视活动展示（memberActivityDisplay）', () => {
+  it('模型活跃态优先展示 memberPhases，缺省回退「正在反应…」', () => {
+    const withPhase = memberActivityDisplay({
+      memberId: 'm-a',
+      streamingMembers: ['m-a'],
+      runningMemberId: null,
+      memberPhases: { 'm-a': '正在启动外部执行器…' },
+      backgroundJobs: [{ memberId: 'm-a', kind: 'command' }],
+    });
+    const defaultLabel = memberActivityDisplay({
+      memberId: 'm-b',
+      streamingMembers: [],
+      runningMemberId: null,
+      runningStepMemberIds: ['m-b'],
+    });
+    expect(withPhase).toEqual({
+      state: 'running',
+      kind: 'active',
+      label: '正在启动外部执行器…',
+    });
+    expect(defaultLabel).toEqual({
+      state: 'running',
+      kind: 'active',
+      label: '正在反应…',
+    });
+  });
+
+  it('仅运行后台作业时区分 command / video / 混合，并防御性过滤 terminal: true', () => {
+    expect(
+      memberActivityDisplay({
+        memberId: 'm-rev',
+        streamingMembers: [],
+        runningMemberId: null,
+        runningMemberIds: [],
+        backgroundJobs: [{ memberId: 'm-rev', kind: 'command' }],
+      }),
+    ).toEqual({
+      state: 'running',
+      kind: 'background',
+      label: '后台命令中',
+    });
+
+    expect(
+      memberActivityDisplay({
+        memberId: 'm-vid',
+        streamingMembers: [],
+        runningMemberId: null,
+        backgroundJobs: [{ memberId: 'm-vid', kind: 'video' }],
+      }),
+    ).toEqual({
+      state: 'running',
+      kind: 'background',
+      label: '后台视频中',
+    });
+
+    expect(
+      memberActivityDisplay({
+        memberId: 'm-mix',
+        streamingMembers: [],
+        runningMemberId: null,
+        backgroundJobs: [
+          { memberId: 'm-mix', kind: 'command' },
+          { memberId: 'm-mix', kind: 'video' },
+        ],
+      }),
+    ).toEqual({
+      state: 'running',
+      kind: 'background',
+      label: '后台作业中',
+    });
+
+    expect(
+      memberActivityDisplay({
+        memberId: 'm-done',
+        streamingMembers: [],
+        runningMemberId: null,
+        backgroundJobs: [{ memberId: 'm-done', kind: 'command', terminal: true }],
+      }),
+    ).toEqual({
+      state: 'idle',
+      kind: 'idle',
+      label: '空闲',
+    });
+  });
+
+  it('runningUnknown 下无活跃态回退 unknown，但存在在途后台作业仍判 running/background', () => {
+    expect(
+      memberActivityDisplay({
+        memberId: 'm-a',
+        streamingMembers: [],
+        runningMemberId: null,
+        runningUnknown: true,
+      }),
+    ).toEqual({
+      state: 'unknown',
+      kind: 'unknown',
+      label: '状态待更新',
+    });
+
+    expect(
+      memberActivityDisplay({
+        memberId: 'm-bg',
+        streamingMembers: [],
+        runningMemberId: null,
+        backgroundJobs: [{ memberId: 'm-bg', kind: 'command' }],
+        runningUnknown: true,
+      }),
+    ).toEqual({
+      state: 'running',
+      kind: 'background',
+      label: '后台命令中',
+    });
+  });
+});
+
+describe('群顶栏状态汇总（groupReactionSummary）', () => {
+  const members = [
+    { id: 'm-a', name: '甲' },
+    { id: 'm-b', name: '乙' },
+    { id: 'm-rev', name: '独立审查员' },
+  ];
+
+  it('仅后台命令/视频/混合在途时点名输出「后台运行中 · …」并过滤终态作业', () => {
+    expect(
+      groupReactionSummary({
+        members,
+        streamingMembers: [],
+        runningMemberId: null,
+        runningMemberIds: [],
+        backgroundJobs: [
+          { memberId: 'm-rev', memberName: '独立审查员', kind: 'command' },
+          { memberId: 'm-a', memberName: '甲', kind: 'command', terminal: true },
+        ],
+      }),
+    ).toBe('后台运行中 · 独立审查员（后台命令）');
+
+    expect(
+      groupReactionSummary({
+        members,
+        streamingMembers: [],
+        runningMemberId: null,
+        backgroundJobs: [{ memberId: 'm-b', memberName: '乙', kind: 'video' }],
+      }),
+    ).toBe('后台运行中 · 乙（后台视频）');
+
+    expect(
+      groupReactionSummary({
+        members,
+        streamingMembers: [],
+        runningMemberId: null,
+        backgroundJobs: [
+          { memberId: 'm-rev', kind: 'command' },
+          { memberId: 'm-rev', kind: 'video' },
+        ],
+      }),
+    ).toBe('后台运行中 · 独立审查员（后台作业）');
+  });
+
+  it('多成员模型活跃与后台作业并发时稳定去重合并，并保留 memberPhases', () => {
+    expect(
+      groupReactionSummary({
+        members,
+        streamingMembers: ['m-a'],
+        runningSteps: [{ memberId: 'm-b', memberName: '乙' }],
+        chainStatus: 'running',
+        chainRunningMemberIds: ['m-a', 'm-b'],
+        runningMemberId: 'm-a',
+        backgroundJobs: [
+          { memberId: 'm-a', kind: 'command' },
+          { memberId: 'm-rev', kind: 'command' },
+        ],
+        memberPhases: { 'm-a': '正在启动外部执行器…' },
+      }),
+    ).toBe('回复中 · 甲（正在启动外部执行器…）、乙、独立审查员（后台命令）');
+  });
+
+  it('终态链不采纳残留 chainRunningMemberIds，无归属间隙回退「正在处理…」', () => {
+    expect(
+      groupReactionSummary({
+        members,
+        streamingMembers: [],
+        chainStatus: 'completed',
+        chainRunningMemberIds: ['m-a'],
+        runningMemberId: null,
+        runningMemberIds: [],
+        backgroundJobs: [{ memberId: 'm-rev', kind: 'command', terminal: true }],
+      }),
+    ).toBe('正在处理…');
+
+    expect(
+      groupReactionSummary({
+        members,
+        streamingMembers: [],
+        chainStatus: 'queued',
+        chainRunningMemberIds: ['m-b'],
+        runningMemberId: null,
+        runningMemberIds: [],
+      }),
+    ).toBe('回复中 · 乙');
   });
 });
 

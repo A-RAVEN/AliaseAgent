@@ -378,10 +378,11 @@ body {
   font-weight: 600;
 }
 
-/* 状态点的脉冲动画（change `chat-bubbles-avatars` D5）：尊重系统的"减少动态效果"。
-   Tailwind 的 animate-pulse 在 utilities 层，未分层 CSS 优先，这里直接关掉动画。 */
+/* 状态指示动画（脉冲与旋转环）：尊重系统的"减少动态效果"，暂停动画但保留可见胶囊与边框。
+   Tailwind 的 animate-* 在 utilities 层，未分层 CSS 优先，这里直接关掉动画。 */
 @media (prefers-reduced-motion: reduce) {
-  .status-dot-running {
+  .status-dot-running,
+  .status-spinner-running {
     animation: none;
   }
 }

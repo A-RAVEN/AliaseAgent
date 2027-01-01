@@ -632,6 +632,13 @@ impl Chain {
         drop(conn);
         if let Some(source) = source {
             participation::dispatch(core);
+            if core.is_busy(&source) {
+                let notify_core = core.clone();
+                let notify_source = source.clone();
+                tokio::spawn(async move {
+                    notify_parent_chain(&notify_core, &notify_source).await;
+                });
+            }
             event(
                 core,
                 &source,
@@ -795,8 +802,59 @@ impl Chain {
                 }
             }
         }
-        Ok(json!({"workThroughSeq":through,"pendingWork":pending,"commandJobs":jobs,
-            "commandRunning":self.job_stops.values().map(|job| &job.request_id).collect::<Vec<_>>()}))
+        let mut delegations_running = std::collections::HashSet::<String>::new();
+        {
+            let mut stmt = conn.prepare(
+                "SELECT DISTINCT g.scope
+                 FROM delegations d
+                 JOIN work_grants g ON g.execution = d.execution
+                 WHERE d.source = ?1
+                   AND d.operation = 'send'
+                   AND d.status IN ('accepted', 'running')",
+            )?;
+            for row in stmt.query_map([sid], |r| r.get::<_, String>(0))? {
+                let scope = row?;
+                if self
+                    .requests
+                    .get(&scope)
+                    .is_some_and(|r| !r.settled && r.experiment.is_empty())
+                {
+                    delegations_running.insert(scope);
+                }
+            }
+        }
+        let mut delegations_ready = HashMap::<String, Vec<Value>>::new();
+        let mut seen_ready = std::collections::HashSet::<(String, String)>::new();
+        for item in participation::pending_delegations(&conn, sid)? {
+            if !self
+                .requests
+                .get(&item.scope)
+                .is_some_and(|r| !r.settled && r.experiment.is_empty())
+            {
+                continue;
+            }
+            if !seen_ready.insert((item.scope.clone(), item.member.clone())) {
+                continue;
+            }
+            delegations_ready
+                .entry(item.scope)
+                .or_default()
+                .push(json!({
+                    "member": item.member,
+                    "execution": item.execution,
+                    "work": item.work,
+                    "claimSeq": item.claim_seq,
+                    "eventSeq": item.event_seq,
+                }));
+        }
+        Ok(json!({
+            "workThroughSeq": through,
+            "pendingWork": pending,
+            "commandJobs": jobs,
+            "commandRunning": self.job_stops.values().map(|job| &job.request_id).collect::<Vec<_>>(),
+            "delegationsRunning": delegations_running.into_iter().collect::<Vec<_>>(),
+            "delegationsReady": delegations_ready,
+        }))
     }
 
     async fn next_batch(&mut self, core: &Core, sid: &str) -> RpcResult {
@@ -884,9 +942,15 @@ impl Chain {
         let mut turn = Turn::begin(core, sid, lease)?;
         turn.running = RunningStep::register(core, sid, &turn)?;
         turn.step_progress();
-        turn.direct_owner = request.direct_owner && resume.is_none() && turn.lease["source"] != "job-settled";
+        let resume_is_none = resume.is_none();
+        turn.direct_owner = request.direct_owner
+            && resume_is_none
+            && !matches!(
+                turn.lease["source"].as_str(),
+                Some("job-settled" | "delegation-settled")
+            );
         let continuation = if !skip
-            && resume.is_none()
+            && resume_is_none
             && matches!(turn.lease["source"].as_str(), Some("reaction" | "mention"))
         {
             let req_id = required(&turn.lease, "requestId")?;
@@ -931,6 +995,12 @@ impl Chain {
             } else { Ok(()) };
             let config = activation.and_then(|_| {
                 if let Some(link) = continuation {
+                    context.resume_work(&turn, link)?;
+                } else if !skip
+                    && resume_is_none
+                    && !turn.cancelled()
+                    && let Some(link) = delegation_resume_link(&turn.core, &turn.sid, &turn.lease)?
+                {
                     context.resume_work(&turn, link)?;
                 }
                 Ok(())
@@ -1539,6 +1609,18 @@ async fn send(
         let result=ledger::replay(core,sid,&r)?.ok_or_else(||invalid("缺少发送记录"))?;
         return Ok(json!({"groupId":sid,"sessionId":sid,"status":"started","triggerSeq":result["receipt"]["userSeq"],"receipt":result["receipt"]}));
     }
+    // Reuse the compat() default send-id pattern so normal `group.send` omitting
+    // `clientSendId` still writes a durable `group_tasks` row and never leaves
+    // `delegations.source_send` NULL during parent sleep.
+    let synthesized;
+    let p = if p.is_object() && p.get("clientSendId").is_none() {
+        let mut copy = p.clone();
+        copy["clientSendId"] = json!(new_id());
+        synthesized = copy;
+        &synthesized
+    } else {
+        p
+    };
     let mut fingerprint = if paths.is_empty() {
         json!([speaker, text])
     } else {
@@ -4831,6 +4913,454 @@ mod tests {
         forget(&sid);
         drop(core);
     }
+
+    #[tokio::test]
+    async fn omitted_client_send_id_writes_group_tasks_for_delegation_survival() {
+        let scratch = Scratch::new();
+        let (core, sid, host) = scheduling_fixture(&scratch);
+        let resp = handle(
+            &core,
+            "group.send",
+            &json!({"groupId": sid, "text": "@B 开始", "speaker": "B"}),
+        )
+        .await
+        .unwrap();
+        let client_send_id = resp["receipt"]["clientSendId"]
+            .as_str()
+            .expect("omitted clientSendId must synthesize a durable send id");
+        assert!(!client_send_id.is_empty());
+        let task_status: String = db(&core)
+            .unwrap()
+            .query_row(
+                "SELECT status FROM group_tasks WHERE group_id=?1 AND client_send_id=?2",
+                params![sid, client_send_id],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert!(matches!(task_status.as_str(), "accepted" | "running" | "completed" | "failed"));
+        let _ = cancel(&core, &sid, None).await;
+        host.abort();
+        let _ = host.await;
+        let _ = drain(&core, &sid).await;
+        forget(&sid);
+        drop(core);
+    }
+
+    #[test]
+    fn pending_work_derives_delegations_running_and_ready_for_delivery_and_result() {
+        let scratch = Scratch::new();
+        let core = crate::native::fixture::core(&scratch.0);
+        let sid = tracked_group(&core);
+        let child_a = new_id();
+        let child_b = new_id();
+        let now = now_ms();
+        {
+            let c = db(&core).unwrap();
+            for (cid, title) in [(&child_a, "子群A"), (&child_b, "子群B")] {
+                c.execute(
+                    "INSERT INTO sessions(id,title,kind,agent_type,created_at,updated_at,owner_member_id)
+                     VALUES(?1,?2,'group','general',?3,?3,?4)",
+                    params![cid, title, now, format!("p-{cid}")],
+                )
+                .unwrap();
+                c.execute(
+                    "INSERT INTO external_participants(id,target,source,member,name,can_read,can_send,can_delegate,after_seq)
+                     VALUES(?1,?2,?3,'A','群主A',1,1,1,0)",
+                    params![format!("p-{cid}"), cid, sid],
+                )
+                .unwrap();
+            }
+            c.execute(
+                "INSERT INTO group_work(id,sid,title,publisher,state,runner,execution,updated)
+                 VALUES('W1',?1,'统筹','A','active','A','exec-1',?2)",
+                params![sid, now],
+            )
+            .unwrap();
+            c.execute(
+                "INSERT INTO work_grants(execution,work,member,claim_seq,scope,step,live,same_instance,ended,started_at,ended_at)
+                 VALUES('exec-1','W1','A',7,'req-parent','step-1',0,1,'step_ended',?1,?1)",
+                params![now],
+            )
+            .unwrap();
+            // Child A: still running, with an in-flight `delivery` event.
+            c.execute(
+                "INSERT INTO delegations(id,source,member,source_send,execution,client_key,fingerprint,operation,target,participant,target_send,trigger_seq,status,created)
+                 VALUES('del-a',?1,'A','send-p','exec-1','ck-a','fp-a','send',?2,?3,'ts-a',1,'running',?4),
+                       ('del-b',?1,'A','send-p','exec-1','ck-b','fp-b','send',?5,?6,'ts-b',1,'completed',?4)",
+                params![sid, child_a, format!("p-{child_a}"), now, child_b, format!("p-{child_b}")],
+            )
+            .unwrap();
+            c.execute(
+                "INSERT INTO group_work(id,sid,title,publisher,state,runner,execution,updated,request_id,published_seq)
+                 VALUES('Wc-a',?1,'子工单',?2,'active','c1','exec-ca',?3,'del-a',1)",
+                params![child_a, format!("p-{child_a}"), now],
+            )
+            .unwrap();
+            c.execute(
+                "INSERT INTO work_grants(execution,work,member,claim_seq,scope,step,live,same_instance,started_at)
+                 VALUES('exec-ca','Wc-a','c1',1,'del-a','s-ca',1,1,?1)",
+                params![now],
+            )
+            .unwrap();
+            c.execute(
+                "INSERT INTO messages(id,session_id,seq,role,content,visibility,created_at,author)
+                 VALUES('mc-a',?1,2,'assistant','中期汇报','public',?2,'c1')",
+                params![child_a, now],
+            )
+            .unwrap();
+            c.execute(
+                "INSERT INTO work_reports(execution,seq) VALUES('exec-ca',2)",
+                [],
+            )
+            .unwrap();
+            c.execute(
+                "INSERT INTO participation_events(participant,kind,ref,version,request,outcome)
+                 VALUES(?1,'delivery','Wc-a',2,'del-a',NULL)",
+                params![format!("p-{child_a}")],
+            )
+            .unwrap();
+        }
+        let mut chain = Chain::default();
+        chain.requests.insert(
+            "req-parent".into(),
+            Request {
+                continuations: Vec::new(),
+                direct_owner: false,
+                board: Default::default(),
+                experiment: String::new(),
+                claims: HashMap::new(),
+                client: Some("send-p".into()),
+                failures: HashMap::new(),
+                settled: false,
+                meter: Meter::default(),
+                final_text: None,
+                had_public_reply: false,
+            },
+        );
+        // Running child A stays in delegationsRunning AND its delivery produces delegationsReady.
+        let pending = chain.pending_work(&core, &sid).unwrap();
+        assert_eq!(pending["delegationsRunning"], json!(["req-parent"]));
+        let ready = pending["delegationsReady"]["req-parent"].as_array().unwrap();
+        assert_eq!(ready.len(), 1);
+        assert_eq!(ready[0]["member"], "A");
+        assert_eq!(ready[0]["work"], "W1");
+        assert_eq!(ready[0]["claimSeq"], 7);
+        assert_eq!(ready[0]["execution"], "exec-1");
+
+        // Consume delivery and emit terminal result for child B; child A still running.
+        {
+            let c = db(&core).unwrap();
+            c.execute("UPDATE participation_events SET consumed='read'", []).unwrap();
+            c.execute(
+                "INSERT INTO participation_events(participant,kind,ref,version,request,outcome)
+                 VALUES(?1,'result','del-b',0,'del-b','completed')",
+                params![format!("p-{child_b}")],
+            )
+            .unwrap();
+        }
+        let pending2 = chain.pending_work(&core, &sid).unwrap();
+        assert_eq!(pending2["delegationsRunning"], json!(["req-parent"]));
+        assert_eq!(
+            pending2["delegationsReady"]["req-parent"][0]["work"],
+            "W1"
+        );
+        forget(&sid);
+    }
+
+    #[test]
+    fn delegation_resume_link_binds_exact_work_for_owner_and_non_owner_without_hijack() {
+        let scratch = Scratch::new();
+        let core = crate::native::fixture::core(&scratch.0);
+        let sid = tracked_group(&core);
+        let child = new_id();
+        let now = now_ms();
+        {
+            let c = db(&core).unwrap();
+            c.execute(
+                "INSERT INTO sessions(id,title,kind,agent_type,created_at,updated_at)
+                 VALUES(?1,'子群','group','general',?2,?2)",
+                params![child, now],
+            )
+            .unwrap();
+            c.execute(
+                "INSERT INTO external_participants(id,target,source,member,name,can_read,can_send,can_delegate,after_seq)
+                 VALUES('p-a',?1,?2,'A','群主A',1,1,1,0),
+                       ('p-b',?1,?2,'B','成员B',1,1,0,0)",
+                params![child, sid],
+            )
+            .unwrap();
+            // Owner A holds W1 (claim_seq=5, step_ended), non-owner B holds W2 (claim_seq=9, step_ended).
+            c.execute(
+                "INSERT INTO group_work(id,sid,title,publisher,state,runner,execution,updated)
+                 VALUES('W1',?1,'群主工单','A','active','A','exec-a1',?2),
+                       ('W2',?1,'成员工单','A','active','B','exec-b1',?2)",
+                params![sid, now],
+            )
+            .unwrap();
+            c.execute(
+                "INSERT INTO work_grants(execution,work,member,claim_seq,scope,step,live,same_instance,ended,started_at,ended_at)
+                 VALUES('exec-a1','W1','A',5,'req-1','s-a1',0,1,'step_ended',?1,?1),
+                       ('exec-b1','W2','B',9,'req-1','s-b1',0,1,'step_ended',?1,?1)",
+                params![now],
+            )
+            .unwrap();
+            c.execute(
+                "INSERT INTO delegations(id,source,member,source_send,execution,client_key,fingerprint,operation,target,participant,target_send,trigger_seq,status,created)
+                 VALUES('del-a',?1,'A','send-1','exec-a1','ck-a','fp-a','send',?2,'p-a','ts-a',1,'completed',?3),
+                       ('del-b',?1,'B','send-1','exec-b1','ck-b','fp-b','send',?2,'p-b','ts-b',1,'completed',?3)",
+                params![sid, child, now],
+            )
+            .unwrap();
+            c.execute(
+                "INSERT INTO participation_events(participant,kind,ref,version,request,outcome)
+                 VALUES('p-a','result','del-a',0,'del-a','completed')",
+                [],
+            )
+            .unwrap();
+        }
+
+        // 1. Ordinary owner reaction candidate consuming pending delegation reminder resolves exact W1 link.
+        let owner_reaction = json!({"requestId":"req-1","memberId":"A","source":"reaction","mode":"owner"});
+        let link_a = delegation_resume_link(&core, &sid, &owner_reaction)
+            .unwrap()
+            .expect("ordinary owner candidate should resolve exact delegation work link");
+        assert_eq!(link_a["id"], "W1");
+        assert_eq!(link_a["owner"], "A");
+        assert_eq!(link_a["runner"], "A");
+        assert_eq!(link_a["claim"], 5);
+
+        // 2. Non-owner B waking from delegation uses confirmed owner A as work::link actor (no work_role_denied!)
+        //    and successfully renews W2 with the same claim_seq=9 via Attempt::resume_work().
+        let rev_b = roster(&db(&core).unwrap(), &sid)
+            .unwrap()
+            .into_iter()
+            .find(|m| m.id == "B")
+            .unwrap()
+            .revision;
+        let non_owner_lease = json!({
+            "requestId": "req-1",
+            "stepId": "s-b2",
+            "memberId": "B",
+            "configRevision": rev_b,
+            "source": "delegation-settled",
+            "mode": "reaction",
+            "delegationWake": {"execution": "exec-b1", "work": "W2", "claimSeq": 9, "eventSeq": 2},
+        });
+        let link_b = delegation_resume_link(&core, &sid, &non_owner_lease)
+            .unwrap()
+            .expect("non-owner delegation wake must resolve exact work using confirmed owner actor");
+        assert_eq!(link_b["id"], "W2");
+        assert_eq!(link_b["owner"], "A");
+        assert_eq!(link_b["runner"], "B");
+        assert_eq!(link_b["claim"], 9);
+        let turn_b = Turn::begin(&core, &sid, non_owner_lease).unwrap();
+        let mut attempt_b = model::Attempt::default();
+        attempt_b.resume_work(&turn_b, link_b).unwrap();
+        assert_eq!(attempt_b.resumed_work.as_deref(), Some("W2"));
+        let renewed_claim: i64 = db(&core)
+            .unwrap()
+            .query_row(
+                "SELECT g.claim_seq FROM group_work w JOIN work_grants g ON g.execution=w.execution WHERE w.id='W2' AND g.live=1",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(renewed_claim, 9);
+        turn_b.finish();
+
+        // 3. Re-claimed work with a new claim_seq (or unrelated work) is NEVER hijacked.
+        {
+            let c = db(&core).unwrap();
+            c.execute(
+                "INSERT INTO work_grants(execution,work,member,claim_seq,scope,step,live,same_instance,ended,started_at,ended_at)
+                 VALUES('exec-a2','W1','A',99,'req-1','s-a2',0,1,'step_ended',?1,?1)",
+                params![now],
+            )
+            .unwrap();
+            c.execute("UPDATE group_work SET execution='exec-a2' WHERE id='W1'", []).unwrap();
+        }
+        let owner_wake = json!({
+            "requestId": "req-1",
+            "memberId": "A",
+            "source": "delegation-settled",
+            "mode": "owner",
+            "delegationWake": {"execution": "exec-a1", "work": "W1", "claimSeq": 5, "eventSeq": 1},
+        });
+        assert!(
+            delegation_resume_link(&core, &sid, &owner_wake)
+                .unwrap()
+                .is_none(),
+            "different claim_seq must never auto-resume"
+        );
+        forget(&sid);
+    }
+
+    #[tokio::test]
+    async fn revocation_converges_sleeping_parent_chain_without_reauthorization() {
+        let scratch = Scratch::new();
+        let (core, parent_sid, host) = scheduling_fixture(&scratch);
+        let child_sid = new_id();
+        let now = now_ms();
+        {
+            let c = db(&core).unwrap();
+            c.execute(
+                "INSERT INTO sessions(id,title,kind,agent_type,created_at,updated_at)
+                 VALUES(?1,'子群','group','general',?2,?2)",
+                params![child_sid, now],
+            )
+            .unwrap();
+            c.execute(
+                "INSERT INTO external_participants(id,target,source,member,name,can_read,can_send,can_delegate,after_seq)
+                 VALUES('p-owner',?1,?2,'A','群主A',1,1,1,0)",
+                params![child_sid, parent_sid],
+            )
+            .unwrap();
+            c.execute(
+                "INSERT INTO send_receipts(session_id,client_send_id,kind,fingerprint,user_seq,status)
+                 VALUES(?1,'send-parent','group','fp-p',1,'accepted'),
+                       (?2,'send-child','group','fp-c',1,'accepted')",
+                params![parent_sid, child_sid],
+            )
+            .unwrap();
+            c.execute(
+                "UPDATE group_tasks SET status='running' WHERE (group_id=?1 AND client_send_id='send-parent') OR (group_id=?2 AND client_send_id='send-child')",
+                params![parent_sid, child_sid],
+            )
+            .unwrap();
+            c.execute(
+                "INSERT INTO group_work(id,sid,title,publisher,state,runner,execution,updated)
+                 VALUES('W1',?1,'统筹','A','active','A','exec-1',?2)",
+                params![parent_sid, now],
+            )
+            .unwrap();
+            c.execute(
+                "INSERT INTO work_grants(execution,work,member,claim_seq,scope,step,live,same_instance,ended,started_at,ended_at)
+                 VALUES('exec-1','W1','A',5,'req-parent','s1',0,1,'step_ended',?1,?1)",
+                params![now],
+            )
+            .unwrap();
+            c.execute(
+                "INSERT INTO delegations(id,source,member,source_send,execution,client_key,fingerprint,operation,target,participant,target_send,trigger_seq,status,created)
+                 VALUES('del-1',?1,'A','send-parent','exec-1','ck-1','fp-1','send',?2,'p-owner','send-child',1,'running',?3)",
+                params![parent_sid, child_sid, now],
+            )
+            .unwrap();
+        }
+
+        // Start parent chain, run owner wave 1, finish wave 1 -> parent enters delegation sleep.
+        let members = roster(&db(&core).unwrap(), &parent_sid).unwrap();
+        {
+            let state = slot(&parent_sid);
+            let mut chain = state.chain.lock().await;
+            *chain = Chain::default();
+            chain.epoch = new_id();
+            chain.revision = revision(&members, Some("A"));
+            chain.requests.insert(
+                "req-parent".into(),
+                Request {
+                    continuations: Vec::new(),
+                    direct_owner: false,
+                    board: Default::default(),
+                    experiment: String::new(),
+                    claims: HashMap::new(),
+                    client: Some("send-parent".into()),
+                    failures: HashMap::new(),
+                    settled: false,
+                    meter: Meter::default(),
+                    final_text: None,
+                    had_public_reply: false,
+                },
+            );
+            chain.start(&core, &parent_sid, false).unwrap();
+            let args = json!({
+                "groupId": parent_sid,
+                "requestId": "req-parent",
+                "clientSendId": "send-parent",
+                "userSeq": 1,
+                "visibilitySeq": 1,
+                "rosterRevision": chain.revision,
+                "members": members.iter().map(|m| json!({"id": m.id, "configRevision": m.revision})).collect::<Vec<_>>(),
+                "mentionedIds": [],
+                "ownerId": "A",
+                "parallel": true,
+                "reactionsEnabled": true,
+                "maxRounds": 6,
+            });
+            chain.call("admit", args).await.unwrap();
+            let lease = chain.next_batch(&core, &parent_sid).await.unwrap()["dispatch"][0].clone();
+            chain
+                .call("complete", json!({"lease": lease, "status": "passed", "routeIds": []}))
+                .await
+                .unwrap();
+            chain.advance(&core, &parent_sid).await.unwrap();
+            assert!(chain.run.is_some(), "parent chain should sleep while del-1 is running");
+            assert_eq!(chain.status, "running");
+        }
+
+        // Revoke participation so notify_delegation trigger produces ZERO participation_events,
+        // then settle the child delegation -> child settle() notifies active parent chain to converge.
+        db(&core)
+            .unwrap()
+            .execute(
+                "UPDATE external_participants SET revoked=?1 WHERE id='p-owner'",
+                params![now],
+            )
+            .unwrap();
+        let mut child_chain = Chain::default();
+        child_chain.requests.insert(
+            "del-1".into(),
+            Request {
+                continuations: Vec::new(),
+                direct_owner: false,
+                board: Default::default(),
+                experiment: String::new(),
+                claims: HashMap::new(),
+                client: Some("send-child".into()),
+                failures: HashMap::new(),
+                settled: false,
+                meter: Meter::default(),
+                final_text: None,
+                had_public_reply: false,
+            },
+        );
+        child_chain
+            .settle(&core, &child_sid, "del-1", "cancelled", "cancelled", true)
+            .unwrap();
+
+        // Confirm zero participation_events were generated (revoked suppressed them).
+        let event_count: i64 = db(&core)
+            .unwrap()
+            .query_row("SELECT count(*) FROM participation_events", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(event_count, 0);
+
+        // Wait briefly for spawned notify_parent_chain to settle the sleeping parent chain.
+        let mut converged = false;
+        for _ in 0..40 {
+            tokio::time::sleep(std::time::Duration::from_millis(25)).await;
+            let state = slot(&parent_sid);
+            let chain = state.chain.lock().await;
+            if chain.run.is_none() && chain.status == "completed" {
+                converged = true;
+                break;
+            }
+        }
+        assert!(converged, "sleeping parent chain must converge immediately after revoked delegation settles");
+        // Confirm no new work grant was issued (never re-authorized revoked member).
+        let grant_count: i64 = db(&core)
+            .unwrap()
+            .query_row("SELECT count(*) FROM work_grants WHERE work='W1'", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(grant_count, 1);
+
+        host.abort();
+        let _ = host.await;
+        let _ = drain(&core, &parent_sid).await;
+        let _ = drain(&core, &child_sid).await;
+        forget(&parent_sid);
+        forget(&child_sid);
+        drop(core);
+    }
 }
 
 /// 跳过时释放本步认领的正式工作。失败必须变成可归因的链错误，
@@ -5171,13 +5701,119 @@ impl Chain {
     }
 }
 
+// Exact work auto-renewal for steps waking from or consuming a cross-group
+// delegation notice. Binds strictly to the original `(work, scope, runner, claim_seq)`
+// from `d.execution -> work_grants`, uses the confirmed group owner as `work::link`
+// actor, and never hijacks another work or re-opens a released/re-claimed grant.
+fn delegation_resume_link(core: &Core, sid: &str, lease: &Value) -> Result<Option<Value>, RpcError> {
+    if lease["privateNotice"] == true
+        || !matches!(
+            lease["source"].as_str(),
+            Some("delegation-settled" | "reaction")
+        )
+    {
+        return Ok(None);
+    }
+    let req_id = required(lease, "requestId")?;
+    let member = required(lease, "memberId")?;
+    let conn = db(core)?;
+    let candidates: Vec<String> = if let Some(exec) = lease["delegationWake"]["execution"].as_str() {
+        vec![exec.to_owned()]
+    } else {
+        participation::pending_delegations(&conn, sid)?
+            .into_iter()
+            .filter(|item| item.scope == req_id && item.member == member)
+            .map(|item| item.execution)
+            .collect()
+    };
+    if candidates.is_empty() {
+        return Ok(None);
+    }
+    let Some(owner_actor) = owner(&conn, sid)? else {
+        return Ok(None);
+    };
+    for orig_execution in candidates {
+        let Some((orig_work, orig_claim_seq)) = conn
+            .query_row(
+                "SELECT g.work, g.claim_seq
+                 FROM work_grants g
+                 JOIN group_work w ON w.id = g.work
+                 WHERE g.execution = ?1
+                   AND w.sid = ?2
+                   AND g.member = ?3
+                   AND g.scope = ?4
+                   AND g.same_instance = 1
+                   AND g.claim_seq IS NOT NULL",
+                params![orig_execution, sid, member, req_id],
+                |r| Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?)),
+            )
+            .optional()?
+        else {
+            continue;
+        };
+        let resumable: bool = conn.query_row(
+            "SELECT EXISTS(
+                SELECT 1
+                FROM group_work w
+                JOIN work_grants cg ON cg.execution = w.execution
+                WHERE w.id = ?1
+                  AND w.sid = ?2
+                  AND w.runner = ?3
+                  AND w.state = 'active'
+                  AND cg.work = w.id
+                  AND cg.member = ?3
+                  AND cg.live = 0
+                  AND cg.same_instance = 1
+                  AND cg.ended = 'step_ended'
+                  AND cg.claim_seq = ?4
+                  AND NOT EXISTS (
+                    SELECT 1 FROM temp.work_cleanup_blocked b WHERE b.execution = cg.execution
+                  )
+            )",
+            params![orig_work, sid, member, orig_claim_seq],
+            |r| r.get(0),
+        )?;
+        if !resumable {
+            continue;
+        }
+        if let Ok(link) = work::link(&conn, sid, &owner_actor, &orig_work)
+            && link["id"].as_str() == Some(orig_work.as_str())
+            && link["runner"].as_str() == Some(member)
+            && link["claim"].as_i64() == Some(orig_claim_seq)
+        {
+            return Ok(Some(link));
+        }
+    }
+    Ok(None)
+}
+
+pub(super) async fn notify_parent_chain(core: &Core, sid: &str) {
+    let state = slot(sid);
+    let Ok(_writing) = state.enter() else {
+        return;
+    };
+    let mut chain = state.chain.lock().await;
+    if chain.run.is_some()
+        && let Err(err) = chain.advance(core, sid).await
+    {
+        chain.fail(core, sid, &err);
+    }
+}
+
 // A directed private wake uses the existing scheduler without a synthetic
-// group.send, user row or work grant. Busy chains drain on the next turn or idle.
+// group.send, user row or work grant. Active chains advance immediately to
+// pick up delegation wakes or converge after settlement/revocation.
 pub(super) async fn wake_member(core:&Core,sid:&str,member:&str,seq:i64)->Result<(),RpcError>{
     let state=slot(sid);
     let _writing=state.enter()?;
     let mut chain=state.chain.lock().await;
-    if chain.run.is_some() { return Ok(()) }
+    if chain.run.is_some() {
+        if let Err(err) = chain.advance(core, sid).await {
+            chain.fail(core, sid, &err);
+            return Err(err);
+        }
+        return Ok(());
+    }
     let (members,owner,latest)={
         let c=db(core)?;
         if !participation::pending(&c,sid,member)? {return Ok(())}

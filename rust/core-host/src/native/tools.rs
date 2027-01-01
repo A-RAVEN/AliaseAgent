@@ -23,6 +23,48 @@ pub fn definitions(names: &[String]) -> Value {
 fn failure(message: impl Into<String>) -> Value {
     json!({"ok":false,"error":message.into()})
 }
+
+pub(in crate::native) fn normalize_search_args(name: &str, args: &mut Value) -> Result<(), String> {
+    if !matches!(name, "grep_file" | "glob_file") {
+        return Ok(());
+    }
+    let Some(obj) = args.as_object_mut() else {
+        return Ok(());
+    };
+    let root_val = obj.get("root").cloned();
+    let path_val = obj.get("path").cloned();
+    let root_str = root_val
+        .as_ref()
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
+    let path_str = path_val
+        .as_ref()
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
+
+    if let (Some(r), Some(p)) = (root_str, path_str) {
+        let norm = |s: &str| {
+            let s = s.replace('\\', "/");
+            s.trim_end_matches('/').to_owned()
+        };
+        if norm(r) != norm(p) {
+            return Err(format!(
+                "{name}: 不能同时提供冲突的 root ({r}) 与 path ({p})，请仅使用 root"
+            ));
+        }
+        obj.remove("path");
+    } else if root_str.is_none() {
+        if let Some(p) = path_str {
+            obj.insert("root".into(), json!(p));
+            obj.remove("path");
+        } else if path_val.as_ref().is_some_and(|v| !v.is_null() && !v.is_string()) {
+            return Err("path must be a directory path".into());
+        }
+    }
+    Ok(())
+}
 fn settings(core: &Core) -> Value {
     fs::read(&core.config)
         .ok()
@@ -76,6 +118,9 @@ pub async fn execute_scoped(
     }
     let cfg = settings(core);
     let mut request = input.clone();
+    if let Err(err) = normalize_search_args(name, &mut request) {
+        return Ok(failure(err));
+    }
     match name {
         "generate_image" => {
             return picture::generate(core, session, member, template, call_id, input).await;
@@ -154,6 +199,11 @@ pub async fn execute_scoped(
         "web_fetch" | "read_spill" | "run_command" | "load_skill"
     ) {
         request["preview_chars"] = json!(cfg["spill"]["preview_chars"].as_u64().unwrap_or(1000));
+    }
+    if name == "read_spill"
+        && let Some(max_bytes) = template["_maxSpillBytes"].as_u64().filter(|&n| n > 0)
+    {
+        request["max_limit_bytes"] = json!(max_bytes);
     }
     let lease = if name.starts_with("job_") {
         let Some(lease) = contexts::registered(core, session, member)? else {
@@ -595,5 +645,27 @@ mod command_tests {
         contexts::dispose(&core, &sid, None).await.unwrap();
         drop(core);
         fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn normalize_search_args_maps_path_alias_and_rejects_conflict() {
+        let mut a = json!({"pattern": "foo", "path": "src/backend"});
+        normalize_search_args("grep_file", &mut a).unwrap();
+        assert_eq!(a["root"], "src/backend");
+        assert!(a.get("path").is_none());
+
+        let mut b = json!({"pattern": "*.rs", "root": Value::Null, "path": "rust/core-host"});
+        normalize_search_args("glob_file", &mut b).unwrap();
+        assert_eq!(b["root"], "rust/core-host");
+        assert!(b.get("path").is_none());
+
+        let mut same = json!({"pattern": "x", "root": "src\\a/", "path": "src/a"});
+        normalize_search_args("grep_file", &mut same).unwrap();
+        assert_eq!(same["root"], "src\\a/");
+        assert!(same.get("path").is_none());
+
+        let mut conflict = json!({"pattern": "x", "root": "src/a", "path": "src/b"});
+        let err = normalize_search_args("grep_file", &mut conflict).unwrap_err();
+        assert!(err.contains("冲突"), "{err}");
     }
 }

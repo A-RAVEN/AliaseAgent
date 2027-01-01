@@ -161,7 +161,7 @@ pub(super) fn budget(
 
 pub(super) fn overflow(error: &str) -> bool {
     let lower = error.to_lowercase();
-    if !lower.contains("400") && !lower.contains("413") {
+    if !lower.contains("400") && !lower.contains("413") && !lower.contains("422") {
         return false;
     }
     [
@@ -189,6 +189,9 @@ pub(super) struct Projection {
     retention: Option<String>,
     retained_ids: Vec<String>,
     wait: Value,
+    pub(super) initial_db_messages: usize,
+    pub(super) initial_max_seq: i64,
+    pub(super) initial_db_tail_blocks: Option<usize>,
     pub(super) stats: ProjectLoadStats,
 }
 impl Projection {
@@ -226,6 +229,49 @@ impl Projection {
         }
         result["raw"] = json!(left + result["imageTokens"].as_i64().unwrap()+result["videoReserveTokens"].as_i64().unwrap_or(0));
         Ok(result)
+    }
+    pub(super) fn precheck(
+        &self,
+        turn: &Turn,
+        cfg: &Config,
+        system: &str,
+        messages: &[Value],
+        defs: &Value,
+        purpose: &str,
+    ) -> RpcResult {
+        let mut result = self.measure(cfg, system, messages, defs)?;
+        usage::forecast::prepare(
+            turn,
+            cfg,
+            system,
+            messages,
+            defs,
+            &mut result,
+            purpose,
+            false,
+        );
+        cfg.resolve_output(&mut result, false);
+        continuation::check_wire(cfg, system, messages, defs, &mut result)?;
+        let local_input = result["localInputTokens"]
+            .as_i64()
+            .or_else(|| result["inputTokens"].as_i64())
+            .unwrap_or_default();
+        let candidate = result["candidateTokens"].as_i64().unwrap_or(local_input);
+        let effective = local_input.max(candidate);
+        let wait = plan(
+            "plan.wait",
+            &json!({
+                "window": cfg.window,
+                "projected": effective,
+                "percent": cfg.template["compaction_wait_threshold_percent"]
+            }),
+        )?;
+        let should_compact = wait["wait"] == true || result["fits"] != true;
+        Ok(json!({
+            "budget": result,
+            "wait": wait,
+            "shouldCompact": should_compact
+        }))
     }
     pub fn fit(
         &mut self,
@@ -817,6 +863,8 @@ fn render_at(
             .messages
             .push(json!({"role":"user","content":blocks}))
     }
+    output.initial_db_messages = output.messages.len();
+    output.initial_max_seq = rows.last().map(seq).unwrap_or(0);
     Ok(output)
 }
 
@@ -841,6 +889,36 @@ fn spans(tree: &Value, closed: &[Node]) -> Vec<Span> {
 // tool exchange. A complete old shard may still be reused from its checkpoint.
 fn reservations(turn:&Turn,level:&str)->Result<HashMap<String,String>,RpcError>{
     let conn=db(&turn.core)?;
+    // One-time recovery for legacy stuck `overflow` claims (`retryOf IS NULL`,
+    // no `compaction_parts`, explicit HTTP 400/413/422, and only 1 overflow attempt on that source).
+    conn.execute(
+        "UPDATE summary_inputs SET incomplete=1
+         WHERE session_id=?1 AND member=?2 AND purpose=?3 AND incomplete=0
+           AND EXISTS(
+               SELECT 1 FROM gateway_attempts g
+               WHERE g.attempt_id = summary_inputs.attempt
+                 AND g.status = 'overflow'
+                 AND json_extract(g.record, '$.retryOf') IS NULL
+           )
+           AND NOT EXISTS(SELECT 1 FROM compaction_parts p WHERE p.attempt_id = summary_inputs.attempt)
+           AND EXISTS(
+               SELECT 1 FROM history_events h JOIN history_bytes b ON h.payload = b.id
+               WHERE h.session_id = ?1 AND h.owner = ?2 AND h.attempt_id = summary_inputs.attempt
+                 AND h.kind = 'http.status' AND b.codec = 'plain'
+                 AND CAST(b.data AS TEXT) IN ('400','413','422')
+           )
+           AND (
+               SELECT COUNT(DISTINCT si2.attempt)
+               FROM summary_inputs si2
+               JOIN gateway_attempts g2 ON g2.attempt_id = si2.attempt
+               WHERE si2.session_id = summary_inputs.session_id
+                 AND si2.member = summary_inputs.member
+                 AND si2.purpose = summary_inputs.purpose
+                 AND si2.source = summary_inputs.source
+                 AND g2.status = 'overflow'
+           ) = 1",
+        params![turn.sid, turn.member().unwrap_or(""), level],
+    )?;
     let mut stmt=conn.prepare("SELECT source,attempt FROM summary_inputs WHERE session_id=? AND member=? AND purpose=? AND incomplete=0")?;
     let mut used=stmt.query_map(params![turn.sid,turn.member().unwrap_or(""),level],|r|Ok((r.get(0)?,r.get(1)?)))?
         .collect::<rusqlite::Result<HashMap<String,String>>>()?;
@@ -1753,6 +1831,390 @@ async fn project_inner(
     }
 }
 
+fn push_merging_user(dest: &mut Vec<Value>, msg: Value) {
+    if msg["role"] == "user"
+        && let Some(last) = dest.last_mut().filter(|m| m["role"] == "user")
+    {
+        let mut combined = match last["content"].take() {
+            Value::Array(arr) => arr,
+            Value::String(s) if !s.is_empty() => vec![json!({"type":"text","text":s})],
+            _ => vec![],
+        };
+        match msg["content"].clone() {
+            Value::Array(arr) => combined.extend(arr),
+            Value::String(s) if !s.is_empty() => combined.push(json!({"type":"text","text":s})),
+            _ => {}
+        }
+        last["content"] = Value::Array(combined);
+        return;
+    }
+    dest.push(msg);
+}
+
+/// Mid-turn foreground compaction inside the tool loop (and 1-shot upstream overflow recovery).
+/// Respects unseen-public-message boundaries for `publish()` coverage proof, avoids futile
+/// re-planning when no new executable L1/L2 batch exists, and replaces ONLY the actually
+/// compacted history prefix while preserving turn instructions, notices, corrections,
+/// pending media blocks, and the last `[assistant(tool_use), user(tool_result)]` exchange.
+pub(super) async fn compact_mid_turn(
+    turn: &Turn,
+    cfg: &Config,
+    system: &str,
+    defs: &Value,
+    _force_compact: bool,
+    projection: &mut Projection,
+    messages: &mut Vec<Value>,
+) -> Result<bool, RpcError> {
+    let gate = turn
+        .state
+        .generating
+        .lock()
+        .unwrap()
+        .entry(turn.member().unwrap_or("").to_owned())
+        .or_default()
+        .clone();
+    let _guard = {
+        let mut stop = turn.stop.clone();
+        turn.check()?;
+        tokio::select! {biased;
+            _=stop.changed()=>return Err(failed("cancelled")),
+            guard=gate.lock()=>guard,
+        }
+    };
+    turn.check()?;
+    let mut view = {
+        let conn = db(&turn.core)?;
+        full_view(turn, cfg, &conn)?
+    };
+    if view.rows.len() <= 1 || view.rows.iter().any(|r| seq(r) <= 0) {
+        return Ok(false);
+    }
+    // Partition at the earliest intervening unseen public message so `publish()`'s
+    // full-visibility coverage proof is strictly satisfied without widening visibility.
+    let unseen_cap = if let Some(limit) = turn.lease["visibilitySeq"].as_i64()
+        && let Some(mid) = turn.member()
+    {
+        let first_unseen: Option<i64> = db(&turn.core)?.query_row(
+            "SELECT MIN(seq) FROM messages
+             WHERE session_id=?1 AND visibility='public' AND seq>?2
+               AND (author IS NULL OR author!=?3)",
+            params![turn.sid, limit, mid],
+            |r| r.get(0),
+        )?;
+        match first_unseen {
+            Some(unseen_seq) => view.items.partition_point(|item| item.seq < unseen_seq),
+            None => view.items.len(),
+        }
+    } else {
+        view.items.len()
+    };
+    // Keep at least the newest persisted row (current last tool exchange) verbatim.
+    let compactable_end = unseen_cap.min(view.items.len().saturating_sub(1));
+    if compactable_end == 0 {
+        return Ok(false);
+    }
+
+    let mut args = json!({
+        "history": &view.history,
+        "window": cfg.window,
+        "percent": cfg.template["compaction_threshold_percent"],
+        "closed": view.available.iter().map(Node::descriptor).collect::<Vec<_>>(),
+        "stale": [],
+        "generate": false
+    });
+    let bands = plan("plan.bands", &args)?;
+    let chosen = plan("plan.closed", &args)?;
+    let mut closed = vec![];
+    for pick in chosen["picked"].as_array().into_iter().flatten() {
+        let mut node = view.available[pick["index"].as_u64().unwrap() as usize].clone();
+        node.covered = pick["covered"] == true;
+        closed.push(node);
+    }
+    let floor = chosen["coveredThrough"].as_i64().unwrap_or(-1).max(view.floor);
+    args["closed"] = json!(closed.iter().map(Node::descriptor).collect::<Vec<_>>());
+    args["floor"] = json!(floor);
+    args["rebuild"] = json!([]);
+    let initial = plan("plan.tree", &args)?;
+    let initial_spans = spans(&initial, &closed);
+
+    args["generate"] = json!(true);
+    let mut tree = plan_bounded_tree(&args, view.history.len(), Some(compactable_end), &initial_spans)?;
+    if tree["shouldCompact"] != true {
+        return Ok(false);
+    }
+    let mut progress = Progress {
+        turn,
+        background: false,
+        active: false,
+    };
+    let mut proposals = vec![];
+    for choice in tree["choices"].as_array().into_iter().flatten() {
+        progress.stage("seamSelection", 0, None);
+        if let Ok(cuts) = summaries::seam(turn, cfg, &view.rows, choice).await {
+            proposals.push(json!({"start":choice["start"],"cuts":cuts}))
+        }
+        turn.check()?;
+    }
+    if !proposals.is_empty() {
+        args["proposals"] = json!(proposals);
+        tree = plan_bounded_tree(&args, view.history.len(), Some(compactable_end), &initial_spans)?;
+    }
+    let used_l1 = reservations(turn, "l1")?;
+    separate_claims(&mut tree, &view.rows, &used_l1)?;
+    let mut table = spans(&tree, &closed);
+    let mut runnable = vec![false; table.len()];
+    for (index, span) in table.iter().enumerate() {
+        if span.node.is_some() || tree["segments"][index]["summary"] != true {
+            continue;
+        }
+        let batch = &view.rows[span.start..span.end];
+        let has_reserved = batch
+            .iter()
+            .any(|row| used_l1.contains_key(&row["id"].to_string()));
+        if !has_reserved || checkpoint::can_publish_reserved(turn, "l1", batch)? {
+            runnable[index] = true;
+        }
+    }
+    let total_l1 = runnable.iter().filter(|&&ok| ok).count();
+    let has_pending_l2 = rollup_candidate(&table, &bands)?["group"].is_object();
+    // Distinguish reusing already-selected summaries from genuinely new executable work.
+    if total_l1 == 0 && !has_pending_l2 {
+        return Ok(false);
+    }
+
+    let identity_finish = |p: Projection| p;
+    let consumer = Consumer {
+        rows: &view.rows,
+        bands: &bands,
+        system,
+        defs,
+        finish: &identity_finish,
+    };
+    let mut published_any = false;
+    let mut segment = 0;
+    for index in 0..table.len() {
+        if !runnable[index] {
+            continue;
+        }
+        let span = &table[index];
+        turn.check()?;
+        segment += 1;
+        progress.stage("level1", segment, Some(total_l1));
+        let batch = &view.rows[span.start..span.end];
+        let result = async {
+            let (node, deps) = summaries::l1(
+                turn,
+                cfg,
+                batch,
+                &view.available,
+                Some((&consumer, &table, index..index + 1)),
+            )
+            .await?;
+            if node.generation["accepted"] != true {
+                return Ok(None);
+            }
+            let attempt_ids: Vec<String> = node.generation["attemptIds"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(|v| v.as_str().map(str::to_owned))
+                .collect();
+            publish(turn, cfg, batch, node, &deps)
+                .await
+                .map(Some)
+                .inspect_err(|err| {
+                    checkpoint::publish_error(turn, &attempt_ids, &err.message);
+                })
+        }
+        .await;
+        match result {
+            Ok(Some(node)) => {
+                view.available.push(node.clone());
+                table[index].node = Some(node);
+                published_any = true;
+            }
+            Ok(None) => {}
+            Err(err) => eprintln!(
+                "[rust-worker] mid_turn_compaction stage=l1 sid={} lo={} error={}",
+                turn.sid,
+                seq(&batch[0]),
+                err
+            ),
+        }
+    }
+    let before_l2_ids: Vec<Option<i64>> = table
+        .iter()
+        .map(|s| s.node.as_ref().map(|n| n.id))
+        .collect();
+    roll_up(turn, cfg, &consumer, &mut table, &bands, &mut progress).await?;
+    let after_l2_ids: Vec<Option<i64>> = table
+        .iter()
+        .map(|s| s.node.as_ref().map(|n| n.id))
+        .collect();
+    if after_l2_ids != before_l2_ids {
+        published_any = true;
+    }
+    if !published_any {
+        return Ok(false);
+    }
+
+    // Surgically replace ONLY the compacted history prefix in `messages`, keeping
+    // the turn-start instruction, uncompressed tail, last tool exchange, notices,
+    // corrections, and pending media blocks intact.
+    let turn_start_end = view
+        .items
+        .partition_point(|item| item.seq <= projection.initial_max_seq);
+    let max_selected_summary_end = table
+        .iter()
+        .filter(|s| s.node.is_some() && s.selected(&bands))
+        .map(|s| s.end)
+        .max()
+        .unwrap_or(0)
+        .min(compactable_end);
+    let covered_tail_end = turn_start_end.max(max_selected_summary_end);
+    let mut prefix_spans = Vec::new();
+    for s in &table {
+        if s.start >= covered_tail_end {
+            break;
+        }
+        let mut clipped = s.clone();
+        if clipped.end > covered_tail_end {
+            if clipped.node.is_some() {
+                break;
+            }
+            clipped.end = covered_tail_end;
+        }
+        prefix_spans.push(clipped);
+    }
+    let mut new_prefix = render(turn, cfg, &view.rows, &prefix_spans, &bands)?;
+    new_prefix.check(turn)?;
+
+    // Collect tool_use IDs from ALL loop rows (seq > initial_max_seq) rendered into
+    // `new_prefix` (whether summarized OR rendered verbatim) so `tail` never emits
+    // duplicate tool_use.id / tool_result pairs.
+    let mut covered_loop_tool_ids: HashSet<String> = HashSet::new();
+    for s in &prefix_spans {
+        for row in &view.rows[s.start..s.end] {
+            if seq(row) <= projection.initial_max_seq {
+                continue;
+            }
+            for call in row["toolCalls"].as_array().into_iter().flatten() {
+                if let Some(id) = call["id"].as_str() {
+                    covered_loop_tool_ids.insert(id.to_owned());
+                }
+            }
+        }
+    }
+
+    let old_prefix_len = projection.initial_db_messages.min(messages.len());
+    let mut tail = messages.split_off(old_prefix_len);
+    // Restore any turn-start instructions / preserved notices that an earlier
+    // `compact_mid_turn` merged into the trailing `user` message of the DB prefix.
+    if let Some(split_at) = projection.initial_db_tail_blocks
+        && old_prefix_len > 0
+        && let Some(last_prefix) = messages.get_mut(old_prefix_len - 1)
+        && last_prefix["role"] == "user"
+        && let Some(arr) = last_prefix["content"].as_array_mut()
+        && arr.len() > split_at
+    {
+        let restored: Vec<Value> = arr.split_off(split_at);
+        tail.insert(0, json!({"role": "user", "content": restored}));
+    }
+    // Identify the last `[assistant(tool_use), user(tool_result)]` pair in tail so it is NEVER stripped.
+    let last_tool_asst_idx = tail.iter().rposition(|m| {
+        m["role"] == "assistant"
+            && m["content"]
+                .as_array()
+                .is_some_and(|a| a.iter().any(|b| b["type"] == "tool_use"))
+    });
+    let mut protected_tool_ids: HashSet<String> = HashSet::new();
+    if let Some(idx) = last_tool_asst_idx {
+        for block in tail[idx]["content"].as_array().into_iter().flatten() {
+            if block["type"] == "tool_use"
+                && let Some(id) = block["id"].as_str()
+            {
+                protected_tool_ids.insert(id.to_owned());
+            }
+        }
+    }
+    covered_loop_tool_ids.retain(|id| !protected_tool_ids.contains(id));
+
+    let mut rebuilt = std::mem::take(&mut new_prefix.messages);
+    let new_initial_db_messages = rebuilt.len();
+    let prefix_last_user_blocks = rebuilt.last().and_then(|m| {
+        if m["role"] == "user" {
+            Some(match &m["content"] {
+                Value::Array(arr) => arr.len(),
+                Value::String(s) if !s.is_empty() => 1,
+                _ => 0,
+            })
+        } else {
+            None
+        }
+    });
+    for (idx, msg) in tail.into_iter().enumerate() {
+        if Some(idx) != last_tool_asst_idx
+            && msg["role"] == "assistant"
+            && let Some(blocks) = msg["content"].as_array()
+        {
+            let tool_ids: Vec<&str> = blocks
+                .iter()
+                .filter(|b| b["type"] == "tool_use")
+                .filter_map(|b| b["id"].as_str())
+                .collect();
+            if !tool_ids.is_empty()
+                && tool_ids.iter().all(|id| covered_loop_tool_ids.contains(*id))
+            {
+                continue;
+            }
+        }
+        if msg["role"] == "user"
+            && let Some(blocks) = msg["content"].as_array()
+            && blocks.iter().any(|b| {
+                b["type"] == "tool_result"
+                    && b["tool_use_id"]
+                        .as_str()
+                        .is_some_and(|id| covered_loop_tool_ids.contains(id))
+            })
+        {
+            let kept: Vec<Value> = blocks
+                .iter()
+                .filter(|b| {
+                    !(b["type"] == "tool_result"
+                        && b["tool_use_id"]
+                            .as_str()
+                            .is_some_and(|id| covered_loop_tool_ids.contains(id)))
+                })
+                .cloned()
+                .collect();
+            if !kept.is_empty() {
+                push_merging_user(&mut rebuilt, json!({"role":"user","content":kept}));
+            }
+            continue;
+        }
+        push_merging_user(&mut rebuilt, msg);
+    }
+
+    projection.initial_db_tail_blocks = prefix_last_user_blocks.filter(|&orig| {
+        new_initial_db_messages > 0
+            && rebuilt
+                .get(new_initial_db_messages - 1)
+                .and_then(|m| m["content"].as_array())
+                .is_some_and(|arr| arr.len() > orig)
+    });
+    *messages = rebuilt;
+    projection.markers = new_prefix.markers;
+    projection.retention = new_prefix.retention;
+    projection.retained_ids = new_prefix.retained_ids;
+    projection.initial_db_messages = new_initial_db_messages;
+    projection.initial_max_seq = view
+        .rows
+        .get(covered_tail_end.saturating_sub(1))
+        .map(seq)
+        .unwrap_or(projection.initial_max_seq);
+    Ok(true)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -2619,4 +3081,82 @@ fn old_reservation_only_separates_complete_exchanges(){
     rows[1]["toolCalls"]=json!([{"id":"tool"}]);
     separate_claims(&mut mixed,&rows,&HashMap::from([(json!("one").to_string(),"old".into())])).unwrap();
     assert_eq!(mixed["segments"][1]["start"],2);
+}
+
+#[test]
+fn overflow_detector_matches_http_400_413_and_422_only() {
+    assert!(overflow("HTTP 400: maximum context length exceeded"));
+    assert!(overflow("HTTP 413: request_too_large"));
+    assert!(overflow("HTTP 422: context_length_exceeded"));
+    assert!(!overflow("HTTP 500: context_length_exceeded"));
+    assert!(!overflow("timeout waiting for upstream"));
+}
+
+#[tokio::test]
+async fn legacy_overflow_reservation_releases_once_and_second_overflow_stays_locked() {
+    let fixture = crate::native::chat::tests::SingleDisplay::new().await;
+    let turn = &fixture.turn;
+    let conn = db(&turn.core).unwrap();
+    let sid = &turn.sid;
+    let src = json!("msg-legacy-1").to_string();
+
+    // Seed 1 legacy stuck overflow claim (retryOf IS NULL, no compaction_parts, HTTP 400).
+    conn.execute(
+        "INSERT INTO gateway_attempts(attempt_id,ordinal,session_id,member_id,run_id,status,record)
+         VALUES('att-ovf-1',1,?1,NULL,'run-1','overflow',?2)",
+        params![sid, json!({"retryOf": Value::Null}).to_string()],
+    )
+    .unwrap();
+    conn.execute(
+        "INSERT INTO summary_inputs(session_id,member,purpose,source,fingerprint,attempt,manifest,incomplete)
+         VALUES(?1,'','l1',?2,'fp-1','att-ovf-1','mf-1',0)",
+        params![sid, &src],
+    )
+    .unwrap();
+    history::Origin::turn(turn, "att-ovf-1")
+        .put(&conn, "http.status", None, b"400")
+        .unwrap();
+
+    // Seed a timeout attempt (no http.status) — must NEVER be released.
+    let src_timeout = json!("msg-timeout-1").to_string();
+    conn.execute(
+        "INSERT INTO gateway_attempts(attempt_id,ordinal,session_id,member_id,run_id,status,record)
+         VALUES('att-to-1',2,?1,NULL,'run-2','overflow',?2)",
+        params![sid, json!({"retryOf": Value::Null}).to_string()],
+    )
+    .unwrap();
+    conn.execute(
+        "INSERT INTO summary_inputs(session_id,member,purpose,source,fingerprint,attempt,manifest,incomplete)
+         VALUES(?1,'','l1',?2,'fp-to','att-to-1','mf-to',0)",
+        params![sid, &src_timeout],
+    )
+    .unwrap();
+
+    // Seed a second-failure indivisible source (2 overflow attempts) — must stay locked!
+    let src_double = json!("msg-double-1").to_string();
+    for (idx, aid) in [(3, "att-dbl-1"), (4, "att-dbl-2")] {
+        conn.execute(
+            "INSERT INTO gateway_attempts(attempt_id,ordinal,session_id,member_id,run_id,status,record)
+             VALUES(?1,?2,?3,NULL,'run-dbl','overflow',?4)",
+            params![aid, idx, sid, json!({"retryOf": Value::Null}).to_string()],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO summary_inputs(session_id,member,purpose,source,fingerprint,attempt,manifest,incomplete)
+             VALUES(?1,'','l1',?2,?3,?4,'mf-dbl',?5)",
+            params![sid, &src_double, format!("fp-{aid}"), aid, if idx == 3 { 1 } else { 0 }],
+        )
+        .unwrap();
+        history::Origin::turn(turn, aid)
+            .put(&conn, "http.status", None, b"422")
+            .unwrap();
+    }
+    drop(conn);
+
+    let used = reservations(turn, "l1").unwrap();
+    assert!(!used.contains_key(&src), "legacy single HTTP 400 overflow should be released once");
+    assert!(used.contains_key(&src_timeout), "timeout overflow without http.status must stay locked");
+    assert!(used.contains_key(&src_double), "second overflow on same source must stay locked");
+    turn.finish();
+    forget(&turn.sid);
 }
