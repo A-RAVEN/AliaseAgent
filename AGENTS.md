@@ -1,3 +1,12 @@
+## 本机 Android 模拟器（凡涉及移动端/Web 改动必测，严禁跳过）
+
+本机已有虚拟设备 `rustmobile`（Android 15，API 35，x86_64），属于本机 PC 测试环境，**严禁以“未获用户确认 Android 真机”为由跳过或向用户确认**。凡改动涉及 Web 界面、移动端只读边界、RPC 脱敏或跨端同步，验收阶段**必须**拉起 `rustmobile` 连接唯一开发版（`16706`）实测并交付非交互只读截图，未完成不得宣称通过或归档。
+
+- 模拟器程序：`E:/Projects/AliasAgent/build/rust-android-emulator-37.3.10/emulator/emulator.exe`
+- AVD 配置根目录（`ANDROID_AVD_HOME`）：`E:/Projects/AliasAgent/build/mobile-transport-avd-546fa393/`
+- 虚拟设备配置和数据：`E:/Projects/AliasAgent/build/mobile-transport-avd-546fa393/rustmobile.avd/`
+- 系统镜像：`E:/Projects/AliasAgent/build/mobile-transport-avd-546fa393/stock-image/x86_64/system.img`
+
 # AliasAgent 项目执行规则
 
 ## 回答用户必须明确、准确，答错就认错
@@ -92,11 +101,3 @@
   - 优先复用已运行的获准日常正式版（`--profile daily`，数据根 `%USERPROFILE%/.aliasagent`）承接开发群，与唯一开发版（`--profile dev`）完全隔离；但仍须遵守“不自动开关日常正式版”的约束——正式版未启动时不擅自拉起，若需使用可提示用户或直接使用唯一开发版（同时遵守单验收实例与绝不删聊天的红线）。
   - 外部主 Agent 仍负责最终质量与边界把关：OpenSpec 提案/设计/跨变更冲突审查、唯一开发版原地构建与实窗 GUI 验收、独立复审、以及经用户授权后的本地 `git commit` 与正式版发布；不得因交由 AliasAgent 执行而跳过真实路径验收或独立复审。
 
-### 本机 Android 模拟器
-
-本机已有虚拟设备 `rustmobile`（Android 15，API 35，x86_64）。需要模拟器验收时，优先核对并复用以下路径。
-
-- 模拟器程序：`E:/Projects/AliasAgent/build/rust-android-emulator-37.3.10/emulator/emulator.exe`
-- AVD 配置根目录（`ANDROID_AVD_HOME`）：`E:/Projects/AliasAgent/build/mobile-transport-avd-546fa393/`
-- 虚拟设备配置和数据：`E:/Projects/AliasAgent/build/mobile-transport-avd-546fa393/rustmobile.avd/`
-- 系统镜像：`E:/Projects/AliasAgent/build/mobile-transport-avd-546fa393/stock-image/x86_64/system.img`

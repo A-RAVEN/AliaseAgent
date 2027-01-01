@@ -40,7 +40,11 @@
   - 活跃分支态：`build/history-review/g1a-active-badge.png`（头部清晰显示 `隔离分支 · aliasagent/g1a-accept-calc`，侧栏 `切换` 按钮禁用，聊天栏无多余 Git 按钮）。
   - 已回收只读态：`build/history-review/g1a-reclaimed-badge.png`（通过 `group.settings.changed` 实时切换为琥珀色 `工作区已回收（只读历史）`，原群消息与 diff 完整保留，侧栏 `切换` 恢复可用）。
 - **清理与端口释放**：关闭本轮开发版进程 `56088` 后核实 `PORT_16706=0`、`PORT_16705=1`，测试群原件保留在 `%USERPROFILE%\.aliasagent-dev`。
-- **范围限制说明**：本次未获用户确认 Android 真机条件，移动端覆盖限于 4.1（`rpc.rs` 移动端路径剥离与写拒绝集成测试）与 4.2（Web 组件只读边界 Vitest），不宣称 Android 真机已验。
+- **Android 模拟器补测记录（2027-01-01）**：原记录曾误以「未获用户确认 Android 真机」跳过本机 `rustmobile`（Android 15）模拟器实测，已在 [android-full-test-2027-01-01.md](../../../../Docs/Regression/android-full-test-2027-01-01.md) 完成 `rustmobile` 模拟器实测补录与留证：
+  - 本机 `rustmobile` 安装最新 `app-debug.apk`（`1.7.0`, `versionCode=2`）经真实 cpolar HTTPS 隧道（`https://cardinal1995.cpolar.cn`）配对唯一开发版 `16706`（新增配对设备 `L_LeLdcHnwBzly4E`，既有 3 台设备未触碰），冷启动自动重连进入主界面（`mobilePingCount` 0 → 32，全程 `desktop.alert == 0`）；
+  - 实屏截图 [android-full-01-coldstart-list.png](../../../../build/history-review/android-full-01-coldstart-list.png) 与 [android-full-03-live-sync.png](../../../../build/history-review/android-full-03-live-sync.png) 核实 G1a 真实群 `G1a实窗验收-Worktree隔离` 在 Android 会话列表正常展示且与桌面端 [desktop-dev-full-sync-compare.png](../../../../build/history-review/desktop-dev-full-sync-compare.png) 一致；
+  - 同步实跑 Android 原生 Gradle 单测（`ImageSelectionTest` 4/4 + `PairingAddressTest` 6/6）、Rust Core 移动端门禁/脱敏测试（`mobile` 29/29 + `cross_access` 7/7 + `workspace_isolation` 4/4）与 Web 移动端/隔离组件去重单测（12 个 `web/src/` 入口 / 146 用例全绿）；工作区设置弹窗隐藏回收按钮（`GroupEditors.tsx`）与 RPC 拒绝写操作由上述组件与协议单测覆盖（本轮未在模拟器交互打开设置弹窗）。
+  - 边界说明：物理摄像头扫码与权限弹窗（`N01`/`N02`）受限于无实体镜头及禁止 `adb input` 点击自动化，改用仓库内置 `AcceptanceInstrumentation` 完成真实 HTTPS 隧道配对。
 
 ## 独立后审记录
 - **独立后审子 Agent**：`57531c66-ea1a-447a-b568-acc720bc0c10`（未参与实施，只读核查）。

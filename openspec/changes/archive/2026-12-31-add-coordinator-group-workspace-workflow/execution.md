@@ -45,7 +45,11 @@
   - `build/history-review/g1b-coordinator-settings.png`（群设置对话框清晰展示「隔离开发子群（统筹群模式）」开关已勾选）。
   - `build/history-review/g1b-coordinator-done.png`（左侧栏展示统筹群及两个子群层级，主时间线完整展示审查员 `branchDiffStat` 核查与统筹群主合并/回收交付表格）。
 - **清理与端口释放**：关闭本轮开发版进程 `53824` 后核实 `PORT_16706=0`、`PORT_16705=1`，全部统筹群与子群原件保留在 `%USERPROFILE%\.aliasagent-dev`。
-- **范围限制说明**：本次未获用户确认 Android 真机条件，移动端覆盖限于 4.1（`rpc.rs` 移动端只读守卫）与 4.2（Web 组件移动端只读禁用测试），不宣称 Android 真机已验。
+- **Android 模拟器补测记录（2027-01-01）**：原记录曾误以「未获用户确认 Android 真机」跳过本机 `rustmobile`（Android 15）模拟器实测，已在 [android-full-test-2027-01-01.md](../../../../Docs/Regression/android-full-test-2027-01-01.md) 完成 `rustmobile` 模拟器实测补录与留证：
+  - 本机 `rustmobile` 安装最新 `app-debug.apk`（`1.7.0`, `versionCode=2`）经真实 cpolar HTTPS 隧道（`https://cardinal1995.cpolar.cn`）配对唯一开发版 `16706`（`mobilePingCount` 0 → 32，全程 `desktop.alert == 0`）；
+  - 横屏分栏实屏截图 [android-full-04-landscape.png](../../../../build/history-review/android-full-04-landscape.png) 与后台切回竖屏实屏截图 [android-full-05-resumed-portrait.png](../../../../build/history-review/android-full-05-resumed-portrait.png) 实测 `G1b实窗验收-多职能统筹群` 及其子群树（`子群B-text`、`子群A-math`）、子群链接与主聊天栏完整渲染；对比桌面端 [desktop-dev-full-sync-compare.png](../../../../build/history-review/desktop-dev-full-sync-compare.png)（显示 `6 笔委托`），Android 端实际显示 `群协作 · 1 位外部参与者 · 2 笔委托 · 仅电脑可管理`，直接证实移动端关联链接过滤与只读管理提示生效；
+  - 同步实跑 Android 原生 Gradle 单测（10/10）、Rust Core 移动端守卫与统筹群单测（`mobile` 29/29 + `cross_access` 7/7 + `workspace_isolation` 4/4，含 `group.update(workspaceIsolationEnabled)`、`group.workspace.merge`、`group.member.update` 篡改/清除 `writablePaths` 拦截与保 `writablePaths` 改 `peerNotes` 放行）及 Web 移动端/统筹群组件去重单测（12 个 `web/src/` 入口 / 146 用例全绿）；群设置统筹群开关禁用与成员设置 `writablePaths` 只读回填由上述组件与协议单测覆盖（本轮未在模拟器交互打开设置弹窗）。
+  - 边界说明：物理摄像头扫码与权限弹窗（`N01`/`N02`）受限于无实体镜头及禁止 `adb input` 点击自动化，改用仓库内置 `AcceptanceInstrumentation` 完成真实 HTTPS 隧道配对。
 
 ## 独立后审记录
 - **独立后审子 Agent**：`6141d1a5-c0ef-4c5f-89a3-9e51e0cb0f36`（未参与实施，只读核查）。
