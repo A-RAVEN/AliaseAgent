@@ -371,3 +371,148 @@ describe('隔离子群只读 Worktree 标记', () => {
     expect(screen.getByTestId('session-list').innerHTML).not.toContain('repo-worktrees');
   });
 });
+
+describe('活跃父群下按 parentGroupId 折叠已归档子群', () => {
+  const group = (id: string, extra: Partial<Session> = {}): Session => ({
+    ...session,
+    id,
+    title: id,
+    kind: 'group',
+    ...extra,
+  });
+  const archivedChild = (id: string, parentGroupId: string, extra: Partial<Session> = {}): Session => ({
+    ...group(id, { parentGroupId }),
+    archivedAt: 100,
+    archivedByKind: 'caller',
+    ...extra,
+  });
+  type Props = Parameters<typeof SessionList>[0];
+  const baseSessions = () => [group('统筹群'), group('活跃子群', { parentGroupId: '统筹群' })];
+  const baseArchived = () => [
+    archivedChild('旧子群A', '统筹群'),
+    archivedChild('旧子群B', '统筹群'),
+    group('独立旧群'),
+  ];
+  const renderList = (props: Partial<Props> = {}) => {
+    const onSelect = vi.fn();
+    const onLoadArchived = vi.fn();
+    const onRestoreArchived = vi.fn();
+    const view = render(
+      <SessionList
+        sessions={baseSessions()}
+        currentSessionId="统筹群"
+        onSelect={onSelect}
+        onCreate={vi.fn()}
+        onRename={vi.fn()}
+        onDelete={vi.fn()}
+        archivedCount={3}
+        archivedSessions={baseArchived()}
+        onLoadArchived={onLoadArchived}
+        onRestoreArchived={onRestoreArchived}
+        {...props}
+      />,
+    );
+    return { ...view, onSelect, onLoadArchived, onRestoreArchived };
+  };
+  const listed = () => Array.from(document.querySelectorAll<HTMLElement>(
+    '[data-testid="session-row"],[data-testid="archived-children-toggle"],[data-testid="archived-child-row"]',
+  )).map((el) => el.dataset.sessionId ?? `toggle:${el.dataset.parentId}`);
+
+  it('默认折叠挂在父群子列表末尾，展开后可只读回看与恢复，独立归档群留在底部区', () => {
+    const { onSelect, onRestoreArchived } = renderList();
+    expect(listed()).toEqual(['统筹群', '活跃子群', 'toggle:统筹群']);
+    expect(screen.queryByTestId('archived-child-row')).toBeNull();
+    const toggle = screen.getByTestId('archived-children-toggle');
+    expect(toggle.textContent).toContain('已归档子群 (2)');
+    expect(toggle.getAttribute('aria-expanded')).toBe('false');
+    // 底部区只列其余独立归档群，不重复列出已挂到活跃父群下的子群。
+    expect(screen.getByTestId('archived-toggle').textContent).toContain('已归档（1）');
+    expect(screen.queryByTestId('archived-row')).toBeNull();
+    fireEvent.click(screen.getByTestId('archived-toggle'));
+    expect(screen.getAllByTestId('archived-row').map((row) => row.dataset.sessionId)).toEqual(['独立旧群']);
+
+    fireEvent.click(toggle);
+    expect(toggle.getAttribute('aria-expanded')).toBe('true');
+    expect(listed()).toEqual(['统筹群', '活跃子群', 'toggle:统筹群', '旧子群A', '旧子群B']);
+    const rows = screen.getAllByTestId('archived-child-row');
+    expect(rows.map((row) => row.dataset.sessionId)).toEqual(['旧子群A', '旧子群B']);
+    expect(rows.every((row) =>
+      row.querySelector('[data-testid="archived-badge"]')?.textContent === '已归档')).toBe(true);
+    expect(screen.getAllByTestId('archived-restore')).toHaveLength(3);
+
+    fireEvent.click(rows[0]);
+    expect(onSelect).toHaveBeenCalledExactlyOnceWith('旧子群A');
+    expect(onRestoreArchived).not.toHaveBeenCalled();
+    const restoreB = rows[1].parentElement?.querySelector<HTMLButtonElement>('[data-testid="archived-restore"]');
+    fireEvent.click(restoreB!);
+    expect(onRestoreArchived).toHaveBeenCalledExactlyOnceWith('旧子群B');
+
+    // 折叠父群时归档折叠行随子列表一起隐藏，再展开恢复原展开态。
+    fireEvent.click(screen.getByRole('button', { name: '折叠 统筹群' }));
+    expect(listed()).toEqual(['统筹群']);
+    fireEvent.click(screen.getByRole('button', { name: '展开 统筹群' }));
+    expect(listed()).toContain('旧子群B');
+  });
+
+  it('默认折叠不污染活跃未读状态；导航到已归档子群时自动展开父群与折叠行', () => {
+    const archivedA = archivedChild('旧子群A', '统筹群', { latestPublicSeq: 99 });
+    const readState = {
+      baselineInitialized: true,
+      readSeq: { 统筹群: 0, 活跃子群: 0 },
+      dismissedAttention: {},
+    };
+    const pane = (currentSessionId: string) => (
+      <SessionList
+        sessions={[
+          group('统筹群', { latestPublicSeq: 0 }),
+          group('活跃子群', { parentGroupId: '统筹群', latestPublicSeq: 0 }),
+        ]}
+        currentSessionId={currentSessionId}
+        onSelect={vi.fn()}
+        onCreate={vi.fn()}
+        onRename={vi.fn()}
+        onDelete={vi.fn()}
+        readState={readState}
+        archivedCount={1}
+        archivedSessions={[archivedA]}
+      />
+    );
+    const { rerender } = render(pane('活跃子群'));
+    expect(listed()).toEqual(['统筹群', '活跃子群', 'toggle:统筹群']);
+    expect(screen.queryByTestId('archived-child-row')).toBeNull();
+    // 已归档子群的未读序号不参与活跃状态聚合。
+    expect(screen.getByTestId('session-list').querySelectorAll('[data-testid="session-status-indicator"]')).toHaveLength(0);
+    // 只有子群归档时底部独立归档区不占位。
+    expect(screen.queryByTestId('archived-section')).toBeNull();
+
+    fireEvent.click(screen.getByRole('button', { name: '折叠 统筹群' }));
+    expect(screen.queryByTestId('archived-children-toggle')).toBeNull();
+    rerender(pane('旧子群A'));
+    expect(screen.getByTestId('archived-child-row').dataset.sessionId).toBe('旧子群A');
+    expect(screen.getByTestId('archived-child-row').getAttribute('aria-current')).toBe('true');
+    expect(screen.getByTestId('archived-children-toggle').getAttribute('aria-expanded')).toBe('true');
+  });
+
+  it('未提供 onRestoreArchived（配对移动端）时不渲染任何恢复按钮，只读行仍可点选', () => {
+    const onSelect = vi.fn();
+    render(
+      <SessionList
+        sessions={baseSessions()}
+        currentSessionId="统筹群"
+        onSelect={onSelect}
+        onCreate={vi.fn()}
+        onRename={vi.fn()}
+        onDelete={vi.fn()}
+        archivedCount={2}
+        archivedSessions={[archivedChild('旧子群A', '统筹群'), group('独立旧群')]}
+      />,
+    );
+    fireEvent.click(screen.getByTestId('archived-children-toggle'));
+    fireEvent.click(screen.getByTestId('archived-toggle'));
+    expect(screen.getByTestId('archived-child-row').dataset.sessionId).toBe('旧子群A');
+    expect(screen.getByTestId('archived-row').dataset.sessionId).toBe('独立旧群');
+    expect(screen.queryAllByTestId('archived-restore')).toHaveLength(0);
+    fireEvent.click(screen.getByTestId('archived-child-row'));
+    expect(onSelect).toHaveBeenCalledExactlyOnceWith('旧子群A');
+  });
+});

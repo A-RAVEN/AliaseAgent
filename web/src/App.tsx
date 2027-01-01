@@ -85,6 +85,7 @@ import {
   type ConfigGetResult,
   type ConnectionStatus,
   type Profile,
+  type RolePreset,
   type Session,
   type GroupChainResult,
   type GroupListResult,
@@ -258,6 +259,7 @@ export default function App() {
   const [archivedSessions, setArchivedSessions] = useState<Session[]>([]);
   const archivedSessionsRef = useRef<Session[]>([]);
   archivedSessionsRef.current = archivedSessions;
+  const archivedCountRef = useRef(0);
   const [archivedLoading, setArchivedLoading] = useState(false);
   const [sessionReadState, setSessionReadState] = useState<SessionReadState>(emptySessionReadState);
   const sessionReadScopeRef = useRef<string | null>(null);
@@ -315,6 +317,8 @@ export default function App() {
   const [browserScreenshotIntervalMs, setBrowserScreenshotIntervalMs] =
     useState<number | null>(null);
   const [templateSummaries, setTemplateSummaries] = useState<TemplateSummary[]>([]);
+  // `template.list` 只读角色预设（含统筹群 `coordinator-*`）：透传给建群表单。
+  const [rolePresets, setRolePresets] = useState<RolePreset[]>([]);
   const [panel, setPanel] = useState<'providers' | 'templates' | 'configure-create' | 'mobile-access' | 'feedback' | null>(
     location.pathname === '/mobile-access' ? 'mobile-access' : null,
   );
@@ -658,10 +662,12 @@ export default function App() {
       setTemplates(result.templates.map((template) => template.name));
       // 模板摘要留着建"模板 → 上传头像路径"映射（design D2：头像数据来源不改 RPC）。
       setTemplateSummaries(result.templates);
+      setRolePresets(result.rolePresets ?? []);
     } catch (templateError: unknown) {
       if (!isCurrent() || preserveOnError) return;
       setTemplates([]);
       setTemplateSummaries([]);
+      setRolePresets([]);
       setNotice(`模板列表不可用：${errorText(templateError)}`);
     }
   }, [client]);
@@ -1088,8 +1094,10 @@ export default function App() {
     try {
       const result = await client.request<SessionListResult>('session.list', { archivedOnly: true });
       if (scope && verifiedStorage.current !== scope) return archivedSessionsRef.current;
+      const count = result.archivedCount ?? result.sessions.length;
+      archivedCountRef.current = count;
       setArchivedSessions(result.sessions);
-      setArchivedCount(result.archivedCount ?? result.sessions.length);
+      setArchivedCount(count);
       return result.sessions;
     } catch {
       return archivedSessionsRef.current;
@@ -1101,7 +1109,12 @@ export default function App() {
   const loadSessions = useCallback(async () => {
     const result = await client.request<SessionListResult>('session.list');
     setSessions(result.sessions);
-    setArchivedCount(result.archivedCount ?? 0);
+    const nextArchivedCount = result.archivedCount ?? 0;
+    archivedCountRef.current = nextArchivedCount;
+    setArchivedCount(nextArchivedCount);
+    // 桌面端 archivedCount > 0 就拉一次轻量归档列表：活跃父群下的已归档子群折叠行据此归组。
+    // 配对移动端核心禁止归档查询，绝不发请求（loadArchived 自身也会拦）。
+    if (!remoteMobile && nextArchivedCount > 0) void loadArchived();
     updateSessionReadState((previous) => ensureReadBaseline(previous, result.sessions));
     const pendingGroupId = pendingOpenGroupRef.current;
     if (pendingGroupId !== null) {
@@ -1226,12 +1239,14 @@ export default function App() {
     const result = await client.request<SessionListResult>('session.list');
     const nextArchivedCount = result.archivedCount ?? 0;
     let nextArchived: Session[] | null = null;
+    const currentMissing = currentSessionIdRef.current !== null &&
+      !result.sessions.some((item) => item.id === currentSessionIdRef.current);
     if (
       !remoteMobile &&
       nextArchivedCount > 0 &&
-      (archivedSessionsRef.current.length > 0 ||
-        (currentSessionIdRef.current !== null &&
-          !result.sessions.some((item) => item.id === currentSessionIdRef.current)))
+      (archivedSessionsRef.current.length === 0 ||
+        archivedCountRef.current !== nextArchivedCount ||
+        currentMissing)
     ) {
       try {
         const archived = await client.request<SessionListResult>('session.list', { archivedOnly: true });
@@ -1241,6 +1256,7 @@ export default function App() {
       }
     }
     if (scope && verifiedStorage.current === scope && (isCurrent?.() ?? true)) {
+      archivedCountRef.current = nextArchivedCount;
       setArchivedCount(nextArchivedCount);
       if (nextArchivedCount === 0) {
         archivedSessionsRef.current = [];
@@ -1276,6 +1292,7 @@ export default function App() {
     }
     if (event.type === 'session.list.changed') {
       if (data.participantsChanged === true) void loadExternalCallers();
+      if ((data.archived === true || data.restored === true) && !remoteMobile) void loadArchived();
       const scope = verifiedStorage.current;
       void reloadSessions().then((rows) => {
         if (scope !== verifiedStorage.current) return;
@@ -1589,7 +1606,7 @@ export default function App() {
         // 未消费的事件（元数据等）忽略；事件本身仍在通道里可见。
         break;
     }
-  }, [reloadSessions, activateSession, loadGroup, loadExternalCallers, refreshChatConfiguration, updateSessionReadState]);
+  }, [reloadSessions, activateSession, loadGroup, loadExternalCallers, refreshChatConfiguration, updateSessionReadState, loadArchived]);
 
   /**
    * 重连成功后补状态（design D12）：重拉会话列表 + 尾锚页，并按 id 合并进现有消息
@@ -1607,7 +1624,12 @@ export default function App() {
       const sessionsResult = await client.request<SessionListResult>('session.list');
       if (!isCurrent()) return;
       setSessions(sessionsResult.sessions);
-      setArchivedCount(sessionsResult.archivedCount ?? 0);
+      const nextArchivedCount = sessionsResult.archivedCount ?? 0;
+      archivedCountRef.current = nextArchivedCount;
+      setArchivedCount(nextArchivedCount);
+      if (!remoteMobile && nextArchivedCount > 0 && archivedSessionsRef.current.length === 0) {
+        void loadArchived();
+      }
       if (!sessionId || !isCurrent()) return;
       // 组会话：重拉组数据恢复 `busy` / `runningMemberId`（本地 `sending` 与
       // `streamingMembers` 在断线时都丢了，取消按钮靠核心的只读状态恢复可用）。
@@ -2484,6 +2506,9 @@ export default function App() {
       overlay={
         panel === 'mobile-access' ? <MobileAccess onClose={closePanel} remote={remoteMobile} /> : panel === 'feedback' ? <FeedbackPanel client={client} onClose={closePanel} /> : panel === 'configure-create' ? (
           <ConfiguredCreation key={storage.scope} client={client} templates={templateSummaries}
+            rolePresets={rolePresets}
+            remote={remoteMobile}
+            listWorkspaceDirs={listWorkspaceDirs}
             editorRequest={editorRequest}
             scope={storage.scope} onTemplatesChanged={() => void loadTemplates(true)}
             onClose={closePanel}
@@ -2571,7 +2596,7 @@ export default function App() {
             backgroundJobs={groupBackgroundJobs}
             error={error}
             onReload={() => loadGroup(groupSummary.id, { preserveLoadedContent: true })}
-            onRestore={() => void handleRestoreGroup(groupSummary.id)}
+            onRestore={remoteMobile ? undefined : () => void handleRestoreGroup(groupSummary.id)}
             onReadMember={async (memberId) => {
               const groupId = groupSummary.id;
               const scope = lane.current;

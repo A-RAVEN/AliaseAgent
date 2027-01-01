@@ -13,7 +13,7 @@ import { useLayoutEffect, useMemo, useRef, useState } from 'react';
 
 import { sessionKindBadge, sessionKindLabel } from '../layout/model';
 import type { CallerSummary, Session } from '../protocol';
-import { ancestors, sessionTree, visibleRows } from './sessionTree';
+import { ancestors, sessionTree } from './sessionTree';
 import {
   aggregateSessionVisualStates,
   emptySessionReadState,
@@ -23,6 +23,52 @@ import {
 
 /** 行高：text-sm(20) + py-2(8×2) = 36。 */
 const ROW_HEIGHT = typeof window !== 'undefined' && window.matchMedia?.('(pointer: coarse)')?.matches ? 48 : 36;
+
+type SessionBranch = ReturnType<typeof sessionTree>['roots'][number];
+type ListRow =
+  | { kind: 'session'; key: string; node: SessionBranch; depth: number; last: boolean }
+  | { kind: 'archived-toggle'; key: string; parentId: string; children: Session[]; depth: number }
+  | { kind: 'archived-child'; key: string; parentId: string; session: Session; depth: number };
+
+/**
+ * 扁平虚拟行：在 `sessionTree` 的行序之上，为已展开的活跃父群在其子列表末尾追加
+ * 「已归档子群 (N)」折叠触发行（默认折叠）；展开后紧随插入只读已归档子群行。
+ * 归档行不进入 `sessionTree` / `visualStates`，因此不污染活跃列表与未读红点。
+ */
+function listRows(
+  roots: SessionBranch[],
+  collapsed: ReadonlySet<string>,
+  archivedByParent: ReadonlyMap<string, Session[]>,
+  expandedArchived: ReadonlySet<string>,
+): ListRow[] {
+  const rows: ListRow[] = [];
+  const visit = (branch: SessionBranch, depth: number, last: boolean) => {
+    rows.push({ kind: 'session', key: branch.session.id, node: branch, depth, last });
+    if (collapsed.has(branch.session.id)) return;
+    branch.children.forEach((child, index) =>
+      visit(child, depth + 1, index === branch.children.length - 1));
+    const archived = archivedByParent.get(branch.session.id);
+    if (!archived?.length) return;
+    const expanded = expandedArchived.has(branch.session.id);
+    rows.push({
+      kind: 'archived-toggle',
+      key: `archived-toggle:${branch.session.id}`,
+      parentId: branch.session.id,
+      children: archived,
+      depth: depth + 1,
+    });
+    if (!expanded) return;
+    archived.forEach((session) => rows.push({
+      kind: 'archived-child',
+      key: `archived:${session.id}`,
+      parentId: branch.session.id,
+      session,
+      depth: depth + 2,
+    }));
+  };
+  roots.forEach((root, index) => visit(root, 0, index === roots.length - 1));
+  return rows;
+}
 
 export interface SessionListProps {
   sessions: Session[];
@@ -86,8 +132,40 @@ export function SessionList({
   const [draftTitle, setDraftTitle] = useState('');
 
   const [collapsed, setCollapsed] = useState<Set<string>>(() => new Set());
+  const [expandedArchived, setExpandedArchived] = useState<Set<string>>(() => new Set());
   const tree = useMemo(() => sessionTree(sessions), [sessions]);
-  const rows = useMemo(() => visibleRows(tree.roots, collapsed), [tree, collapsed]);
+  const activeGroupIds = useMemo(
+    () => new Set(sessions.filter((item) => item.kind === 'group').map((item) => item.id)),
+    [sessions],
+  );
+  // 已归档子群按 `parentGroupId` 归到活跃父群；父群不在活跃列表的归档群留在底部折叠区。
+  const archivedByParent = useMemo(() => {
+    const grouped = new Map<string, Session[]>();
+    for (const item of archivedSessions) {
+      const parentId = item.parentGroupId ?? null;
+      if (!parentId || !activeGroupIds.has(parentId)) continue;
+      const existing = grouped.get(parentId);
+      if (existing) existing.push(item);
+      else grouped.set(parentId, [item]);
+    }
+    return grouped;
+  }, [archivedSessions, activeGroupIds]);
+  const independentArchived = useMemo(
+    () => archivedSessions.filter((item) => {
+      const parentId = item.parentGroupId ?? null;
+      return !parentId || !activeGroupIds.has(parentId);
+    }),
+    [archivedSessions, activeGroupIds],
+  );
+  // 归档列表未加载前（archivedSessions 为空）保留归档总数占位，与既有底部折叠区一致。
+  const archivedLoaded = archivedSessions.length > 0;
+  const bottomArchived = archivedLoaded ? independentArchived : archivedSessions;
+  const bottomArchivedCount = archivedLoaded ? independentArchived.length : archivedCount;
+  const showArchived = bottomArchivedCount > 0;
+  const rows = useMemo(
+    () => listRows(tree.roots, collapsed, archivedByParent, expandedArchived),
+    [tree, collapsed, archivedByParent, expandedArchived],
+  );
   const effectiveReadState = readState ?? emptySessionReadState();
   const visualStates = useMemo(
     () =>
@@ -102,16 +180,20 @@ export function SessionList({
   );
   const selectedParents = useMemo(() => ancestors(tree, currentSessionId), [tree, currentSessionId]);
   const lastPath = useRef<string | null>(null);
+  const lastArchivedChild = useRef<string | null>(null);
   const virtualizer = useVirtualizer({
     count: rows.length,
-    getItemKey: index => rows[index].node.session.id,
+    getItemKey: index => rows[index].key,
     getScrollElement: () => scrollRef.current,
     estimateSize: () => ROW_HEIGHT,
     overscan: 6,
   });
   const visible = virtualizer.getVirtualItems();
   useLayoutEffect(() => {
-    if (menu && !visible.some(item => rows[item.index]?.node.session.id === menu)) setMenu(null);
+    if (menu && !visible.some(item => {
+      const row = rows[item.index];
+      return row?.kind === 'session' && row.node.session.id === menu;
+    })) setMenu(null);
   },[visible,rows,menu]);
 
   // A navigation or reparent reveals the selection. A refresh must not undo
@@ -128,7 +210,7 @@ export function SessionList({
       return;
     }
     lastPath.current = path;
-    const index = rows.findIndex(row => row.node.session.id === currentSessionId);
+    const index = rows.findIndex(row => row.kind === 'session' && row.node.session.id === currentSessionId);
     if (index >= 0 && scrollRef.current?.clientHeight) virtualizer.scrollToIndex(index, { align: 'auto' });
   }, [collapsed, currentSessionId, rows, selectedParents, tree, virtualizer]);
 
@@ -141,14 +223,51 @@ export function SessionList({
     });
   }
 
-  // 选中的群已在归档区（包括 `workspace.show` 跳转过来）时自动展开并高亮该项。
-  const currentArchived = currentSessionId !== null && archivedSessions.some((item) => item.id === currentSessionId);
-  const showArchived = archivedCount > 0;
+  function toggleArchivedParent(id: string) {
+    setExpandedArchived(previous => {
+      const next = new Set(previous);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  }
+
+  // 选中的群已在底部归档区（包括 `workspace.show` 跳转过来）时自动展开并高亮该项。
+  const currentArchived = currentSessionId !== null && independentArchived.some((item) => item.id === currentSessionId);
+  // 选中的是挂在活跃父群下的已归档子群：展开父群与该父群的「已归档子群」折叠行。
+  const currentArchivedChild = useMemo(
+    () => currentSessionId === null ? null : archivedSessions.find(
+      (item) => item.id === currentSessionId && !!item.parentGroupId && activeGroupIds.has(item.parentGroupId),
+    ) ?? null,
+    [currentSessionId, archivedSessions, activeGroupIds],
+  );
   useLayoutEffect(() => {
     if (!currentArchived || archivedOpen) return;
     setArchivedOpen(true);
     onLoadArchived?.();
   }, [archivedOpen, currentArchived, onLoadArchived]);
+  useLayoutEffect(() => {
+    const child = currentArchivedChild;
+    if (!child || !child.parentGroupId) {
+      lastArchivedChild.current = null;
+      return;
+    }
+    if (lastArchivedChild.current === child.id) return;
+    lastArchivedChild.current = child.id;
+    const parentId = child.parentGroupId;
+    setCollapsed((previous) => {
+      if (!previous.has(parentId)) return previous;
+      const next = new Set(previous);
+      next.delete(parentId);
+      return next;
+    });
+    setExpandedArchived((previous) => {
+      if (previous.has(parentId)) return previous;
+      const next = new Set(previous);
+      next.add(parentId);
+      return next;
+    });
+  }, [currentArchivedChild]);
 
   const pendingDelete = sessions.find((session) => session.id === pendingDeleteId) ?? null;
 
@@ -201,7 +320,93 @@ export function SessionList({
         ) : (
           <div style={{ height: virtualizer.getTotalSize(), position: 'relative', width: '100%' }}>
             {visible.map((virtualItem) => {
-              const { node, depth, last } = rows[virtualItem.index];
+              const row = rows[virtualItem.index];
+              if (!row) return null;
+              const rowStyle = (paddingLeft: number) => ({
+                paddingLeft,
+                position: 'absolute' as const,
+                top: 0,
+                left: 0,
+                width: '100%',
+                height: ROW_HEIGHT,
+                transform: `translateY(${virtualItem.start}px)`,
+              });
+              if (row.kind === 'archived-toggle') {
+                const expanded = expandedArchived.has(row.parentId);
+                const indent = Math.min(row.depth, 4) * 16;
+                return (
+                  <div
+                    key={row.key}
+                    data-depth={row.depth}
+                    data-parent-id={row.parentId}
+                    style={rowStyle(indent)}
+                    className="session-branch flex items-center rounded-card hover:bg-surface-2"
+                  >
+                    <button
+                      type="button"
+                      data-testid="archived-children-toggle"
+                      data-parent-id={row.parentId}
+                      aria-expanded={expanded}
+                      aria-label={`${expanded ? '折叠' : '展开'} 已归档子群 (${row.children.length})`}
+                      title={`${expanded ? '折叠' : '展开'}已归档子群（${row.children.length}）`}
+                      onClick={() => toggleArchivedParent(row.parentId)}
+                      className="flex h-full min-w-0 flex-1 items-center gap-1 rounded-card px-2 text-left text-xs text-muted hover:bg-surface-2 hover:text-fg"
+                    >
+                      <ChevronRight size={14} aria-hidden="true" className={expanded ? 'rotate-90' : ''} />
+                      <span className="min-w-0 flex-1 truncate">{`已归档子群 (${row.children.length})`}</span>
+                      <ArchiveRestore size={14} aria-hidden="true" />
+                    </button>
+                  </div>
+                );
+              }
+              if (row.kind === 'archived-child') {
+                const archived = row.session;
+                const selected = archived.id === currentSessionId;
+                const indent = Math.min(row.depth, 4) * 16;
+                return (
+                  <div
+                    key={row.key}
+                    data-depth={row.depth}
+                    data-parent-id={row.parentId}
+                    style={rowStyle(indent)}
+                    className={'session-branch flex items-center rounded-card ' +
+                      (selected ? 'bg-surface-2' : 'hover:bg-surface-2')}
+                  >
+                    <button
+                      type="button"
+                      data-testid="archived-child-row"
+                      data-session-id={archived.id}
+                      aria-current={selected ? 'true' : undefined}
+                      title={`${archived.title}（已归档）`}
+                      onClick={() => onSelect(archived.id)}
+                      className={
+                        selected
+                          ? 'h-full min-w-0 flex-1 truncate px-2 text-left text-sm font-medium text-fg'
+                          : 'h-full min-w-0 flex-1 truncate px-2 text-left text-sm text-muted hover:text-fg'
+                      }
+                    >
+                      <span className="flex min-w-0 items-center gap-1">
+                        <span data-testid="archived-badge" className="shrink-0 text-xs text-muted">已归档</span>
+                        <span data-testid="session-title" className="min-w-0 flex-1 truncate">{archived.title}</span>
+                      </span>
+                    </button>
+                    {onRestoreArchived && (
+                      <button
+                        type="button"
+                        data-testid="archived-restore"
+                        title="恢复到列表"
+                        aria-label={'恢复 ' + archived.title}
+                        disabled={disabled}
+                        onClick={() => onRestoreArchived(archived.id)}
+                        className="flex h-8 w-7 shrink-0 items-center justify-center rounded-card text-muted hover:text-accent disabled:opacity-30"
+                      >
+                        <RotateCcw size={13} aria-hidden="true" />
+                      </button>
+                    )}
+                  </div>
+                );
+              }
+              const { node, depth, last } = row;
               const { session, children, parent } = node;
               const expanded = !collapsed.has(session.id);
               const indent = Math.min(depth, 4) * 16;
@@ -446,7 +651,8 @@ export function SessionList({
 
       {/* 已归档（N）：放在虚拟滚动容器 `scrollRef` 的**外部下方**（change
           `add-isolated-caller-group-lifecycle` D6）——绝不混入 `useVirtualizer` 的行数组，
-          主列表 36/48px 行高、`sessionTree` 与状态上卷不受影响。`archivedCount === 0` 时零渲染。 */}
+          主列表 36/48px 行高、`sessionTree` 与状态上卷不受影响。`archivedCount === 0` 时零渲染。
+          挂在活跃父群下的已归档子群已在父群行内展示，底部只列其余独立已归档群。 */}
       {showArchived && (
         <div className="shrink-0 border-t border-line px-2 py-1" data-testid="archived-section">
           <button
@@ -461,18 +667,18 @@ export function SessionList({
             className="flex w-full items-center gap-1 rounded-card px-2 py-2 text-left text-xs text-muted hover:bg-surface-2 hover:text-fg"
           >
             <ChevronRight size={14} aria-hidden="true" className={archivedOpen ? 'rotate-90' : ''} />
-            <span className="min-w-0 flex-1 truncate">已归档（{archivedCount}）</span>
+            <span className="min-w-0 flex-1 truncate">已归档（{bottomArchivedCount}）</span>
             <ArchiveRestore size={14} aria-hidden="true" />
           </button>
           {archivedOpen && (
             <div className="max-h-64 overflow-y-auto" data-testid="archived-list">
-              {archivedLoading && archivedSessions.length === 0 && (
+              {archivedLoading && bottomArchived.length === 0 && (
                 <p className="px-2 py-1 text-xs text-muted">正在加载已归档群…</p>
               )}
-              {!archivedLoading && archivedSessions.length === 0 && (
+              {!archivedLoading && bottomArchived.length === 0 && (
                 <p className="px-2 py-1 text-xs text-muted">没有可回看的已归档群。</p>
               )}
-              {archivedSessions.map((session) => {
+              {bottomArchived.map((session) => {
                 const selected = session.id === currentSessionId;
                 return (
                   <div
@@ -493,17 +699,19 @@ export function SessionList({
                     >
                       {session.title}
                     </button>
-                    <button
-                      type="button"
-                      data-testid="archived-restore"
-                      title="恢复到列表"
-                      aria-label={'恢复 ' + session.title}
-                      disabled={disabled}
-                      onClick={() => onRestoreArchived?.(session.id)}
-                      className="flex h-8 w-7 shrink-0 items-center justify-center rounded-card text-muted hover:text-accent disabled:opacity-30"
-                    >
-                      <RotateCcw size={13} aria-hidden="true" />
-                    </button>
+                    {onRestoreArchived && (
+                      <button
+                        type="button"
+                        data-testid="archived-restore"
+                        title="恢复到列表"
+                        aria-label={'恢复 ' + session.title}
+                        disabled={disabled}
+                        onClick={() => onRestoreArchived(session.id)}
+                        className="flex h-8 w-7 shrink-0 items-center justify-center rounded-card text-muted hover:text-accent disabled:opacity-30"
+                      >
+                        <RotateCcw size={13} aria-hidden="true" />
+                      </button>
+                    )}
                   </div>
                 );
               })}

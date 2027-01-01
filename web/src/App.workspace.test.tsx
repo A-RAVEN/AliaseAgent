@@ -803,10 +803,11 @@ it('workspace.show 命中已归档群时回退查归档列表、自动展开侧�
   vi.stubGlobal('WebSocket', Socket);
   render(<App />);
   await waitFor(() => expect(methods).toContain('group.list'));
-  // 初始选中活跃群；折叠区只显示计数，未展开前不拉归档列表。
+  // 桌面端 archivedCount > 0 即拉一次轻量归档列表供活跃父群归组；折叠区仍默认收起。
   expect(screen.getAllByTestId('session-row').map((row) => row.dataset.sessionId)).toEqual(['g-active']);
   expect(screen.getByTestId('archived-toggle').textContent).toContain('已归档（1）');
-  expect(archivedQueries).toHaveLength(0);
+  await waitFor(() => expect(archivedQueries).toHaveLength(1));
+  expect(screen.queryByTestId('archived-row')).toBeNull();
 
   await act(async () => socket.notify('workspace.show', { target: 'group', id: 'g-archived' }));
 
