@@ -5,6 +5,7 @@
 #include "web_fetch.h"
 #include "zhipuai_search.h"
 #include "kimi_search.h"
+#include "deepseek_search.h"
 #include "openai_transport.h"
 #include "tools.h"
 #include <nlohmann/json.hpp>
@@ -16,6 +17,11 @@
 #include <sstream>
 #include <cstdlib>
 #include <iostream>
+#include <atomic>
+#include <condition_variable>
+#include <memory>
+#include <mutex>
+#include <vector>
 
 using json = nlohmann::json;
 
@@ -1777,6 +1783,356 @@ TEST_CASE("web_fetch: timeout or connection error on unreachable host", "[web_fe
 
 TEST_CASE("Build: search_provider headers compile and link", "[build]") {
   SUCCEED("search_provider compiled and linked");
+}
+
+// ============================================================================
+// relax-web-search-provider-concurrency — 同 provider 并发、原子配置与 ZhipuAI 冷却
+// ============================================================================
+
+namespace {
+
+/// 带 3 秒超时同步屏障的假 provider：两次 search() 必须同时在跑屏障才释放。
+class BarrierOverlapProvider : public ISearchProvider {
+ public:
+  explicit BarrierOverlapProvider(std::string n) : name_(std::move(n)) {}
+
+  std::string name() const override { return name_; }
+  std::string description() const override { return "Barrier overlap test provider"; }
+  bool is_configured() const override { return true; }
+
+  ProviderResult search(const std::string& query, const std::string&, int) override {
+    std::unique_lock<std::mutex> lock(mutex_);
+    const int active = ++active_;
+    if (active > max_active_) max_active_ = active;
+    ++entered_;
+    cv_.notify_all();
+    const bool both_entered = cv_.wait_for(
+        lock, std::chrono::seconds(3), [&]() { return entered_ >= 2; });
+    --active_;
+    SearchResult r;
+    r.title = (both_entered ? "overlap:" : "serialized:") + query;
+    r.url = "https://example.invalid/" + query;
+    r.content = both_entered ? "barrier released" : "barrier timeout";
+    return {{r}, {}};
+  }
+
+  int max_active() const {
+    std::lock_guard<std::mutex> lock(mutex_);
+    return max_active_;
+  }
+
+ private:
+  std::string name_;
+  mutable std::mutex mutex_;
+  std::condition_variable cv_;
+  int active_ = 0;
+  int max_active_ = 0;
+  int entered_ = 0;
+};
+
+/// DeepSeek 传输层替身：线程安全记账，不出网。每次 post 都返回一条合法结果块。
+class RecordingDeepSeekTransport : public DeepSeekSearch::Transport {
+ public:
+  struct Call {
+    std::string url;
+    std::string api_key;
+    std::string body;
+  };
+
+  std::string post(const std::string& url,
+                   const std::string& api_key,
+                   const std::string& body,
+                   long& http_code,
+                   std::string& response_body) override {
+    {
+      std::lock_guard<std::mutex> lock(mutex_);
+      calls_.push_back({url, api_key, body});
+    }
+    std::this_thread::yield();
+    http_code = 200;
+    response_body =
+        R"({"content":[{"type":"web_search_tool_result","content":[)"
+        R"({"type":"web_search_result","url":"https://a.example/1","title":"stub","page_age":""}]}]})";
+    return std::string();
+  }
+
+  std::vector<Call> calls() const {
+    std::lock_guard<std::mutex> lock(mutex_);
+    return calls_;
+  }
+
+ private:
+  mutable std::mutex mutex_;
+  std::vector<Call> calls_;
+};
+
+}  // namespace
+
+TEST_CASE("Dispatcher: same provider concurrent searches overlap (3s barrier)",
+          "[search_provider][search_dispatch][concurrency]") {
+  struct ResetGuard {
+    ~ResetGuard() { clear_test_providers(); }
+  } guard;
+
+  auto provider = std::make_shared<BarrierOverlapProvider>("barrier");
+  set_test_providers({provider});
+
+  const auto start = std::chrono::steady_clock::now();
+  std::string out_a;
+  std::string out_b;
+  std::thread t1([&]() {
+    out_a = dispatch_web_search(
+        R"({"query":"alpha","providers":["barrier"],"depth":"basic","max_results":5})");
+  });
+  std::thread t2([&]() {
+    out_b = dispatch_web_search(
+        R"({"query":"beta","providers":["barrier"],"depth":"basic","max_results":5})");
+  });
+  t1.join();
+  t2.join();
+  const auto elapsed_ms = std::chrono::duration_cast<std::chrono::milliseconds>(
+      std::chrono::steady_clock::now() - start).count();
+
+  // 若同 provider 仍有整段互斥锁：第一个进屏障要等满 3 秒超时，第二个进不来，
+  // max_active 只有 1、标题为 serialized。并发实现下两路同时进入，屏障立即释放。
+  REQUIRE(provider->max_active() == 2);
+  REQUIRE(elapsed_ms < 3000);
+
+  auto ja = parse(out_a);
+  auto jb = parse(out_b);
+  REQUIRE(ja["ok"] == true);
+  REQUIRE(jb["ok"] == true);
+  REQUIRE(ja["results"]["barrier"]["results"].size() == 1);
+  REQUIRE(jb["results"]["barrier"]["results"].size() == 1);
+  REQUIRE(ja["results"]["barrier"]["results"][0]["title"] == "overlap:alpha");
+  REQUIRE(jb["results"]["barrier"]["results"][0]["title"] == "overlap:beta");
+  REQUIRE(ja["results"]["barrier"]["results"][0]["url"] == "https://example.invalid/alpha");
+  REQUIRE(jb["results"]["barrier"]["results"][0]["url"] == "https://example.invalid/beta");
+}
+
+TEST_CASE("DeepSeek: concurrent configure and search stay tear-free (D2 gate)",
+          "[search_provider][deepseek][concurrency]") {
+  const std::string deepseek_base = "https://api.deepseek.com/anthropic";
+  const std::string other_base = "https://gateway.example.com/anthropic";
+  const std::string model_a = "deepseek-v4-flash";
+  const std::string model_b = "deepseek-v4";
+
+  DeepSeekSearch provider;
+  RecordingDeepSeekTransport stub;
+  provider.set_transport(&stub);
+
+  const auto configure_deepseek = [&]() {
+    provider.configure(/*section_present=*/true, /*gate_passed=*/true,
+                       "sk-deepseek-A", deepseek_base, model_a);
+  };
+  const auto configure_blocked = [&]() {
+    provider.configure(/*section_present=*/true, /*gate_passed=*/false,
+                       "", other_base, model_b);
+  };
+
+  // ---- 基线：两种配置各自一致生效（不靠并发时序碰运气）----
+  configure_deepseek();
+  auto ok = provider.search("baseline-ok", "basic", 1);
+  REQUIRE(ok.error.message.empty());
+  REQUIRE(ok.results.size() == 1);
+  {
+    const auto calls = stub.calls();
+    REQUIRE(calls.size() == 1);
+    REQUIRE(calls[0].url == deepseek_base + "/v1/messages");
+    REQUIRE(calls[0].api_key == "sk-deepseek-A");
+    REQUIRE(parse(calls[0].body)["model"] == model_a);
+  }
+
+  configure_blocked();
+  const size_t calls_before_blocked = stub.calls().size();
+  auto blocked = provider.search("baseline-blocked", "basic", 1);
+  REQUIRE_FALSE(blocked.error.message.empty());
+  REQUIRE(blocked.error.message.find("不可用") != std::string::npos);
+  REQUIRE(stub.calls().size() == calls_before_blocked);  // 非 DeepSeek：一次请求都不发
+
+  // ---- 并发阶段：多路 search() 持续跑，另一线程反复原子切换两种配置 ----
+  configure_deepseek();
+  std::atomic<int> searchers_done{0};
+  std::atomic<int> blocked_errors{0};
+  std::vector<std::thread> searchers;
+  for (int i = 0; i < 4; ++i) {
+    searchers.emplace_back([&, i]() {
+      for (int n = 0; n < 200; ++n) {
+        auto r = provider.search("q-" + std::to_string(i) + "-" + std::to_string(n),
+                                 "basic", 1);
+        if (!r.error.message.empty() &&
+            r.error.message.find("不可用") != std::string::npos) {
+          blocked_errors.fetch_add(1);
+        }
+      }
+      searchers_done.fetch_add(1);
+    });
+  }
+  std::thread configurer([&]() {
+    bool deepseek_state = true;
+    while (searchers_done.load() < 4) {
+      if (deepseek_state) {
+        configure_blocked();
+      } else {
+        configure_deepseek();
+      }
+      deepseek_state = !deepseek_state;
+      std::this_thread::yield();
+    }
+  });
+  configurer.join();
+  for (auto& t : searchers) t.join();
+
+  // ---- D2 防撕裂断言：任何真正发出的请求都来自同一份 DeepSeek 快照 ----
+  // 绝不能出现"非 DeepSeek 地址 + 密钥"或"DeepSeek 地址 + 另一配置的模型/密钥"。
+  const auto all_calls = stub.calls();
+  for (const auto& call : all_calls) {
+    INFO("call url = " << call.url << " key = " << call.api_key);
+    REQUIRE(call.url == deepseek_base + "/v1/messages");
+    REQUIRE(call.api_key == "sk-deepseek-A");
+    REQUIRE(parse(call.body)["model"] == model_a);
+  }
+  REQUIRE(all_calls.size() > calls_before_blocked + 1);  // 并发阶段确实执行过搜索
+  REQUIRE(blocked_errors.load() > 0);                    // 也确实观察到被闸门拦下的快照
+
+  // 后续请求生效新配置
+  configure_deepseek();
+  const size_t before_final = stub.calls().size();
+  auto final_ok = provider.search("after-reconfigure", "basic", 1);
+  REQUIRE(final_ok.error.message.empty());
+  {
+    const auto calls = stub.calls();
+    REQUIRE(calls.size() == before_final + 1);
+    REQUIRE(calls.back().api_key == "sk-deepseek-A");
+    REQUIRE(parse(calls.back().body)["model"] == model_a);
+  }
+  provider.set_transport(nullptr);
+}
+
+TEST_CASE("Search providers: atomic configure updates all fields and getters return by value",
+          "[search_provider][config]") {
+  KimiSearch kimi;
+  kimi.configure("sk-kimi", "kimi-model-x", "https://kimi.example/v1");
+  REQUIRE(kimi.is_configured());
+  REQUIRE(kimi.api_key() == "sk-kimi");
+  REQUIRE(kimi.model() == "kimi-model-x");
+  REQUIRE(kimi.base_url() == "https://kimi.example/v1");
+
+  ZhipuAISearch zhipu;
+  zhipu.configure("sk-zhipu", "search-pro", "https://zhipu.example/search");
+  REQUIRE(zhipu.is_configured());
+  REQUIRE(zhipu.api_key() == "sk-zhipu");
+  REQUIRE(zhipu.search_engine() == "search-pro");
+  REQUIRE(zhipu.base_url() == "https://zhipu.example/search");
+
+  DeepSeekSearch deepseek;
+  deepseek.configure(true, true, "sk-deepseek", "https://api.deepseek.com/anthropic",
+                     "deepseek-v4");
+  REQUIRE(deepseek.is_configured());
+  REQUIRE(deepseek.section_present());
+  REQUIRE(deepseek.gate_passed());
+  REQUIRE(deepseek.api_key() == "sk-deepseek");
+  REQUIRE(deepseek.base_url() == "https://api.deepseek.com/anthropic");
+  REQUIRE(deepseek.model() == "deepseek-v4");
+
+  // configure 原子清空闸门与密钥，同时保留自己写的地址供失败说明展示
+  deepseek.configure(true, false, "", "https://gateway.example.com/anthropic", "deepseek-v4");
+  REQUIRE_FALSE(deepseek.is_configured());
+  REQUIRE(deepseek.api_key().empty());
+  REQUIRE(deepseek.base_url() == "https://gateway.example.com/anthropic");
+}
+
+TEST_CASE("ZhipuAI rate guard: slot reservation pacing and first-call epoch",
+          "[search_provider][zhipuai][rate-guard]") {
+  using namespace std::chrono;
+  zhipuai_rate::State state;
+  const auto epoch = steady_clock::time_point(seconds(1000));
+
+  // 首次（last_request_time 为默认 epoch 0）直接取 now，不等待。
+  REQUIRE(zhipuai_rate::reserve_slot(state, epoch) == epoch);
+
+  // 计数为 0 时冷却为 BASE_COOLDOWN_MS (500ms)：下次预约 = 上次槽位 + 500ms。
+  REQUIRE(zhipuai_rate::reserve_slot(state, epoch + milliseconds(100)) ==
+          epoch + milliseconds(500));
+
+  // 调用时刻已晚于预约节拍时直接取 now（不补发也不追回）。
+  const auto late = epoch + seconds(5);
+  REQUIRE(zhipuai_rate::reserve_slot(state, late) == late);
+  REQUIRE(zhipuai_rate::reserve_slot(state, late + milliseconds(50)) ==
+          late + milliseconds(500));
+}
+
+TEST_CASE("ZhipuAI rate guard: moderation 400 backoff 500->1000->2000->4000 and resets",
+          "[search_provider][zhipuai][rate-guard]") {
+  using namespace std::chrono;
+  zhipuai_rate::State state;
+  const auto base = steady_clock::time_point(seconds(1000));
+
+  auto slot = zhipuai_rate::reserve_slot(state, base);
+  REQUIRE(slot == base);
+
+  // 仅 HTTP 400 且正文含 "不安全"/"敏感" 时自增（shift = min(count, 3)）。
+  zhipuai_rate::update_moderation_400(state, 400, "{\"error\":{\"message\":\"不安全内容\"}}");
+  REQUIRE(state.consecutive_400_count == 1);
+  slot = zhipuai_rate::reserve_slot(state, slot);
+  REQUIRE(slot == base + milliseconds(1000));
+
+  zhipuai_rate::update_moderation_400(state, 400, "内容敏感");
+  REQUIRE(state.consecutive_400_count == 2);
+  slot = zhipuai_rate::reserve_slot(state, slot);
+  REQUIRE(slot == base + milliseconds(3000));
+
+  zhipuai_rate::update_moderation_400(state, 400, "不安全");
+  REQUIRE(state.consecutive_400_count == 3);
+  slot = zhipuai_rate::reserve_slot(state, slot);
+  REQUIRE(slot == base + milliseconds(7000));
+
+  // shift 上限 3：第 4 次 moderation 400 后仍是 4000ms。
+  zhipuai_rate::update_moderation_400(state, 400, "敏感");
+  REQUIRE(state.consecutive_400_count == 4);
+  slot = zhipuai_rate::reserve_slot(state, slot);
+  REQUIRE(slot == base + milliseconds(11000));
+
+  // 普通 400（非 moderation）归零 → 冷却回到 500ms。
+  zhipuai_rate::update_moderation_400(state, 400, "{\"error\":{\"message\":\"bad request\"}}");
+  REQUIRE(state.consecutive_400_count == 0);
+  REQUIRE(zhipuai_rate::reserve_slot(state, slot) == slot + milliseconds(500));
+
+  // 非 400（200 / 429 / 500 / 网络错误 0）一律归零，即使正文含敏感词。
+  state.consecutive_400_count = 3;
+  zhipuai_rate::update_moderation_400(state, 200, "不安全 敏感");
+  REQUIRE(state.consecutive_400_count == 0);
+  state.consecutive_400_count = 3;
+  zhipuai_rate::update_moderation_400(state, 429, "");
+  REQUIRE(state.consecutive_400_count == 0);
+  state.consecutive_400_count = 3;
+  zhipuai_rate::update_moderation_400(state, 500, "");
+  REQUIRE(state.consecutive_400_count == 0);
+  state.consecutive_400_count = 3;
+  zhipuai_rate::update_moderation_400(state, 0, "");
+  REQUIRE(state.consecutive_400_count == 0);
+}
+
+TEST_CASE("ZhipuAI rate guard: global helpers and reset hook",
+          "[search_provider][zhipuai][rate-guard]") {
+  using namespace std::chrono;
+  zhipuai_rate::reset_for_tests();
+
+  const auto now = steady_clock::now();
+  REQUIRE(zhipuai_rate::reserve_slot(now) == now);
+  zhipuai_rate::update_moderation_400(400, "敏感");
+  REQUIRE(zhipuai_rate::consecutive_400_count() == 1);
+  REQUIRE(zhipuai_rate::reserve_slot(now) == now + milliseconds(1000));
+
+  zhipuai_rate::update_moderation_400(200, "");
+  REQUIRE(zhipuai_rate::consecutive_400_count() == 0);
+
+  // 重置钩子清空全局槽位与计数，后续测试不受污染。
+  zhipuai_rate::reset_for_tests();
+  REQUIRE(zhipuai_rate::consecutive_400_count() == 0);
+  const auto fresh_now = now + seconds(10);
+  REQUIRE(zhipuai_rate::reserve_slot(fresh_now) == fresh_now);
+  zhipuai_rate::reset_for_tests();
 }
 
 // ============================================================================

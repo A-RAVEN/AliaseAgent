@@ -3,7 +3,9 @@
 
 #include "search_provider.h"
 #include <string>
+#include <utility>
 #include <vector>
+#include <mutex>
 
 // ============================================================================
 // DeepSeekSearch —— 用 DeepSeek 自己的服务端搜索当 `web_search` 的一个后端
@@ -38,6 +40,31 @@ class DeepSeekSearch : public ISearchProvider {
 public:
   DeepSeekSearch() = default;
 
+  // cfg_mutex_ 不可拷贝；保留可移动语义（现有单测的 make_provider() 按值返回局部实例）。
+  DeepSeekSearch(const DeepSeekSearch&) = delete;
+  DeepSeekSearch& operator=(const DeepSeekSearch&) = delete;
+  DeepSeekSearch(DeepSeekSearch&& other) noexcept {
+    std::lock_guard<std::mutex> lock(other.cfg_mutex_);
+    section_present_ = other.section_present_;
+    gate_passed_ = other.gate_passed_;
+    api_key_ = std::move(other.api_key_);
+    base_url_ = std::move(other.base_url_);
+    model_ = std::move(other.model_);
+    transport_override_ = other.transport_override_;
+  }
+  DeepSeekSearch& operator=(DeepSeekSearch&& other) noexcept {
+    if (this != &other) {
+      std::scoped_lock lock(cfg_mutex_, other.cfg_mutex_);
+      section_present_ = other.section_present_;
+      gate_passed_ = other.gate_passed_;
+      api_key_ = std::move(other.api_key_);
+      base_url_ = std::move(other.base_url_);
+      model_ = std::move(other.model_);
+      transport_override_ = other.transport_override_;
+    }
+    return *this;
+  }
+
   std::string name() const override { return "deepseek"; }
 
   std::string description() const override {
@@ -57,29 +84,80 @@ public:
   // ---- 配置项（由 ensure_search_infra 按 D2 的闸门解析后设置）----
 
   /// 标记配置里出现了 `search.deepseek` 这一段。回落第 ② 条要求它存在。
-  void set_section_present(bool present) { section_present_ = present; }
-  void set_api_key(const std::string& key) { api_key_ = key; }
-  void set_base_url(const std::string& url) { base_url_ = url; }
-  void set_model(const std::string& model) { model_ = model; }
+  void set_section_present(bool present) {
+    std::lock_guard<std::mutex> lock(cfg_mutex_);
+    section_present_ = present;
+  }
+  void set_api_key(const std::string& key) {
+    std::lock_guard<std::mutex> lock(cfg_mutex_);
+    api_key_ = key;
+  }
+  void set_base_url(const std::string& url) {
+    std::lock_guard<std::mutex> lock(cfg_mutex_);
+    base_url_ = url;
+  }
+  void set_model(const std::string& model) {
+    std::lock_guard<std::mutex> lock(cfg_mutex_);
+    model_ = model;
+  }
 
   /// 标记"凭据已经过闸门判定，可以用"（由 `search_provider.cpp` 的注册段设置）。
   /// 判定规则见 `deepseek_provider_is_available()`：自己把密钥与地址都写全时地址
   /// 可以不指向 DeepSeek，而那种情况在"密钥 / 地址"两个字段里看不出来 —— 所以结论
   /// 由闸门函数给出并记在这里，`is_configured()` 只如实转述它。
-  void set_gate_passed(bool passed) { gate_passed_ = passed; }
+  void set_gate_passed(bool passed) {
+    std::lock_guard<std::mutex> lock(cfg_mutex_);
+    gate_passed_ = passed;
+  }
 
-  // ---- 供测试与排错读取 ----
+  /// 原子多字段配置：一次性写入闸门结论与全部字段。
+  /// 供 `apply_deepseek_gate` 在判定完 available 后调用，杜绝逐字段写入产生的
+  /// "非 DeepSeek 地址 + 会话密钥"之类中间撕裂态。
+  void configure(bool section_present,
+                 bool gate_passed,
+                 const std::string& api_key,
+                 const std::string& base_url,
+                 const std::string& model) {
+    std::lock_guard<std::mutex> lock(cfg_mutex_);
+    section_present_ = section_present;
+    gate_passed_ = gate_passed;
+    api_key_ = api_key;
+    base_url_ = base_url;
+    model_ = model;
+  }
 
-  bool section_present() const { return section_present_; }
-  bool gate_passed() const { return gate_passed_; }
-  const std::string& api_key() const { return api_key_; }
-  const std::string& base_url() const { return base_url_; }
-  const std::string& model() const { return model_; }
+  // ---- 供测试与排错读取（按值返回：锁内拷贝，避免并发引用悬垂）----
+
+  bool section_present() const {
+    std::lock_guard<std::mutex> lock(cfg_mutex_);
+    return section_present_;
+  }
+  bool gate_passed() const {
+    std::lock_guard<std::mutex> lock(cfg_mutex_);
+    return gate_passed_;
+  }
+  std::string api_key() const {
+    std::lock_guard<std::mutex> lock(cfg_mutex_);
+    return api_key_;
+  }
+  std::string base_url() const {
+    std::lock_guard<std::mutex> lock(cfg_mutex_);
+    return base_url_;
+  }
+  std::string model() const {
+    std::lock_guard<std::mutex> lock(cfg_mutex_);
+    return model_;
+  }
 
   // ---- 请求构造与返回映射（拆出来是为了能在不联网的层上单测）----
 
-  /// 构造那次 POST 的请求体。`max_uses` 固定 1。
+  /// 构造那次 POST 的请求体。`max_uses` 固定 1。读取当前配置的模型（锁内快照）。
   std::string build_request_body(const std::string& query) const;
+
+  /// 用调用方传入的模型构造请求体：`search()` 用它把入口配置快照透传进来，
+  /// 保证整个请求只使用同一份配置快照。
+  static std::string build_request_body_with_model(const std::string& query,
+                                                   const std::string& model);
 
   /// 把返回的那一整包 JSON 映射成搜索结果。纯函数：不联网、不读配置。
   ///
@@ -143,9 +221,36 @@ public:
 
   /// 换掉传输层。**安全边界用例靠它断言"没有发出任何请求"**：替身一旦被调用
   /// 就失败，而不是"发出去然后看它失败"。传 nullptr 恢复真实实现。
-  void set_transport(Transport* transport) { transport_override_ = transport; }
+  void set_transport(Transport* transport) {
+    std::lock_guard<std::mutex> lock(cfg_mutex_);
+    transport_override_ = transport;
+  }
+
+  /// 入口全量配置快照：`search()` 开头在 cfg_mutex_ 下一次性拷贝，随后全程无锁
+  /// 使用局部副本；并发 configure() 与 search() 之间零撕裂读。
+  struct ConfigSnapshot {
+    bool section_present = false;
+    bool gate_passed = false;
+    std::string api_key;
+    std::string base_url;
+    std::string model;
+    Transport* transport_override = nullptr;
+  };
+
+  ConfigSnapshot snapshot() const {
+    std::lock_guard<std::mutex> lock(cfg_mutex_);
+    ConfigSnapshot snap;
+    snap.section_present = section_present_;
+    snap.gate_passed = gate_passed_;
+    snap.api_key = api_key_;
+    snap.base_url = base_url_;
+    snap.model = model_;
+    snap.transport_override = transport_override_;
+    return snap;
+  }
 
 private:
+  mutable std::mutex cfg_mutex_;   // 保护以下全部配置字段与 transport_override_
   bool section_present_ = false;  // 配置里是否出现过 search.deepseek 这一段
   bool gate_passed_ = false;      // 闸门判定结论（见 set_gate_passed）
   std::string api_key_;

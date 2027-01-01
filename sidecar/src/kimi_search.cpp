@@ -21,16 +21,12 @@ static const long KIMI_CONNECT_TIMEOUT_SEC = 15L;
 static const int MAX_429_RETRIES = 2; // task 6.6
 
 // ============================================================================
-// Global provider instance
+// Global provider instance (C++11 function-local static: thread-safe init)
 // ============================================================================
 
-static std::shared_ptr<KimiSearch> g_kimi_instance;
-
 std::shared_ptr<KimiSearch> get_kimi_provider() {
-  if (!g_kimi_instance) {
-    g_kimi_instance = std::make_shared<KimiSearch>();
-  }
-  return g_kimi_instance;
+  static const auto instance = std::make_shared<KimiSearch>();
+  return instance;
 }
 
 // ============================================================================
@@ -85,6 +81,7 @@ static std::string build_kimi_messages(const std::string& query) {
 // ============================================================================
 
 bool KimiSearch::is_configured() const {
+  std::lock_guard<std::mutex> lock(cfg_mutex_);
   return !api_key_.empty();
 }
 
@@ -93,6 +90,7 @@ bool KimiSearch::is_configured() const {
 // ============================================================================
 
 bool KimiSearch::perform_request(
+  const ConfigSnapshot& cfg,
   const std::string& messages_json,
   std::string& result_json,
   std::string& text_answer,
@@ -104,11 +102,11 @@ bool KimiSearch::perform_request(
   std::string extra_json = kimi_extra_body_json();
 
   std::string body = build_openai_request(
-    model_, messages_json, tools_json, tool_choice_json, extra_json
+    cfg.model, messages_json, tools_json, tool_choice_json, extra_json
   );
 
   OpenAICurlHandle handle = create_openai_curl_handle(
-    base_url_, api_key_, body, KIMI_TIMEOUT_SEC, KIMI_CONNECT_TIMEOUT_SEC
+    cfg.base_url, cfg.api_key, body, KIMI_TIMEOUT_SEC, KIMI_CONNECT_TIMEOUT_SEC
   );
   if (!handle) {
     error_msg = "Kimi: curl_easy_init failed";
@@ -147,7 +145,7 @@ bool KimiSearch::perform_request(
 
   curl_easy_setopt(handle.get(), CURLOPT_WRITEDATA, &ctx);
 
-  LOG_INFO("Kimi: POST " + base_url_);
+  LOG_INFO("Kimi: POST " + cfg.base_url);
 
   CURLcode cres = curl_easy_perform(handle.get());
   curl_easy_getinfo(handle.get(), CURLINFO_RESPONSE_CODE, &http_code);
@@ -210,7 +208,10 @@ ProviderResult KimiSearch::search(
 
   ProviderResult result;
 
-  if (api_key_.empty()) {
+  // 入口全量配置快照：两轮请求与 429 重试全程无锁使用同一份快照。
+  const ConfigSnapshot cfg = snapshot();
+
+  if (cfg.api_key.empty()) {
     result.error = {"Kimi API key not configured", false};
     return result;
   }
@@ -237,7 +238,7 @@ ProviderResult KimiSearch::search(
       text_answer.clear();
       tool_args.clear();
 
-      request_ok = perform_request(messages_json, tool_args, text_answer, error_msg, http_code);
+      request_ok = perform_request(cfg, messages_json, tool_args, text_answer, error_msg, http_code);
 
       if (http_code == 429 && retry < MAX_429_RETRIES) {
         // Exponential backoff: 1s, 2s

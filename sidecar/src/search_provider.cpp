@@ -9,7 +9,6 @@
 #include <curl/curl.h>
 #include <string>
 #include <vector>
-#include <map>
 #include <thread>
 #include <memory>
 #include <future>
@@ -116,30 +115,31 @@ static void read_session_model_credentials(const json& cfg,
 static void apply_deepseek_gate(const std::string& own_key,
                                 const std::string& own_base,
                                 const std::string& session_key,
-                                const std::string& session_base) {
+                                const std::string& session_base,
+                                const std::string& model) {
   // 地址：自己写了用自己的，否则（写了这一段才）回落会话模型的地址
   std::string base = own_base;
   if (base.empty() && g_deepseek_section_seen) base = session_base;
 
-  auto provider = get_deepseek_provider();
-  provider->set_section_present(g_deepseek_section_seen);
-  provider->set_base_url(base);
-  provider->set_api_key(own_key.empty() ? (g_deepseek_section_seen ? session_key : std::string())
-                                        : own_key);
-
+  // 先判定 available，再一次性原子写入全部字段：避免逐字段写入出现"新地址 + 旧密钥 /
+  // 旧闸门"的中间撕裂态（非 DeepSeek 地址绝不能有机会携带会话密钥）。
   const bool available = deepseek_provider_is_available(
     g_deepseek_section_seen, g_session_model_present, own_key, session_key,
     own_base, base);
-  provider->set_gate_passed(available);
+
+  // 可用时用有效密钥；不可用时清掉密钥（即便将来某条路径绕过 is_configured()，
+  // 也没有密钥可发）。注意只清"密钥"：自己写的地址要留着，失败说明里要报出来。
+  const std::string effective_key =
+      own_key.empty() ? (g_deepseek_section_seen ? session_key : std::string()) : own_key;
+  const std::string final_key = available ? effective_key : std::string();
+
+  auto provider = get_deepseek_provider();
+  provider->configure(g_deepseek_section_seen, available, final_key, base, model);
+
   LOG_INFO(std::string("DeepSeek 搜索后端：") + (available ? "可用" : "不可用") +
            "（search.deepseek 段" + (g_deepseek_section_seen ? "有" : "无") +
            "、会话模型凭据" + (g_session_model_present ? "有" : "无") +
            "、地址" + (base.empty() ? "未配置" : base) + "）");
-  // 不可用时清掉实例上的凭据：即便将来某条路径绕过 is_configured()，也没有密钥可发。
-  // 注意只清"密钥"：自己写的地址要留着，失败说明里要报出来（规范要求）。
-  if (!available) {
-    provider->set_api_key(std::string());
-  }
 }
 
 // ============================================================================
@@ -153,14 +153,6 @@ static std::string g_search_infra_error;
 // Protects provider registry, cached credentials, and test provider injection.
 // Never held across network I/O or std::future waits/destruction.
 static std::mutex g_config_mutex;
-static std::map<std::string, std::shared_ptr<std::mutex>> g_provider_mutexes;
-
-static std::shared_ptr<std::mutex> provider_mutex_for(const std::string& name) {
-  std::lock_guard<std::mutex> lock(g_config_mutex);
-  auto& m = g_provider_mutexes[name];
-  if (!m) m = std::make_shared<std::mutex>();
-  return m;
-}
 
 // Cached provider instances
 static std::vector<std::shared_ptr<ISearchProvider>> g_providers;
@@ -208,14 +200,15 @@ bool apply_search_config_json(const std::string& search_config_json,
         g_zhipuai_api_key = z["api_key"].get<std::string>();
       }
 
-      // Configure the ZhipuAI provider instance
+      // Configure the ZhipuAI provider instance atomically（兼容空 key 不覆盖旧值语义）
       auto zhipuai = get_zhipuai_provider();
-      if (!g_zhipuai_api_key.empty()) {
-        zhipuai->set_api_key(g_zhipuai_api_key);
-      }
-      if (z.contains("search_engine") && z["search_engine"].is_string()) {
-        zhipuai->set_search_engine(z["search_engine"].get<std::string>());
-      }
+      const std::string resolved_key =
+          g_zhipuai_api_key.empty() ? zhipuai->api_key() : g_zhipuai_api_key;
+      const std::string resolved_engine =
+          (z.contains("search_engine") && z["search_engine"].is_string())
+              ? z["search_engine"].get<std::string>()
+              : zhipuai->search_engine();
+      zhipuai->configure(resolved_key, resolved_engine, zhipuai->base_url());
     }
 
     // Kimi
@@ -228,14 +221,13 @@ bool apply_search_config_json(const std::string& search_config_json,
         g_kimi_model = k["model"].get<std::string>();
       }
 
-      // Configure the Kimi provider instance
+      // Configure the Kimi provider instance atomically（兼容空值不覆盖旧值语义）
       auto kimi = get_kimi_provider();
-      if (!g_kimi_api_key.empty()) {
-        kimi->set_api_key(g_kimi_api_key);
-      }
-      if (!g_kimi_model.empty()) {
-        kimi->set_model(g_kimi_model);
-      }
+      const std::string resolved_key =
+          g_kimi_api_key.empty() ? kimi->api_key() : g_kimi_api_key;
+      const std::string resolved_model =
+          g_kimi_model.empty() ? kimi->model() : g_kimi_model;
+      kimi->configure(resolved_key, resolved_model, kimi->base_url());
     }
 
     // DeepSeek 后端（tasks.md 3.1 / 3.2）：带凭据闸门。
@@ -243,6 +235,7 @@ bool apply_search_config_json(const std::string& search_config_json,
     g_session_model_present = false;
     std::string deepseek_own_key;
     std::string deepseek_own_base;
+    std::string deepseek_model = get_deepseek_provider()->model();
     if (cfg.contains("deepseek") && cfg["deepseek"].is_object()) {
       g_deepseek_section_seen = true;
       if (cfg["deepseek"].contains("api_key") &&
@@ -256,14 +249,14 @@ bool apply_search_config_json(const std::string& search_config_json,
       if (cfg["deepseek"].contains("model") &&
           cfg["deepseek"]["model"].is_string()) {
         const std::string model = cfg["deepseek"]["model"].get<std::string>();
-        if (!model.empty()) get_deepseek_provider()->set_model(model);
+        if (!model.empty()) deepseek_model = model;
       }
     }
     std::string deepseek_session_key;
     std::string deepseek_session_base;
     read_session_model_credentials(cfg, deepseek_session_key, deepseek_session_base);
     apply_deepseek_gate(deepseek_own_key, deepseek_own_base,
-                        deepseek_session_key, deepseek_session_base);
+                        deepseek_session_key, deepseek_session_base, deepseek_model);
 
     return true;
   } catch (const json::exception& e) {
@@ -463,16 +456,14 @@ std::string dispatch_web_search(const std::string& request_json) {
              " deadline=" + std::to_string(per_provider_max_sec) + "s");
 
     // Parallel dispatch via std::future + wait_for (NOT std::thread::join).
-    // Serialize per provider instance (so provider-local mutable state and rate
-    // limiters stay thread-safe across contexts) while keeping global dispatch
-    // and std::future teardown completely lock-free across distinct providers.
+    // 不再对同一 provider 的整次 search() 加互斥锁：各后端在入口对配置做一次性快照，
+    // 网络 I/O 用每请求独立的 CURL handle，同 provider 并发请求（含冷却等待）可真正重叠；
+    // 限流节拍由各后端自己在入口短锁预约槽位后锁外等待。
     std::vector<std::future<ProviderResult>> futures;
     for (auto& provider : selected) {
-      auto pmtx = provider_mutex_for(provider->name());
       futures.push_back(std::async(std::launch::async,
-        [provider, pmtx, query, depth, max_results]() -> ProviderResult {
+        [provider, query, depth, max_results]() -> ProviderResult {
           try {
-            std::lock_guard<std::mutex> plock(*pmtx);
             return provider->search(query, depth, max_results);
           } catch (const std::exception& e) {
             return {{}, {std::string("Provider error: ") + e.what(), false}};
