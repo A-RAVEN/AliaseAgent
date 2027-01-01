@@ -27,7 +27,9 @@ mod handoff;
 pub(super) mod proof;
 mod surface;
 pub(super) use handoff::{assignment, assignment_seqs, offers};
-pub(super) use surface::{append_deferred_external_tools, has_template_tool, step_notices, surface};
+pub(super) use surface::{
+    append_deferred_external_tools, has_template_tool, held_ungranted_hint, step_notices, surface,
+};
 fn list(c: &Connection, sid: &str, id: Option<&str>, current: bool) -> RpcResult {
     list_for(c, sid, id, current, None)
 }

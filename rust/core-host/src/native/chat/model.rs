@@ -646,9 +646,7 @@ impl Attempt {
                 std::borrow::Cow::Borrowed(work::dispatch::hint(turn))
             } else if !offered {
                 if let Some(wid) = held_ungranted {
-                    std::borrow::Cow::Owned(format!(
-                        "你名下有进行中工作 {wid}，但本轮未获得执行授权（当前仅开放只读工具），本次操作未执行。请用 group_react 说明进展并请群主用 continueWork/continueWorks 续签授权，或按需先 release 原工作。"
-                    ))
+                    std::borrow::Cow::Owned(work::held_ungranted_hint(turn, &wid))
                 } else {
                     std::borrow::Cow::Borrowed("当前工具不可用，本次操作未执行。可换用可用工具或说明限制。")
                 }
@@ -5618,6 +5616,10 @@ mod dispatch_tests {
         let last_msg = attempt.messages.last().unwrap().to_string();
         assert!(last_msg.contains(&w1), "refusal should name held active work {w1}: {last_msg}");
         assert!(last_msg.contains("continueWork"), "refusal should explain continuation: {last_msg}");
+        assert!(last_msg.contains("你名下有进行中工作"), "member refusal keeps original wording: {last_msg}");
+        assert!(last_msg.contains("请用 group_react 说明进展并请群主用 continueWork/continueWorks 续签授权"), "member refusal keeps original owner handoff guidance: {last_msg}");
+        assert!(!last_msg.contains("group_route"), "member refusal must not use owner self-renewal route: {last_msg}");
+        assert!(!last_msg.contains("members 传空数组 []"), "member refusal must not use owner self-renewal route: {last_msg}");
         // A tool NOT in the member's template (e.g. web_search) still gets the generic unavailable refusal.
         let mut attempt2 = Attempt::new(None);
         attempt2
@@ -5632,5 +5634,87 @@ mod dispatch_tests {
         let last_msg2 = attempt2.messages.last().unwrap().to_string();
         assert!(!last_msg2.contains(&w1), "non-template tool must not claim work continuation: {last_msg2}");
         tb2.finish();
+    }
+
+    #[tokio::test]
+    async fn owner_held_ungranted_tool_refusal_and_step_notices_hint() {
+        let scratch = Scratch::new();
+        let core = crate::native::fixture::core(&scratch.0);
+        let sid = tracked_group(&core);
+        let mut settings = store::load_config(&core).unwrap();
+        settings["agent_types"]["general"]["tools"] =
+            json!(["read_file", "run_command", "edit_file", "group_external_read", "group_workspace_status"]);
+        std::fs::write(&core.config, settings.to_string()).unwrap();
+        *core.config_guard.lock().unwrap() = None;
+
+        let mut publisher = work_turn(&core, &sid, "A");
+        publisher.lease["mode"] = json!("owner");
+        publisher.lease["stepId"] = json!("owner-s1");
+        assert!(work::step_notices(&publisher).unwrap().is_empty());
+        let job = work_call(&publisher, "pub", publish_input("统筹任务")).unwrap();
+        let wid = job[0]["id"].as_str().unwrap().to_owned();
+        publisher.finish();
+
+        let mut runner = work_turn(&core, &sid, "A");
+        runner.lease["mode"] = json!("owner");
+        runner.lease["stepId"] = json!("owner-s2");
+        work_call(&runner, "claim", json!({"action":"claim","id":&wid})).unwrap();
+        work::abort(&runner, "step_ended").unwrap();
+        runner.finish();
+
+        // Next owner wake without continueWorks: held work exists but no grant this step.
+        let mut owner = work_turn(&core, &sid, "A");
+        owner.lease["mode"] = json!("owner");
+        owner.lease["stepId"] = json!("owner-s3");
+        let notices = work::step_notices(&owner).unwrap();
+        let tail = notices
+            .iter()
+            .find(|n| n.contains(&wid))
+            .expect("owner tail notice should name held active work");
+        assert!(tail.contains("本轮尚未续签执行授权"), "{tail}");
+        assert!(tail.contains("group_route"), "{tail}");
+        assert!(tail.contains("members 传空数组 []"), "{tail}");
+        assert!(tail.contains("continueWork"), "{tail}");
+        assert!(tail.contains("continueWorks"), "{tail}");
+
+        let cfg = Config::load(&core, &sid, Some("A")).unwrap();
+        let idle_defs = json!([{"name":"read_file"},{"name":"group_route"},{"name":"group_work"}]);
+        let mut attempt = Attempt::new(None);
+        attempt
+            .refuse_batch(
+                &owner,
+                &cfg,
+                &Reply::default(),
+                &[json!({"id":"rc1","name":"run_command","input":{"command":"echo hi"}})],
+                &idle_defs,
+            )
+            .unwrap();
+        let refusal = attempt.messages.last().unwrap().to_string();
+        assert!(refusal.contains(&wid), "{refusal}");
+        assert!(refusal.contains("你作为群主"), "{refusal}");
+        assert!(refusal.contains("group_route"), "{refusal}");
+        assert!(refusal.contains("members 传空数组 []"), "{refusal}");
+        assert!(refusal.contains("continueWork"), "{refusal}");
+        assert!(refusal.contains("continueWorks"), "{refusal}");
+        assert!(!refusal.contains("请群主"), "owner refusal must not tell the owner to ask the owner: {refusal}");
+        // Non-template tools keep the generic refusal and do not blame held work.
+        let mut attempt2 = Attempt::new(None);
+        attempt2
+            .refuse_batch(
+                &owner,
+                &cfg,
+                &Reply::default(),
+                &[json!({"id":"ws1","name":"web_search","input":{"query":"hi"}})],
+                &idle_defs,
+            )
+            .unwrap();
+        let generic = attempt2.messages.last().unwrap().to_string();
+        assert!(!generic.contains(&wid), "{generic}");
+        assert!(!generic.contains("group_route"), "{generic}");
+
+        // Completing the work removes the tail notice on the next wake.
+        work_call(&owner, "done", json!({"action":"complete","id":&wid})).unwrap();
+        assert!(work::step_notices(&owner).unwrap().is_empty());
+        owner.finish();
     }
 }
