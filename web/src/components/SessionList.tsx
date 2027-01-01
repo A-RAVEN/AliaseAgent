@@ -209,6 +209,13 @@ export function SessionList({
               const selected = session.id === currentSessionId;
               const editing = session.id === editingId;
               const badge = allGroups ? null : sessionKindBadge(session);
+              const isolation = session.workspaceIsolation?.mode === 'git_worktree' ? session.workspaceIsolation : null;
+              const worktreeLabel = isolation ? (isolation.state === 'reclaimed' ? '已回收' : '隔离') : null;
+              const worktreeTitle = isolation
+                ? isolation.state === 'reclaimed'
+                  ? '工作区已回收'
+                  : isolation.branch ? `隔离分支 ${isolation.branch}` : '隔离工作区'
+                : '';
               const agg = visualStates.get(session.id) ?? { state: 'idle' as const, fromDescendant: false, runningCount: 0 };
               const statusText = statusDescription(agg);
               const isHighlighted = selected || agg.state === 'unread' || agg.state === 'attention';
@@ -292,7 +299,7 @@ export function SessionList({
                         data-kind={session.kind}
                         data-session-id={session.id}
                         aria-current={selected ? 'true' : undefined}
-                        title={(parent ? parent.session.title + ' / ' : '') + `${session.title}（${sessionKindLabel(session)} · ${session.agentType}${statusText ? ` · ${statusText}` : ''}）`}
+                        title={(parent ? parent.session.title + ' / ' : '') + `${session.title}（${sessionKindLabel(session)} · ${session.agentType}${statusText ? ` · ${statusText}` : ''}${worktreeTitle ? ` · ${worktreeTitle}` : ''}）`}
                         onClick={() => onSelect(session.id)}
                         className={
                           isHighlighted
@@ -324,6 +331,15 @@ export function SessionList({
                           >
                             {session.title}
                           </span>
+                          {worktreeLabel && isolation && (
+                            <span
+                              data-testid="session-worktree-badge"
+                              data-state={isolation.state}
+                              className={'shrink-0 text-xs ' + (isolation.state === 'reclaimed' ? 'text-muted' : 'text-accent')}
+                            >
+                              {worktreeLabel}
+                            </span>
+                          )}
                           {agg.state !== 'idle' && (
                             <span
                               data-testid="session-status-indicator"
