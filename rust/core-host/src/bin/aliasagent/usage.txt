@@ -17,8 +17,13 @@ aliasagent [环境选项] dev-group workspace-reclaim --group G [--force] [--del
 aliasagent [环境选项] guide external-agent [--json]
 aliasagent [环境选项] feedback prepare --title 标题 (--body 内容 | --body - | --body-file 路径) [--category bug|enhancement|external-agent] [--no-diagnostics]
 aliasagent [环境选项] feedback submit --title 标题 (--body 内容 | --body - | --body-file 路径) [--category bug|enhancement|external-agent] [--no-diagnostics] [--dry-run]
+aliasagent [环境选项] feedback auth status
+aliasagent [环境选项] feedback auth login [--client-id ID] [--timeout-sec 秒]
+aliasagent [环境选项] feedback auth import-gh
+aliasagent [环境选项] feedback auth logout
 
 methods 列举方法或显示指定方法的说明，无需连接核心。
+feedback auth 通过同一核心管理 GitHub 反馈凭据（仅限本机，绝不回显令牌）：status 查询连接状态与来源；login [--client-id ID] [--timeout-sec 秒] 发起浏览器短码授权并在 stderr 打印一次性短码与授权链接，按 interval 有界轮询至授权（成功退出码 0，拒绝/过期/取消退出码 4，超时退出码 5 并自动取消）；import-gh 复用本机已登录的 gh CLI（不打开登录弹窗）；logout 清除凭据与来源标记。
 call 从标准输入读取 UTF-8 JSON 对象至 EOF。空输入或 --empty 表示 {}。
 --allow-daily-shutdown 是环境选项（必须位于 call 子命令之前），仅用于发布升级等显式停服场景。默认（--profile daily 或省略 --profile 的日常正式版）下，call core.shutdown 在读取标准输入和发起连接前直接拒绝并以退出码 2 结束：日常正式版仅允许人类用户通过桌面窗口或托盘关闭，外部 Agent 不得关闭或重启运行中的 AliasAgent。--profile dev 与 --profile test 的 call core.shutdown 无需该选项，行为不变。
 mobile 使用同一核心的本机管理入口。enable/apply 和 revoke 从标准输入读取 JSON。

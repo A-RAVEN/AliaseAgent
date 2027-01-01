@@ -399,6 +399,10 @@ pub(crate) async fn route(core: &Core, id: u64, device: Option<&str>, method: &s
         | "feedback.token.status"
         | "feedback.token.set"
         | "feedback.token.clear"
+        | "feedback.github.device.start"
+        | "feedback.github.device.poll"
+        | "feedback.github.device.cancel"
+        | "feedback.github.importGh"
         | "feedback.prepare"
         | "feedback.submit"
             if device.is_none() =>
@@ -919,12 +923,39 @@ mod cross_access {
             "feedback.token.clear",
             "feedback.prepare",
             "feedback.submit",
+            "feedback.github.device.start",
+            "feedback.github.device.poll",
+            "feedback.github.device.cancel",
+            "feedback.github.importGh",
         ] {
             assert_eq!(
                 check_mobile(&core, "phone", method, &json!({}))
                     .unwrap_err()
                     .code,
                 -32601
+            );
+        }
+        drop(core);
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn check_mobile_rejects_feedback_github_device_flow_methods() {
+        let root = std::env::temp_dir().join(crate::native::new_id());
+        std::fs::create_dir_all(&root).unwrap();
+        let core = crate::native::fixture::core(&root);
+        for (method, params) in [
+            ("feedback.github.device.start", json!({})),
+            ("feedback.github.device.poll", json!({"flowId": "flow-1"})),
+            ("feedback.github.device.cancel", json!({"flowId": "flow-1"})),
+            ("feedback.github.importGh", json!({})),
+        ] {
+            assert_eq!(
+                check_mobile(&core, "phone", method, &params)
+                    .unwrap_err()
+                    .code,
+                -32601,
+                "{method}"
             );
         }
         drop(core);
