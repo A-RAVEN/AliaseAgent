@@ -578,7 +578,7 @@ class ConcurrencyProbeProvider : public ISearchProvider {
 
 }  // namespace
 
-TEST_CASE("context: 两个上下文并发 web_search 时假 provider 一次只看到一个在跑", "[context]") {
+TEST_CASE("context: 两个上下文并发 web_search 时假 provider 可同时执行且结果隔离", "[context]") {
   context::reset_registry_for_tests();
   auto a = context_api::ensure_context("search-a", nullptr);
   auto b = context_api::ensure_context("search-b", nullptr);
@@ -606,8 +606,9 @@ TEST_CASE("context: 两个上下文并发 web_search 时假 provider 一次只�
   REQUIRE(out_a.find("result for beta") == std::string::npos);
   REQUIRE(out_b.find("result for beta") != std::string::npos);
   REQUIRE(out_b.find("result for alpha") == std::string::npos);
-  // 进程级互斥：provider 内部同时只观察到一次执行。
-  REQUIRE(probe->max_active() == 1);
+  // 新并发规格：同 provider 不再整次搜索持锁，两个上下文可同时进入 provider->search()；
+  // 两路结果仍各自完整且不互相混入。
+  REQUIRE(probe->max_active() == 2);
 
   set_test_providers({});
   context::reset_registry_for_tests();

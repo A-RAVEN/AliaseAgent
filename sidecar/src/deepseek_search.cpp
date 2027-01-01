@@ -119,16 +119,12 @@ std::string deepseek_build_request_url(const std::string& base_url) {
 }
 
 // ============================================================================
-// 全局实例
+// 全局实例（C++11 函数内静态：初始化线程安全）
 // ============================================================================
 
-static std::shared_ptr<DeepSeekSearch> g_deepseek_instance;
-
 std::shared_ptr<DeepSeekSearch> get_deepseek_provider() {
-  if (!g_deepseek_instance) {
-    g_deepseek_instance = std::make_shared<DeepSeekSearch>();
-  }
-  return g_deepseek_instance;
+  static const auto instance = std::make_shared<DeepSeekSearch>();
+  return instance;
 }
 
 // ============================================================================
@@ -140,6 +136,7 @@ bool DeepSeekSearch::is_configured() const {
   // 这里如实转述。为什么不在这儿重新按"地址含 api.deepseek.com"算一遍：自己把密钥
   // 与地址都写全的用户，地址可以不指向 DeepSeek（那时没碰会话模型的任何东西），
   // 那种情况在"密钥 / 地址"两个字段里看不出来。
+  std::lock_guard<std::mutex> lock(cfg_mutex_);
   return gate_passed_ && !api_key_.empty() && !base_url_.empty();
 }
 
@@ -148,10 +145,19 @@ bool DeepSeekSearch::is_configured() const {
 // ============================================================================
 
 std::string DeepSeekSearch::build_request_body(const std::string& query) const {
+  const std::string model = [this]() {
+    std::lock_guard<std::mutex> lock(cfg_mutex_);
+    return model_;
+  }();
+  return build_request_body_with_model(query, model);
+}
+
+std::string DeepSeekSearch::build_request_body_with_model(
+    const std::string& query, const std::string& model) {
   // 故意不写 `max_tokens`：见文件顶部那段注释。服务端未设置时的默认值是 8K
   // （`Docs/DeepSeekAPIDoc.md` 第 2 节 `max_tokens` 行），比原来那个自定的 2048 宽。
   json body;
-  body["model"] = model_;
+  body["model"] = model;
   body["messages"] = json::array({
     {{"role", "user"},
      {"content", json::array({
@@ -498,10 +504,14 @@ ProviderResult DeepSeekSearch::search(
 ) {
   (void)depth;  // 服务端搜索没有"深度"这个旋钮
   ProviderResult result;
-  const std::string url = deepseek_build_request_url(base_url_);
+
+  // 入口全量配置快照：随后全程无锁使用局部副本（含 transport_override），
+  // 并发 configure() 不会产生"地址 / 密钥 / 闸门 / 模型"互相错位的撕裂读。
+  const ConfigSnapshot cfg = snapshot();
+  const std::string url = deepseek_build_request_url(cfg.base_url);
 
   // ---- 闸门：凭据不可用时**不发任何请求** ----
-  if (!is_configured()) {
+  if (!(cfg.gate_passed && !cfg.api_key.empty() && !cfg.base_url.empty())) {
     result.error = {
       "DeepSeek 搜索不可用：缺少可用的密钥，或地址不指向 DeepSeek"
       "（本次地址：" + (url.empty() ? std::string("未配置") : url) + "）",
@@ -517,15 +527,15 @@ ProviderResult DeepSeekSearch::search(
 
   if (max_results < 1) max_results = 1;
 
-  const std::string body = build_request_body(query);
+  const std::string body = build_request_body_with_model(query, cfg.model);
   LOG_INFO("DeepSeek 搜索：query=\"" + query + "\" url=" + url +
-           " model=" + model_ + " max_results=" + std::to_string(max_results));
+           " model=" + cfg.model + " max_results=" + std::to_string(max_results));
 
   const auto started = std::chrono::steady_clock::now();
   long http_code = 0;
   std::string response_body;
-  Transport* transport = transport_override_ ? transport_override_ : &real_transport();
-  const std::string transport_error = transport->post(url, api_key_, body, http_code, response_body);
+  Transport* transport = cfg.transport_override ? cfg.transport_override : &real_transport();
+  const std::string transport_error = transport->post(url, cfg.api_key, body, http_code, response_body);
   const auto elapsed_ms = std::chrono::duration_cast<std::chrono::milliseconds>(
     std::chrono::steady_clock::now() - started).count();
 
