@@ -33,17 +33,47 @@ fn sources(
         return Err(denied());
     }
     let sql = format!("SELECT v.sha {} AND v.session_id=?6", video::VISIBLE);
+    let member_draft_sql = "SELECT v.sha FROM videos v WHERE v.id=?1 AND v.session_id=?2 AND v.author IS NOT NULL AND v.message_id IS NULL";
+    let group_draft_sql = "SELECT v.sha FROM videos v LEFT JOIN audio_outputs o ON o.id=v.id WHERE v.id=?1 AND v.author IS NULL AND v.session_id IS NULL AND v.message_id IS NULL AND v.scope='local' AND (v.draft_group IS NULL OR v.draft_group=?2) AND (o.sid IS NULL OR o.sid=?2)";
+    let local_draft_sql = "SELECT v.sha FROM videos v WHERE v.id=?1 AND v.author IS NULL AND v.session_id IS NULL AND v.message_id IS NULL AND v.scope='local'";
     while let Some(list) = pending.pop() {
-        for origin in list
-            .as_array()
-            .filter(|a| !a.is_empty())
-            .ok_or_else(denied)?
-        {
+        let entries = list.as_array().ok_or_else(denied)?;
+        for origin in entries {
             let id = origin["audioId"].as_str().ok_or_else(denied)?;
-            let sha: Option<String> = db
+            let mut sha: Option<String> = db
                 .query_row(&sql, params![id, "", group, mid, seq, sid], |r| r.get(0))
                 .optional()?;
-            if sha.is_none() || origin["sha256"] != sha.unwrap() {
+            if sha.is_none() {
+                // Unshared private drafts of this group may appear in revision
+                // lineage; local desktop drafts may only be origins for the
+                // user's own outputs. Cross-group origins stay denied.
+                sha = match reader {
+                    Some(_) => {
+                        let local = db
+                            .query_row(group_draft_sql, params![id, sid], |r| r.get(0))
+                            .optional()?;
+                        if local.is_some() {
+                            local
+                        } else {
+                            db.query_row(member_draft_sql, params![id, sid], |r| r.get(0))
+                                .optional()?
+                        }
+                    }
+                    None => {
+                        let local = db
+                            .query_row(local_draft_sql, params![id], |r| r.get(0))
+                            .optional()?;
+                        if local.is_some() {
+                            local
+                        } else {
+                            db.query_row(member_draft_sql, params![id, sid], |r| r.get(0))
+                                .optional()?
+                        }
+                    }
+                };
+            }
+            let sha = sha.ok_or_else(denied)?;
+            if origin["sha256"] != sha {
                 return Err(denied());
             }
             if seen.insert(id.to_owned())
@@ -309,4 +339,270 @@ pub fn export(
         r.as_object_mut().unwrap().remove("midi");
     }
     Ok(())
+}
+
+pub struct MediaDraft<'a> {
+    pub owner: &'a str,
+    pub author: Option<Author<'a>>,
+    pub group: Option<&'a str>,
+    pub version: &'a str,
+    pub mime: &'a str,
+    pub origins: &'a Value,
+    pub data: &'a [u8],
+    pub filename: Option<&'a str>,
+    pub duration_ms: f64,
+    pub draft_group: Option<&'a str>,
+}
+
+fn clean_filename(stem: Option<&str>, mime: &str, number: i64) -> String {
+    let ext = if mime == "audio/midi" { ".mid" } else { ".wav" };
+    let fallback = if mime == "audio/midi" {
+        format!("编曲 {number}{ext}")
+    } else {
+        format!("试听 {number}{ext}")
+    };
+    let Some(stem) = stem else {
+        return fallback;
+    };
+    let filtered: String = stem
+        .chars()
+        .map(|c| {
+            if c.is_control() || matches!(c, '/' | '\\' | ':' | '*' | '?' | '"' | '<' | '>' | '|') {
+                ' '
+            } else {
+                c
+            }
+        })
+        .collect();
+    let trimmed = filtered.trim().trim_matches('.').trim();
+    if trimmed.is_empty() {
+        return fallback;
+    }
+    let mut name: String = trimmed.chars().take(120).collect();
+    if !name.to_ascii_lowercase().ends_with(ext) {
+        name.push_str(ext);
+    }
+    name
+}
+
+/// Store a composed MIDI or rendered WAV as an immutable private draft.
+/// Member outputs and group-scoped user drafts also receive an `audio_outputs`
+/// row for sharing; local-only user drafts live in `videos` only.
+pub fn store_media(core: &Core, draft: MediaDraft<'_>) -> Result<(String, bool), RpcError> {
+    let midi = match draft.mime {
+        "audio/midi" => true,
+        "audio/wav" => false,
+        _ => return Err(denied()),
+    };
+    if draft.version.is_empty() {
+        return Err(denied());
+    }
+    if midi {
+        if !draft.data.starts_with(b"MThd") {
+            return Err(denied());
+        }
+    } else if !(draft.data.starts_with(b"RIFF") && draft.data.get(8..12) == Some(b"WAVE")) {
+        return Err(denied());
+    }
+    let mut db = core.db.lock().unwrap();
+    let tx = db.transaction()?;
+    let (sid, member, exec): (Option<String>, Option<&str>, &str) = if let Some(a) = draft.author {
+        if !tx.query_row(
+            "SELECT EXISTS(SELECT 1 FROM group_work WHERE sid=? AND runner=? AND execution=? AND state='active' AND execution IN (SELECT execution FROM temp.usable_work_grants))",
+            params![a.sid, a.member, a.execution],
+            |row| row.get::<_, bool>(0),
+        )? {
+            return Err(denied());
+        }
+        (Some(a.sid.to_owned()), Some(a.member), a.execution)
+    } else {
+        (draft.group.map(str::to_owned), None, "")
+    };
+    if let Some(sid) = &sid {
+        let exists: bool = tx.query_row(
+            "SELECT EXISTS(SELECT 1 FROM sessions WHERE id=? AND kind='group')",
+            [sid],
+            |row| row.get(0),
+        )?;
+        if !exists {
+            return Err(denied());
+        }
+        sources(
+            &tx,
+            sid,
+            draft.origins,
+            member.map(|member| (sid.as_str(), member, i64::MAX)),
+        )?;
+    }
+    let sha = video::digest(draft.data);
+    let key = draft.origins.to_string();
+    let prior: Option<String> = if let Some(sid) = &sid {
+        tx.query_row(
+            "SELECT id FROM audio_outputs WHERE sid=? AND owner=? AND execution=? AND version=? AND mime=? AND origins=?",
+            params![sid, draft.owner, exec, draft.version, draft.mime, key],
+            |row| row.get(0),
+        )
+        .optional()?
+    } else {
+        None
+    };
+    let (id, published) = if let Some(id) = prior {
+        let published: bool = tx.query_row(
+            "SELECT message_id IS NOT NULL FROM videos WHERE id=?",
+            [&id],
+            |row| row.get(0),
+        )?;
+        (id, published)
+    } else {
+        let number: i64 = if let Some(sid) = &sid {
+            tx.query_row(
+                "SELECT count(*)+1 FROM audio_outputs WHERE sid=? AND owner=? AND mime=?",
+                params![sid, draft.owner, draft.mime],
+                |row| row.get(0),
+            )?
+        } else {
+            tx.query_row(
+                "SELECT count(*)+1 FROM videos WHERE scope=?",
+                [draft.owner],
+                |row| row.get(0),
+            )?
+        };
+        let filename = clean_filename(draft.filename, draft.mime, number);
+        let id = format!("vid_{}", new_id());
+        let draft_group = sid
+            .clone()
+            .or_else(|| draft.draft_group.map(str::to_owned));
+        let session = sid.as_ref().filter(|_| member.is_some());
+        let index = video::Index {
+            filename: Some(filename),
+            width: 0,
+            height: 0,
+            audio: !midi,
+            end: (draft.duration_ms.max(0.0) * 1000.0).round() as i64,
+            pts: vec![],
+        };
+        tx.execute(
+            "INSERT INTO videos(id,scope,draft_group,session_id,author,sha,media,timeline,created_at) VALUES(?,?,?,?,?,?,?,?,?)",
+            params![
+                id,
+                draft.owner,
+                draft_group,
+                session,
+                member,
+                sha,
+                draft.data,
+                serde_json::to_string(&index)?,
+                now_ms()
+            ],
+        )?;
+        if let Some(sid) = &sid {
+            tx.execute(
+                "INSERT INTO audio_outputs(id,sid,owner,execution,version,mime,origins,sha,bytes) VALUES(?,?,?,?,?,?,?,?,?)",
+                params![id, sid, draft.owner, exec, draft.version, draft.mime, key, sha, draft.data.len()],
+            )?;
+        }
+        (id, false)
+    };
+    tx.commit()?;
+    Ok((id, published))
+}
+
+fn midi_video(
+    id: &str,
+    sha: String,
+    meta: String,
+    bytes: Vec<u8>,
+) -> Result<video::Video, RpcError> {
+    let index: video::Index = serde_json::from_str(&meta)?;
+    let media = video::Video {
+        id: id.into(),
+        sha,
+        index,
+        bytes,
+    };
+    if !media.midi() {
+        return Err(RpcError::invalid("需要有效的 MIDI 文件"));
+    }
+    Ok(media)
+}
+
+/// Load a MIDI base for desktop composition/render: a public attachment, or
+/// the local user's own unshared draft (optionally scoped to one group).
+pub fn load_local_midi(
+    core: &Core,
+    id: &str,
+    group: Option<&str>,
+) -> Result<video::Video, RpcError> {
+    if !id.starts_with("vid_") || id.len() <= 4 {
+        return Err(denied());
+    }
+    let db = core.db.lock().unwrap();
+    check(&db, id, None, group)?;
+    let row: Option<(String, String, Vec<u8>)> = if let Some(group) = group {
+        db.query_row(
+            "SELECT v.sha,v.timeline,v.media FROM videos v LEFT JOIN audio_outputs o ON o.id=v.id WHERE v.id=?1 AND v.author IS NULL AND v.session_id IS NULL AND v.message_id IS NULL AND v.scope='local' AND (v.draft_group IS NULL OR v.draft_group=?2) AND (o.sid IS NULL OR o.sid=?2)",
+            params![id, group],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+        )
+        .optional()?
+    } else {
+        db.query_row(
+            "SELECT v.sha,v.timeline,v.media FROM videos v WHERE v.id=?1 AND v.author IS NULL AND v.session_id IS NULL AND v.message_id IS NULL AND v.scope='local'",
+            params![id],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+        )
+        .optional()?
+    };
+    let row = match row {
+        Some(row) => Some(row),
+        None => db
+            .query_row(
+                "SELECT v.sha,v.timeline,v.media FROM videos v JOIN messages m ON m.id=v.message_id AND m.session_id=v.session_id WHERE v.id=?1 AND m.visibility='public' AND EXISTS(SELECT 1 FROM json_each(m.attachments) WHERE json_extract(value,'$.id')=v.id) AND (?2='' OR m.session_id=?2)",
+                params![id, group.unwrap_or("")],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+            )
+            .optional()?,
+    };
+    let (sha, meta, bytes) = row.ok_or_else(denied)?;
+    midi_video(id, sha, meta, bytes)
+}
+
+/// Load a MIDI base for a group member: a public attachment visible to the
+/// member, or the member's own unshared private draft. Other members' private
+/// drafts and other groups are denied.
+pub fn load_member_midi(
+    core: &Core,
+    id: &str,
+    sid: &str,
+    member: &str,
+    seq: i64,
+) -> Result<video::Video, RpcError> {
+    if !id.starts_with("vid_") || id.len() <= 4 {
+        return Err(denied());
+    }
+    let db = core.db.lock().unwrap();
+    check(&db, id, Some((sid, member, seq)), Some(sid))?;
+    let group_sql = format!(
+        "SELECT v.sha,v.timeline,v.media {} AND v.session_id=?6",
+        video::VISIBLE
+    );
+    let row: Option<(String, String, Vec<u8>)> = db
+        .query_row(
+            &group_sql,
+            params![id, "", sid, member, seq, sid],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+        )
+        .optional()?;
+    let row = match row {
+        Some(row) => Some(row),
+        None => db
+            .query_row(
+                "SELECT v.sha,v.timeline,v.media FROM videos v WHERE v.id=?1 AND v.session_id=?2 AND v.author=?3 AND v.message_id IS NULL",
+                params![id, sid, member],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+            )
+            .optional()?,
+    };
+    let (sha, meta, bytes) = row.ok_or_else(denied)?;
+    midi_video(id, sha, meta, bytes)
 }

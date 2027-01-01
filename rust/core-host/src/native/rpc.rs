@@ -101,7 +101,9 @@ pub(super) fn incoming(core: &Core, mut frame: Value) {
                 } else { None };
                 let mut result = if restricted {
                     chat::independent::restricted(&core, id, key, method, params).await
-                } else if params.is_object() {
+                } else if params.is_object()
+                    || (method == "music.midi.setPreviewConfig" && params.is_null())
+                {
                     route(&core, id, device.as_deref(), method, params).await.map(Some)
                 } else {
                     Err(RpcError::invalid("Expected named parameters"))
@@ -602,6 +604,17 @@ pub(crate) async fn route(core: &Core, id: u64, device: Option<&str>, method: &s
         }
         "music.cancel"|"music.overview"|"music.section"|"music.compare"=>music::rpc(core,method,p,device).await,
         "music.notes"|"music.parts"|"music.midi"=>music::rpc(core,method,p,device).await,
+        "music.compose"|"music.midi.render"|"music.midi.setPreviewConfig" if device.is_none() => {
+            transcription::rpc(core, method, p).await
+        }
+        "config.get" => {
+            let mut args = p.clone();
+            if !args.is_object() {
+                return Err(RpcError::invalid("Expected named parameters"));
+            }
+            args["_showPreviewPaths"] = json!(device.is_none());
+            store::handle(core, "config.get", &args).await.ok_or_else(unknown)?
+        }
         "audio.edit"|"audio.versions"|"audio.export"|"audio.cancel"=>editing::rpc(core,method,p,device).await,
         "audio.preview" if p.get("version").is_some()=>editing::rpc(core,method,p,device).await,
         "audio.capabilities"|"audio.preview"|"audio.inspect"|"audio.range"|"audio.overview"=>audio::rpc(core,method,p,device).await,
@@ -910,6 +923,9 @@ mod cross_access {
             "group.delegation.get",
             "group.archive",
             "group.restore",
+            "music.compose",
+            "music.midi.render",
+            "music.midi.setPreviewConfig",
             "caller.policy.set",
             "context.usage.list",
             "group.external.send",
@@ -1066,6 +1082,56 @@ mod cross_access {
                 .code,
             -32601
         );
+        drop(core);
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[tokio::test]
+    async fn mobile_config_get_redacts_midi_preview_and_rejects_compose_methods() {
+        let root = std::env::temp_dir().join(crate::native::new_id());
+        std::fs::create_dir_all(&root).unwrap();
+        let core = crate::native::fixture::core(&root);
+        std::fs::write(
+            &core.config,
+            serde_json::to_vec(&json!({
+                "providers": {}, "agent_types": {},
+                "midi_preview": {
+                    "fluidsynthPath": "C:/secret/fluidsynth.exe",
+                    "soundfontPath": "C:/secret/theme.sf2"
+                }
+            }))
+            .unwrap(),
+        )
+        .unwrap();
+        let phone = core.mobile.grant_test_session(&root);
+        let desktop = route(&core, 0, None, "config.get", &json!({})).await.unwrap();
+        assert_eq!(desktop["midi_preview"]["configured"], true);
+        assert_eq!(desktop["midi_preview"]["fluidsynthPath"], "C:/secret/fluidsynth.exe");
+        assert_eq!(desktop["midi_preview"]["soundfontPath"], "C:/secret/theme.sf2");
+        let mobile = route(
+            &core,
+            0,
+            Some(&phone),
+            "config.get",
+            &json!({"_showPreviewPaths": true}),
+        )
+        .await
+        .unwrap();
+        assert_eq!(mobile["midi_preview"], json!({"configured": true}));
+        assert!(!mobile.to_string().contains("secret"));
+        for method in ["music.compose", "music.midi.render", "music.midi.setPreviewConfig"] {
+            assert_eq!(
+                check_mobile(&core, "phone", method, &json!({})).unwrap_err().code,
+                -32601
+            );
+            assert_eq!(
+                route(&core, 0, Some(&phone), method, &json!({}))
+                    .await
+                    .unwrap_err()
+                    .code,
+                -32601
+            );
+        }
         drop(core);
         std::fs::remove_dir_all(root).unwrap();
     }

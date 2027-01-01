@@ -3,7 +3,7 @@ use super::*;
 use crate::native::video;
 const NAMES: [&str; 3] = ["video_overview", "read_video_frames", "read_video"];
 
-const AUDIO: [&str; 12] = ["audio_overview", "read_audio_section", "read_audio","music_overview","read_music_section","compare_music","music_notes","music_parts","music_midi","audio_edit","audio_preview","audio_export"];
+const AUDIO: [&str; 13] = ["audio_overview", "read_audio_section", "read_audio","music_overview","read_music_section","compare_music","music_notes","music_parts","music_midi","music_compose_midi","audio_edit","audio_preview","audio_export"];
 const CROSS: [&str; 4] = [
     "group_create_child",
     "group_external_send",
@@ -61,7 +61,7 @@ fn choices(t: &Value) -> Value {
     // A legacy positive selection must survive stripping managed tool names on save.
     for name in AUDIO {
         if has(t, name) && overrides.get(name).is_none()
-            && !matches!(name, "audio_edit" | "audio_export" | "music_midi") {
+            && !matches!(name, "audio_edit" | "audio_export" | "music_midi" | "music_compose_midi") {
             overrides[name] = json!(true);
         }
     }
@@ -238,9 +238,9 @@ pub(in crate::native) fn resolve(cfg: &Value, t: &Value) -> Value {
         let local_reader = matches!(name, "audio_overview" | "read_audio_section");
         let available = (!local_reader || analysis) && (name != "read_audio" || native_audio);
         let available=available && (!matches!(name,"audio_edit"|"audio_preview"|"audio_export") || crate::native::editing::enabled());
-        let available=available && (!matches!(name,"music_notes"|"music_parts"|"music_midi") || crate::native::transcription::enabled());
+        let available=available && (!matches!(name,"music_notes"|"music_parts"|"music_midi"|"music_compose_midi") || crate::native::transcription::enabled());
         let available=available && (!matches!(name,"music_overview"|"read_music_section"|"compare_music") || crate::native::music::enabled());
-        let default = available && !matches!(name,"music_midi"|"audio_edit"|"audio_export")
+        let default = available && !matches!(name,"music_midi"|"music_compose_midi"|"audio_edit"|"audio_export")
             && (has(t, name)
                 || (local_default && (local_reader || matches!(name, "music_overview" | "read_music_section"
                     | "compare_music" | "music_notes" | "music_parts")))

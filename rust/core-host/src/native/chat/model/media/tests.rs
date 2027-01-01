@@ -1,7 +1,7 @@
 use super::*;
 use crate::native::chat::{fold, forget, group, ledger, model};
 use crate::native::{
-    chat::tests::{Scratch, publish_then_claim, tracked_group, work_turn},
+    chat::tests::{Scratch, publish_input, publish_then_claim, tracked_group, work_call, work_turn},
     fixture,
 };
 #[test]
@@ -1318,3 +1318,220 @@ async fn managed_selection_survives_replace_derive_and_split_editor() {
     let removed=call("template.patch",json!({"name":"variant","changes":{"tools":[]}})).await;
     assert_eq!(removed["tools"],json!([]));
 }
+
+#[tokio::test]
+async fn music_compose_midi_is_opt_in_and_requires_active_work_and_local_revision() {
+    let scratch = Scratch::new();
+    let core = fixture::core(&scratch.0);
+    let sid = tracked_group(&core);
+    // Default off even when project-level transcription tools are enabled.
+    let mut plain = Config::load(&core, &sid, Some("A")).unwrap().template;
+    plain["tool_overrides"] = json!({});
+    assert_eq!(
+        store::resolved_tools(&store::load_config(&core).unwrap(), &plain)["toolStates"]
+            ["music_compose_midi"]["defaultEnabled"],
+        false
+    );
+    store::handle(
+        &core,
+        "template.patch",
+        &json!({"name":"general","changes":{"toolOverrides":{"music_compose_midi":true}}}),
+    )
+    .await
+    .unwrap()
+    .unwrap();
+    let cfg = Config::load(&core, &sid, Some("A")).unwrap();
+    assert!(cfg.names.iter().any(|n| n == "music_compose_midi"));
+    let mut turn = work_turn(&core, &sid, "A");
+    turn.lease["mode"] = json!("owner");
+    let score = json!({
+        "title": "群曲",
+        "bpm": 120,
+        "timeSignature": "4/4",
+        "tracks": [
+            {"name": "旋律", "channel": 0, "program": 0, "events": [
+                {"bar": 1, "beat": 1, "durationBeats": 1, "pitch": "C4"},
+                {"bar": 2, "beat": 1, "durationBeats": 1, "pitch": "D4"}
+            ]},
+            {"name": "鼓", "drums": true, "events": [
+                {"bar": 1, "beat": 1, "durationBeats": 1, "pitch": "C2", "velocity": 110}
+            ]}
+        ]
+    });
+    let call = |id: &str, input: Value| json!({"name":"music_compose_midi","id":id,"input":input});
+    let first_call = call("compose-1", json!({"score": score}));
+    // No active work: preflight, guard and execution all refuse.
+    assert!(preflight(&turn, &cfg, &first_call).is_err());
+    assert!(guard_call(&turn, &cfg, &first_call).is_err());
+    assert!(tool(&turn, &cfg, &first_call).await.is_err());
+    let job = publish_then_claim(&turn, "compose-job", "编曲");
+    turn.work_execution = work::snapshot(&turn).unwrap();
+    let first = tool(&turn, &cfg, &first_call).await.unwrap();
+    assert_eq!(first["ok"], true);
+    let id1 = first["audioRead"]["attachmentId"].as_str().unwrap().to_string();
+    assert_eq!(first["audioRead"]["source"], "local");
+    assert!(first["audioRead"].get("midiBytes").is_none());
+    assert!(crate::native::resources::owns(&core, &sid, Some("A"), &id1));
+    assert!(!crate::native::resources::owns(&core, &sid, Some("B"), &id1));
+    assert!(crate::native::audio_outputs::load_member_midi(&core, &id1, &sid, "B", i64::MAX).is_err());
+    let v1 = crate::native::audio_outputs::load_member_midi(&core, &id1, &sid, "A", i64::MAX).unwrap();
+    assert_eq!(video::digest(&v1.bytes), first["audioRead"]["sha256"].as_str().unwrap());
+    let doc1 = music_transcription::compose::parse_midi(&v1.bytes).unwrap();
+    assert_eq!(doc1.tracks.len(), 2);
+    assert_eq!(doc1.tracks[1].channel, 9);
+    {
+        let (origins, owner, execution): (String, String, String) = db(&core)
+            .unwrap()
+            .query_row(
+                "SELECT origins,owner,execution FROM audio_outputs WHERE id=?",
+                [&id1],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+            )
+            .unwrap();
+        assert_eq!(origins, "[]");
+        assert_eq!(owner, format!("member/{sid}/A"));
+        assert_eq!(Some(execution.as_str()), turn.work_execution.as_deref());
+    }
+    assert_eq!(
+        crate::native::chat::work::proof::artifact("music_compose_midi", &Ok(first.clone())),
+        Some(id1.as_str())
+    );
+    assert_eq!(
+        crate::native::chat::work::proof::outcome("music_compose_midi", &Ok(first.clone())),
+        "ok"
+    );
+
+    // Another member's private draft is not a valid base.
+    let id_b = format!("vid_{}", crate::native::new_id());
+    {
+        let conn = db(&core).unwrap();
+        let bytes = &v1.bytes;
+        let index = video::Index {
+            filename: Some("B私有.mid".into()),
+            width: 0,
+            height: 0,
+            audio: false,
+            end: v1.index.end,
+            pts: vec![],
+        };
+        conn.execute(
+            "INSERT INTO videos(id,scope,draft_group,session_id,author,sha,media,timeline,created_at) VALUES(?1,?2,?3,?3,'B',?4,?5,?6,1)",
+            params![id_b, format!("member/{sid}/B"), sid, video::digest(bytes), bytes, serde_json::to_string(&index).unwrap()],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO audio_outputs(id,sid,owner,execution,version,mime,origins,sha,bytes) VALUES(?1,?2,?3,'exec-b','v-b','audio/midi','[]',?4,?5)",
+            params![id_b, sid, format!("member/{sid}/B"), video::digest(bytes), bytes.len()],
+        )
+        .unwrap();
+    }
+    let patch = json!([{
+        "name": "旋律", "fromBar": 2, "toBar": 2,
+        "events": [{"bar": 2, "beat": 1, "durationBeats": 2, "pitch": "E4", "velocity": 100}]
+    }]);
+    let other_base = call("compose-b", json!({"baseMidiId": id_b, "patchTracks": patch}));
+    assert!(preflight(&turn, &cfg, &other_base).is_err());
+    assert!(tool(&turn, &cfg, &other_base).await.is_err());
+    let before = db(&core)
+        .unwrap()
+        .query_row("SELECT count(*) FROM videos", [], |r| r.get::<_, i64>(0))
+        .unwrap();
+
+    // Revise the member's own unshared private draft.
+    let second = tool(
+        &turn,
+        &cfg,
+        &call("compose-2", json!({"baseMidiId": id1, "patchTracks": patch})),
+    )
+    .await
+    .unwrap();
+    let id2 = second["audioRead"]["attachmentId"].as_str().unwrap().to_string();
+    assert_ne!(id2, id1);
+    assert_eq!(second["audioRead"]["baseMidiId"], id1.as_str());
+    assert_eq!(
+        db(&core).unwrap().query_row("SELECT count(*) FROM videos", [], |r| r.get::<_, i64>(0)).unwrap(),
+        before + 1
+    );
+    let v2 = crate::native::audio_outputs::load_member_midi(&core, &id2, &sid, "A", i64::MAX).unwrap();
+    let doc2 = music_transcription::compose::parse_midi(&v2.bytes).unwrap();
+    assert_eq!(doc2.tracks[0].notes.iter().map(|n| n.pitch).collect::<Vec<_>>(), vec![60, 64]);
+    assert_eq!(doc2.tracks[0].notes[1].end_tick - doc2.tracks[0].notes[1].start_tick, 960);
+    assert_eq!(doc2.tracks[1].notes, doc1.tracks[1].notes);
+    {
+        let origins: String = db(&core)
+            .unwrap()
+            .query_row("SELECT origins FROM audio_outputs WHERE id=?", [&id2], |r| r.get(0))
+            .unwrap();
+        assert_eq!(
+            origins,
+            json!([{"audioId": id1, "sha256": first["audioRead"]["sha256"]}]).to_string()
+        );
+    }
+    assert!(crate::native::audio_outputs::load_member_midi(&core, &id2, &sid, "B", i64::MAX).is_err());
+
+    // Share the revised artifact via the normal reply attachment path. Other
+    // members can now read the public output even though its origin was A's
+    // unshared private draft.
+    let reply = model::control(
+        &json!({"input":{"pass":false,"message":"","members":[],"attachment_ids":[id2]}}),
+        true,
+        &[],
+        "A",
+        &turn,
+    )
+    .unwrap();
+    let message = ledger::assistant(&turn, &reply, false, &[]).unwrap();
+    assert_eq!(message["videoIds"], json!([id2]));
+    let seq = message["seq"].as_i64().unwrap();
+    let shared_b = crate::native::audio_outputs::load_member_midi(&core, &id2, &sid, "B", seq).unwrap();
+    assert_eq!(shared_b.bytes, v2.bytes);
+    assert!(crate::native::audio_outputs::load_member_midi(&core, &id2, &sid, "B", seq - 1).is_err());
+    assert!(crate::native::audio_outputs::load_member_midi(&core, &id1, &sid, "B", seq).is_err());
+    let _visible = video::load(&core, &id2, "local", None).unwrap();
+    assert_eq!(_visible.info()["mimeType"], "audio/midi");
+
+    // Member B can now revise the public base (claiming owner-published work).
+    let cfg_b = Config::load(&core, &sid, Some("B")).unwrap();
+    let mut b = work_turn(&core, &sid, "B");
+    let open = work_call(&turn, "publish-b", publish_input("基于群内公开版修订")).unwrap();
+    let b_job = work_call(
+        &b,
+        "claim-b",
+        json!({"action":"claim","id":open[0]["id"]}),
+    )
+    .unwrap();
+    b.work_execution = work::snapshot(&b).unwrap();
+    let third = tool(
+        &b,
+        &cfg_b,
+        &call("compose-b2", json!({"baseMidiId": id2, "patchTracks": [{"name":"鼓","fromBar":1,"toBar":1,"events":[{"bar":1,"beat":1,"durationBeats":1,"pitch":38}]}]})),
+    )
+    .await
+    .unwrap();
+    let id3 = third["audioRead"]["attachmentId"].as_str().unwrap().to_string();
+    assert!(crate::native::resources::owns(&core, &sid, Some("B"), &id3));
+    assert!(!crate::native::resources::owns(&core, &sid, Some("A"), &id3));
+    let v3 = crate::native::audio_outputs::load_member_midi(&core, &id3, &sid, "B", i64::MAX).unwrap();
+    let doc3 = music_transcription::compose::parse_midi(&v3.bytes).unwrap();
+    assert_eq!(doc3.tracks[0].notes, doc2.tracks[0].notes);
+    assert_eq!(doc3.tracks[1].notes[0].pitch, 38);
+    // B's private revision is not a valid base for A.
+    assert!(preflight(
+        &turn,
+        &cfg,
+        &call("compose-a2", json!({"baseMidiId": id3, "patchTracks": patch}))
+    )
+    .is_err());
+    assert!(tool(
+        &turn,
+        &cfg,
+        &call("compose-a2", json!({"baseMidiId": id3, "patchTracks": patch}))
+    )
+    .await
+    .is_err());
+    let _ = (job, b_job);
+    turn.finish();
+    b.finish();
+    forget(&sid);
+}
+

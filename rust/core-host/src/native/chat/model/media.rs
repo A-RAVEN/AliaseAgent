@@ -110,9 +110,45 @@ fn reference<'a>(name:&str,input:&'a Value)->Option<&'a str>{
 
 // No media decoding, work admission, forwarding or filesystem reads here.
 // Execution still repeats authorization after acquiring the real work grant.
+fn compose_base<'a>(name: &str, input: &'a Value) -> Result<Option<&'a str>, RpcError> {
+    if name != "music_compose_midi" {
+        return Ok(None);
+    }
+    match input.get("baseMidiId") {
+        None | Some(Value::Null) => Ok(None),
+        Some(Value::String(s)) if s.starts_with("vid_") && s.len() > 4 => Ok(Some(s)),
+        _ => Err(invalid("baseMidiId 需要有效的 MIDI 文件引用")),
+    }
+}
+
+fn guard_compose(turn: &Turn, cfg: &Config, call: &Value) -> Result<Option<i64>, RpcError> {
+    let name = required(call, "name")?;
+    if name != "music_compose_midi" {
+        return Ok(None);
+    }
+    let member = turn.member().ok_or_else(|| invalid("需要群成员身份"))?;
+    if turn.work_execution.is_none() {
+        return Err(invalid("execution_permission_required"));
+    }
+    work::recheck(turn, name)?;
+    current(turn, cfg, name)?;
+    match compose_base(name, &call["input"])? {
+        Some(id) => {
+            let seq = attachment_limit(turn, id)?;
+            crate::native::audio_outputs::load_member_midi(&turn.core, id, &turn.sid, member, seq)?;
+            Ok(Some(seq))
+        }
+        None => Ok(Some(i64::MAX)),
+    }
+}
+
 pub(super) fn preflight(turn: &Turn, cfg: &Config, call: &Value) -> Result<(), RpcError> {
     let name = required(call, "name")?;
     let input = &call["input"];
+    if name == "music_compose_midi" {
+        guard_compose(turn, cfg, call)?;
+        return Ok(());
+    }
     let Some(id) = reference(name, input) else {
         if matches!(name, "audio_overview"|"read_audio_section"|"read_audio"|"music_overview"|
             "read_music_section"|"compare_music"|"music_notes"|"music_parts"|"music_midi"|
@@ -185,6 +221,10 @@ pub(super) fn guard_reference(turn:&Turn,cfg:&Config,name:&str,id:&str)->Result<
 
 pub(in crate::native::chat) fn guard_call(turn:&Turn,cfg:&Config,call:&Value)->Result<(),RpcError>{
     let name=required(call,"name")?;
+    if name == "music_compose_midi" {
+        guard_compose(turn, cfg, call)?;
+        return Ok(());
+    }
     if let Some(second)=music::other(name,&call["input"])?{
         guard_reference(turn,cfg,name,second)?;
         authorized(turn,second)?;
@@ -775,7 +815,24 @@ pub async fn tool(turn: &Turn, cfg: &Config, call: &Value) -> RpcResult {
         _=stop.changed()=>return Err(failed("cancelled")),
         slot=lane.lock()=>slot,
     };
-    if crate::native::editing::NAMES.contains(&name){
+    if name == "music_compose_midi" {
+        let member = turn.member().ok_or_else(|| invalid("需要群成员"))?;
+        guard_call(turn, cfg, call)?;
+        let seq = compose_base(name, p)?
+            .map(|id| attachment_limit(turn, id))
+            .transpose()?
+            .unwrap_or(i64::MAX);
+        let mut result = tokio::select! {
+            biased;
+            _=stop.changed()=>return Err(failed("cancelled")),
+            r=crate::native::transcription::compose_member(&turn.core,&turn.sid,member,turn.work_execution.as_deref(),seq,p)=>r?,
+        };
+        guard_call(turn, cfg, call)?;
+        result["source"] = json!("local");
+        let text = result.to_string();
+        return Ok(json!({"ok":true,"content":text,"audioRead":result}));
+    }
+    if crate::native::editing::NAMES.contains(&name) {
         let id=reference(name,p).ok_or_else(||invalid("需要首段群附件"))?;
         if name!="audio_preview"&&turn.work_execution.is_none(){return Err(invalid("execution_permission_required"))}
         let owner=format!("member/{}/{}",turn.sid,turn.member().ok_or_else(||invalid("需要群成员"))?);

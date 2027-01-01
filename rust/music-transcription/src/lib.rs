@@ -3,6 +3,7 @@ use audio_contract::Chunk;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::sync::atomic::{AtomicBool, Ordering};
+pub mod compose;
 pub mod parts;
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 
