@@ -44,7 +44,7 @@ fn label(tool: &str) -> &'static str {
         "mcp_save_disabled" => "保存禁用配置",
         "mcp_unregister" => "服务移除",
         "run_command" => "命令执行",
-        "generate_image" | "generate_video" | "audio_export" | "music_midi" => "媒体生成",
+        "generate_image" | "generate_video" | "audio_export" | "music_midi" | "music_compose_midi" => "媒体生成",
         t if t.starts_with("mcp__") => "服务工具调用",
         _ => "工具操作",
     }
@@ -86,6 +86,7 @@ fn resource_fields(tool: &str) -> &'static [&'static str] {
         | "audio_preview" | "audio_export" | "music_midi" => {
             &["audio_id", "video_id", "attachment_id", "path"]
         }
+        "music_compose_midi" => &["baseMidiId"],
         t if t.starts_with("mcp__") => &["path", "uri", "filePath"],
         _ => &[],
     }
@@ -331,7 +332,7 @@ pub(in crate::native::chat) fn refused(turn: &Turn, calls: &[Value]) -> Result<(
 fn produces_media(name: &str) -> bool {
     matches!(
         name,
-        "generate_image" | "generate_video" | "music_midi" | "audio_export"
+        "generate_image" | "generate_video" | "music_midi" | "music_compose_midi" | "audio_export"
     )
 }
 
@@ -340,7 +341,7 @@ pub(in crate::native::chat) fn artifact<'a>(name: &str, result: &'a RpcResult) -
     match name {
         "generate_image" => row["attachment_id"].as_str(),
         "generate_video" => row["video_id"].as_str().or_else(|| row["video"].as_str()),
-        "music_midi" | "audio_export" => row["audioRead"]["attachmentId"]
+        "music_midi" | "music_compose_midi" | "audio_export" => row["audioRead"]["attachmentId"]
             .as_str()
             .or_else(|| row["attachmentId"].as_str()),
         _ => None,

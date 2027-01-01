@@ -258,6 +258,9 @@ fn normalize(cfg: &mut Value) -> Result<(), RpcError> {
     if let Some(value) = cfg.get_mut("image_generation_default") {
         image_setting(value)?;
     }
+    if let Some(value) = cfg.get_mut("midi_preview") {
+        midi_preview_setting(value)?;
+    }
     if let Some(value) = cfg.get_mut("video_generation_default") {
         video_setting(value)?;
     }
@@ -431,11 +434,99 @@ pub(super) fn target(cfg: &Value, v: &Value) -> RpcResult {
     Ok(json!({"provider_id":id,"model":model,"source":source}))
 }
 
+fn midi_preview_setting(value: &mut Value) -> Result<(), RpcError> {
+    if value.is_null() {
+        return Ok(());
+    }
+    let object = value
+        .as_object()
+        .ok_or_else(|| invalid("midi_preview 必须是对象或 null"))?;
+    let fluidsynth = object
+        .get("fluidsynthPath")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_owned)
+        .ok_or_else(|| invalid("midi_preview 缺少 fluidsynthPath"))?;
+    let soundfont = object
+        .get("soundfontPath")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_owned)
+        .ok_or_else(|| invalid("midi_preview 缺少 soundfontPath"))?;
+    *value = json!({"fluidsynthPath": fluidsynth, "soundfontPath": soundfont});
+    Ok(())
+}
+
+fn midi_preview_view(cfg: &Value, paths: bool) -> Value {
+    let preview = &cfg["midi_preview"];
+    let configured = preview.is_object()
+        && preview["fluidsynthPath"]
+            .as_str()
+            .is_some_and(|s| !s.is_empty())
+        && preview["soundfontPath"]
+            .as_str()
+            .is_some_and(|s| !s.is_empty());
+    if paths && configured {
+        json!({
+            "configured": true,
+            "fluidsynthPath": preview["fluidsynthPath"],
+            "soundfontPath": preview["soundfontPath"],
+        })
+    } else {
+        json!({"configured": configured})
+    }
+}
+
+impl Core {
+    /// Persist or clear `midi_preview` in config.json. Only structural checks
+    /// run here; file existence is checked when previewing is configured or
+    /// rendered, so deleting a SoundFont never breaks startup.
+    pub(crate) fn set_midi_preview(&self, preview: Option<(&str, &str)>) -> RpcResult {
+        let mut active = self
+            .config_guard
+            .lock()
+            .map_err(|_| internal("配置锁不可用"))?;
+        let mut raw: Value = match fs::read(&self.config) {
+            Ok(bytes) => serde_json::from_slice(
+                bytes.strip_prefix(&[0xef, 0xbb, 0xbf]).unwrap_or(&bytes),
+            )
+            .map_err(|_| invalid("配置文件不是有效 JSON"))?,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound && active.is_none() => {
+                json!({"version":1,"providers":{},"agent_types":{}})
+            }
+            _ => return Err(invalid("无法读取当前配置文件，拒绝覆盖")),
+        };
+        if !raw.is_object() {
+            return Err(invalid("配置文件不是对象"));
+        }
+        match preview {
+            Some((fluidsynth, soundfont)) => {
+                raw["midi_preview"] = json!({
+                    "fluidsynthPath": fluidsynth.trim(),
+                    "soundfontPath": soundfont.trim(),
+                });
+            }
+            None => {
+                raw.as_object_mut().unwrap().remove("midi_preview");
+            }
+        }
+        let (runtime, _) = checked_config(raw.clone(), &self.config)
+            .map_err(|_| invalid("原有配置未通过校验，未保存"))?;
+        write(&self.config, &raw).map_err(|_| internal("保存试听配置失败"))?;
+        *active = Some(runtime.clone());
+        drop(active);
+        event(self, "", "config.changed", json!({}));
+        Ok(midi_preview_view(&runtime, true))
+    }
+}
+
 pub(crate) fn grace(cfg: &Value) -> u64 {
     cfg["command"]["grace_ms"].as_u64().filter(|v| (1..=600_000).contains(v)).unwrap_or(5000)
 }
 
-fn redacted(core: &Core, cfg: &Value) -> Value {
+fn redacted(core: &Core, cfg: &Value, preview_paths: bool) -> Value {
     let mut providers = json!({});
     for (name, p) in cfg["providers"].as_object().unwrap() {
         providers[name] = providers::public(p);
@@ -451,6 +542,7 @@ fn redacted(core: &Core, cfg: &Value) -> Value {
         "video_generation_default":cfg["video_generation_default"],
         "video_generation":super::super::tools::video_generation::catalog(cfg),"agentTypes":types,
         "tools":templates::tools(),"profile":profile(cfg),
+        "midi_preview":midi_preview_view(cfg, preview_paths),
         "browser":{"screenshot":{
             "quality":screenshot["quality"].as_i64().filter(|v|(1..=100).contains(v)).unwrap_or(60),
             "maxWidth":screenshot["max_width"].as_i64().filter(|v|*v>=1).unwrap_or(1280),
@@ -492,7 +584,7 @@ pub(super) fn change(core: &Core, method: &str, p: &Value, mobile: bool) -> RpcR
         _ => read_live(&core.config, &mut active)?,
     };
     let out = match method {
-        "config.get" => return Ok(redacted(core, &cfg)),
+        "config.get" => return Ok(redacted(core, &cfg, p["_showPreviewPaths"] == json!(true))),
         "command.setGrace" => {
             let ms = p["graceMs"].as_u64().filter(|v| (1..=600_000).contains(v))
                 .ok_or_else(|| invalid("同步等待时间需要 1–600000 毫秒的整数"))?;
@@ -579,8 +671,74 @@ pub(super) fn change(core: &Core, method: &str, p: &Value, mobile: bool) -> RpcR
         event(core, "", "config.changed", json!({}));
     }
     Ok(if method == "config.save" {
-        json!({"config":redacted(core,&cfg)})
+        json!({"config":redacted(core,&cfg,!mobile)})
     } else {
         out
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn midi_preview_normalizes_structural_shape_without_probing_disk() {
+        let mut cfg = json!({
+            "providers": {}, "agent_types": {},
+            "midi_preview": {
+                "fluidsynthPath": "  C:/missing/fluidsynth.exe ",
+                "soundfontPath": "C:/missing/deleted.sf2",
+                "extra": "dropped"
+            }
+        });
+        normalize(&mut cfg).unwrap();
+        assert_eq!(
+            cfg["midi_preview"],
+            json!({
+                "fluidsynthPath": "C:/missing/fluidsynth.exe",
+                "soundfontPath": "C:/missing/deleted.sf2"
+            })
+        );
+        for bad in [
+            json!({"fluidsynthPath": "a.exe"}),
+            json!({"soundfontPath": "a.sf2"}),
+            json!({"fluidsynthPath": "", "soundfontPath": "a.sf2"}),
+            json!({"fluidsynthPath": "a.exe", "soundfontPath": 3}),
+            json!("a.exe"),
+            json!([]),
+        ] {
+            let mut cfg = json!({"providers": {}, "agent_types": {}, "midi_preview": bad});
+            assert!(normalize(&mut cfg).is_err(), "{bad}");
+        }
+        let mut cleared = json!({"providers": {}, "agent_types": {}, "midi_preview": null});
+        normalize(&mut cleared).unwrap();
+        assert_eq!(midi_preview_view(&cleared, true), json!({"configured": false}));
+    }
+
+    #[test]
+    fn missing_soundfont_still_starts_and_preview_paths_are_redacted_by_default() {
+        let root = std::env::temp_dir().join(new_id());
+        fs::create_dir_all(&root).unwrap();
+        let config = root.join("config.json");
+        fs::write(
+            &config,
+            serde_json::to_vec(&json!({
+                "providers": {}, "agent_types": {},
+                "midi_preview": {
+                    "fluidsynthPath": "C:/secret/fluidsynth.exe",
+                    "soundfontPath": "C:/secret/missing.sf2"
+                }
+            }))
+            .unwrap(),
+        )
+        .unwrap();
+        let core = crate::native::fixture::core(&root);
+        let hidden = redacted(&core, &super::super::load_config(&core).unwrap(), false);
+        assert_eq!(hidden["midi_preview"], json!({"configured": true}));
+        let shown = redacted(&core, &super::super::load_config(&core).unwrap(), true);
+        assert_eq!(shown["midi_preview"]["fluidsynthPath"], "C:/secret/fluidsynth.exe");
+        assert_eq!(shown["midi_preview"]["soundfontPath"], "C:/secret/missing.sf2");
+        drop(core);
+        let _ = fs::remove_dir_all(&root);
+    }
 }
