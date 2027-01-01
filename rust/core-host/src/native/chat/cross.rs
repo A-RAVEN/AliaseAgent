@@ -8,12 +8,15 @@ use store::cross as admin;
 // Revocation is effective at the next effect boundary, even before
 // the monitor acquires the scheduler lock to drain the request.
 pub(super) fn live(c: &Connection, t: &Turn) -> Result<(), RpcError> {
-    if let Some(id)=t.lease["requestId"].as_str()
-        && c.query_row("SELECT EXISTS(SELECT 1 FROM delegations d JOIN external_participants e ON e.id=d.participant
-           WHERE d.id=? AND d.target=? AND (d.status NOT IN ('accepted','running') OR e.revoked IS NOT NULL
-           OR (d.source<>'@caller' AND NOT EXISTS(SELECT 1 FROM group_work w WHERE w.sid=d.source AND w.execution=d.execution AND w.state='active' AND w.execution IN (SELECT execution FROM temp.usable_work_grants)))))",
-           params![id,t.sid],|r|r.get::<_,bool>(0))? {
-          return Err(invalid("delegation_expired"))
+    if let Some(id) = t.lease["requestId"].as_str()
+        && c.query_row(
+            "SELECT EXISTS(SELECT 1 FROM delegations WHERE id=? AND target=?)",
+            params![id, t.sid],
+            |r| r.get::<_, bool>(0),
+        )?
+        && delegation_still_authorized(c, id)? != Some(true)
+    {
+        return Err(invalid("delegation_expired"));
     }
     Ok(())
 }
@@ -1165,7 +1168,30 @@ mod tests {
         )
         .unwrap();
         assert_eq!(delegation_still_authorized(&c, "req-caller").unwrap(), Some(false));
-        // 已结束或不存在的委托不再被监管循环处理。
+        // 已结束或不存在的委托不再被监管循环处理；同时核对 cross::live() 与之保持同源一致。
+        reset_handoff_fixture(&c);
+        drop(c);
+        let mut child_turn = Turn::begin(
+            &core,
+            "child",
+            json!({"mode":"reaction","memberId":"m-child","requestId":"req-1","stepId":"cs-1"}),
+        )
+        .unwrap();
+        let c = db(&core).unwrap();
+        assert!(live(&c, &child_turn).is_ok());
+        c.execute(
+            "UPDATE external_participants SET revoked=?1 WHERE id='p-owner'",
+            params![now],
+        )
+        .unwrap();
+        assert_eq!(live(&c, &child_turn).unwrap_err().message, "delegation_expired");
+        child_turn.lease["requestId"] = json!("ordinary-send-id");
+        assert!(live(&c, &child_turn).is_ok());
+        drop(c);
+        child_turn.finish();
+
+        let c = db(&core).unwrap();
+        reset_handoff_fixture(&c);
         c.execute("UPDATE delegations SET status='completed' WHERE id='req-1'", []).unwrap();
         assert_eq!(delegation_still_authorized(&c, "req-1").unwrap(), None);
         assert_eq!(delegation_still_authorized(&c, "missing").unwrap(), None);

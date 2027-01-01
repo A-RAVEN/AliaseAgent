@@ -283,7 +283,7 @@
 
 ### S-914cf590e864fe0a.5587d776a763827e 群主未续签唤醒并误调受限工具时原生与外部桥均返回准确自续签指引
 
-**群主持单未续签时的清晰自续签提示（原生与外部执行器一致）** · fix-coordinator-child-survival-and-owner-recovery (ADDED)
+**群主持单未续签时的清晰自续签提示（原生与外部执行器一致）** · 主规格
 
 - **WHEN** 群主（原生模型或 Codex 外部执行器）持有活跃工单 `W1`，在未带 `continueWorks` 的接话步被唤醒并尝试调用未授权的跨群/工作区受限工具
 - **THEN** `step_notices` 在不改变系统前缀的情况下提示 `W1` 需经 `group_route`（`members: []` + `continueWork`/`continueWorks`）续签；原生拒绝路径与外部执行器桥接拒绝文案均明确包含 `W1` 与合法 `group_route` 自续签写法（不含「请群主」错位提示，也不要求把群主自己填入 `members`），同时仍严格拦截该受限工具不予执行。

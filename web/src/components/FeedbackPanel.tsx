@@ -182,6 +182,7 @@ export function FeedbackPanel({ client, onClose }: FeedbackPanelProps) {
 
   useEffect(() => {
     if (!deviceFlow) return;
+    const flowId = deviceFlow.flowId;
     let disposed = false;
     let timer: number | undefined;
     let intervalSec = Math.max(1, deviceFlow.interval || 5);
@@ -195,7 +196,7 @@ export function FeedbackPanel({ client, onClose }: FeedbackPanelProps) {
     async function pollOnce(): Promise<void> {
       try {
         const res = await client.request<DevicePollResult>('feedback.github.device.poll', {
-          flowId: deviceFlow.flowId,
+          flowId,
         });
         if (disposed) return;
         if (res.status === 'authorized') {

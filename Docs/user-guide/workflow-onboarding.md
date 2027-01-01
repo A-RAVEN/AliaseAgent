@@ -150,7 +150,7 @@ git diff --no-renames --name-status "${stage2BaseRef}..HEAD"
 
 1. **先完先审**：任一子群先完成后即进入审查。审查员用 `group_workspace_status`（参数 `{groupId}`，只读）核对分支、`ahead` / `behind`、已提交分支差异 `branchDiffStat`、脏文件清单与未提交 `diffStat`，对照固定基线 diff 与白名单逐项检查，并核对子群公开汇报中的验证命令、退出码与输出原文。未通过则退回同一子群在白名单内修正并复验，不进入合入。
 2. **受控合入**：审查通过且子群空闲、工作树干净、分支未漂移、源主仓干净后，由统筹群主逐个调用 `group_workspace_merge`（参数 `{groupId, commitMessage?}`）以 `git merge --no-ff` 合回主仓。冲突时核心自动执行 `git merge --abort` 保持主仓干净，并返回 `conflicted: true` 与 `conflictFiles`，不得绕过或强制覆盖；分支已完全并入时幂等返回 `alreadyMerged: true`。人类/本机 CLI 等价入口为 `dev-group workspace-merge --group <子群 ID> [--message "…"]`。
-3. **安全回收**：合入确认后由统筹群主逐个调用 `group_workspace_reclaim`（参数 `{groupId, deleteBranch?, archiveGroup?}`）；Agent 工具侧硬编码 `force = false`，仅当子群空闲且工作树干净时放行，模型无法丢弃未提交改动。人类 CLI 可用 `dev-group workspace-reclaim --group <子群 ID> [--force] [--delete-branch] [--archive]`，只有人类 CLI 才能显式 `--force`。回收后子群切为只读历史态；**聊天、工具调用与工单原件永久保留，绝不删除群或聊天**。
+3. **安全回收与自主软归档规矩**：合入确认后由统筹群主逐个调用 `group_workspace_reclaim`（参数 `{groupId, deleteBranch?, archiveGroup?}`）；Agent 工具侧硬编码 `force = false`，仅当子群空闲且工作树干净时放行，模型无法丢弃未提交改动。作为统筹工作流的常规规矩（由群主自主判断而非强制写死），在日常统筹中确认隔离子群已合入且不再需要留在活跃列表时，建议同步传入 `archiveGroup: true` 将该旧子群软归档收起以保持侧栏清爽（验收测试群仍遵守测试规则不归档）。人类 CLI 可用 `dev-group workspace-reclaim --group <子群 ID> [--force] [--delete-branch] [--archive]`，只有人类 CLI 才能显式 `--force`。回收与软归档后子群切为只读历史态；**聊天、工具调用与工单原件永久保留，绝不删除群或聊天**，随时可经 `group.restore` 恢复。
 4. **主仓统一验收**：全部合入后，在主仓统一重跑各路固定验证命令并做完整回归，再用固定基线执行第 4 节的三条 Git 核对命令，确认主仓 `git status --porcelain` 为空且总 diff 恰好等于各路白名单的并集。
 
 ## 7. 防越界自检表（每路交付前逐项核对）
