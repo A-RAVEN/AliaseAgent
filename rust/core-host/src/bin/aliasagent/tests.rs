@@ -1736,7 +1736,55 @@ fn participant_stdin_payloads_are_objects_or_input_errors() {
     assert!(text.contains("guide external-agent"));
     assert!(text.contains("feedback prepare"));
     assert!(text.contains("feedback submit"));
+    assert!(text.contains("feedback auth status"));
+    assert!(text.contains("feedback auth login"));
+    assert!(text.contains("--client-id"));
+    assert!(text.contains("--timeout-sec"));
+    assert!(text.contains("feedback auth import-gh"));
+    assert!(text.contains("feedback auth logout"));
     assert!(!text.contains("mcp-server"));
+}
+
+#[test]
+fn feedback_auth_cli_parses_subcommands_and_rejects_bad_arguments() {
+    use feedback_cli::{AuthCommand, parse_auth};
+    assert_eq!(parse_auth(&args("status")).unwrap(), AuthCommand::Status);
+    assert_eq!(parse_auth(&args("import-gh")).unwrap(), AuthCommand::ImportGh);
+    assert_eq!(parse_auth(&args("logout")).unwrap(), AuthCommand::Logout);
+    assert_eq!(
+        parse_auth(&args("login")).unwrap(),
+        AuthCommand::Login {
+            client_id: None,
+            timeout_secs: 900,
+        }
+    );
+    assert_eq!(
+        parse_auth(&args("login --client-id Iv1.public --timeout-sec 15")).unwrap(),
+        AuthCommand::Login {
+            client_id: Some("Iv1.public".into()),
+            timeout_secs: 15,
+        }
+    );
+    for bad in [
+        "",
+        "bogus",
+        "status extra",
+        "import-gh extra",
+        "logout extra",
+        "login --client-id",
+        "login --client-id a --client-id b",
+        "login --client-id  ",
+        "login --timeout-sec",
+        "login --timeout-sec 0",
+        "login --timeout-sec abc",
+        "login --timeout-sec 3601",
+        "login --unknown value",
+    ] {
+        assert!(
+            matches!(parse_auth(&args(bad)), Err(Error::Input(_))),
+            "{bad}"
+        );
+    }
 }
 
 #[tokio::test]
@@ -1808,6 +1856,18 @@ async fn guide_and_feedback_cli_work_offline_and_validate_inputs() {
     ));
     assert!(matches!(
         run(&args("feedback prepare --title t --body b --category bogus"), &mut target).await,
+        Err(Error::Input(_))
+    ));
+    assert!(matches!(
+        run(&args("feedback auth"), &mut target).await,
+        Err(Error::Input(_))
+    ));
+    assert!(matches!(
+        run(&args("feedback auth bogus"), &mut target).await,
+        Err(Error::Input(_))
+    ));
+    assert!(matches!(
+        run(&args("feedback auth login --timeout-sec 0"), &mut target).await,
         Err(Error::Input(_))
     ));
     let _ = std::fs::remove_file(&tmp);

@@ -176,7 +176,11 @@
       "feedback.token.set",
       "feedback.token.clear",
       "feedback.prepare",
-      "feedback.submit"
+      "feedback.submit",
+      "feedback.github.device.start",
+      "feedback.github.device.poll",
+      "feedback.github.device.cancel",
+      "feedback.github.importGh"
     ]
   },
   {

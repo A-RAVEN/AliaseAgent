@@ -1,19 +1,54 @@
-// 桌面端「反馈问题」覆盖层（change `add-external-agent-prompt-and-feedback`）。
+// 桌面端「反馈问题」覆盖层（change `add-external-agent-prompt-and-feedback`，扩展 `add-github-device-flow-auth`）。
 //
 // 仅在桌面本机（非 remoteMobile）展示：
 // - 支持选择反馈分类、填写标题与说明、默认附带脱敏环境信息并实时预览；
-// - 可选配置或清除单仓 GitHub Fine-grained PAT（仅存于 Windows 凭据管理器，永不回显）；
+// - 提供「连接 GitHub」区块：浏览器短码授权（Device Flow，轮询 pending/slow_down 至终态，
+//   面板关闭自动取消）、一键复用本机 gh 登录（仅在检测到 gh 时显示）、折叠的手动 Fine-grained PAT 兜底；
+// - 已连接时展示来源徽标（浏览器授权 / 本机 gh / 手动 PAT）与断开连接；
 // - 已配置 Token 时直接调用 `feedback.submit` 创建 GitHub Issue 并展示可点击链接；
 // - 未配置 Token 时零门槛打开 GitHub 预填表单或一键复制脱敏 Markdown。
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Check, Copy, ExternalLink, KeyRound, Send, X } from 'lucide-react';
 import type { CoreClient } from '../protocol';
 
 type FeedbackCategory = 'bug' | 'enhancement' | 'external-agent';
+type AuthSource = 'device_flow' | 'gh_cli' | 'pat';
 
 interface TokenStatusResult {
   configured: boolean;
   repo: string;
+  authSource?: AuthSource | null;
+  ghCliAvailable?: boolean;
+  deviceClientIdConfigured?: boolean;
+}
+
+interface TokenMutationResult {
+  configured: boolean;
+  repo?: string;
+  authSource?: AuthSource | null;
+}
+
+interface ImportGhResult {
+  imported?: boolean;
+  configured: boolean;
+  authSource?: AuthSource | null;
+  repo?: string;
+}
+
+interface DeviceStartResult {
+  flowId: string;
+  userCode: string;
+  verificationUri: string;
+  expiresIn: number;
+  interval: number;
+}
+
+interface DevicePollResult {
+  status: 'pending' | 'slow_down' | 'authorized' | 'expired' | 'denied' | 'cancelled' | string;
+  interval?: number;
+  configured?: boolean;
+  authSource?: AuthSource | null;
+  repo?: string;
 }
 
 interface PrepareResult {
@@ -50,6 +85,16 @@ const CATEGORIES: ReadonlyArray<{ id: FeedbackCategory; label: string }> = [
   { id: 'external-agent', label: '外部 Agent 体验' },
 ];
 
+const AUTH_SOURCE_LABELS: Record<AuthSource, string> = {
+  device_flow: '浏览器授权',
+  gh_cli: '本机 gh',
+  pat: '手动 PAT',
+};
+
+function authSourceLabel(source: AuthSource | null): string {
+  return source ? AUTH_SOURCE_LABELS[source] : AUTH_SOURCE_LABELS.pat;
+}
+
 export async function copyTextWithFallback(text: string): Promise<boolean> {
   try {
     if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
@@ -81,11 +126,19 @@ export function FeedbackPanel({ client, onClose }: FeedbackPanelProps) {
   const [body, setBody] = useState('');
   const [includeDiagnostics, setIncludeDiagnostics] = useState(true);
   const [tokenConfigured, setTokenConfigured] = useState(false);
+  const [authSource, setAuthSource] = useState<AuthSource | null>(null);
+  const [ghCliAvailable, setGhCliAvailable] = useState(false);
+  const [deviceClientIdConfigured, setDeviceClientIdConfigured] = useState(false);
+  const [clientIdInput, setClientIdInput] = useState('');
   const [repo, setRepo] = useState('A-RAVEN/AliaseAgent');
   const [showTokenBox, setShowTokenBox] = useState(false);
   const [tokenInput, setTokenInput] = useState('');
   const [tokenBusy, setTokenBusy] = useState(false);
   const [tokenNotice, setTokenNotice] = useState<string | null>(null);
+
+  const [deviceFlow, setDeviceFlow] = useState<DeviceStartResult | null>(null);
+  const [deviceStatus, setDeviceStatus] = useState('');
+  const activeFlowRef = useRef<string | null>(null);
 
   const [showPreview, setShowPreview] = useState(false);
   const [previewMarkdown, setPreviewMarkdown] = useState<string | null>(null);
@@ -101,6 +154,9 @@ export function FeedbackPanel({ client, onClose }: FeedbackPanelProps) {
       .then((res) => {
         if (!active) return;
         setTokenConfigured(Boolean(res.configured));
+        setAuthSource(res.authSource ?? null);
+        setGhCliAvailable(Boolean(res.ghCliAvailable));
+        setDeviceClientIdConfigured(Boolean(res.deviceClientIdConfigured));
         if (res.repo) setRepo(res.repo);
       })
       .catch(() => {
@@ -110,6 +166,88 @@ export function FeedbackPanel({ client, onClose }: FeedbackPanelProps) {
       active = false;
     };
   }, [client]);
+
+  // 面板卸载时取消未完成的 Device Flow，避免遗留内存状态。
+  useEffect(() => {
+    return () => {
+      const flowId = activeFlowRef.current;
+      if (flowId) {
+        activeFlowRef.current = null;
+        void client.request('feedback.github.device.cancel', { flowId }).catch(() => {
+          // Best-effort cleanup when the panel closes.
+        });
+      }
+    };
+  }, [client]);
+
+  useEffect(() => {
+    if (!deviceFlow) return;
+    let disposed = false;
+    let timer: number | undefined;
+    let intervalSec = Math.max(1, deviceFlow.interval || 5);
+
+    const schedule = () => {
+      timer = window.setTimeout(() => {
+        if (!disposed) void pollOnce();
+      }, intervalSec * 1000);
+    };
+
+    async function pollOnce(): Promise<void> {
+      try {
+        const res = await client.request<DevicePollResult>('feedback.github.device.poll', {
+          flowId: deviceFlow.flowId,
+        });
+        if (disposed) return;
+        if (res.status === 'authorized') {
+          activeFlowRef.current = null;
+          setTokenConfigured(true);
+          setAuthSource(
+            res.authSource === 'gh_cli' || res.authSource === 'pat' ? res.authSource : 'device_flow',
+          );
+          if (res.repo) setRepo(res.repo);
+          setDeviceFlow(null);
+          setDeviceStatus('');
+          setTokenNotice('已通过浏览器短码授权连接 GitHub（保存至 Windows 凭据管理器）。');
+          return;
+        }
+        if (res.status === 'pending') {
+          setDeviceStatus('等待浏览器授权中…');
+          schedule();
+          return;
+        }
+        if (res.status === 'slow_down') {
+          intervalSec = Math.max(1, res.interval ?? intervalSec + 5);
+          setDeviceStatus(`GitHub 要求放慢轮询，已调整为每 ${intervalSec} 秒检查一次。`);
+          schedule();
+          return;
+        }
+        activeFlowRef.current = null;
+        setDeviceFlow(null);
+        setDeviceStatus('');
+        if (res.status === 'expired') {
+          setError('GitHub 授权已过期，请重新发起浏览器短码授权。');
+        } else if (res.status === 'denied') {
+          setError('GitHub 授权被拒绝，请重新发起浏览器短码授权。');
+        } else if (res.status === 'cancelled') {
+          setTokenNotice('已取消浏览器短码授权。');
+        } else {
+          setError('GitHub 授权返回未知状态，请重试。');
+        }
+      } catch (e) {
+        if (disposed) return;
+        activeFlowRef.current = null;
+        setDeviceFlow(null);
+        setDeviceStatus('');
+        setError(e instanceof Error ? e.message : String(e));
+      }
+    }
+
+    schedule();
+    return () => {
+      disposed = true;
+      if (timer !== undefined) window.clearTimeout(timer);
+    };
+  }, [client, deviceFlow]);
 
   const canSubmit = title.trim().length > 0 && body.trim().length > 0 && !busy;
 
@@ -227,6 +365,7 @@ export function FeedbackPanel({ client, onClose }: FeedbackPanelProps) {
         setSubmitted(res);
       } else if (res.prefilledUrl) {
         setTokenConfigured(false);
+        setAuthSource(null);
         setError('当前未配置 GitHub Token，已为你准备好网页预填链接。');
         window.open(res.prefilledUrl, '_blank', 'noopener,noreferrer');
       }
@@ -235,6 +374,72 @@ export function FeedbackPanel({ client, onClose }: FeedbackPanelProps) {
     } finally {
       setBusy(false);
     }
+  };
+
+  const handleImportGh = async () => {
+    setTokenNotice(null);
+    setError(null);
+    setTokenBusy(true);
+    try {
+      const res = await client.request<ImportGhResult>('feedback.github.importGh', {});
+      if (res.configured) {
+        setTokenConfigured(true);
+        setAuthSource(
+          res.authSource === 'device_flow' || res.authSource === 'pat' ? res.authSource : 'gh_cli',
+        );
+        if (res.repo) setRepo(res.repo);
+        setTokenNotice('已复用本机 gh 登录并保存至 Windows 凭据管理器。');
+      } else {
+        setTokenNotice('本机 gh 未返回可用登录状态，请先在终端执行 gh auth login。');
+      }
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setTokenBusy(false);
+    }
+  };
+
+  const handleStartDeviceFlow = async () => {
+    setTokenNotice(null);
+    setError(null);
+    const trimmedClientId = clientIdInput.trim();
+    if (!deviceClientIdConfigured && !trimmedClientId) {
+      setError('请先填写公开 GitHub OAuth Client ID（不含密钥），或改用本机 gh 登录 / 手动 PAT。');
+      return;
+    }
+    setTokenBusy(true);
+    try {
+      const params: Record<string, unknown> = {};
+      if (trimmedClientId) params.clientId = trimmedClientId;
+      const started = await client.request<DeviceStartResult>('feedback.github.device.start', params);
+      activeFlowRef.current = started.flowId;
+      setDeviceFlow(started);
+      setDeviceStatus('等待在浏览器中完成授权…');
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setTokenBusy(false);
+    }
+  };
+
+  const handleCancelDeviceFlow = async () => {
+    const flow = deviceFlow;
+    if (!flow) return;
+    activeFlowRef.current = null;
+    setDeviceFlow(null);
+    setDeviceStatus('');
+    setTokenNotice('已取消浏览器短码授权。');
+    try {
+      await client.request('feedback.github.device.cancel', { flowId: flow.flowId });
+    } catch {
+      // Local state is already cleared; cancellation is best-effort.
+    }
+  };
+
+  const handleCopyUserCode = async () => {
+    if (!deviceFlow) return;
+    const ok = await copyTextWithFallback(deviceFlow.userCode);
+    setTokenNotice(ok ? '已复制一次性短码。' : '复制短码失败，请手动选择复制。');
   };
 
   const handleSaveToken = async () => {
@@ -246,11 +451,13 @@ export function FeedbackPanel({ client, onClose }: FeedbackPanelProps) {
     }
     setTokenBusy(true);
     try {
-      const res = await client.request<TokenStatusResult>('feedback.token.set', {
+      const res = await client.request<TokenMutationResult>('feedback.token.set', {
         token: tokenInput.trim(),
       });
       setTokenConfigured(Boolean(res.configured));
+      setAuthSource(res.authSource ?? 'pat');
       setTokenInput('');
+      setShowTokenBox(false);
       setTokenNotice('已保存至 Windows 凭据管理器（不会写入明文配置）。');
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
@@ -264,10 +471,14 @@ export function FeedbackPanel({ client, onClose }: FeedbackPanelProps) {
     setError(null);
     setTokenBusy(true);
     try {
-      const res = await client.request<TokenStatusResult>('feedback.token.clear', {});
+      const res = await client.request<TokenMutationResult>('feedback.token.clear', {});
       setTokenConfigured(Boolean(res.configured));
+      setAuthSource(null);
       setTokenInput('');
-      setTokenNotice('已清除本机保存的 GitHub Token。');
+      setDeviceFlow(null);
+      setDeviceStatus('');
+      activeFlowRef.current = null;
+      setTokenNotice('已断开 GitHub 连接并清除本机保存的 Token。');
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
     } finally {
@@ -380,54 +591,156 @@ export function FeedbackPanel({ client, onClose }: FeedbackPanelProps) {
 
         <div className="rounded-card border border-line bg-surface-2 p-3">
           <div className="flex items-center justify-between gap-2">
-            <div className="flex items-center gap-2 text-xs text-fg">
+            <div className="flex flex-wrap items-center gap-2 text-xs text-fg">
               <KeyRound size={14} aria-hidden="true" />
-              <span>GitHub 自动提交 Token：{tokenConfigured ? '已配置' : '未配置（将使用网页预填表单）'}</span>
+              <span data-testid="feedback-github-status">
+                GitHub 连接：{tokenConfigured ? '已连接' : '未连接'}
+              </span>
+              {tokenConfigured && (
+                <span
+                  data-testid="feedback-auth-source-badge"
+                  className="rounded-card border border-line bg-surface px-2 py-1 text-xs text-muted"
+                >
+                  {authSourceLabel(authSource)}
+                </span>
+              )}
             </div>
-            <button
-              type="button"
-              data-testid="feedback-token-toggle"
-              onClick={() => setShowTokenBox((prev) => !prev)}
-              className="rounded-card px-2 py-1 text-xs text-muted hover:bg-surface hover:text-fg"
-            >
-              {showTokenBox ? '收起' : '配置'}
-            </button>
+            {tokenConfigured && (
+              <button
+                type="button"
+                disabled={tokenBusy}
+                data-testid="feedback-disconnect-button"
+                onClick={() => void handleClearToken()}
+                className="rounded-card border border-line bg-surface px-3 py-1 text-xs text-muted hover:bg-surface-2 hover:text-fg disabled:opacity-50"
+              >
+                断开连接
+              </button>
+            )}
           </div>
-          {showTokenBox && (
+
+          {!tokenConfigured && (
             <div className="mt-3 flex flex-col gap-2">
-              <p className="text-xs text-muted">
-                只需在 GitHub 创建仅限 {repo} 单个仓库、权限仅为 Issues: Read and write 的 Fine-grained PAT，保存于 Windows 凭据管理器，绝不写明文配置。
-              </p>
-              <div className="flex gap-2">
-                <input
-                  type="password"
-                  data-testid="feedback-token-input"
-                  value={tokenInput}
-                  onChange={(e) => setTokenInput(e.target.value)}
-                  placeholder="粘贴 Fine-grained PAT（仅保存，不回显）"
-                  className="flex-1 rounded-card border border-line bg-surface px-3 py-1 text-xs text-fg focus:outline-none"
-                />
+              {ghCliAvailable && (
                 <button
                   type="button"
                   disabled={tokenBusy}
-                  data-testid="feedback-token-save"
-                  onClick={() => void handleSaveToken()}
-                  className="rounded-card border border-line bg-surface px-3 py-1 text-xs text-fg hover:bg-surface-2"
+                  data-testid="feedback-import-gh-button"
+                  onClick={() => void handleImportGh()}
+                  className="w-fit rounded-card border border-line bg-surface px-3 py-1 text-xs text-fg hover:bg-surface-2 disabled:opacity-50"
                 >
-                  保存
+                  一键复用本机 gh 登录
                 </button>
-                {tokenConfigured && (
+              )}
+
+              {deviceFlow ? (
+                <div className="flex flex-col gap-2 rounded-card border border-line bg-surface p-3">
+                  <p className="text-xs text-muted">
+                    请在浏览器打开 GitHub 授权页面，并输入以下一次性短码：
+                  </p>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span
+                      data-testid="feedback-user-code"
+                      className="text-2xl font-semibold tracking-widest text-fg"
+                    >
+                      {deviceFlow.userCode}
+                    </span>
+                    <button
+                      type="button"
+                      data-testid="feedback-copy-user-code"
+                      onClick={() => void handleCopyUserCode()}
+                      className="flex items-center gap-1 rounded-card border border-line bg-surface-2 px-2 py-1 text-xs text-fg hover:bg-surface"
+                    >
+                      <Copy size={12} aria-hidden="true" />
+                      复制短码
+                    </button>
+                  </div>
+                  <a
+                    data-testid="feedback-verification-link"
+                    href={deviceFlow.verificationUri}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="flex w-fit items-center gap-1 text-xs underline"
+                  >
+                    在浏览器打开授权页面
+                    <ExternalLink size={12} aria-hidden="true" />
+                  </a>
+                  <p data-testid="feedback-device-status" className="text-xs text-muted">
+                    {deviceStatus}
+                  </p>
                   <button
                     type="button"
-                    disabled={tokenBusy}
-                    data-testid="feedback-token-clear"
-                    onClick={() => void handleClearToken()}
-                    className="rounded-card border border-line bg-surface px-3 py-1 text-xs text-muted hover:text-fg"
+                    data-testid="feedback-device-cancel-button"
+                    onClick={() => void handleCancelDeviceFlow()}
+                    className="w-fit rounded-card border border-line bg-surface px-3 py-1 text-xs text-muted hover:bg-surface-2 hover:text-fg"
                   >
-                    清除
+                    取消
                   </button>
-                )}
-              </div>
+                </div>
+              ) : (
+                <>
+                  {!deviceClientIdConfigured && (
+                    <div className="flex flex-col gap-1">
+                      <label htmlFor="feedback-client-id" className="text-xs text-muted">
+                        公开 GitHub OAuth Client ID（不含密钥）
+                      </label>
+                      <input
+                        id="feedback-client-id"
+                        data-testid="feedback-client-id-input"
+                        type="text"
+                        value={clientIdInput}
+                        onChange={(e) => setClientIdInput(e.target.value)}
+                        placeholder="例如 Iv1.xxxxxxxxxxxxxxxx"
+                        className="rounded-card border border-line bg-surface px-3 py-1 text-xs text-fg focus:outline-none"
+                      />
+                    </div>
+                  )}
+                  <div className="flex flex-wrap items-center gap-2">
+                    <button
+                      type="button"
+                      disabled={tokenBusy}
+                      data-testid="feedback-device-start-button"
+                      onClick={() => void handleStartDeviceFlow()}
+                      className="rounded-card border border-line bg-surface px-3 py-1 text-xs text-fg hover:bg-surface-2 disabled:opacity-50"
+                    >
+                      浏览器短码授权
+                    </button>
+                    <button
+                      type="button"
+                      data-testid="feedback-token-toggle"
+                      onClick={() => setShowTokenBox((prev) => !prev)}
+                      className="rounded-card px-2 py-1 text-xs text-muted hover:bg-surface hover:text-fg"
+                    >
+                      {showTokenBox ? '收起手动 PAT' : '手动粘贴 Fine-grained PAT（高级）'}
+                    </button>
+                  </div>
+                  {showTokenBox && (
+                    <div className="flex flex-col gap-2 rounded-card border border-line bg-surface p-3">
+                      <p className="text-xs text-muted">
+                        只需在 GitHub 创建仅限 {repo} 单个仓库、权限仅为 Issues: Read and write 的 Fine-grained PAT，保存于 Windows 凭据管理器，绝不写明文配置。
+                      </p>
+                      <div className="flex gap-2">
+                        <input
+                          type="password"
+                          data-testid="feedback-token-input"
+                          value={tokenInput}
+                          onChange={(e) => setTokenInput(e.target.value)}
+                          placeholder="粘贴 Fine-grained PAT（仅保存，不回显）"
+                          className="flex-1 rounded-card border border-line bg-surface px-3 py-1 text-xs text-fg focus:outline-none"
+                        />
+                        <button
+                          type="button"
+                          disabled={tokenBusy}
+                          data-testid="feedback-token-save"
+                          onClick={() => void handleSaveToken()}
+                          className="rounded-card border border-line bg-surface px-3 py-1 text-xs text-fg hover:bg-surface-2 disabled:opacity-50"
+                        >
+                          保存
+                        </button>
+                      </div>
+                    </div>
+                  )}
+                </>
+              )}
             </div>
           )}
           {tokenNotice && <p className="mt-2 text-xs text-muted">{tokenNotice}</p>}
