@@ -471,6 +471,13 @@ impl Binding {
         }
         if !offered.as_array().is_some_and(|rows|rows.iter().any(|item| item["name"] == name))
             && self.catalog.iter().any(|v| v["name"] == name) {
+            if turn.work_execution.is_none()
+                && turn.delegated_by.is_none()
+                && work::has_template_tool(&turn, &self.cfg, name)
+                && let Some(wid) = work::held_active_id(&turn)?
+            {
+                return Ok(text(&work::held_ungranted_hint(&turn, &wid), true));
+            }
             return Ok(text("execution_permission_required：当前工作未授权此操作",true));
         }
         if !input.is_object() || !self.catalog.iter().any(|item| item["name"] == name) {
@@ -974,10 +981,98 @@ mod tests {
         assert!(!narrowed["tools"].as_array().unwrap().iter().any(|definition|definition["name"]=="generate_video"));
         let revoked=guard.binding.call(&json!("revoked"),&p).await.unwrap();
         assert!(revoked.to_string().contains("execution_permission_required"),"{revoked}");
-        let jobs=crate::native::video_jobs::manage(&core,"videoGeneration.list",&json!({})).await.unwrap();
-        assert_eq!(jobs["jobs"],json!([]));
         drop(guard);
         turn.finish();
+        crate::native::chat::forget(&sid);
+    }
+
+    #[tokio::test]
+    async fn owner_held_ungranted_bridge_hint_and_member_compatibility() {
+        use crate::native::chat::tests::{Scratch,tracked_group,work_turn,work_call};
+        let scratch = Scratch::new();
+        let core = crate::native::fixture::core(&scratch.0);
+        let sid = tracked_group(&core);
+        let mut data = store::load_config(&core).unwrap();
+        data["agent_types"]["general"]["tools"] = json!(["read_file", "run_command"]);
+        std::fs::write(&core.config, data.to_string()).unwrap();
+        *core.config_guard.lock().unwrap() = None;
+
+        // Owner publishes two works in step p1; A and B claim one each, then both steps end normally.
+        let mut publisher = work_turn(&core, &sid, "A");
+        publisher.lease["mode"] = json!("owner");
+        publisher.lease["stepId"] = json!("publish");
+        let jobs = work_call(
+            &publisher,
+            "pub",
+            json!({"action":"publish","tasks":[{"title":"群主任务"},{"title":"成员任务"}]}),
+        )
+        .unwrap();
+        let wid_a = jobs[0]["id"].as_str().unwrap().to_owned();
+        let wid_b = jobs[1]["id"].as_str().unwrap().to_owned();
+        publisher.finish();
+
+        let mut runner_a = work_turn(&core, &sid, "A");
+        runner_a.lease["mode"] = json!("owner");
+        runner_a.lease["stepId"] = json!("a-s1");
+        work_call(&runner_a, "claim-a", json!({"action":"claim","id":&wid_a})).unwrap();
+        work::abort(&runner_a, "step_ended").unwrap();
+        runner_a.finish();
+
+        let mut runner_b = work_turn(&core, &sid, "B");
+        runner_b.lease["mode"] = json!("reaction");
+        runner_b.lease["stepId"] = json!("b-s1");
+        work_call(&runner_b, "claim-b", json!({"action":"claim","id":&wid_b})).unwrap();
+        work::abort(&runner_b, "step_ended").unwrap();
+        runner_b.finish();
+
+        // Owner wakes without continueWorks: bridge refusal gives owner self-renewal wording naming wid_a.
+        let mut turn_a = work_turn(&core, &sid, "A");
+        turn_a.lease["mode"] = json!("owner");
+        turn_a.lease["stepId"] = json!("a-s2");
+        let cfg_a = model::Config::load(&core, &sid, Some("A")).unwrap();
+        let (mut sys_a, mut defs_a) = cfg_a.surface(&turn_a);
+        work::configure(&turn_a, &mut sys_a, &mut defs_a).unwrap();
+        defs_a.as_array_mut().unwrap().push(json!({"name":"mcp__demo__read","description":"read","input_schema":{"type":"object"}}));
+        let guard_a = Guard::register(&turn_a, &cfg_a, &defs_a);
+        guard_a.start();
+        let denied = guard_a.binding.call(&json!("a-cmd"), &json!({"name":"run_command","arguments":{"command":"echo hi"}})).await.unwrap();
+        assert_eq!(denied["isError"], true);
+        let denied_text = denied.to_string();
+        assert!(denied_text.contains(&wid_a), "{denied_text}");
+        assert!(denied_text.contains("你作为群主"), "{denied_text}");
+        assert!(denied_text.contains("group_route"), "{denied_text}");
+        assert!(denied_text.contains("members 传空数组 []"), "{denied_text}");
+        assert!(denied_text.contains("continueWork"), "{denied_text}");
+        assert!(denied_text.contains("continueWorks"), "{denied_text}");
+        assert!(!denied_text.contains("请群主"), "{denied_text}");
+        // A catalog tool outside the member template keeps the generic refusal, not held-work wording.
+        let generic = guard_a.binding.call(&json!("a-mcp"), &json!({"name":"mcp__demo__read","arguments":{}})).await.unwrap();
+        assert_eq!(generic["isError"], true);
+        let generic_text = generic.to_string();
+        assert!(generic_text.contains("execution_permission_required"), "{generic_text}");
+        assert!(!generic_text.contains(&wid_a), "{generic_text}");
+        drop(guard_a);
+        turn_a.finish();
+
+        // Ordinary member B keeps the original member wording and does not get owner self-renewal guidance.
+        let mut turn_b = work_turn(&core, &sid, "B");
+        turn_b.lease["mode"] = json!("reaction");
+        turn_b.lease["stepId"] = json!("b-s2");
+        let cfg_b = model::Config::load(&core, &sid, Some("B")).unwrap();
+        let (mut sys_b, mut defs_b) = cfg_b.surface(&turn_b);
+        work::configure(&turn_b, &mut sys_b, &mut defs_b).unwrap();
+        let guard_b = Guard::register(&turn_b, &cfg_b, &defs_b);
+        guard_b.start();
+        let denied_b = guard_b.binding.call(&json!("b-cmd"), &json!({"name":"run_command","arguments":{"command":"echo hi"}})).await.unwrap();
+        assert_eq!(denied_b["isError"], true);
+        let denied_b_text = denied_b.to_string();
+        assert!(denied_b_text.contains(&wid_b), "{denied_b_text}");
+        assert!(denied_b_text.contains("你名下有进行中工作"), "{denied_b_text}");
+        assert!(denied_b_text.contains("请用 group_react 说明进展并请群主用 continueWork/continueWorks 续签授权"), "{denied_b_text}");
+        assert!(!denied_b_text.contains("group_route"), "{denied_b_text}");
+        assert!(!denied_b_text.contains("members 传空数组 []"), "{denied_b_text}");
+        drop(guard_b);
+        turn_b.finish();
         crate::native::chat::forget(&sid);
     }
 

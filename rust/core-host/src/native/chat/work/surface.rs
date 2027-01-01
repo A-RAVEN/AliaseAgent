@@ -373,6 +373,22 @@ pub(in crate::native::chat) fn surface(
     Ok(())
 }
 
+/// Consistent refusal when a member holds active work but this step has no
+/// execution grant. Owners must renew through `group_route` with `members: []`
+/// because the route schema excludes their own display name; ordinary members
+/// keep the existing hand-off prompting text.
+pub(in crate::native::chat) fn held_ungranted_hint(turn: &Turn, wid: &str) -> String {
+    if turn.mode() == "owner" {
+        format!(
+            "你作为群主持有进行中工作 {wid}，但本轮尚未续签执行授权（当前仅开放只读/基础工具），本次操作未执行。请直接调用 group_route，members 传空数组 [] 并传入 continueWork: \"{wid}\"（或 continueWorks: [\"{wid}\"]，勿与其他成员混传）续签授权后再调用该工具（勿原地重复重试），或按需先 release 原工作。"
+        )
+    } else {
+        format!(
+            "你名下有进行中工作 {wid}，但本轮未获得执行授权（当前仅开放只读工具），本次操作未执行。请用 group_react 说明进展并请群主用 continueWork/continueWorks 续签授权，或按需先 release 原工作。"
+        )
+    }
+}
+
 /// Optional trailing user/tool notice for dynamic per-step conditions that
 /// previously mutated `system` (solo-owner post-publish handoff, background
 /// running job notice). Never appended to `system`.
@@ -380,9 +396,15 @@ pub(in crate::native::chat) fn step_notices(turn: &Turn) -> Result<Vec<String>, 
     let Some(member) = turn.member() else {
         return Ok(vec![]);
     };
+    let held = if turn.mode() == "owner" {
+        held_active_id(turn)?
+    } else {
+        None
+    };
     let c = db(&turn.core)?;
     let sid = &turn.sid;
     let current = active(&c, turn, member)?;
+    let is_owner = owner(&c, sid)?.as_deref() == Some(member);
     let mut notes = Vec::new();
     if let Some((_, exec)) = &current {
         let running: bool = c.query_row(
@@ -393,7 +415,7 @@ pub(in crate::native::chat) fn step_notices(turn: &Turn) -> Result<Vec<String>, 
         if running {
             notes.push("后台作业仍在运行，完成后会通知你。".to_owned());
         }
-    } else if owner(&c, sid)?.as_deref() == Some(member) {
+    } else if is_owner {
         let step = turn.lease["stepId"].as_str().unwrap_or(&turn.run_id);
         let key = json!([turn.task(), step]).to_string();
         let published_here: bool = c.query_row(
@@ -435,6 +457,11 @@ pub(in crate::native::chat) fn step_notices(turn: &Turn) -> Result<Vec<String>, 
                 }
             }
         }
+    }
+    if current.is_none() && is_owner && let Some(wid) = held {
+        notes.push(format!(
+            "你名下有进行中工作 {wid}，本轮尚未续签执行授权；若需调用跨群、工作区或其他受限工具，请先调用 group_route，members 传空数组 [] 并传入 continueWork: \"{wid}\"（或 continueWorks: [\"{wid}\"]，勿与其他成员混传）续签授权。"
+        ));
     }
     Ok(notes)
 }

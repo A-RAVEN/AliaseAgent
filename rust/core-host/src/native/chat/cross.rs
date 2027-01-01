@@ -560,27 +560,76 @@ pub(super) fn decide(t: &Turn, p: &Value) -> Result<Vec<Value>, RpcError> {
     }
     Ok(msgs)
 }
+// The source step's grant can be handed off (step_ended) or renewed under the
+// same claim while its delegated child groups keep working. Only the exact
+// same assignment, member and instance may use that continuation branch.
+fn delegation_still_authorized(c: &Connection, id: &str) -> Result<Option<bool>, RpcError> {
+    Ok(c.query_row(
+        "SELECT e.revoked IS NULL
+        AND (
+          d.source = '@caller'
+          OR EXISTS(
+            SELECT 1
+            FROM group_work w
+            WHERE w.sid = d.source
+              AND w.execution = d.execution
+              AND w.state = 'active'
+              AND w.execution IN (SELECT execution FROM temp.usable_work_grants)
+          )
+          OR EXISTS(
+            SELECT 1
+            FROM work_grants g
+            JOIN group_work w
+              ON w.id = g.work
+             AND w.sid = d.source
+             AND w.runner = d.member
+             AND w.state = 'active'
+            JOIN work_grants cg
+              ON cg.execution = w.execution
+             AND cg.work = w.id
+             AND cg.member = d.member
+            WHERE g.execution = d.execution
+              AND g.member = d.member
+              AND g.same_instance = 1
+              AND g.ended = 'step_ended'
+              AND cg.same_instance = 1
+              AND (
+                cg.execution = g.execution
+                OR (g.claim_seq IS NOT NULL AND cg.claim_seq = g.claim_seq)
+              )
+              AND (
+                cg.execution IN (SELECT execution FROM temp.usable_work_grants)
+                OR (
+                  cg.ended = 'step_ended'
+                  AND NOT EXISTS (
+                    SELECT 1 FROM temp.work_cleanup_blocked b WHERE b.execution = cg.execution
+                  )
+                )
+              )
+              AND EXISTS(
+                SELECT 1
+                FROM group_tasks t
+                WHERE t.group_id = d.source
+                  AND t.client_send_id = d.source_send
+                  AND t.status IN ('accepted', 'running')
+              )
+          )
+        )
+        FROM delegations d
+        JOIN external_participants e ON e.id = d.participant
+        WHERE d.id = ?
+          AND d.status IN ('accepted', 'running')",
+        [id],
+        |r| r.get::<_, bool>(0),
+    )
+    .optional()?)
+}
+
 pub(super) fn supervise(core: Core, sid: String, id: String) {
     tokio::spawn(async move {
         loop {
             tokio::time::sleep(Duration::from_millis(250)).await;
-            let state = db(&core).and_then(|c| {
-                Ok(c.query_row(
-                    "SELECT e.revoked IS NULL
-            AND (d.source='@caller' OR EXISTS(SELECT 1
-            FROM group_work w
-            WHERE w.sid=d.source
-            AND w.execution=d.execution
-            AND w.state='active' AND w.execution IN (SELECT execution FROM temp.usable_work_grants)))
-            FROM delegations d
-            JOIN external_participants e ON e.id=d.participant
-            WHERE d.id=?
-            AND d.status IN ('accepted','running')",
-                    [&id],
-                    |r| r.get::<_, bool>(0),
-                )
-                .optional()?)
-            });
+            let state = db(&core).and_then(|c| delegation_still_authorized(&c, &id));
             match state {
                 Ok(None) => break,
                 Ok(Some(true)) => continue,
@@ -921,6 +970,206 @@ mod tests {
         );
 
         drop(conn);
+        drop(core);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    fn reset_handoff_fixture(c: &Connection) {
+        c.execute_batch(
+            "DELETE FROM temp.work_cleanup_blocked;
+             DELETE FROM work_grants;
+             DELETE FROM group_work;
+             DELETE FROM delegations;
+             DELETE FROM send_receipts;
+             DELETE FROM external_participants;
+             DELETE FROM independent_callers;
+             DELETE FROM group_members;
+             DELETE FROM sessions;",
+        )
+        .unwrap();
+        let now = now_ms();
+        c.execute(
+            "INSERT INTO sessions(id,title,kind,agent_type,created_at,updated_at,owner_member_id)
+             VALUES('parent','统筹群','group','general',?1,?1,'m-owner')",
+            params![now],
+        )
+        .unwrap();
+        c.execute(
+            "INSERT INTO sessions(id,title,kind,agent_type,created_at,updated_at)
+             VALUES('child','子群','group','general',?1,?1)",
+            params![now],
+        )
+        .unwrap();
+        c.execute(
+            "INSERT INTO group_members(id,group_session_id,name,template_name,created_at)
+             VALUES('m-owner','parent','统筹群主','general',1)",
+            [],
+        )
+        .unwrap();
+        c.execute(
+            "INSERT INTO external_participants(id,target,source,member,name,can_read,can_send,can_delegate,after_seq)
+             VALUES('p-owner','child','parent','m-owner','统筹群主',1,1,1,0)",
+            [],
+        )
+        .unwrap();
+        c.execute(
+            "INSERT INTO send_receipts(session_id,client_send_id,kind,fingerprint,user_seq,status)
+             VALUES('parent','send-parent','group','fp-parent',1,'accepted'),
+                   ('child','send-child','group','fp-child',1,'accepted')",
+            [],
+        )
+        .unwrap();
+        c.execute(
+            "UPDATE group_tasks SET status='running' WHERE group_id='parent' AND client_send_id='send-parent'",
+            [],
+        )
+        .unwrap();
+        c.execute(
+            "INSERT INTO group_work(id,sid,title,publisher,state,runner,execution,updated)
+             VALUES('W1','parent','并行子群任务','m-owner','active','m-owner','exec-1',?1)",
+            params![now],
+        )
+        .unwrap();
+        c.execute(
+            "INSERT INTO work_grants(execution,work,member,claim_seq,scope,step,live,same_instance,ended,started_at,ended_at)
+             VALUES('exec-1','W1','m-owner',5,'scope-1','step-1',0,1,'step_ended',?1,?1)",
+            params![now],
+        )
+        .unwrap();
+        c.execute(
+            "INSERT INTO delegations(id,source,member,source_send,execution,client_key,fingerprint,operation,target,participant,target_send,trigger_seq,status,created)
+             VALUES('req-1','parent','m-owner','send-parent','exec-1','ck-1','fp-1','send','child','p-owner','send-child',1,'accepted',?1)",
+            params![now],
+        )
+        .unwrap();
+        c.execute(
+            "UPDATE group_tasks SET status='running' WHERE group_id='child' AND client_send_id='send-child'",
+            [],
+        )
+        .unwrap();
+    }
+
+    #[test]
+    fn delegation_survival_covers_handoff_renewal_and_termination_guards() {
+        let root = std::env::temp_dir().join(format!("aa-cross-supervise-{}", new_id()));
+        std::fs::create_dir_all(&root).unwrap();
+        let core = crate::native::fixture::core(&root);
+        let c = db(&core).unwrap();
+        reset_handoff_fixture(&c);
+        // 1. 正常交棒（step_ended）+ 父链 running：在途子群继续存活。
+        assert_eq!(delegation_still_authorized(&c, "req-1").unwrap(), Some(true));
+        // 2. 群主 continueWork 以同 claim_seq 续签新 execution 期间继续存活。
+        let now = now_ms();
+        c.execute(
+            "INSERT INTO work_grants(execution,work,member,claim_seq,scope,step,live,same_instance,started_at)
+             VALUES('exec-2','W1','m-owner',5,'scope-2','step-2',1,1,?1)",
+            params![now],
+        )
+        .unwrap();
+        c.execute("UPDATE group_work SET execution='exec-2' WHERE id='W1'", []).unwrap();
+        assert_eq!(delegation_still_authorized(&c, "req-1").unwrap(), Some(true));
+        // 续签后的新执行步再次正常结束（step_ended）仍存活；清理阻塞则不存活。
+        c.execute(
+            "UPDATE work_grants SET live=0,ended='step_ended',ended_at=?1 WHERE execution='exec-2'",
+            params![now],
+        )
+        .unwrap();
+        assert_eq!(delegation_still_authorized(&c, "req-1").unwrap(), Some(true));
+        c.execute(
+            "INSERT INTO temp.work_cleanup_blocked(execution,sid,work,member,scope)
+             VALUES('exec-2','parent','W1','m-owner','scope-2')",
+            [],
+        )
+        .unwrap();
+        assert_eq!(delegation_still_authorized(&c, "req-1").unwrap(), Some(false));
+        // 3. step_ended 后成员变更/移除导致 same_instance = 0：立即终止。
+        reset_handoff_fixture(&c);
+        c.execute(
+            "UPDATE group_members SET template_name='changed' WHERE id='m-owner' AND group_session_id='parent'",
+            [],
+        )
+        .unwrap();
+        assert_eq!(delegation_still_authorized(&c, "req-1").unwrap(), Some(false));
+        // 4. 释放后重领产生新 claim_seq（以及尚未写入 claim_seq）都不再存活。
+        reset_handoff_fixture(&c);
+        c.execute(
+            "INSERT INTO work_grants(execution,work,member,claim_seq,scope,step,live,same_instance,started_at)
+             VALUES('exec-2','W1','m-owner',NULL,'scope-2','step-2',1,1,?1)",
+            params![now],
+        )
+        .unwrap();
+        c.execute("UPDATE group_work SET execution='exec-2' WHERE id='W1'", []).unwrap();
+        assert_eq!(delegation_still_authorized(&c, "req-1").unwrap(), Some(false));
+        c.execute("UPDATE work_grants SET claim_seq=9 WHERE execution='exec-2'", []).unwrap();
+        assert_eq!(delegation_still_authorized(&c, "req-1").unwrap(), Some(false));
+        // 5. 父链已 completed / failed 立即终止；accepted 仍允许。
+        reset_handoff_fixture(&c);
+        c.execute(
+            "UPDATE group_tasks SET status='accepted' WHERE group_id='parent' AND client_send_id='send-parent'",
+            [],
+        )
+        .unwrap();
+        assert_eq!(delegation_still_authorized(&c, "req-1").unwrap(), Some(true));
+        for status in ["completed", "failed"] {
+            c.execute(
+                "UPDATE group_tasks SET status=?1 WHERE group_id='parent' AND client_send_id='send-parent'",
+                params![status],
+            )
+            .unwrap();
+            assert_eq!(delegation_still_authorized(&c, "req-1").unwrap(), Some(false));
+        }
+        // 6. ended = cancelled / core_restarted 等异常终止立即失效。
+        reset_handoff_fixture(&c);
+        for ended in ["cancelled", "core_restarted", "failed", "revoked"] {
+            c.execute(
+                "UPDATE work_grants SET ended=?1 WHERE execution='exec-1'",
+                params![ended],
+            )
+            .unwrap();
+            assert_eq!(delegation_still_authorized(&c, "req-1").unwrap(), Some(false));
+        }
+        // 7. 父工单完成/脱离 active 立即终止。
+        reset_handoff_fixture(&c);
+        c.execute("UPDATE group_work SET state='done' WHERE id='W1'", []).unwrap();
+        assert_eq!(delegation_still_authorized(&c, "req-1").unwrap(), Some(false));
+        // 8. 参与关系撤销立即终止，@caller 放行。
+        reset_handoff_fixture(&c);
+        c.execute(
+            "UPDATE external_participants SET revoked=?1 WHERE id='p-owner'",
+            params![now],
+        )
+        .unwrap();
+        assert_eq!(delegation_still_authorized(&c, "req-1").unwrap(), Some(false));
+        reset_handoff_fixture(&c);
+        c.execute(
+            "INSERT INTO independent_callers(id,name,created) VALUES('caller-1','外部独立',?1)",
+            params![now],
+        )
+        .unwrap();
+        c.execute(
+            "INSERT INTO external_participants(id,target,source,member,name,can_read,can_send,can_delegate,after_seq)
+             VALUES('p-caller','child','@caller','caller-1','外部独立',1,1,1,0)",
+            [],
+        )
+        .unwrap();
+        c.execute(
+            "INSERT INTO delegations(id,source,member,client_key,fingerprint,operation,target,participant,target_send,trigger_seq,status,created)
+             VALUES('req-caller','@caller','caller-1','ck-c','fp-c','send','child','p-caller','send-caller',1,'accepted',?1)",
+            params![now],
+        )
+        .unwrap();
+        assert_eq!(delegation_still_authorized(&c, "req-caller").unwrap(), Some(true));
+        c.execute(
+            "UPDATE external_participants SET revoked=?1 WHERE id='p-caller'",
+            params![now],
+        )
+        .unwrap();
+        assert_eq!(delegation_still_authorized(&c, "req-caller").unwrap(), Some(false));
+        // 已结束或不存在的委托不再被监管循环处理。
+        c.execute("UPDATE delegations SET status='completed' WHERE id='req-1'", []).unwrap();
+        assert_eq!(delegation_still_authorized(&c, "req-1").unwrap(), None);
+        assert_eq!(delegation_still_authorized(&c, "missing").unwrap(), None);
+        drop(c);
         drop(core);
         let _ = std::fs::remove_dir_all(&root);
     }
