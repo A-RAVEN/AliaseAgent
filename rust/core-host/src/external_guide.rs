@@ -50,6 +50,7 @@ pub fn render_external_agent_prompt(version: &str, profile: &str) -> String {
    - 如需在独立 Git Worktree 分支并行隔离开发：建群时加 `--isolate git-worktree [--base-ref <ref>] [--branch <name>]`，用 `{cmd} dev-group workspace-status --group <groupId>` 只读查看分支/脏树状态，用 `{cmd} dev-group workspace-merge --group <groupId>` 受控合回干净主仓，用 `{cmd} dev-group workspace-reclaim --group <groupId>` 安全回收目录（聊天与工单原件永久保留）；若要搭建多职能统筹群，建群时加 `--allow-worktree-children` 并配合 `coordinator-owner` / `coordinator-planner` / `coordinator-reviewer` 角色预设。
 
 ## 2. 关键约定与退出码
+- **禁止任何外部 Agent 关闭或重启运行中的 AliasAgent**（包括调用 `core.shutdown`、结束进程、重启实例等）。日常正式版（daily）的 CLI 默认拒绝 `call core.shutdown` 并以退出码 `2` 结束：仅允许人类用户通过桌面窗口或托盘关闭；发布升级确需停服时须显式追加 `--allow-daily-shutdown`，外部 Agent 不得使用该开关绕过。
 - 不猜测 RPC 参数：先运行 `{cmd} methods [方法名]` 离线查看完整说明；无参调用请显式传 `--empty`。
 - 退出码：`0` 完成、`2` 输入错误、`3` 连接或身份错误、`4` 核心方法拒绝、`5` 等待超时、`6` 任务失败或证据不足、`7` 委托已收尾但仍有未结单工单（stdout 含 `incompleteWorks: true` 与 `unfinishedWorks`，请用 `dev-group resume` 续推）。
 - 默认只连接已运行核心；仅在获准自动拉起后台桌面壳时追加 `--auto-start-background`。
@@ -251,6 +252,13 @@ mod tests {
         let dev = external_guide_payload("dev");
         assert_eq!(dev["cliCommand"], "aliasagent --profile dev");
         assert!(dev["prompt"].as_str().unwrap().contains("aliasagent --profile dev dev-group"));
+
+        for profile in ["daily", "dev", "test"] {
+            let prompt = render_external_agent_prompt("1.0.0", profile);
+            assert!(prompt.contains("禁止任何外部 Agent 关闭或重启运行中的 AliasAgent"));
+            assert!(prompt.contains("桌面窗口或托盘"));
+            assert!(prompt.contains("--allow-daily-shutdown"));
+        }
 
         let prepared = build_sanitized_feedback("测试标题", "复现步骤", "external-agent", true, "daily", "running").unwrap();
         assert_eq!(prepared["labels"], json!(["external-agent", "feedback"]));

@@ -625,3 +625,10 @@
 
 - **WHEN** 外部调用方运行 `aliasagent dev-group open --title "<t>" --workspace "<repo>" --allow-worktree-children --owner "统筹群主:<模板>:coordinator-owner" --member "规划员:<模板>:coordinator-planner" --member "审查员:<模板>:coordinator-reviewer" --member-writable-paths "规划员:rfc/**,docs/**"`，并在隔离子群提交改动后运行 `aliasagent dev-group workspace-merge --group <childId>`
 - **THEN** 统筹群正确启用 `workspaceIsolationEnabled: true`，三名成员各自应用无 `run_command` 权限且「规划员」应用指定的 `writablePaths`（未传该选项时采用默认白名单）；`workspace-merge` 干净合入分支并返回 `merged: true` 与 `mergeCommit`，遇冲突时自动回滚主仓并返回冲突文件清单。
+
+### S-7700effd373df111.5dbc59413ba106f8 外部 Agent 默认调用日常版 `core.shutdown` 被离线拦截，带显式开关与 dev 环境放行
+
+**日常正式版 CLI 关停保护** · 主规格
+
+- **WHEN** 分别执行 `aliasagent --profile daily call core.shutdown --empty`、`aliasagent call core.shutdown --empty`、`aliasagent --profile daily --allow-daily-shutdown call core.shutdown --empty` 与 `aliasagent --profile dev call core.shutdown --empty`
+- **THEN** 前两者在连接核心前直接返回退出码 `2` 与清晰中文拒绝提示，不触碰运行中的日常正式版；后两者通过 CLI 入口校验并按既有核心礼停逻辑执行；`guide external-agent` 输出包含禁止外部 Agent 关闭/重启运行中实例的说明。

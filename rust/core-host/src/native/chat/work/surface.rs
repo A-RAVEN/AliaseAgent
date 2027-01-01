@@ -163,15 +163,8 @@ pub(in crate::native::chat) fn surface(
     let busy = grants::blocked(&c, sid, &member)?;
     let auto = !has_work && owner && !busy && automatic::eligible(&c, turn)?;
     turn.auto_ticket = auto.then(new_id);
-    let step = turn.lease["stepId"].as_str().unwrap_or(&turn.run_id);
-    let key = json!([turn.task(), step]).to_string();
-    let did = |action: &str| -> Result<bool, RpcError> {
-        Ok(c.query_row(
-        "SELECT EXISTS(SELECT 1 FROM work_events WHERE sid=? AND actor=? AND turn_key=? AND action=?)",
-        params![sid,member,key,action],|r|r.get(0))?)
-    };
     let automated = has_work && automatic::current(&c, turn)?.is_some();
-    let can_publish = owner && !automated && !did("claim")?;
+    let can_publish = owner && !automated;
     {
         let mut dispatch = turn.dispatch.lock().unwrap();
         dispatch.publish_disabled = !can_publish;

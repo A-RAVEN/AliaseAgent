@@ -4819,7 +4819,7 @@ mod dispatch_tests {
         work_call(&a, "take", json!({"action":"claim","id":id})).unwrap();
         let cfg = Config::load(&core, &sid, Some("A")).unwrap();
         catalog(&mut a, &cfg);
-        assert!(work_call(&a, "bad", publish_input("意外发布")).is_err());
+        assert!(work_call(&a, "bad", publish_input("")).is_err());
         assert!(work::dispatch::pending(&a));
         let surface=catalog(&mut a,&cfg);
         let mut attempt=Attempt::default();

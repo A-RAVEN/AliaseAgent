@@ -831,6 +831,39 @@ async fn work_owner_can_publish_repeatedly_even_after_a_denied_claim() {
 }
 
 #[tokio::test]
+async fn work_owner_claim_then_publish_same_turn_allows_open_work_and_blocks_claim() {
+    let scratch = Scratch::new();
+    let (core, _frames) = with_events(&scratch);
+    let sid = tracked_group(&core);
+    let mut owner = work_turn(&core, &sid, "A");
+    owner.lease["stepId"] = json!("planning");
+    let first = work_call(&owner, "first", publish_input("first")).unwrap()[0].clone();
+    assert_eq!(first["state"], "open");
+    assert!(first["runner"].is_null());
+    owner.finish();
+
+    let mut owner = work_turn(&core, &sid, "A");
+    owner.lease["stepId"] = json!("next-step");
+    let active = work_call(&owner, "take", json!({"action":"claim","id":first["id"]})).unwrap();
+    assert_eq!(active["state"], "active");
+    let second = work_call(&owner, "next", publish_input("second")).unwrap()[0].clone();
+    assert_eq!(second["state"], "open");
+    assert!(second["runner"].is_null());
+    assert_eq!(
+        work_call(&owner, "again", json!({"action":"claim","id":second["id"]}))
+            .unwrap_err()
+            .message,
+        "work_turn_conflict"
+    );
+    let jobs = work_call(&owner, "list", json!({"action":"list"})).unwrap();
+    assert_eq!(jobs.as_array().unwrap().len(), 2);
+    assert_eq!(jobs[0]["runner"], "A");
+    assert_eq!(jobs[1]["state"], "open");
+    assert!(jobs[1]["runner"].is_null());
+    owner.finish();
+}
+
+#[tokio::test]
 async fn work_authorization_owner_and_stale_calls() {
     let scratch = Scratch::new();
     let (core, _frames) = with_events(&scratch);
@@ -891,12 +924,6 @@ async fn work_authorization_owner_and_stale_calls() {
     a.lease["stepId"] = json!("next-step");
     let first = work_call(&a, "take", claim.clone()).unwrap();
     assert_eq!(first, work_call(&a, "take", claim).unwrap());
-    assert_eq!(
-        work_call(&a, "reverse", publish_input("other"))
-            .unwrap_err()
-            .message,
-        "work_turn_conflict"
-    );
     assert_eq!(
         work_call(&a, "busy", json!({"action":"claim","id":approved["id"]}))
             .unwrap_err()

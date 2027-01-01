@@ -2677,3 +2677,153 @@ fn dev_group_coordinator_args_presets_and_workspace_merge() {
     assert!(mg.auto_start_background);
     assert!(dev_group::parse_workspace_merge_args(&args("")).is_err());
 }
+
+#[test]
+fn daily_shutdown_guard_decision_and_switch_stripping() {
+    // 默认 profile（未传 --profile）解析为 daily 时不带开关同样拒绝。
+    let denied =
+        input_error(check_daily_shutdown("call", "core.shutdown", "daily", false).unwrap_err());
+    for needle in [
+        "日常正式版",
+        "桌面窗口或托盘",
+        "人类用户",
+        "--allow-daily-shutdown",
+        "外部 Agent",
+        "关闭",
+        "重启",
+    ] {
+        assert!(denied.contains(needle), "拒绝文案缺少「{needle}」：{denied}");
+    }
+
+    // 显式放行：daily + --allow-daily-shutdown 不拒绝。
+    check_daily_shutdown("call", "core.shutdown", "daily", true).unwrap();
+    // dev / test 无需该开关，保持原行为。
+    check_daily_shutdown("call", "core.shutdown", "dev", false).unwrap();
+    check_daily_shutdown("call", "core.shutdown", "test", false).unwrap();
+    // daily 其它方法与离线 methods 帮助不触发守卫。
+    check_daily_shutdown("call", "core.ping", "daily", false).unwrap();
+    check_daily_shutdown("methods", "core.shutdown", "daily", false).unwrap();
+
+    // --allow-daily-shutdown 在 call 之前被剥离，其余参数解析结果不变。
+    let without = profile::Options::parse(&args("--profile daily --port 1")).unwrap();
+    let (cleaned, allow) = strip_allow_daily_shutdown(&args(
+        "--profile daily --port 1 --allow-daily-shutdown call core.shutdown --empty",
+    ))
+    .unwrap();
+    assert!(allow);
+    let index = cleaned.iter().position(|s| is_subcommand(s)).unwrap();
+    assert_eq!(cleaned[..index], args("--profile daily --port 1")[..]);
+    let parsed = profile::Options::parse(&cleaned[..index]).unwrap();
+    assert_eq!(format!("{parsed:?}"), format!("{without:?}"));
+    // 子命令之后的同名参数不被当作开关。
+    let (cleaned, allow) = strip_allow_daily_shutdown(&args(
+        "--profile daily call core.shutdown --allow-daily-shutdown --empty",
+    ))
+    .unwrap();
+    assert!(!allow);
+    assert_eq!(
+        cleaned,
+        args("--profile daily call core.shutdown --allow-daily-shutdown --empty")
+    );
+    // 重复传入按输入错误处理。
+    assert!(matches!(
+        strip_allow_daily_shutdown(&args(
+            "--allow-daily-shutdown --profile daily --allow-daily-shutdown call core.shutdown --empty"
+        )),
+        Err(Error::Input(_))
+    ));
+}
+
+#[tokio::test]
+async fn daily_shutdown_call_is_rejected_before_stdin_or_connection() {
+    // 1. 显式 --profile daily call core.shutdown --empty（不带开关）：连接前拒绝。
+    let mut target: Option<String> = None;
+    let error = run(&args("--profile daily call core.shutdown --empty"), &mut target)
+        .await
+        .unwrap_err();
+    let message = input_error(error);
+    for needle in ["日常正式版", "桌面窗口或托盘", "--allow-daily-shutdown"] {
+        assert!(message.contains(needle), "拒绝文案缺少「{needle}」：{message}");
+    }
+    assert!(target.is_none(), "拒绝时不得解析出连接目标");
+
+    // 2. daily + --config（并显式 --port 1，杜绝任何真实端口风险）同样在连接前拒绝。
+    let tmp_config = std::env::temp_dir().join(format!(
+        "aliasagent-daily-shutdown-config-{}.json",
+        uuid::Uuid::new_v4()
+    ));
+    std::fs::write(&tmp_config, "{}").unwrap();
+    let mut target: Option<String> = None;
+    let cmd = vec![
+        "--profile".to_owned(),
+        "daily".to_owned(),
+        "--config".to_owned(),
+        tmp_config.display().to_string(),
+        "--port".to_owned(),
+        "1".to_owned(),
+        "call".to_owned(),
+        "core.shutdown".to_owned(),
+        "--empty".to_owned(),
+    ];
+    let error = run(&cmd, &mut target).await.unwrap_err();
+    let message = input_error(error);
+    assert!(message.contains("--allow-daily-shutdown"), "{message}");
+    assert!(target.is_none());
+    let _ = std::fs::remove_file(&tmp_config);
+
+    // 3. methods core.shutdown 离线帮助不触发守卫。
+    let mut target: Option<String> = None;
+    assert_eq!(
+        run(&args("--profile daily methods core.shutdown"), &mut target)
+            .await
+            .unwrap(),
+        0
+    );
+    assert!(target.is_none());
+
+    // 4. 环境选项区在 call 前接受 --allow-daily-shutdown（用离线子命令验证剥离）。
+    let mut target: Option<String> = None;
+    assert_eq!(
+        run(
+            &args("--profile daily --allow-daily-shutdown methods core.shutdown"),
+            &mut target
+        )
+        .await
+        .unwrap(),
+        0
+    );
+    assert!(target.is_none());
+    assert!(matches!(
+        run(
+            &args("--allow-daily-shutdown --allow-daily-shutdown methods core.shutdown"),
+            &mut target
+        )
+        .await,
+        Err(Error::Input(_))
+    ));
+}
+
+#[test]
+fn usage_documents_daily_shutdown_guard_and_switch() {
+    let text = usage();
+    assert!(text.contains("[--allow-daily-shutdown] call NAME"));
+    assert!(text.contains("日常正式版"));
+    assert!(text.contains("桌面窗口或托盘"));
+    assert!(text.contains("退出码 2"));
+    assert!(text.contains("--profile dev 与 --profile test"));
+}
+
+#[test]
+fn external_guide_forbids_external_agent_shutdown_for_all_profiles() {
+    for profile in ["daily", "dev", "test"] {
+        let prompt = external_guide::render_external_agent_prompt("1.9.0", profile);
+        assert!(
+            prompt.contains("禁止任何外部 Agent 关闭或重启运行中的 AliasAgent"),
+            "{profile} 提示词缺少关停禁令"
+        );
+        assert!(prompt.contains("桌面窗口或托盘"), "{profile}");
+        assert!(prompt.contains("退出码 `2`"), "{profile}");
+        assert!(prompt.contains("--allow-daily-shutdown"), "{profile}");
+        assert!(prompt.contains("外部 Agent 不得使用该开关绕过"), "{profile}");
+    }
+}

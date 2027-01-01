@@ -350,16 +350,14 @@ fn transition_for(
     {
         return Err(invalid("工作只需填写 title 描述，旧验收字段已移除。"));
     }
-    // A retry changes attemptId but retains the scheduled stepId.
-    if host.as_deref() == Some(actor) && matches!(action, "publish" | "claim") {
-        let opposite = if action == "claim" {
-            "publish"
-        } else {
-            "claim"
-        };
+    // A retry changes attemptId but retains the scheduled stepId. Publishing
+    // still blocks claiming later in the same turn, including across work
+    // orders; claiming an existing work order first does not block publishing a
+    // new open work order in that same turn.
+    if host.as_deref() == Some(actor) && action == "claim" {
         let conflict: bool = c.query_row(
-            "SELECT EXISTS(SELECT 1 FROM work_events WHERE sid=? AND actor=? AND turn_key=? AND action=?)",
-            params![sid, actor, a.turn_key, opposite],
+            "SELECT EXISTS(SELECT 1 FROM work_events WHERE sid=? AND actor=? AND turn_key=? AND action='publish')",
+            params![sid, actor, a.turn_key],
             |row| row.get(0),
         )?;
         if conflict {

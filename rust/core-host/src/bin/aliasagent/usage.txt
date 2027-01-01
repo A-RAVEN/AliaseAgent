@@ -1,6 +1,6 @@
 AliasAgent CLI @version@
 aliasagent [--profile daily|dev|test] [--port N] [--config PATH] methods [NAME]
-aliasagent [--profile daily|dev|test] [--port N] [--config PATH] call NAME [--empty]
+aliasagent [--profile daily|dev|test] [--port N] [--config PATH] [--allow-daily-shutdown] call NAME [--empty]
 aliasagent [环境选项] mobile status|probe|enable|apply|disable|pair|revoke [--empty]
 aliasagent [环境选项] task status --group G --send-id K
 aliasagent [环境选项] task wait --group G --send-id K [--timeout 秒]
@@ -20,6 +20,7 @@ aliasagent [环境选项] feedback submit --title 标题 (--body 内容 | --body
 
 methods 列举方法或显示指定方法的说明，无需连接核心。
 call 从标准输入读取 UTF-8 JSON 对象至 EOF。空输入或 --empty 表示 {}。
+--allow-daily-shutdown 是环境选项（必须位于 call 子命令之前），仅用于发布升级等显式停服场景。默认（--profile daily 或省略 --profile 的日常正式版）下，call core.shutdown 在读取标准输入和发起连接前直接拒绝并以退出码 2 结束：日常正式版仅允许人类用户通过桌面窗口或托盘关闭，外部 Agent 不得关闭或重启运行中的 AliasAgent。--profile dev 与 --profile test 的 call core.shutdown 无需该选项，行为不变。
 mobile 使用同一核心的本机管理入口。enable/apply 和 revoke 从标准输入读取 JSON。
 dev-group 组合本机管理 RPC 与应用外参与者通道，用于外部编程 Agent 建开发群、按工作区列群（list）、按外部作者身份委托并等待交付（delegate-wait，正文用 --text 内容、--text -（标准输入）或 --text-file 路径三选一且严格互斥，先剥离可选 UTF-8 BOM 再判非空，文件/标准输入失败一律输入错误退出码 2；默认超时 60000 毫秒）、只读续等既有委托（wait，--request-id 传原 clientRequestId 或服务端 requestId，不重发）、只读查看进度与重启阻塞诊断（status，可传 --request-id 或 --send-id）、读取工作汇总（summary）与失败/中断后一键安全续跑（resume，自动汇总未结单工作与上次链错误交回群主，运行中/在途后台作业或重启阻塞时向 stderr 退 4 拒绝，无待续项幂等返回 resumed:false，--dry-run 仅预览不发送）。
 open 的 --owner 与 --member 支持 <名称>:<模板>[:<角色预设>]；第 3 段可选，角色预设名取自 template.list 的 rolePresets，内置 dev-owner / dev-coder / dev-reviewer 及统筹群无命令预设 coordinator-owner / coordinator-planner / coordinator-reviewer（其中 coordinator-planner 默认附带文档/规格写路径白名单）。指定预设时先调用一次 template.list 校验预设名与模板名（未知预设、缺失模板、非数组 tools 均报错且不建群），再按 preset.tools ∩ 模板 tools 只收紧不越权地生成 overrides.toolsSubset（并附 preset.systemPrompt 为 overrides.systemPromptAppend 及预设默认 writablePaths）随 group.create 原子提交；模板未开放而跳过的预设工具记入 omittedTools。对 codex/antigravity 外部执行器模板如出现 omittedTools，额外在 appliedPresets 给出 providerKind 与沙箱桥接补勾 hint（并向 stderr 提示）。返回 JSON 额外带 appliedPresets（仅含指定预设的成员，每项 name/templateName/rolePreset/toolsSubset/omittedTools）。未指定任何预设时不额外调用 template.list，输出与旧版本完全一致。

@@ -371,15 +371,56 @@ async fn wait_task(endpoint: &Endpoint, params: &Value, budget: Duration) -> Res
     Ok((5, result))
 }
 
+const DAILY_SHUTDOWN_REFUSED: &str = "日常正式版（daily）仅允许人类用户通过桌面窗口或托盘关闭；外部 Agent 不得关闭或重启运行中的 AliasAgent。发布升级确需停服时，请显式追加 --allow-daily-shutdown。";
+
+fn is_subcommand(arg: &str) -> bool {
+    matches!(
+        arg,
+        "methods" | "call" | "task" | "mobile" | "participant" | "dev-group" | "guide" | "feedback"
+    )
+}
+
+fn strip_allow_daily_shutdown(args: &[String]) -> Result<(Vec<String>, bool)> {
+    let mut cleaned = Vec::with_capacity(args.len());
+    let mut allow_daily_shutdown = false;
+    let mut options = true;
+    for arg in args {
+        if options && arg == "--allow-daily-shutdown" {
+            if allow_daily_shutdown {
+                return Err(Error::Input("Duplicate --allow-daily-shutdown".into()));
+            }
+            allow_daily_shutdown = true;
+            continue;
+        }
+        if options && is_subcommand(arg) {
+            options = false;
+        }
+        cleaned.push(arg.clone());
+    }
+    Ok((cleaned, allow_daily_shutdown))
+}
+
+fn check_daily_shutdown(
+    command: &str,
+    method: &str,
+    profile: &str,
+    allow_daily_shutdown: bool,
+) -> Result<()> {
+    if command == "call"
+        && method == "core.shutdown"
+        && profile == "daily"
+        && !allow_daily_shutdown
+    {
+        return Err(Error::Input(DAILY_SHUTDOWN_REFUSED.into()));
+    }
+    Ok(())
+}
+
 async fn run(args: &[String], target: &mut Option<String>) -> Result<u8> {
+    let (args, allow_daily_shutdown) = strip_allow_daily_shutdown(args)?;
     let index = args
         .iter()
-        .position(|s| {
-            matches!(
-                s.as_str(),
-                "methods" | "call" | "task" | "mobile" | "participant" | "dev-group" | "guide" | "feedback"
-            )
-        })
+        .position(|s| is_subcommand(s))
         .unwrap_or(args.len());
     let options = profile::Options::parse(&args[..index])?;
     if options.help {
@@ -446,6 +487,10 @@ async fn run(args: &[String], target: &mut Option<String>) -> Result<u8> {
         });
         println!("{help}");
         return Ok(0);
+    }
+    if command == "call" && name == "core.shutdown" && !allow_daily_shutdown {
+        let profile = options.offline_profile()?;
+        check_daily_shutdown(command, name, &profile, allow_daily_shutdown)?;
     }
     let params = if let Some(query) = &task {
         query.params.clone()

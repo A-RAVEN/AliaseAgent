@@ -260,9 +260,9 @@ if ($runningProcs.Count -gt 0) {
     $dataConfig = Join-Path $normDataRoot 'config.json'
     $shutdownArgs = $null
     if (Test-Path -LiteralPath $dataConfig -PathType Leaf) {
-        $shutdownArgs = @('--profile', 'daily', '--config', $dataConfig, 'call', 'core.shutdown', '--empty')
+        $shutdownArgs = @('--profile', 'daily', '--config', $dataConfig, '--allow-daily-shutdown', 'call', 'core.shutdown', '--empty')
     } elseif ($normDataRoot -ieq $defaultDailyRoot) {
-        $shutdownArgs = @('--profile', 'daily', 'call', 'core.shutdown', '--empty')
+        $shutdownArgs = @('--profile', 'daily', '--allow-daily-shutdown', 'call', 'core.shutdown', '--empty')
     }
     if ($null -ne $shutdownArgs) {
         try {

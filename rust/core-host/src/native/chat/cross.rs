@@ -398,8 +398,29 @@ pub(super) fn public_read(c:&Connection,a:&Value,p:&Value,consume:bool,include_a
     if let Some(id) = request {
         status = Some(
             c.query_row(
-                "SELECT status FROM delegations WHERE id=? AND participant=? AND operation='send'",
-                params![id, a["id"].as_str()],
+                "SELECT d.status
+                 FROM delegations d
+                 JOIN external_participants caller
+                   ON caller.id = ?2 AND caller.target = ?3 AND caller.revoked IS NULL
+                 WHERE d.id = ?1
+                   AND d.target = ?3
+                   AND d.operation = 'send'
+                   AND (
+                     d.participant = caller.id
+                     OR (
+                       caller.source <> '@caller'
+                       AND d.source = caller.source
+                       AND EXISTS (
+                         SELECT 1
+                         FROM external_participants sender
+                         WHERE sender.id = d.participant
+                           AND sender.target = ?3
+                           AND sender.source = caller.source
+                           AND sender.revoked IS NULL
+                       )
+                     )
+                   )",
+                params![id, a["id"].as_str(), sid],
                 |r| r.get::<_, String>(0),
             )
             .optional()?
@@ -716,4 +737,191 @@ pub(super) async fn tool(t: &Turn, call: &Value) -> RpcResult {
     };
     admin::audit(&*db(&t.core)?, &entry, name, &decision)?;
     Ok(json!({"ok":true,"content":result?.to_string()}))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn public_read_allows_same_parent_readonly_reviewer_and_blocks_cross_parent_caller_or_revoked() {
+        let root = std::env::temp_dir().join(format!("aa-cross-read-{}", new_id()));
+        std::fs::create_dir_all(&root).unwrap();
+        let core = crate::native::fixture::core(&root);
+        let conn = db(&core).unwrap();
+        let now = now_ms();
+
+        // Seed parent group A, another parent group B, and child group C.
+        for (sid, title) in [("parent-a", "统筹群A"), ("parent-b", "统筹群B"), ("child-c", "子群C")] {
+            conn.execute(
+                "INSERT INTO sessions(id,title,kind,agent_type,created_at,updated_at) VALUES(?1,?2,'group','general',?3,?3)",
+                params![sid, title, now],
+            )
+            .unwrap();
+        }
+        // Participants on child-c:
+        // - p-owner: parent-a owner (read/send/delegate)
+        // - p-rev: parent-a sibling reviewer (read-only, after_seq = 1)
+        // - p-other: parent-b member (read-only)
+        // - p-indep: @caller independent participant (read-only)
+        // - p-noread: parent-a member without read right
+        conn.execute(
+            "INSERT INTO independent_callers(id,name,created) VALUES('caller-1','外部独立',?1)",
+            params![now],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO external_participants(id,target,source,member,name,can_read,can_send,can_delegate,after_seq)
+             VALUES
+             ('p-owner','child-c','parent-a','m-owner','统筹群主',1,1,1,0),
+             ('p-rev','child-c','parent-a','m-rev','审查员',1,0,0,1),
+             ('p-other','child-c','parent-b','m-other','异父审查员',1,0,0,0),
+             ('p-indep','child-c','@caller','caller-1','外部独立',1,0,0,0),
+             ('p-noread','child-c','parent-a','m-noread','无读权',0,0,0,0)",
+            [],
+        )
+        .unwrap();
+
+        // Seed delegation from p-owner to child-c and two public messages (seq 1 before reviewer after_seq, seq 2 after).
+        conn.execute(
+            "INSERT INTO delegations(id,source,member,client_key,fingerprint,operation,target,participant,target_send,trigger_seq,status,created)
+             VALUES('req-1','parent-a','m-owner','ck-1','fp-1','send','child-c','p-owner','t-send-1',1,'completed',?1)",
+            params![now],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO messages(id,session_id,seq,role,content,visibility,created_at,author)
+             VALUES
+             ('msg-1','child-c',1,'assistant','授权前消息','public',?1,'m-coder'),
+             ('msg-2','child-c',2,'assistant','子群交付正文','public',?1,'m-coder')",
+            params![now],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO send_receipts(session_id,client_send_id,kind,fingerprint,user_seq,status)
+             VALUES('child-c','t-send-1','group','fp-1',1,'accepted')",
+            [],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO group_task_evidence(group_id,client_send_id,kind,ref)
+             VALUES
+             ('child-c','t-send-1','publicMessages','1'),
+             ('child-c','t-send-1','publicMessages','2')",
+            [],
+        )
+        .unwrap();
+
+        // 1. Same-parent read-only reviewer can read by requestId, respects after_seq=1, and receives empty work list.
+        let rev_access = participation::access(&conn, "parent-a", "m-rev", "child-c", "read").unwrap();
+        let rev_res = public_read(
+            &conn,
+            &rev_access,
+            &json!({"groupId": "child-c", "requestId": "req-1"}),
+            false,
+            false,
+        )
+        .unwrap();
+        assert_eq!(rev_res["status"], "completed");
+        assert_eq!(rev_res["work"], json!([]));
+        let msgs = rev_res["messages"].as_array().unwrap();
+        assert_eq!(msgs.len(), 1);
+        assert_eq!(msgs[0]["seq"], 2);
+        assert_eq!(msgs[0]["text"], "子群交付正文");
+
+        // 2. Delegation owner can still read by requestId.
+        let owner_access = participation::access(&conn, "parent-a", "m-owner", "child-c", "read").unwrap();
+        let owner_res = public_read(
+            &conn,
+            &owner_access,
+            &json!({"groupId": "child-c", "requestId": "req-1"}),
+            false,
+            false,
+        )
+        .unwrap();
+        assert_eq!(owner_res["status"], "completed");
+        assert_eq!(owner_res["messages"].as_array().unwrap().len(), 2);
+
+        // 3. Cross-parent member is denied with invalid_reference.
+        let other_access = participation::access(&conn, "parent-b", "m-other", "child-c", "read").unwrap();
+        assert_eq!(
+            public_read(
+                &conn,
+                &other_access,
+                &json!({"groupId": "child-c", "requestId": "req-1"}),
+                false,
+                false,
+            )
+            .unwrap_err()
+            .message,
+            "invalid_reference"
+        );
+
+        // 4. Independent @caller participant is denied with invalid_reference.
+        let indep_access = participation::access(&conn, "@caller", "caller-1", "child-c", "read").unwrap();
+        assert_eq!(
+            public_read(
+                &conn,
+                &indep_access,
+                &json!({"groupId": "child-c", "requestId": "req-1"}),
+                false,
+                false,
+            )
+            .unwrap_err()
+            .message,
+            "invalid_reference"
+        );
+
+        // 5. Missing read permission is denied by access().
+        assert_eq!(
+            participation::access(&conn, "parent-a", "m-noread", "child-c", "read")
+                .unwrap_err()
+                .message,
+            "permission_denied"
+        );
+
+        // 6. Revoking the sender denies same-parent sibling reviewer lookup.
+        conn.execute("UPDATE external_participants SET revoked=?1 WHERE id='p-owner'", params![now])
+            .unwrap();
+        assert_eq!(
+            public_read(
+                &conn,
+                &rev_access,
+                &json!({"groupId": "child-c", "requestId": "req-1"}),
+                false,
+                false,
+            )
+            .unwrap_err()
+            .message,
+            "invalid_reference"
+        );
+
+        // 7. Restoring sender and revoking the caller denies both access() and public_read().
+        conn.execute("UPDATE external_participants SET revoked=NULL WHERE id='p-owner'", [])
+            .unwrap();
+        conn.execute("UPDATE external_participants SET revoked=?1 WHERE id='p-rev'", params![now])
+            .unwrap();
+        assert_eq!(
+            participation::access(&conn, "parent-a", "m-rev", "child-c", "read")
+                .unwrap_err()
+                .message,
+            "participant_unavailable"
+        );
+        assert_eq!(
+            public_read(
+                &conn,
+                &rev_access,
+                &json!({"groupId": "child-c", "requestId": "req-1"}),
+                false,
+                false,
+            )
+            .unwrap_err()
+            .message,
+            "invalid_reference"
+        );
+
+        drop(conn);
+        drop(core);
+        let _ = std::fs::remove_dir_all(&root);
+    }
 }
