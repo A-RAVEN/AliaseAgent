@@ -56,6 +56,9 @@ it('手机仅在本代身份核验后展示内容，迟到应答、临时拒绝�
   await open(0,'A',true);
   fireEvent.click(screen.getByTestId('session-create'));
   const field=await screen.findByLabelText('本次共用说明');
+  // 配对移动端不渲染统筹群建群写控件。
+  expect(screen.queryByLabelText('开启统筹群模式（多子群并行）')).toBeNull();
+  expect(screen.queryByTestId('coordinator-mode-toggle')).toBeNull();
   fireEvent.change(field,{target:{value:'只给 A'}});
   act(()=>sockets[0].close());
   expect(status()).toBe('reconnecting');

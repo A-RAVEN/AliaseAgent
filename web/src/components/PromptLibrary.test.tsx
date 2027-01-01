@@ -3,8 +3,8 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-li
 import { useState } from 'react';
 import { inspectEditor, canShowEditor } from '../workspaceEditor';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import type { CoreClient, PromptComposition } from '../protocol';
-import { PromptLibrary, PromptPreview, CompositionEditor, ConfiguredCreation, InstancePromptFields, SavedPrompt } from './PromptLibrary';
+import type { CoreClient, PromptComposition, RolePreset } from '../protocol';
+import { PromptLibrary, PromptPreview, CompositionEditor, ConfiguredCreation, InstancePromptFields, SavedPrompt, coordinatorPresetOverrides } from './PromptLibrary';
 
 afterEach(cleanup);
 
@@ -458,5 +458,146 @@ describe('场景提示词管理', () => {
     expect(inspectEditor({ target: 'promptLibrary' })).toMatchObject({ matched: true, dirty: true, pending: false });
     expect(canShowEditor({ target: 'templateEditor', action: 'create' })).toBe(false);
     expect(canShowEditor({ target: 'groupCreate' })).toBe(false);
+  });
+});
+
+describe('ConfiguredCreation 统筹群快捷建群', () => {
+  const coordinatorTemplate = {
+    name: 'general',
+    system_prompt: '',
+    tools: [
+      'read_file', 'write_file', 'list_dir', 'grep_file',
+      'group_create_child', 'group_workspace_status', 'group_workspace_merge', 'run_command',
+    ],
+  };
+  const presets: RolePreset[] = [
+    {
+      name: 'coordinator-owner',
+      label: '统筹群主',
+      systemPrompt: '统筹群主提示词',
+      tools: ['read_file', 'list_dir', 'grep_file', 'group_create_child', 'group_workspace_status',
+        'group_workspace_merge', 'group_workspace_reclaim', 'job_output'],
+    },
+    {
+      name: 'coordinator-planner',
+      label: '规划与工件员',
+      systemPrompt: '  规划员提示词  ',
+      tools: ['read_file', 'write_file', 'list_dir'],
+      writablePaths: ['openspec/**', 'Docs/**'],
+    },
+    {
+      name: 'coordinator-reviewer',
+      label: '统筹审查员',
+      systemPrompt: '审查员提示词',
+      tools: ['read_file', 'group_workspace_status', 'job_list'],
+    },
+    { name: 'dev-coder', label: '开发编码员', systemPrompt: '开发提示词', tools: ['read_file', 'write_file'] },
+  ];
+  const listDirs = vi.fn(async (path: string | null) => ({
+    path: path ?? 'C:\\repo',
+    parent: null,
+    directories: [{ name: 'repo', path: 'C:\\repo' }],
+    exists: true,
+    isDirectory: true,
+  }));
+
+  it('仅桌面渲染默认关闭的统筹群开关，移动端不渲染统筹群建群控件', () => {
+    const { client } = mockClient();
+    const desktop = render(<ConfiguredCreation client={client} templates={[coordinatorTemplate]}
+      rolePresets={presets} listWorkspaceDirs={listDirs} onCreate={vi.fn()} onClose={vi.fn()} />);
+    const toggle = screen.getByLabelText<HTMLInputElement>('开启统筹群模式（多子群并行）');
+    expect(toggle.checked).toBe(false);
+    expect(screen.queryByTestId('coordinator-workspace-pick')).toBeNull();
+    expect(screen.queryByLabelText('统筹角色预设')).toBeNull();
+    desktop.unmount();
+
+    render(<ConfiguredCreation client={client} templates={[coordinatorTemplate]} remote
+      rolePresets={presets} listWorkspaceDirs={listDirs} onCreate={vi.fn()} onClose={vi.fn()} />);
+    expect(screen.queryByLabelText('开启统筹群模式（多子群并行）')).toBeNull();
+    expect(screen.queryByTestId('coordinator-mode-toggle')).toBeNull();
+    expect(screen.queryByLabelText('统筹角色预设')).toBeNull();
+    expect(screen.queryByText(/统筹群/)).toBeNull();
+  });
+
+  it('勾选后经 FolderPickerDialog 选择工作区并按预设交集组装 overrides 提交', async () => {
+    listDirs.mockClear();
+    const { client } = mockClient();
+    const create = vi.fn(async () => true);
+    const close = vi.fn();
+    render(<ConfiguredCreation client={client} templates={[coordinatorTemplate]} rolePresets={presets}
+      listWorkspaceDirs={listDirs} onCreate={create} onClose={close} />);
+    fireEvent.click(screen.getByLabelText('开启统筹群模式（多子群并行）'));
+    expect(screen.getByRole<HTMLButtonElement>('button', { name: '和 general 开聊' }).disabled).toBe(true);
+    expect(screen.getByText('请先选择工作区目录后再提交。')).toBeTruthy();
+
+    fireEvent.click(screen.getByTestId('coordinator-workspace-pick'));
+    expect(await screen.findByTestId('folder-picker')).toBeTruthy();
+    await waitFor(() => expect(listDirs).toHaveBeenCalledWith(null));
+    fireEvent.click(await screen.findByTestId('folder-picker-confirm'));
+    await waitFor(() => expect(screen.queryByTestId('folder-picker')).toBeNull());
+    expect(screen.getByTestId('coordinator-workspace-path').textContent).toBe('C:\\repo');
+    expect(screen.getByRole<HTMLButtonElement>('button', { name: '和 general 开聊' }).disabled).toBe(false);
+
+    fireEvent.click(screen.getByText('＋ general'));
+    const [ownerPreset, memberPreset] = screen.getAllByLabelText<HTMLSelectElement>('统筹角色预设');
+    expect(Array.from(ownerPreset.options).map((option) => option.value)).toEqual([
+      '', 'coordinator-owner', 'coordinator-planner', 'coordinator-reviewer',
+    ]);
+    expect(Array.from(ownerPreset.options).map((option) => option.textContent)).toEqual([
+      '无预设',
+      '统筹群主（coordinator-owner）',
+      '规划与工件员（coordinator-planner）',
+      '统筹审查员（coordinator-reviewer）',
+    ]);
+    fireEvent.change(ownerPreset, { target: { value: 'coordinator-owner' } });
+    fireEvent.change(memberPreset, { target: { value: 'coordinator-planner' } });
+    fireEvent.click(screen.getByRole('button', { name: '创建群聊 · 2 人' }));
+
+    await waitFor(() => expect(close).toHaveBeenCalledOnce());
+    expect(create).toHaveBeenCalledExactlyOnceWith('group', expect.objectContaining({
+      workspaceIsolationEnabled: true,
+      workspace: 'C:\\repo',
+      owner: {
+        name: 'general',
+        templateName: 'general',
+        overrides: {
+          toolsSubset: [
+            'read_file', 'list_dir', 'grep_file', 'group_create_child',
+            'group_workspace_status', 'group_workspace_merge',
+          ],
+          systemPromptAppend: '统筹群主提示词',
+        },
+      },
+      members: [{
+        name: 'general2',
+        templateName: 'general',
+        overrides: {
+          toolsSubset: ['read_file', 'write_file', 'list_dir'],
+          systemPromptAppend: '规划员提示词',
+          writablePaths: ['openspec/**', 'Docs/**'],
+        },
+      }],
+    }));
+  });
+
+  it('预设组装仅收紧不越权：手选子集可继续收窄，实例追加说明接在预设提示词后', () => {
+    const owner = coordinatorPresetOverrides(
+      { name: 'coordinator-owner', systemPrompt: ' 预设提示词 ', tools: ['read_file', 'group_create_child', 'run_command'] },
+      ['read_file', 'group_create_child', 'write_file'],
+      ['read_file', 'write_file'],
+      ' 实例补充 ',
+    );
+    expect(owner).toEqual({
+      toolsSubset: ['read_file'],
+      systemPromptAppend: '预设提示词\n\n实例补充',
+    });
+    expect('writablePaths' in owner).toBe(false);
+
+    const planner = coordinatorPresetOverrides(
+      { name: 'coordinator-planner', tools: ['read_file'], writablePaths: [] },
+      ['read_file'],
+      undefined,
+    );
+    expect(planner).toEqual({ toolsSubset: ['read_file'], writablePaths: [] });
   });
 });

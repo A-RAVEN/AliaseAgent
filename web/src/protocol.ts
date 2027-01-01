@@ -449,6 +449,22 @@ export interface MemoryStyle {
   users: string[];
 }
 
+/**
+ * `template.list` 只读角色预设（change `add-coordinator-quick-create-and-archive-view` 1.1）。
+ *
+ * 与核心 `templates.rs::role_presets()` 同源：`tools` 是按已注册工具目录生成的建议工具集，
+ * `systemPrompt` 是追加说明，`writablePaths` 为可选物理写白名单（仅规划员预设声明）。
+ * 预设只读，不改写已保存模板，也不携带 Provider / 模型。
+ */
+export interface RolePreset {
+  name: string;
+  label?: string;
+  description?: string;
+  systemPrompt?: string;
+  tools: string[];
+  writablePaths?: string[];
+}
+
 export interface TemplateListResult {
   toolPolicyVersion?: number;
   compactionStyles?: MemoryStyle[];
@@ -458,6 +474,8 @@ export interface TemplateListResult {
   tools: string[];
   providers: string[];
   defaultTools: string[];
+  /** 只读角色预设（含统筹群 `coordinator-*`）；旧核心缺席时按可选字段处理。 */
+  rolePresets?: RolePreset[];
   toolGroups?: TemplateToolGroup[];
   executionTargets?: { provider: string; kind?: string; recommendedTools?: string[] }[];
   thinkingEfforts: string[];

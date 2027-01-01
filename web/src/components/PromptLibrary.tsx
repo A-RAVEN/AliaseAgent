@@ -4,8 +4,10 @@ import { useEffect, useRef, useState } from 'react';
 import { RpcNotSentError } from '../protocol';
 import { permissionSummary, requestId, suggestName } from './memberChoice';
 import { TemplatesPage } from './TemplatesPage';
+import { FolderPickerDialog } from './FolderPickerDialog';
 import { MemberToolSubset, projectMemberToolSubset } from '../group/GroupEditors';
-import type { CoreClient, PromptComposition, PromptLayerEntry, PromptRef, SharedFragmentRef, TemplateSummary } from '../protocol';
+import { pickerStartPath, type WorkspaceDirsResult } from '../workspace/picker';
+import type { CoreClient, InstanceOverrides, PromptComposition, PromptLayerEntry, PromptRef, RolePreset, SharedFragmentRef, TemplateSummary } from '../protocol';
 interface Scene { id: string; name: string }
 interface Summary extends PromptRef {
   kind: 'role' | 'fragment';
@@ -604,6 +606,8 @@ interface PersonDraft {
   manual?: boolean;
   prompt: InstancePromptDraft;
   subset?: string[];
+  /** 统筹角色预设名（仅统筹群模式生效；未选 = 不套用）。 */
+  rolePreset?: string;
 }
 
 // A lost response may outlive the form. Keep the exact request in the
@@ -611,14 +615,46 @@ interface PersonDraft {
 const unfinished = new Map<string, {
   people: PersonDraft[]; notes: string; params: Record<string, unknown>;
   fragments?: SharedFragmentRef[]; workspaceRules?: boolean;
+  coordinator?: boolean; workspace?: string;
 }>();
 
-export function ConfiguredCreation({ client, templates, canSubmit = true, requiresUpdate, scope, onClose, onCreate, onTemplatesChanged, editorRequest }: {
+/**
+ * 统筹角色预设 → 成员 overrides（与 CLI `dev_group.rs::resolve_preset_overrides` 同源）：
+ * `toolsSubset = preset.tools ∩ template.tools`（再与手选子集取交，仅收紧不越权），
+ * `systemPromptAppend` 取预设提示词（非空时把用户手填的实例追加说明接在其后），
+ * `writablePaths` 仅在预设声明为数组时原样透传（缺席 ≠ 空数组）。
+ */
+export function coordinatorPresetOverrides(
+  preset: RolePreset,
+  templateTools: string[] | undefined,
+  subset: string[] | undefined,
+  manualAppend?: string,
+): InstanceOverrides {
+  const allowed = projectMemberToolSubset(templateTools, subset) ?? templateTools ?? [];
+  const presetTools = Array.isArray(preset.tools) ? preset.tools : [];
+  const toolsSubset = [...new Set(presetTools.filter((tool) => allowed.includes(tool)))];
+  const presetPrompt = preset.systemPrompt?.trim() ?? '';
+  const custom = manualAppend?.trim() ?? '';
+  const systemPromptAppend = [presetPrompt, custom].filter(Boolean).join('\n\n');
+  return {
+    toolsSubset,
+    ...(systemPromptAppend ? { systemPromptAppend } : {}),
+    ...(Array.isArray(preset.writablePaths) ? { writablePaths: [...preset.writablePaths] } : {}),
+  };
+}
+
+export function ConfiguredCreation({ client, templates, canSubmit = true, requiresUpdate, scope, onClose, onCreate, onTemplatesChanged, editorRequest, remote = false, rolePresets = [], listWorkspaceDirs }: {
   editorRequest?: EditorRequest;
   client: CoreClient; templates: TemplateSummary[]; scope?: string; onClose: () => void;
   onTemplatesChanged?: () => void;
   canSubmit?: boolean;
   requiresUpdate?: boolean;
+  /** 配对移动端：不渲染统筹群建群控件（只读活跃列表边界）。 */
+  remote?: boolean;
+  /** `template.list` 的只读角色预设（含 `coordinator-*`）。 */
+  rolePresets?: RolePreset[];
+  /** `workspace.listDirs`：供 `FolderPickerDialog` 选择统筹群工作区。 */
+  listWorkspaceDirs?: (path: string | null) => Promise<WorkspaceDirsResult>;
   onCreate: (kind: 'group', params: Record<string, unknown>, lookup?: boolean) => Promise<boolean>;
 }) {
   const saved = scope ? unfinished.get(scope) : undefined;
@@ -635,6 +671,14 @@ export function ConfiguredCreation({ client, templates, canSubmit = true, requir
   const [commonNotes, setNotes] = useState(saved?.notes ?? '');
   const [fragments, setFragments] = useState<SharedFragmentRef[]>(saved?.fragments ?? []);
   const [workspaceRules, setWorkspaceRules] = useState(saved?.workspaceRules ?? true);
+  const [coordinatorMode, setCoordinatorMode] = useState(saved?.coordinator ?? false);
+  const [workspacePath, setWorkspacePath] = useState(saved?.workspace ?? '');
+  const [workspacePickerOpen, setWorkspacePickerOpen] = useState(false);
+  const coordinator = !remote && coordinatorMode;
+  const coordinatorPresets = coordinator
+    ? rolePresets.filter((preset) => preset.name.startsWith('coordinator-'))
+    : [];
+  const coordinatorMissingWorkspace = coordinator && workspacePath.trim().length === 0;
   // 首屏克制：新增项默认在折叠区，展开后才挂载子编辑器（不提前发 scene.list）。
   const [extrasOpen, setExtrasOpen] = useState(false);
   const baseline = useRef(people);
@@ -665,23 +709,31 @@ export function ConfiguredCreation({ client, templates, canSubmit = true, requir
     people.some(other => other !== person && other.name.trim() === person.name.trim()));
   function payload(person: PersonDraft) {
     const {commonNotes: _, systemPromptAppend, ...notes} = person.prompt;
-    const toolsSubset = projectMemberToolSubset(available(person.templateName)?.tools, person.subset);
-    const overrides = {...(systemPromptAppend && {systemPromptAppend}), ...(toolsSubset && {toolsSubset})};
+    const template = available(person.templateName);
+    const toolsSubset = projectMemberToolSubset(template?.tools, person.subset);
+    const preset = coordinator && person.rolePreset
+      ? rolePresets.find((item) => item.name === person.rolePreset)
+      : undefined;
+    const overrides: InstanceOverrides = preset
+      ? coordinatorPresetOverrides(preset, template?.tools, person.subset, systemPromptAppend)
+      : {...(systemPromptAppend && {systemPromptAppend}), ...(toolsSubset && {toolsSubset})};
     return {name:person.name.trim(),templateName:person.templateName,...notes,
       ...(Object.keys(overrides).length > 0 && {overrides})};
   }
   const [confirmedAbsent, setConfirmedAbsent] = useState(false);
   async function submit() {
-    if (!canSubmit || locked.current || (!pending && invalid)) return;
+    if (!canSubmit || locked.current || (!pending && (invalid || coordinatorMissingWorkspace))) return;
     locked.current = true;
     setBusy(true);
     setError('');
     const params = pending ?? {clientRequestId:requestId(), owner:payload(owner),
       ...(commonNotes && {commonNotes}), ...(others.length && {members:others.map(payload)}),
       ...(fragments.length > 0 && {sharedFragments: fragments.map(({sceneId, id, revision}) => ({sceneId, id, revision}))}),
-      ...(!workspaceRules && {loadWorkspaceInstructions: false})};
+      ...(!workspaceRules && {loadWorkspaceInstructions: false}),
+      ...(coordinator && {workspaceIsolationEnabled: true, workspace: workspacePath.trim()})};
     try {
-      if (scope) unfinished.set(scope, {people, notes: commonNotes, params, fragments, workspaceRules});
+      if (scope) unfinished.set(scope, {people, notes: commonNotes, params, fragments, workspaceRules,
+        coordinator, workspace: workspacePath});
       const lookup = !!pending && !confirmedAbsent;
       setConfirmedAbsent(false);
       if (await (lookup ? onCreate('group',params,true) : onCreate('group',params))) {
@@ -723,11 +775,29 @@ export function ConfiguredCreation({ client, templates, canSubmit = true, requir
     onClick={e => { lastFocus.current = e.currentTarget; setEditing(key); }}>新增模板</button>;
   return <section aria-label="新建群聊" className="flex h-full min-h-0 flex-col bg-bg text-sm"
     data-workspace-editor={!editing ? 'groupCreate' : undefined} data-members={people.length}
-    data-dirty={!!commonNotes || fragments.length > 0 || !workspaceRules || JSON.stringify(people) !== JSON.stringify(baseline.current)}
+    data-dirty={!!commonNotes || fragments.length > 0 || !workspaceRules || coordinator || workspacePath.trim().length > 0 || JSON.stringify(people) !== JSON.stringify(baseline.current)}
     data-pending={busy || !!pending}>
     {editing && <TemplatesPage client={client} onCreated={done} onChanged={() => onTemplatesChanged?.()} onClose={() => done()} />}
     <fieldset hidden={!!editing} disabled={busy || !!pending} className="min-h-0 flex-1 space-y-4 overflow-y-auto p-4">
       <h2 className="text-xl font-semibold">和谁聊天</h2>
+      {!remote && <div className="space-y-2 rounded-panel border border-line bg-surface p-3">
+        <label className="flex flex-wrap items-center gap-2">
+          <input type="checkbox" data-testid="coordinator-mode-toggle" checked={coordinatorMode}
+            onChange={(e) => setCoordinatorMode(e.target.checked)} />
+          开启统筹群模式（多子群并行）
+        </label>
+        {coordinator && <>
+          <p className="text-xs text-muted">开启后群主可按工作区拉起隔离子群并行工作；请先选择工作区目录，并可按需为成员套用统筹角色预设。</p>
+          <div className="flex flex-wrap items-center gap-2">
+            <button type="button" data-testid="coordinator-workspace-pick" className={button}
+              disabled={!listWorkspaceDirs} onClick={() => setWorkspacePickerOpen(true)}>选择工作区目录…</button>
+            <span data-testid="coordinator-workspace-path" className="min-w-0 flex-1 truncate text-xs">
+              {workspacePath || '尚未选择工作区目录'}
+            </span>
+          </div>
+          {coordinatorMissingWorkspace && <p className="text-xs text-warn">请先选择工作区目录后再提交。</p>}
+        </>}
+      </div>}
       {people.map((person,index) => {
         const template = available(person.templateName);
         const projected = projectMemberToolSubset(template?.tools,person.subset);
@@ -746,6 +816,17 @@ export function ConfiguredCreation({ client, templates, canSubmit = true, requir
             </>}
           </div>
           <p className="text-xs text-muted">{template?.model || '默认模型'} · {permissionSummary(projected ?? template?.tools)}</p>
+          {coordinator && (coordinatorPresets.length > 0
+            ? <label className="block">统筹角色预设
+                <select className={field} data-testid={`role-preset-${person.key}`} value={person.rolePreset ?? ''}
+                  onChange={(e) => patch(person.key, { rolePreset: e.target.value || undefined })}>
+                  <option value="">无预设</option>
+                  {coordinatorPresets.map((preset) => <option key={preset.name} value={preset.name}>
+                    {preset.label ? `${preset.label}（${preset.name}）` : preset.name}
+                  </option>)}
+                </select>
+              </label>
+            : <p className="text-xs text-muted">当前核心未提供统筹角色预设（template.list 无 rolePresets），可升级电脑端后使用。</p>)}
           <details><summary className="cursor-pointer">{person.name || '未命名'} · 改名</summary>
             <input data-workspace-field={!index ? 'ownerName' : undefined} aria-label="显示名" className={field} value={person.name} onChange={e => patch(person.key,{manual:true,name:e.target.value})}/>
           </details>
@@ -787,10 +868,17 @@ export function ConfiguredCreation({ client, templates, canSubmit = true, requir
           onClose();
         }}>取消</button>
         <button type="button" data-workspace-save className="rounded-card bg-accent px-4 py-2 text-bg disabled:opacity-40"
-          disabled={!canSubmit || busy || (!pending && !!invalid)} onClick={() => void submit()}>
+          disabled={!canSubmit || busy || (!pending && (!!invalid || coordinatorMissingWorkspace))} onClick={() => void submit()}>
           {requiresUpdate ? '请更新电脑端后建群' : !canSubmit ? '等待电脑确认建群能力' : confirmedAbsent ? '重试建群' : pending ? '核对建群结果' : others.length ? '创建群聊 · ' + people.length + ' 人' : '和 ' + owner.name + ' 开聊'}
         </button>
       </div>
     </footer>}
+    {workspacePickerOpen && listWorkspaceDirs && <FolderPickerDialog
+      title="选择统筹群工作区"
+      initialPath={pickerStartPath(workspacePath || null)}
+      listDirs={listWorkspaceDirs}
+      onConfirm={async (path) => { setWorkspacePath(path); return null; }}
+      onClose={() => setWorkspacePickerOpen(false)}
+    />}
   </section>;
 }
