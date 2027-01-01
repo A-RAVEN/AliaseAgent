@@ -5,7 +5,7 @@
 > **CLI 入口**：本机正式版通过 `scripts/install_windows_release.ps1 -UpdateUserPath` 安装后，固定目录 `%LOCALAPPDATA%\Programs\AliasAgent\app\aliasagent.exe` 已加入用户 `PATH`，外部 Agent 可直接调用 `aliasagent`（默认 `--profile daily`）；仓库开发版继续使用 `.\scripts\aliasagent.cmd --profile dev`。
 > **一键导出外部 Agent 提示词与统一反馈**：桌面端左侧栏页脚提供「复制 Agent 提示词」与「反馈问题」入口；等价 CLI 为离线可用的 `aliasagent guide external-agent [--json]`，以及脱敏反馈命令 `aliasagent feedback prepare|submit --title "<标题>" --body-file <说明.txt> [--category external-agent]`（支持 Windows 凭据管理器或 `ALIASAGENT_FEEDBACK_GITHUB_TOKEN` 单仓 Fine-grained PAT 直发 GitHub Issue，未配置时自动返回预填网页链接）。
 
-> **权限边界**：`?chat=participant` 通道始终严格非管理化（禁止执行管理 RPC），`participant events` 保持纯事件无正文；`dev-group`（`open` / `list` / `delegate-wait` / `wait` / `status` / `summary` / `resume`，共 7 个子命令）与 `participant` 是本机管理 CLI 的客户端组合命令。
+> **权限边界**：`?chat=participant` 通道始终严格非管理化（禁止执行管理 RPC），`participant events` 保持纯事件无正文；`dev-group`（`open` / `list` / `delegate-wait` / `wait` / `status` / `summary` / `resume` / `workspace-status` / `workspace-merge` / `workspace-reclaim`，共 10 个子命令）与 `participant` 是本机管理 CLI 的客户端组合命令。
 
 ## 1.5 按需后台静默拉起桌面壳（`--auto-start-background`）
 
@@ -13,7 +13,7 @@
 
 若希望在目标环境尚未启动时由外部 Agent 自动在后台托盘拉起（零全屏弹窗、不抢当前输入焦点，并在委托派发与完成时在右下角弹出可点击直达目标群的托盘提示气泡），可显式开启：
 
-- **CLI**：`dev-group` 全部 7 个子命令（`open` / `list` / `delegate-wait` / `wait` / `status` / `summary` / `resume`）支持无值布尔开关 `--auto-start-background`（默认关闭，重复传报退出码 `2`）：
+- **CLI**：`dev-group` 全部 10 个子命令（`open` / `list` / `delegate-wait` / `wait` / `status` / `summary` / `resume` / `workspace-status` / `workspace-merge` / `workspace-reclaim`）支持无值布尔开关 `--auto-start-background`（默认关闭，重复传报退出码 `2`）：
 
 ```powershell
 & .\scripts\aliasagent.cmd --profile dev dev-group list --auto-start-background
@@ -273,6 +273,18 @@ $OutputEncoding = [System.Text.UTF8Encoding]::new($false)
 
 - 支持 `--request-id`（自动经 `group.delegation.get` / `participant receipt` 解析对应的 `clientSendId`）、`--send-id` 或按群查询最近公开消息（`--limit` 默认 20）。
 - 返回结构化 `{groupId, requestId, clientSendId, status, works, publicMessages, metering}`（当解析到 `clientSendId` 时一并透出缓存命中率、未命中输入与前缀变动计量；存在缓存异常时同步附带 `cacheAnomaly`）。
+
+## 2.5 群级 Git Worktree 隔离开发与多职能统筹群并行工作流
+
+普通开发群共享同一工作目录，适合单线任务；当多个无强依赖任务需要**并行改动同一 Git 仓库**时，使用 Git Worktree 隔离与多职能统筹群：
+
+1. **单群隔离工作区（`--isolate git-worktree`）**：
+   - `dev-group open --workspace "<Git主仓>" --isolate git-worktree [--base-ref main] [--branch aliasagent/task-a] ...` 自动在同级 `<repo>-worktrees/` 下创建独立工作树与分支（共享同一 `.git` 对象库，秒级创建，不重新克隆）。
+   - 配套只读/受控维护命令：`dev-group workspace-status --group <G>`、`dev-group workspace-merge --group <G> [--message "..."]`、`dev-group workspace-reclaim --group <G> [--delete-branch] [--archive]`（永久保留聊天、工具与工单原件，回收后自动降级为只读历史）。
+2. **多职能统筹群并行多子群（`--allow-worktree-children`）**：
+   - 建群时开启 `--allow-worktree-children`，配合三套全员物理无 `run_command` 的内置角色预设：`coordinator-owner`（统筹群主，仅负责拆解、并行拉子群、跨群派发与合入回收）、`coordinator-planner`（规划员，写文件被 `writablePaths` 物理限定在 `openspec/**, Docs/**, docs/**, *.md`）、`coordinator-reviewer`（审查员，只读核查规划与子群 `branchDiffStat`）。
+   - **前置模板授权**：普通默认模板不自动启用 `group_workspace_status` / `group_workspace_merge` / `group_workspace_reclaim`，须在统筹群主模板显式勾选三项、审查员模板显式勾选 `group_workspace_status`（建议用 `template.derive` 派生专用模板）。
+   - **推荐并行节奏**：① 统筹群内先对齐需求、接口契约与互不重叠的文件边界；② 对无强依赖任务由 `统筹群主` **一次并行拉起多个 `git_worktree` 子群**同时推进，避免串行排队；③ 子群先完先由 `审查员` 用 `group_workspace_status` 复核 `branchDiffStat`；④ 审查通过后由 `统筹群主` 逐个 `group_workspace_merge` 合回干净主仓（冲突自动 `merge --abort` 并列 `conflictFiles`）并 `group_workspace_reclaim` 回收目录；⑤ 全部合入后在主仓做统一构建与回归验收。
 
 ## 3. 显式 `participant receipt` 的 `delivery` 摘要
 

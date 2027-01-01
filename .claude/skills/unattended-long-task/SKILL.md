@@ -51,6 +51,13 @@ metadata:
   - `核心编码员`（`dev-coder`，按需选配）：涉及核心 Rust 并发/状态机/锁、复杂异步测试夹具，或普通编码员在同一审查项连续返工时，改由/增派强模型模板（如 `Codex·Astra-6.3-High`）直接承担核心攻坚与深坑修复，避免强群主反复拆步骤带弱编码员耗费数十轮。
 - **派工前置提示**：凡涉及 Rust 编译/测试的委派正文，直接附带项目内固定工具链路径（`CARGO_HOME=E:\Projects\AliasAgent\build\rust-toolchain\cargo`、`RUSTUP_HOME=E:\Projects\AliasAgent\build\rust-toolchain\rustup`），避免群内编码员耗时全盘扫描 `cargo.exe`。
 
+### 2.5 并行多子群开发（Git Worktree / 多职能统筹群）
+
+当一批任务中存在 **2 个及以上无强依赖、文件边界不重叠的模块或独立变更** 时，不再排队串行，改走 Git Worktree 隔离开发或统筹群并行子群：
+
+- **单模块独立分支隔离**：`dev-group open` 追加 `--isolate git-worktree [--base-ref master] [--branch <分支名>]`，系统在源仓同级 `<repo>-worktrees/` 创建独立工作树（共享 `.git` 对象库，不重复克隆）；交付后经 `dev-group workspace-status` / `workspace-merge` / `workspace-reclaim` 合入并回收目录（聊天原件永久保留）。
+- **多职能统筹群并行推进**：`dev-group open` 追加 `--allow-worktree-children` 并套用 `coordinator-owner` / `coordinator-planner` / `coordinator-reviewer` 预设（统筹群主模板须显式启用 `group_workspace_status`/`merge`/`reclaim`，审查员模板须显式启用 `group_workspace_status`）。先在统筹群定好接口契约与文件边界，再由统筹群主一次并行拉起多个 `git_worktree` 子群、先完先审、逐个受控合回主仓并回收；全部合入后，再由主仓统一跑集成构建与唯一开发版实窗/Android 模拟器验收。
+
 ### 3. 派工并等待
 
 需求正文写入 **UTF-8 无 BOM** 文件（`$OutputEncoding = [System.Text.UTF8Encoding]::new($false)`），再用 `--text-file` 提交，避免 Windows 终端的引号转义问题：
