@@ -71,3 +71,10 @@
 
 - **WHEN** 两个 `isolated_dir` 子群分别产出候选文件并空闲后，统筹群主调用 `group_workspace_promote` 仅推广选定定稿文件，再调用 `group_workspace_reclaim(archiveGroup: true)`
 - **THEN** 仅选中定稿文件汇入父群源目录，两个子群隔离目录均被安全回收并软归档，聊天与工单历史完整保留
+
+### S-016a83654abac297.034afbb5f954a194 只读统筹群主省略 templateName 建 dev-coder 子群被硬拒绝并获得候选可写模板名
+
+**`group_create_child` 对 `git_worktree` 子群开发预设执行必需工具硬校验并提示候选模板名** · harden-child-preset-tools-and-delegate-timeout-exit (ADDED)
+
+- **WHEN** 使用只读底层模板（不含 `write_file`/`edit_file`/`run_command`）的统筹群主调用 `group_create_child(workspaceMode="git_worktree")` 创建含 `rolePreset: "dev-coder"` 成员的子群且省略 `templateName`（或显式传入只读模板）
+- **THEN** 核心在建群前拒绝请求，不创建任何子群或工作树，错误信息点名缺失 `write_file`/`edit_file`/`run_command` 并列出配置中具备这些工具的候选模板名；统筹群主改传合法可写 `templateName`（网关或具备对应工具的 `@local/codex` 模板）后建群成功且成员生效工具集包含全部必需工具

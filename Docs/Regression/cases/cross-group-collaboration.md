@@ -40,14 +40,14 @@
 
 ### S-1e570408d8e28a39.9a9e4f9e9d3e4ec9 原文、引用、摘要和文件的边界
 
-**外部内容按需读取** · 主规格
+**外部内容按需读取** · 主规格 / clarify-provider-errors-and-child-failure-context (MODIFIED)
 
 - **WHEN** 目标群有授权前的公开消息、授权后的讨论、成员工具结果、思考、附件及摘要，A 分页读取并尝试按旧序号和私图引用取回
 - **THEN** 仅返回授权后的公开资料，保留群、作者、序号和外部来源。不得隐式展开旧引用、附件、路径或私有内容。读取前后及压缩重放均能核对实际模型输入
 
 ### S-c0290026ca7d8b85.2478df606067fb94 追问和向来源群汇报
 
-**外部内容按需读取** · 主规格
+**外部内容按需读取** · 主规格 / clarify-provider-errors-and-child-failure-context (MODIFIED)
 
 - **WHEN** A 引用已授权的原请求追问，读到 B 的新公开结论后向来源群发言
 - **THEN** B 在原目标群实例中接续上下文。来源群仅新增 A 主动公开的汇报，引用不向其他成员授予源材料权限。A 在目标群的模型启动次数为零
@@ -97,7 +97,7 @@
 
 ### S-8a74b85e09195eb5.ba16e182048f4523 重试与不同收件人
 
-**目标群按参与身份产生协作事件** · 主规格
+**目标群按参与身份产生协作事件** · 主规格 / clarify-provider-errors-and-child-failure-context (MODIFIED)
 
 - **WHEN** 同一请求终态、同一次实际成果汇报或同一条点名消息被重放
 - **THEN** 每个收件人的同一事件保持同一 ID，其他参与者不能消费。新请求、新汇报和新的点名消息可分别通知
@@ -105,7 +105,7 @@
 
 ### S-598703299f54adf8.df95bd29b19e2bd9 归属群投递
 
-**目标群按参与身份产生协作事件** · 主规格
+**目标群按参与身份产生协作事件** · 主规格 / clarify-provider-errors-and-child-failure-context (MODIFIED)
 
 - **WHEN** 接收者是另一群已授权的成员
 - **THEN** 只向该成员实际归属的实例投递。来源失效时不按同名、空来源或用户身份替代
@@ -134,7 +134,7 @@
 
 ### S-7b06ed7a55d534a7.19e96e2ff253b254 忙时收到回调
 
-**私有提醒保持上下文与调度边界** · 主规格
+**私有提醒保持上下文与调度边界** · 主规格 / clarify-provider-errors-and-child-failure-context (MODIFIED)
 
 - **WHEN** 发起人正在执行其他步骤，或正在等待读取该笔结果
 - **THEN** 不并行启动该成员，不抢占公开发言，已有读取可接到对应结果，同一事件不重复唤醒
@@ -142,14 +142,14 @@
 
 ### S-448d963f0cdedf05.f9cc19fbe9cf0556 权限变化与旧身份
 
-**私有提醒保持上下文与调度边界** · 主规格
+**私有提醒保持上下文与调度边界** · 主规格 / clarify-provider-errors-and-child-failure-context (MODIFIED)
 
 - **WHEN** 通知排队期间发生撤权、移除、同名重加，或正文读取前权限已变化
 - **THEN** 按稳定身份及当下权限复核，不投给无权者或同名新成员，已失效的工作不能经旧引用恢复
 
 ### S-d204bd3bc7c96d9b.6f61830396169265 重放和投递故障
 
-**私有提醒保持上下文与调度边界** · 主规格
+**私有提醒保持上下文与调度边界** · 主规格 / clarify-provider-errors-and-child-failure-context (MODIFIED)
 
 - **WHEN** 同一事件重复到达、重启后重放、通知可能引起往返唤醒或投递失败
 - **THEN** 同一接收者对同一事件最多消费一次，阻止同一因果链循环，独立新请求仍可处理
@@ -157,7 +157,7 @@
 
 ### S-66467da495525e79.357611acef948a37 空闲来源收到点名
 
-**私有提醒保持上下文与调度边界** · 主规格
+**私有提醒保持上下文与调度边界** · 主规格 / clarify-provider-errors-and-child-failure-context (MODIFIED)
 
 - **WHEN** 上一条用户提问已答复，来源空闲且没有新用户请求，收到一条有效跨群点名
 - **THEN** 仅向指定成员发起一次私有处理，收尾不触发公开回复或新反应轮。成员仍可主动使用公开发言工具，原始输出按权限保留
@@ -175,3 +175,31 @@
 
 - **WHEN** 已开启 `workspaceIsolationEnabled` 的统筹群中无写权限的 `coordinator-owner` 调用 `group_create_child`，传入 `workspaceMode: "git_worktree"` 及带 `rolePreset: "dev-coder"` 的子群成员配置
 - **THEN** 核心在源仓库同级目录创建独立分支与 Git Worktree，新建子群编码员获得其模板与 `dev-coder` 求交后的正常读写与命令权限（不受统筹群主零写子集限制），同统筹群的审查员自动获得只读 `can_read` 参与权限，返回 `groupId`、`workspace` 与 `branch` 且 `delegation_audit` 记为 `allowed`；若传入与 `shareWorkspace: true` 冲突的 `workspaceMode: "git_worktree"`、普通非隔离建子群传入非 `name` 字段、或父群未开启开关，则调用被拒且不创建目录。
+
+### S-d48313e6b0d1eab6.40ee07b3f7e3d07a 委托失败时按需读取与回执返回脱敏失败分类与可重试标记
+
+**外部内容按需读取** · clarify-provider-errors-and-child-failure-context (MODIFIED)
+
+- **WHEN** 子群成员因上游返回 `HTTP 402`（或首次协议失败经步骤重试后改因 `HTTP 402` 失败）导致委托以 `status == "failed"` 结算，父群成员调用 `group_external_read(requestId)` 或独立调用者调用 `participant read(requestId)` / `participant receipt`
+- **THEN** 返回结果包含最新未恢复失败对应的 `reason`、`errorCode: "provider_billing_exhausted"`、脱敏中文 `errorSummary`（含 `HTTP 402`）与 `retryable: false`，不含私有工具日志、本机路径或原始 `step.error`；若最新失败为 `HTTP 429` 或 `503`，则返回 `retryable: true`
+
+### S-f38fd05029ec4006.be4763f26e85113b 独立调用者跨群与单群事件查询均收到失败终态的脱敏元信息
+
+**目标群按参与身份产生协作事件** · clarify-provider-errors-and-child-failure-context (MODIFIED)
+
+- **WHEN** 委托以 `status == "failed"` 结束，独立调用者分别不传 `groupId` 与指定 `groupId` 调用 `participant events`
+- **THEN** 两条查询路径返回的 `result` 事件均包含脱敏 `reason`、`errorCode`、`errorSummary` 与 `retryable`，且不含目标群正文、附件或私有工具输出
+
+### S-70d0a12c1c4d29a4.7c00b9a45d48c03e 子群委托失败唤醒父群时私有提醒附带脱敏失败分类与不可重试标记
+
+**私有提醒保持上下文与调度边界** · clarify-provider-errors-and-child-failure-context (MODIFIED)
+
+- **WHEN** 子群委托因 `HTTP 402` 以 `status == "failed"` 结算并生成父群私有提醒
+- **THEN** `[跨群私有提醒]` JSON 包含 `reason`、`errorCode: "provider_billing_exhausted"`、脱敏中文 `errorSummary` 与 `retryable: false`，且不包含子群正文或私有工具输出
+
+### S-c9e33edea2401546.c8f48c13aaed5cd1 父群单步异常后健康兄弟子群继续跑完，最后一个子群结算时按原委托人恢复派发
+
+**父群单步失败在仍有活跃子群委托时保持委托休眠，并在子群结算时按原委托人定向恢复** · fix-codex-shutdown-incomplete-and-child-isolation (ADDED)
+
+- **WHEN** 父统筹群并行派发子群 A 与子群 B，子群 A 先完成后父群主处理步（或串行成员步）发生单步失败，此时子群 B 仍在正常运行，随后子群 B 作为最后一个子群完成结算（`delegationsRunning` 为空、`delegationsReady` 非空）
+- **THEN** 父群在子群 B 运行期间保持 `running` 委托休眠态，子群 B 不被 `cross::supervise` 级联取消；子群 B 结算后 `next_with_work` 解除失败阻塞并按原委托成员定向恢复派发完成收尾；若用户显式取消父群，则子群 B 仍被立即取消

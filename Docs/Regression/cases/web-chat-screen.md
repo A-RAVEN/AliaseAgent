@@ -841,3 +841,10 @@
 
 - **WHEN** 桌面用户在新建群表单勾选「开启统筹群模式」、选择有效工作区目录、为成员选择 `coordinator-owner` 与 `coordinator-planner` 并提交
 - **THEN** `group.create` 请求携带 `workspaceIsolationEnabled: true`、`workspace` 及含 `toolsSubset`/`systemPromptAppend`/`writablePaths` 的 `overrides`；未勾选时表单与提交载荷与既有行为完全一致；配对移动端不渲染统筹群建群控件
+
+### S-73e6f0a51840269b.5c3d00238567f423 混编群中某供应商返回 HTTP 402 时桌面、移动端过程行与 CLI 均清晰指出供应商与余额不足原因且移动端零原文泄露
+
+**供应商故障在聊天界面、过程行与诊断出口明确标注受影响供应商、模型与可读中文原因，配对移动端剥离原始诊断** · clarify-provider-errors-and-child-failure-context (ADDED)
+
+- **WHEN** 混编群中成员 A（供应商 P1/模型 M1）与成员 B（供应商 P2/模型 M2）调用网关收到 `HTTP 402` 导致步骤与链失败
+- **THEN** 桌面群聊横幅与 `publicOnly` 过程行分别展示各自受影响的供应商/模型名称及「余额或额度不足（HTTP 402）」中文说明；配对移动端经 `group.task.get`/`group.chain`/`send.status`/`turn.failed` 同样展示清晰中文供应商故障说明，但收不到任何原始 `step.error` 或 `<details>` 原始诊断；未知内部错误（如 `group_host_ended`）在共享群聊仍保持通用兜底文案；`dev-group status` 在核心重启后仍可展示该持久化错误与分类码

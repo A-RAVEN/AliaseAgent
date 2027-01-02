@@ -358,3 +358,10 @@
 
 - **WHEN** 调用方未调用 `set_gateway_user_id` 或传入空字符串
 - **THEN** `/v1/messages` 出站 JSON 保持默认 `metadata.user_id == "aliasagent"`，既有 FFI 调用方零破坏
+
+### S-22e87a5357e366fa.bc5f0ca82589bc04 私有网关收到 HTTP 402/429/403/5xx 或 SSE 限流/过载错误时给出固定分类且零正文泄露
+
+**私有模型网关对常见供应商 HTTP 与 SSE 故障输出固定分类而不回显正文** · clarify-provider-errors-and-child-failure-context (ADDED)
+
+- **WHEN** 私有模型网关请求上游返回 `HTTP 402`、`429`、`403`、`503` 或 HTTP 200 SSE 错误对象（如 `error.type="rate_limit_error"` / `overloaded_error`），且响应体包含内部账单/追踪正文与合成密钥片段
+- **THEN** 网关错误包含对应封闭分类前缀（如 `provider_billing_exhausted:` / `provider_rate_limited:` / `provider_permission_denied:` / `provider_upstream_error:`）与对应 HTTP 状态码或 `end=sse_error`，且绝不包含响应体原文或密钥片段

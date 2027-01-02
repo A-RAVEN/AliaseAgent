@@ -660,3 +660,10 @@
 
 - **WHEN** 外部 Agent 在未设置 `ALIASAGENT_CALLER` 且未传 `--caller-id` 时，先后对 `RepoA` 执行 `dev-group open --workspace <RepoA>` 与 `dev-group delegate-wait --group <gid>`
 - **THEN** `open` 自动调用 `caller.ensure` 为 `RepoA` 绑定专属 `callerId` 并授权入群（不再建出 `callerId: null` 的群），随后 `delegate-wait` 自动解析同一 `callerId` 成功委托；若另一项目传入 `RepoA` 的 `callerId` 去开 `RepoB` 的群，服务端在授权阶段即返回 `caller_workspace_mismatch`
+
+### S-cf4043b5949f5bf1.3bff140a9d9a612c 非 TTY 子进程调用 `dev-group delegate-wait`/`wait`/`resume` 超时时精确返回退出码 `5` 且不输出等待进度提示
+
+**`dev-group` 等待命令全链路遵守硬超时上限、非 TTY 静默等待进度提示并锁定超时退出码 `5`** · harden-child-preset-tools-and-delegate-timeout-exit (ADDED)
+
+- **WHEN** 外部自动化程序以非 TTY 子进程方式运行 `aliasagent dev-group delegate-wait`、`dev-group wait` 与 `dev-group resume`（基于可续跑前置状态使新委托保持 `running`），且委托在 `--timeout-ms` 内保持 `running` 或回执慢响应超时
+- **THEN** 三个命令均在 `--timeout-ms` 截止期附近结束，操作系统退出码均为 `5`，stdout 为合法 JSON 且含 `"timedOut": true`，且 stderr 不输出等待进度提示

@@ -694,3 +694,17 @@
 
 - **WHEN** 外部 Codex 成员 A 的后台命令经 `group.job.kill` 终止生成带 `reason = "operator_killed"` 的本人 `job-settled` 私有通知，且同群成员 B 存在自己的私有工具调用与通知
 - **THEN** 成员 A 下一轮外部输入收到自己的 `job-settled`（含 `operator_killed`）通知且不含成员 B 的任何私有内容；本轮成功完成后对应待投递条目被确认消费不再重复投递，若本轮在完成前失败则保留供下轮重送
+
+### S-0903031b2a18447d.aaf2061beb6796c2 窗口打满并延迟 ACK 4 秒不触发 Codex 背压强杀，主错误不被尾帧报错掩盖
+
+**Codex 事件背压对齐 30s 截止期且收尾关闭不掩盖主错误或误作废已完成轮次** · fix-codex-shutdown-incomplete-and-child-isolation (ADDED)
+
+- **WHEN** 核心消费事件填满 `STREAM_WINDOW` 并延迟 ACK 4 秒（短于 30 秒 `OUTPUT_DEADLINE`），或外部执行器在轮次中途经 `run.next()` 返回宿主错误终态提前退出
+- **THEN** 4 秒延迟期间 Codex 运行器等待流控额度并在恢复消费后正常结束，不触发 `codex_event_backpressure` 强杀；当确实返回宿主主错误时，`deliver()` 原样保留该主错误而不被「外部执行器尾帧未完整保存」覆盖
+
+### S-8850669b21b10376.57e53c83a0370a60 `turn/completed` 后慢退出且已干净排空并确认回收时不作废本步
+
+**Codex 事件背压对齐 30s 截止期且收尾关闭不掩盖主错误或误作废已完成轮次** · fix-codex-shutdown-incomplete-and-child-isolation (ADDED)
+
+- **WHEN** Codex 外部执行器仅发送一次 `turn/start` 并正常返回 `turn/completed`，随后在 `closeInput` 阶段超过 `shutdown_timeout_ms` 触发 `codex_close_timeout`，但进程树被确认回收且 stdout 剩余帧全部排空至 EOF
+- **THEN** 本步保留成功结果而不报错失败；若改为 `codex_job_reap_timeout` / `codex_stdout_drain_timeout` / `host_drain_timeout` 或 `Run::cancel()` 导致宿主终态缺失，仍严格判定 `tail_failed` 并中止后续操作
