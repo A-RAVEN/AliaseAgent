@@ -9,7 +9,7 @@
 | [agent-group-chat](cases/agent-group-chat.md) | 428 | 0 | 428 |
 | [agent-image-generation](cases/agent-image-generation.md) | 12 | 0 | 12 |
 | [agent-instance-overrides](cases/agent-instance-overrides.md) | 23 | 0 | 23 |
-| [agent-management-cli](cases/agent-management-cli.md) | 94 | 1 | 95 |
+| [agent-management-cli](cases/agent-management-cli.md) | 95 | 0 | 95 |
 | [agent-runtime](cases/agent-runtime.md) | 68 | 0 | 68 |
 | [agent-template-management](cases/agent-template-management.md) | 85 | 0 | 85 |
 | [agent-video-generation](cases/agent-video-generation.md) | 18 | 0 | 18 |
@@ -34,18 +34,18 @@
 | [context-handle](cases/context-handle.md) | 28 | 0 | 28 |
 | [context-occupancy-ring](cases/context-occupancy-ring.md) | 28 | 0 | 28 |
 | [context-source-recall](cases/context-source-recall.md) | 6 | 0 | 6 |
-| [coordinator-group-workspace-workflow](cases/coordinator-group-workspace-workflow.md) | 8 | 3 | 11 |
+| [coordinator-group-workspace-workflow](cases/coordinator-group-workspace-workflow.md) | 9 | 2 | 11 |
 | [core-health-monitoring](cases/core-health-monitoring.md) | 22 | 0 | 22 |
 | [core-migration-compatibility](cases/core-migration-compatibility.md) | 12 | 0 | 12 |
 | [crash-diagnostics](cases/crash-diagnostics.md) | 10 | 0 | 10 |
-| [cross-group-collaboration](cases/cross-group-collaboration.md) | 24 | 12 | 28 |
+| [cross-group-collaboration](cases/cross-group-collaboration.md) | 28 | 0 | 28 |
 | [debug-logging](cases/debug-logging.md) | 12 | 0 | 12 |
 | [deepseek-search-provider](cases/deepseek-search-provider.md) | 20 | 0 | 20 |
 | [deepseek-search-provider-tests](cases/deepseek-search-provider-tests.md) | 9 | 0 | 9 |
 | [desktop-build](cases/desktop-build.md) | 14 | 0 | 14 |
 | [desktop-shell](cases/desktop-shell.md) | 57 | 0 | 57 |
 | [extended-thinking](cases/extended-thinking.md) | 22 | 0 | 22 |
-| [external-harness-agent](cases/external-harness-agent.md) | 99 | 2 | 101 |
+| [external-harness-agent](cases/external-harness-agent.md) | 101 | 0 | 101 |
 | [fake-sidecar](cases/fake-sidecar.md) | 8 | 0 | 8 |
 | [ffi-bridge](cases/ffi-bridge.md) | 50 | 0 | 50 |
 | [ffi-tracing](cases/ffi-tracing.md) | 13 | 0 | 13 |
@@ -74,7 +74,7 @@
 | [mobile-connection-guidance](cases/mobile-connection-guidance.md) | 10 | 0 | 10 |
 | [mobile-remote-access](cases/mobile-remote-access.md) | 26 | 1 | 27 |
 | [mobile-web-chat](cases/mobile-web-chat.md) | 17 | 0 | 17 |
-| [model-gateway](cases/model-gateway.md) | 51 | 1 | 52 |
+| [model-gateway](cases/model-gateway.md) | 52 | 0 | 52 |
 | [music-analysis](cases/music-analysis.md) | 9 | 0 | 9 |
 | [music-transcription](cases/music-transcription.md) | 8 | 0 | 8 |
 | [provider-model-discovery](cases/provider-model-discovery.md) | 37 | 0 | 37 |
@@ -106,7 +106,7 @@
 | [video-understanding](cases/video-understanding.md) | 26 | 0 | 26 |
 | [visual-assertions](cases/visual-assertions.md) | 10 | 0 | 10 |
 | [visual-regression](cases/visual-regression.md) | 8 | 0 | 8 |
-| [web-chat-screen](cases/web-chat-screen.md) | 120 | 1 | 121 |
+| [web-chat-screen](cases/web-chat-screen.md) | 121 | 0 | 121 |
 | [web-core-shim](cases/web-core-shim.md) | 96 | 0 | 96 |
 | [web-fetch](cases/web-fetch.md) | 45 | 0 | 45 |
 | [web-management-ui](cases/web-management-ui.md) | 98 | 0 | 98 |
@@ -114,4 +114,4 @@
 | [widget-interaction-tests](cases/widget-interaction-tests.md) | 7 | 0 | 7 |
 | [widget-ui-tests](cases/widget-ui-tests.md) | 8 | 0 | 8 |
 | [windows-release-directory](cases/windows-release-directory.md) | 24 | 0 | 24 |
-| **合计** | 3101 | 36 | 3129 |
+| **合计** | 3111 | 18 | 3129 |

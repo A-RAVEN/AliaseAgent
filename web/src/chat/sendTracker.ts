@@ -11,7 +11,14 @@ interface Receipt {
   sessionId?: string;
   clientSendId?: string;
   userSeq?: number;
-  result?: { status?: string; error?: string | null; reasonCode?: string };
+  result?: {
+    status?: string;
+    error?: string | null;
+    reasonCode?: string;
+    provider?: string | null;
+    model?: string | null;
+    retryable?: boolean;
+  };
 }
 
 export interface TrackedSend {
@@ -23,6 +30,9 @@ export interface TrackedSend {
   userSeq?: number;
   error?: string;
   reasonCode?: string;
+  provider?: string;
+  model?: string;
+  retryable?: boolean;
   retryConfirmed?: true;
   pendingUploads?: { filename: string; base64: string; allowAnyFile?: boolean }[];
   updatedAt?: number;
@@ -203,9 +213,13 @@ export class SendTracker {
     const userSeq = receipt.userSeq ?? record.userSeq;
     const error = receipt.result?.error ?? undefined;
     const reasonCode = receipt.result?.reasonCode;
+    const provider = receipt.result?.provider ?? undefined;
+    const model = receipt.result?.model ?? undefined;
+    const retryable = receipt.result?.retryable;
     if (phase !== record.phase || userSeq !== record.userSeq || error !== record.error ||
-        reasonCode !== record.reasonCode) {
-      this.update({ ...record, phase, userSeq, error, reasonCode });
+        reasonCode !== record.reasonCode || provider !== record.provider ||
+        model !== record.model || retryable !== record.retryable) {
+      this.update({ ...record, phase, userSeq, error, reasonCode, provider, model, retryable });
     }
     return true;
   }

@@ -30,7 +30,7 @@
 
 ### Requirement: 外部内容按需读取
 
-系统 SHALL 只向有权的读取者返回授权起点之后、在指定目标群可见的公开正文及来源。请求回执只返回定位与状态。读取结果作为请求者原实例的工具结果计入上下文预算。未经主动公开发言，目标群资料 MUST NOT 出现在来源群公开时间线或其他成员输入中。
+系统 SHALL 只向有权的读取者返回授权起点之后、在指定目标群可见的公开正文及来源。请求回执默认只返回定位与状态；当委托终态为 `status == "failed"` 时，请求回执及显式指定 `requestId` 的跨群只读读取（`group_external_read` 与 `participant read`）SHALL 额外附带由封闭分类器从目标群最新未恢复失败（步骤重试时优先取 `group_task_evidence` 最新步骤尝试，否则取原发送回执）生成的四个脱敏失败字段：`reason`、`errorCode`、固定中文 `errorSummary` 与确定性 `retryable: bool`（其中 `401`/`402`/`403`/`context_length_exceeded`/`cancelled` 为 `false`，`429`/`5xx`/超时/传输中断为 `true`），MUST NOT 泄露目标群私有消息、私有工具输出、本地路径或任意原始 `step.error` 正文。读取结果作为请求者原实例的工具结果计入上下文预算。未经主动公开发言，目标群资料 MUST NOT 出现在来源群公开时间线或其他成员输入中。
 
 #### Scenario: 原文、引用、摘要和文件的边界
 - **WHEN** 目标群有授权前的公开消息、授权后的讨论、成员工具结果、思考、附件及摘要，A 分页读取并尝试按旧序号和私图引用取回
@@ -39,6 +39,10 @@
 #### Scenario: 追问和向来源群汇报
 - **WHEN** A 引用已授权的原请求追问，读到 B 的新公开结论后向来源群发言
 - **THEN** B 在原目标群实例中接续上下文。来源群仅新增 A 主动公开的汇报，引用不向其他成员授予源材料权限。A 在目标群的模型启动次数为零
+
+#### Scenario: 委托失败时按需读取与回执返回脱敏失败分类与可重试标记
+- **WHEN** 子群成员因上游返回 `HTTP 402`（或首次协议失败经步骤重试后改因 `HTTP 402` 失败）导致委托以 `status == "failed"` 结算，父群成员调用 `group_external_read(requestId)` 或独立调用者调用 `participant read(requestId)` / `participant receipt`
+- **THEN** 返回结果包含最新未恢复失败对应的 `reason`、`errorCode: "provider_billing_exhausted"`、脱敏中文 `errorSummary`（含 `HTTP 402`）与 `retryable: false`，不含私有工具日志、本机路径或原始 `step.error`；若最新失败为 `HTTP 429` 或 `503`，则返回 `retryable: true`
 
 ### Requirement: 请求关联与幂等收发
 
@@ -71,7 +75,7 @@
 
 ### Requirement: 目标群按参与身份产生协作事件
 
-系统 SHALL 在核实真实来源后，以目标群及其参与 ID 统一核对权限、可见起点、署名和收件人。授权操作提交后，事件的产生 MUST 与具体接收端的投递方式分离。事件只包含稳定事件 ID、接收参与身份、群、事件类型及关联引用。普通群成员来源仍须满足既有来源群、在册成员和工作授权规则。
+系统 SHALL 在核实真实来源后，以目标群及其参与 ID 统一核对权限、可见起点、署名和收件人。授权操作提交后，事件的产生 MUST 与具体接收端的投递方式分离。持久化事件表只保存稳定事件 ID、接收参与身份、群、事件类型及关联引用（绝不存自由正文负载）；当独立调用者通过无 `groupId` 的跨群事件查询或指定 `groupId`/群名的单群事件查询读取 `kind == "result"` 且 `outcome == "failed"` 的事件时，读取层 SHALL 现算并附带上述四个脱敏失败字段（`reason`、`errorCode`、`errorSummary`、`retryable`），仍不携带正文、附件或私有上下文。普通群成员来源仍须满足既有来源群、在册成员和工作授权规则。
 
 #### Scenario: 重试与不同收件人
 - **WHEN** 同一请求终态、同一次实际成果汇报或同一条点名消息被重放
@@ -81,6 +85,10 @@
 #### Scenario: 归属群投递
 - **WHEN** 接收者是另一群已授权的成员
 - **THEN** 只向该成员实际归属的实例投递。来源失效时不按同名、空来源或用户身份替代
+
+#### Scenario: 独立调用者跨群与单群事件查询均收到失败终态的脱敏元信息
+- **WHEN** 委托以 `status == "failed"` 结束，独立调用者分别不传 `groupId` 与指定 `groupId` 调用 `participant events`
+- **THEN** 两条查询路径返回的 `result` 事件均包含脱敏 `reason`、`errorCode`、`errorSummary` 与 `retryable`，且不含目标群正文、附件或私有工具输出
 
 ### Requirement: 现有跨群事件定向通知归属实例
 
@@ -101,7 +109,7 @@
 
 ### Requirement: 私有提醒保持上下文与调度边界
 
-对于来源群成员，系统 SHALL 仅向有权接收的来源成员送达来源、事件与关联引用，空闲且允许调度时定向唤醒，忙时在下一次安全边界处理。通知 MUST NOT 扩展目标历史可见范围、绕过已有工作授权、自动发布消息或重启已结束的任务。
+对于来源群成员，系统 SHALL 仅向有权接收的来源成员送达来源、事件与关联引用（以及当 `kind == "result"` 且 `outcome == "failed"` 时于投递读取侧现算的四个脱敏失败字段 `reason`、`errorCode`、`errorSummary`、`retryable`），空闲且允许调度时定向唤醒，忙时在下一次安全边界处理。通知 MUST NOT 扩展目标历史可见范围、绕过已有工作授权、自动发布消息或重启已结束的任务。
 
 #### Scenario: 忙时收到回调
 - **WHEN** 发起人正在执行其他步骤，或正在等待读取该笔结果
@@ -120,6 +128,10 @@
 #### Scenario: 空闲来源收到点名
 - **WHEN** 上一条用户提问已答复，来源空闲且没有新用户请求，收到一条有效跨群点名
 - **THEN** 仅向指定成员发起一次私有处理，收尾不触发公开回复或新反应轮。成员仍可主动使用公开发言工具，原始输出按权限保留
+
+#### Scenario: 子群委托失败唤醒父群时私有提醒附带脱敏失败分类与不可重试标记
+- **WHEN** 子群委托因 `HTTP 402` 以 `status == "failed"` 结算并生成父群私有提醒
+- **THEN** `[跨群私有提醒]` JSON 包含 `reason`、`errorCode: "provider_billing_exhausted"`、脱敏中文 `errorSummary` 与 `retryable: false`，且不包含子群正文或私有工具输出
 
 ### Requirement: 子群创建支持基于父群仓库一键隔离工作区
 
@@ -142,4 +154,13 @@
 
 - **WHEN** 已开启 `workspaceIsolationEnabled` 的统筹群中无写权限的 `coordinator-owner` 调用 `group_create_child`，传入 `workspaceMode: "git_worktree"` 及带 `rolePreset: "dev-coder"` 的子群成员配置
 - **THEN** 核心在源仓库同级目录创建独立分支与 Git Worktree，新建子群编码员获得其模板与 `dev-coder` 求交后的正常读写与命令权限（不受统筹群主零写子集限制），同统筹群的审查员自动获得只读 `can_read` 参与权限，返回 `groupId`、`workspace` 与 `branch` 且 `delegation_audit` 记为 `allowed`；若传入与 `shareWorkspace: true` 冲突的 `workspaceMode: "git_worktree"`、普通非隔离建子群传入非 `name` 字段、或父群未开启开关，则调用被拒且不创建目录。
+
+### Requirement: 父群单步失败在仍有活跃子群委托时保持委托休眠，并在子群结算时按原委托人定向恢复
+
+当统筹父群存在至少一个活跃中的子群委托（`has_delegations_running == true`）且父任务未被显式取消/停止或达到最大轮次上限（`!stopped && !capped && rounds < max_rounds`）时，父群某一次步骤（含群主路由步或串行成员步）发生未恢复失败 MUST 保留原步骤失败记录并令父群继续维持 `delegation_sleep`（保持 `group_tasks.status = 'running'`），不得立即结算父任务为 `failed` 从而导致 250ms 监督器级联取消正在正常运行的兄弟子群；当在途子群（含最后一个子群，此时在途集合已变空但 `delegations_ready` 非空）结算产生合法待处理委托提醒时，`Group::next_with_work` 既有委托派发分支 SHALL 解除先前的 `Routing::Failed`/`serial_failed` 阻塞并严格按原委托成员 `wake.member` 定向恢复派发（群主委托用 `owner` 模式，普通成员委托用 `reaction` 模式）。用户显式取消/停止、达到轮次上限或全部子群已结束且无合法待处理委托提醒时，父任务仍按既有规则立即结算并终止关联委托。
+
+#### Scenario: 父群单步异常后健康兄弟子群继续跑完，最后一个子群结算时按原委托人恢复派发
+
+- **WHEN** 父统筹群并行派发子群 A 与子群 B，子群 A 先完成后父群主处理步（或串行成员步）发生单步失败，此时子群 B 仍在正常运行，随后子群 B 作为最后一个子群完成结算（`delegationsRunning` 为空、`delegationsReady` 非空）
+- **THEN** 父群在子群 B 运行期间保持 `running` 委托休眠态，子群 B 不被 `cross::supervise` 级联取消；子群 B 结算后 `next_with_work` 解除失败阻塞并按原委托成员定向恢复派发完成收尾；若用户显式取消父群，则子群 B 仍被立即取消
 

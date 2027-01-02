@@ -1758,7 +1758,48 @@ where
     let mut cursor: Option<String> = None;
     let mut notice_emitted = false;
 
-    let (query, mut latest) = resolve_receipt(group, key, &mut invoke).await?;
+    let initial_remaining = budget.saturating_sub(started.elapsed());
+    let (query, mut latest) = if initial_remaining.is_zero() {
+        return Ok((
+            5,
+            json!({
+                "groupId": group,
+                "callerId": caller_id,
+                "clientRequestId": match key {
+                    ReceiptKey::Explicit { client_request_id: Some(cid), .. } => json!(cid),
+                    _ => Value::Null,
+                },
+                "requestId": initial_request_id.as_deref().map(|id| json!(id)).unwrap_or(Value::Null),
+                "clientSendId": Value::Null,
+                "status": "running",
+                "timedOut": true,
+                "receipt": Value::Null,
+            }),
+        ));
+    } else {
+        match tokio::time::timeout(initial_remaining, resolve_receipt(group, key, &mut invoke)).await
+        {
+            Ok(res) => res?,
+            Err(_) => {
+                return Ok((
+                    5,
+                    json!({
+                        "groupId": group,
+                        "callerId": caller_id,
+                        "clientRequestId": match key {
+                            ReceiptKey::Explicit { client_request_id: Some(cid), .. } => json!(cid),
+                            _ => Value::Null,
+                        },
+                        "requestId": initial_request_id.as_deref().map(|id| json!(id)).unwrap_or(Value::Null),
+                        "clientSendId": Value::Null,
+                        "status": "running",
+                        "timedOut": true,
+                        "receipt": Value::Null,
+                    }),
+                ));
+            }
+        }
+    };
 
     let mut request_id = latest["requestId"]
         .as_str()
@@ -1789,7 +1830,10 @@ where
         if let Some(c) = &cursor {
             ev_input["cursor"] = json!(c);
         }
-        let ev_res = invoke("events", ev_input).await?;
+        let ev_res = match tokio::time::timeout(remaining, invoke("events", ev_input)).await {
+            Ok(res) => res?,
+            Err(_) => break,
+        };
         if let Some(next_c) = ev_res["cursor"].as_str() {
             cursor = Some(next_c.to_owned());
         }
@@ -1806,7 +1850,15 @@ where
             .filter_map(|ev| ev["status"].as_str().and_then(delegation_exit_code))
             .next_back();
 
-        latest = invoke("receipt", query.clone()).await?;
+        let receipt_remaining = budget.saturating_sub(started.elapsed());
+        if receipt_remaining.is_zero() {
+            break;
+        }
+        latest = match tokio::time::timeout(receipt_remaining, invoke("receipt", query.clone())).await
+        {
+            Ok(res) => res?,
+            Err(_) => break,
+        };
         if let Some(req) = latest["requestId"].as_str() {
             request_id = Some(req.to_owned());
         }
@@ -2063,7 +2115,11 @@ async fn run_delegate_wait(
         &key,
         request_id,
         args.timeout_ms,
-        || eprintln!("正在等待委托完成，按 Ctrl+C 可停止等待"),
+        || {
+            if std::io::IsTerminal::is_terminal(&std::io::stderr()) {
+                eprintln!("正在等待委托完成，按 Ctrl+C 可停止等待");
+            }
+        },
         move |action, input| {
             let caller = caller_owned.clone();
             async move { participant::invoke_action_quiet(endpoint, &caller, action, input).await }
@@ -2095,7 +2151,11 @@ pub(super) async fn run_wait(endpoint: &Endpoint, args: WaitArgs) -> Result<(u8,
         &args.key,
         None,
         args.timeout_ms,
-        || eprintln!("正在等待委托完成，按 Ctrl+C 可停止等待"),
+        || {
+            if std::io::IsTerminal::is_terminal(&std::io::stderr()) {
+                eprintln!("正在等待委托完成，按 Ctrl+C 可停止等待");
+            }
+        },
         move |action, input| {
             let caller = caller_owned.clone();
             async move { participant::invoke_action_quiet(endpoint, &caller, action, input).await }
@@ -2133,6 +2193,9 @@ where
     let mut cursor: Option<i64> = None;
     let mut pages = 0usize;
     let mut status = Value::Null;
+    let mut stop_reason = Value::Null;
+    let mut receipt_result = Value::Null;
+    let mut latest_steps: Vec<(String, Value)> = Vec::new();
     let mut metering = Value::Null;
     let mut public_messages = 0u64;
     let mut tool_summaries = 0u64;
@@ -2152,6 +2215,27 @@ where
         pages += 1;
         if status.is_null() {
             status = page["status"].clone();
+        }
+        if stop_reason.is_null()
+            && let Some(sr) = page.get("stopReason")
+            && !sr.is_null()
+        {
+            stop_reason = sr.clone();
+        }
+        if receipt_result.is_null()
+            && let Some(res) = page.get("receipt").and_then(|r| r.get("result"))
+            && res.is_object()
+        {
+            receipt_result = res.clone();
+        }
+        for step in page["steps"].as_array().into_iter().flatten() {
+            let sid_key = step["stepId"].as_str().unwrap_or("").to_owned();
+            if sid_key.is_empty() {
+                latest_steps.push((String::new(), step.clone()));
+            } else {
+                latest_steps.retain(|(k, _)| k != &sid_key);
+                latest_steps.push((sid_key, step.clone()));
+            }
         }
         if metering.is_null()
             && let Some(m) = page.get("metering")
@@ -2176,6 +2260,11 @@ where
             }
         }
     }
+    let failed_step = latest_steps
+        .iter()
+        .rev()
+        .map(|(_, s)| s)
+        .find(|s| s["status"].as_str() == Some("failed"));
     let mut out = json!({
         "clientSendId": send_id,
         "status": status,
@@ -2186,6 +2275,48 @@ where
         "nextCursor": next_cursor,
         "truncated": truncated,
     });
+    if !stop_reason.is_null() {
+        out["stopReason"] = stop_reason;
+    }
+    let failure_source = failed_step.or_else(|| {
+        (status.as_str() == Some("failed") || receipt_result["error"].as_str().is_some_and(|s| !s.trim().is_empty()))
+            .then_some(&receipt_result)
+    });
+    if let Some(src) = failure_source {
+        if let Some(err) = src["error"].as_str().filter(|s| !s.trim().is_empty()) {
+            out["error"] = json!(err);
+        } else if let Some(err) = receipt_result["error"].as_str().filter(|s| !s.trim().is_empty()) {
+            out["error"] = json!(err);
+        }
+        if let Some(rc) = src["reasonCode"]
+            .as_str()
+            .filter(|s| !s.trim().is_empty())
+            .or_else(|| receipt_result["reasonCode"].as_str().filter(|s| !s.trim().is_empty()))
+        {
+            out["reasonCode"] = json!(rc);
+            out["errorCode"] = json!(rc);
+        }
+        if let Some(retryable) = src["retryable"]
+            .as_bool()
+            .or_else(|| receipt_result["retryable"].as_bool())
+        {
+            out["retryable"] = json!(retryable);
+        }
+        if let Some(p) = src["provider"]
+            .as_str()
+            .filter(|s| !s.trim().is_empty())
+            .or_else(|| receipt_result["provider"].as_str().filter(|s| !s.trim().is_empty()))
+        {
+            out["provider"] = json!(p);
+        }
+        if let Some(m) = src["model"]
+            .as_str()
+            .filter(|s| !s.trim().is_empty())
+            .or_else(|| receipt_result["model"].as_str().filter(|s| !s.trim().is_empty()))
+        {
+            out["model"] = json!(m);
+        }
+    }
     if !metering.is_null() {
         if metering["cacheAnomaly"].is_object() {
             out["cacheAnomaly"] = metering["cacheAnomaly"].clone();
@@ -2329,7 +2460,7 @@ pub(super) fn build_status_report(input: &StatusReportInput<'_>) -> Value {
         .get("runningSteps")
         .cloned()
         .unwrap_or_else(|| json!([]));
-    let chain = json!({
+    let mut chain = json!({
         "status": input.chain["status"],
         "rounds": input.chain["rounds"],
         "triggerSeq": input.chain["triggerSeq"],
@@ -2338,6 +2469,42 @@ pub(super) fn build_status_report(input: &StatusReportInput<'_>) -> Value {
         "runningMemberIds": input.chain["runningMemberIds"],
         "stepCount": input.chain["steps"].as_array().map(Vec::len).unwrap_or(0),
     });
+    for key in ["reasonCode", "retryable", "provider", "model"] {
+        if let Some(v) = input.chain.get(key)
+            && !v.is_null()
+        {
+            chain[key] = v.clone();
+            if key == "reasonCode" {
+                chain["errorCode"] = v.clone();
+            }
+        }
+    }
+    let chain_error_empty = chain["error"]
+        .as_str()
+        .is_none_or(|s| s.trim().is_empty());
+    if chain_error_empty
+        && let Some(task) = input.task
+        && (task["status"].as_str() == Some("failed")
+            || task["error"].as_str().is_some_and(|s| !s.trim().is_empty())
+            || task["reasonCode"].as_str().is_some_and(|s| !s.trim().is_empty()))
+    {
+        if let Some(err) = task["error"].as_str().filter(|s| !s.trim().is_empty()) {
+            chain["error"] = json!(err);
+        }
+        if let Some(rc) = task["reasonCode"].as_str().filter(|s| !s.trim().is_empty()) {
+            chain["reasonCode"] = json!(rc);
+            chain["errorCode"] = json!(rc);
+        }
+        if let Some(retryable) = task["retryable"].as_bool() {
+            chain["retryable"] = json!(retryable);
+        }
+        if let Some(p) = task["provider"].as_str().filter(|s| !s.trim().is_empty()) {
+            chain["provider"] = json!(p);
+        }
+        if let Some(m) = task["model"].as_str().filter(|s| !s.trim().is_empty()) {
+            chain["model"] = json!(m);
+        }
+    }
     let delegation = input
         .delegation
         .map(|d| {
@@ -2912,7 +3079,11 @@ pub(super) async fn run_resume(endpoint: &Endpoint, mut args: ResumeArgs) -> Res
             let caller = caller_owned.clone();
             async move { participant::invoke_action_quiet(endpoint, &caller, action, input).await }
         },
-        || eprintln!("正在等待续跑委托完成，按 Ctrl+C 可停止等待"),
+        || {
+            if std::io::IsTerminal::is_terminal(&std::io::stderr()) {
+                eprintln!("正在等待续跑委托完成，按 Ctrl+C 可停止等待");
+            }
+        },
     )
     .await?;
     if code == 7 {

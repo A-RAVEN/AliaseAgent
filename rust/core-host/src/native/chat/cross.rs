@@ -163,6 +163,47 @@ fn create(t: &Turn, p: &Value) -> RpcResult {
                             .is_some_and(|list| list.contains(tool))
                     })
                     .collect();
+                let required_tools: Vec<&str> = store::preset_required_tools(preset_name)
+                    .iter()
+                    .copied()
+                    .filter(|tool| crate::native::tools::available(tool))
+                    .collect();
+                let missing_tools: Vec<&str> = required_tools
+                    .iter()
+                    .copied()
+                    .filter(|req| !narrowed.iter().any(|t| t.as_str() == Some(*req)))
+                    .collect();
+                if !missing_tools.is_empty() {
+                    let mut candidates: Vec<String> = cfg["agent_types"]
+                        .as_object()
+                        .into_iter()
+                        .flatten()
+                        .filter_map(|(name, candidate_cfg)| {
+                            if !candidate_cfg.is_object() {
+                                return None;
+                            }
+                            let resolved = store::resolved_tools(&cfg, candidate_cfg);
+                            let avail = resolved["tools"].as_array()?;
+                            let has_all = required_tools
+                                .iter()
+                                .all(|req| avail.iter().any(|t| t.as_str() == Some(*req)));
+                            has_all.then(|| name.clone())
+                        })
+                        .collect();
+                    candidates.sort();
+                    let missing_joined = missing_tools.join("、");
+                    let hint = if candidates.is_empty() {
+                        "当前配置中暂无同时具备这些工具的模板，请先在模板设置中为开发模板开启对应工具后重试。".to_owned()
+                    } else {
+                        format!(
+                            "请在 members[].templateName 中显式指定具备对应权限的模板，可选模板：[{}]",
+                            candidates.join(", ")
+                        )
+                    };
+                    return Err(invalid(format!(
+                        "preset_required_tools_missing: 成员「{member_name}」使用角色预设「{preset_name}」，但模板「{target_template}」缺少必需工具（{missing_joined}）。{hint}"
+                    )));
+                }
                 let mut child_overrides = json!({"toolsSubset": narrowed});
                 if let Some(prompt) = preset["systemPrompt"].as_str().filter(|s| !s.is_empty()) {
                     child_overrides["systemPromptAppend"] = json!(prompt);
@@ -430,6 +471,150 @@ impl ReadPollSnapshot {
     }
 }
 
+/// Strictly redacted failure metadata for terminal `status == "failed"` delegations.
+/// Queries `group_task_evidence` by `(group_id, client_send_id, kind = 'steps')` first
+/// so step retries that changed the failure reason are reflected accurately, falling
+/// back to `send_receipts.result_json` when no failed step evidence exists. Never
+/// copies raw `step.error`, filesystem paths, or private tool output.
+pub(super) fn delegation_failure_meta(
+    c: &Connection,
+    target_group: &str,
+    target_send: Option<&str>,
+    reason: Option<&str>,
+) -> Value {
+    let mut raw_error = String::new();
+    let mut reason_code: Option<String> = None;
+    let mut stop_reason: Option<String> = reason.map(str::to_owned);
+    let mut provider: Option<String> = None;
+    let mut model_name: Option<String> = None;
+
+    if let Some(send_id) = target_send.filter(|s| !s.trim().is_empty()) {
+        // 1. Check latest attempt per stepId in group_task_evidence.
+        let mut latest_steps: Vec<(String, Value)> = Vec::new();
+        if let Ok(mut stmt) = c.prepare(
+            "SELECT detail FROM group_task_evidence
+             WHERE group_id = ?1 AND client_send_id = ?2 AND kind = 'steps'
+             ORDER BY id ASC",
+        ) && let Ok(rows) = stmt.query_map(params![target_group, send_id], |r| {
+            r.get::<_, Option<String>>(0)
+        }) {
+            for raw in rows.flatten().flatten() {
+                if let Ok(step) = serde_json::from_str::<Value>(&raw) {
+                    let sid_key = step["stepId"].as_str().unwrap_or("").to_owned();
+                    if sid_key.is_empty() {
+                        latest_steps.push((String::new(), step));
+                    } else {
+                        latest_steps.retain(|(k, _)| k != &sid_key);
+                        latest_steps.push((sid_key, step));
+                    }
+                }
+            }
+        }
+        if let Some(failed_step) = latest_steps
+            .iter()
+            .rev()
+            .map(|(_, s)| s)
+            .find(|s| s["status"].as_str() == Some("failed"))
+        {
+            if let Some(err) = failed_step["error"].as_str() {
+                raw_error = err.to_owned();
+            }
+            if let Some(rc) = failed_step["reasonCode"]
+                .as_str()
+                .filter(|s| !s.trim().is_empty())
+            {
+                reason_code = Some(rc.to_owned());
+            }
+            if let Some(p) = failed_step["provider"]
+                .as_str()
+                .filter(|s| !s.trim().is_empty())
+            {
+                provider = Some(p.to_owned());
+            }
+            if let Some(m) = failed_step["model"]
+                .as_str()
+                .filter(|s| !s.trim().is_empty())
+            {
+                model_name = Some(m.to_owned());
+            }
+        } else if let Ok(Some(result_raw)) = c
+            .query_row(
+                "SELECT result_json FROM send_receipts WHERE session_id = ?1 AND client_send_id = ?2",
+                params![target_group, send_id],
+                |r| r.get::<_, Option<String>>(0),
+            )
+            .optional()
+            && let Some(raw) = result_raw
+            && let Ok(res) = serde_json::from_str::<Value>(&raw)
+        {
+            if let Some(err) = res["error"].as_str() {
+                raw_error = err.to_owned();
+            }
+            if let Some(rc) = res["reasonCode"].as_str().filter(|s| !s.trim().is_empty()) {
+                reason_code = Some(rc.to_owned());
+            }
+            if stop_reason.is_none()
+                && let Some(sr) = res["stopReason"].as_str().filter(|s| !s.trim().is_empty())
+            {
+                stop_reason = Some(sr.to_owned());
+            }
+            if let Some(p) = res["provider"].as_str().filter(|s| !s.trim().is_empty()) {
+                provider = Some(p.to_owned());
+            }
+            if let Some(m) = res["model"].as_str().filter(|s| !s.trim().is_empty()) {
+                model_name = Some(m.to_owned());
+            }
+        }
+    }
+
+    let summary = model::classify_failure_with_attribution(
+        &raw_error,
+        reason_code.as_deref(),
+        stop_reason.as_deref(),
+        provider.as_deref(),
+        model_name.as_deref(),
+    );
+    let reason_out = reason
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or(summary.code);
+    json!({
+        "reason": reason_out,
+        "errorCode": summary.code,
+        "errorSummary": summary.summary,
+        "retryable": summary.retryable,
+    })
+}
+
+pub(super) fn attach_delegation_failure_meta(c: &Connection, request_id: &str, target_obj: &mut Value) {
+    let Ok(Some((target_group, target_send, status, reason))) = c
+        .query_row(
+            "SELECT target, target_send, status, reason FROM delegations WHERE id = ?1",
+            [request_id],
+            |r| {
+                Ok((
+                    r.get::<_, String>(0)?,
+                    r.get::<_, Option<String>>(1)?,
+                    r.get::<_, String>(2)?,
+                    r.get::<_, Option<String>>(3)?,
+                ))
+            },
+        )
+        .optional()
+    else {
+        return;
+    };
+    if status != "failed" {
+        return;
+    }
+    let meta = delegation_failure_meta(c, &target_group, target_send.as_deref(), reason.as_deref());
+    if let (Some(dst), Some(src)) = (target_obj.as_object_mut(), meta.as_object()) {
+        for (k, v) in src {
+            dst.insert(k.clone(), v.clone());
+        }
+    }
+}
+
 pub(super) fn public_read(c:&Connection,a:&Value,p:&Value,consume:bool,include_attachments:bool)->RpcResult{
     public_read_with_origin(c, a, p, consume, include_attachments).map(|(v, _)| v)
 }
@@ -527,10 +712,13 @@ fn public_read_with_origin(
         messages.push(row);
     }
     if consume {participation::read_back(c,a,request,status.as_deref(),&jobs,&messages)?;}
-    Ok((
-        json!({"source":"external_public_data","groupId":sid,"requestId":request,"status":status,"work":jobs,"afterSeq":messages.last().map(|v|&v["seq"]),"hasMore":more,"messages":messages}),
-        is_origin_sender,
-    ))
+    let mut out = json!({"source":"external_public_data","groupId":sid,"requestId":request,"status":status,"work":jobs,"afterSeq":messages.last().map(|v|&v["seq"]),"hasMore":more,"messages":messages});
+    if let Some(req_id) = request
+        && status.as_deref() == Some("failed")
+    {
+        attach_delegation_failure_meta(c, req_id, &mut out);
+    }
+    Ok((out, is_origin_sender))
 }
 fn wait_duration(p:&Value)->Result<Duration,RpcError>{
     let ms=match p.get("waitMs"){
@@ -1538,6 +1726,405 @@ mod tests {
 
         owner_turn.finish();
         rev_turn.finish();
+        crate::native::chat::forget("parent");
+        drop(core);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[tokio::test]
+    async fn provider_failure_classification_cross_group_retry_and_mobile_redaction() {
+        use crate::native::chat::model::{
+            classify_failure, classify_failure_with_attribution, sanitize_mobile_rpc_response,
+            sanitize_mobile_turn_failed, should_retry_summary_with_output_limit,
+        };
+        use crate::native::fixture;
+
+        // 1. Classifier & summary/overflow compatibility with `[provider / model] gateway code=...`
+        let err_402 = "[deepseek / deepseek-chat] gateway code=1 stop=error: provider_billing_exhausted: Provider account balance or quota exhausted (HTTP 402, content-type=application/json, end=http_error)";
+        let s402 = classify_failure(err_402, None, None);
+        assert_eq!(s402.code, "provider_billing_exhausted");
+        assert!(!s402.retryable);
+        assert!(s402.summary.contains("deepseek"));
+        assert!(s402.summary.contains("deepseek-chat"));
+        assert!(s402.summary.contains("402"));
+
+        let err_429 = "[openai / gpt-5] gateway code=1 stop=error: provider_rate_limited: Provider rate limit or quota exceeded (HTTP 429, content-type=application/json, end=http_error)";
+        let s429 = classify_failure(err_429, None, None);
+        assert_eq!(s429.code, "provider_rate_limited");
+        assert!(s429.retryable);
+
+        let err_503 = "[anthropic / claude-sonnet] gateway code=1 stop=error: provider_upstream_error: Provider upstream service error (HTTP 503, content-type=text/plain, end=http_error)";
+        let s503 = classify_failure(err_503, None, None);
+        assert_eq!(s503.code, "provider_upstream_error");
+        assert!(s503.retryable);
+
+        let err_401 = "[deepseek / deepseek-reasoner] gateway code=1 stop=error: provider_auth_failed: API key invalid or unauthorized (HTTP 401)";
+        let s401 = classify_failure(err_401, None, None);
+        assert_eq!(s401.code, "provider_auth_failed");
+        assert!(!s401.retryable);
+
+        let err_403 = "[deepseek / deepseek-reasoner] gateway code=1 stop=error: provider_permission_denied: Provider rejected access (HTTP 403)";
+        let s403 = classify_failure(err_403, None, None);
+        assert_eq!(s403.code, "provider_permission_denied");
+        assert!(!s403.retryable);
+
+        // Overflow & summary retry substring detection survive `[provider / model]` prefix.
+        let err_overflow = "[deepseek / deepseek-chat] gateway code=1 stop=error: context_length_exceeded: prompt too long (HTTP 400)";
+        assert!(crate::native::chat::fold::overflow(err_overflow));
+        assert!(!should_retry_summary_with_output_limit(Some(400), None, err_overflow));
+        let err_param = "[deepseek / deepseek-chat] gateway code=1 stop=error: parameter: invalid max_tokens (HTTP 400)";
+        assert!(should_retry_summary_with_output_limit(Some(400), None, err_param));
+        // Arbitrary non-gateway string must not spoof attribution.
+        let s_spoof = classify_failure_with_attribution(
+            "[SECRET_PATH C:\\private\\key.pem] raw crash",
+            None,
+            None,
+            None,
+            None,
+        );
+        assert_eq!(s_spoof.code, "member_failed");
+        assert!(!s_spoof.summary.contains("SECRET_PATH"));
+
+        // Explicit closed non-provider reason_code / stop_reason MUST win over free-text
+        // words like "timeout", "eof", "connection", and local non-gateway errors must not
+        // be misclassified as retryable gateway errors.
+        let s_blocked_timeout = classify_failure_with_attribution(
+            "local tool command timed out after connection EOF",
+            Some(model::recovery::BLOCKED),
+            None,
+            None,
+            None,
+        );
+        assert_eq!(s_blocked_timeout.code, model::recovery::BLOCKED);
+        assert!(!s_blocked_timeout.retryable);
+
+        let s_cancelled_eof = classify_failure_with_attribution(
+            "unexpected eof during cancel",
+            Some("cancelled"),
+            None,
+            None,
+            None,
+        );
+        assert_eq!(s_cancelled_eof.code, "cancelled");
+        assert!(!s_cancelled_eof.retryable);
+
+        let s_expired_conn = classify_failure_with_attribution(
+            "delegation deadline hit while waiting connection",
+            None,
+            Some("delegation_expired"),
+            None,
+            None,
+        );
+        assert_eq!(s_expired_conn.code, "delegation_expired");
+        assert!(!s_expired_conn.retryable);
+
+        let s_local_eof = classify_failure_with_attribution(
+            "JSON parse error: unexpected EOF at line 1",
+            None,
+            None,
+            None,
+            None,
+        );
+        assert_eq!(s_local_eof.code, "member_failed");
+        assert!(!s_local_eof.retryable);
+
+        let s_gw_timeout = classify_failure_with_attribution(
+            "[deepseek / deepseek-chat] gateway code=-1 stop=: transfer idle timeout (end=timeout)",
+            None,
+            None,
+            None,
+            None,
+        );
+        assert_eq!(s_gw_timeout.code, "gateway_timeout");
+        assert!(s_gw_timeout.retryable);
+
+        // 2. Database-backed cross-group exits: step retry changing failure reason (429 -> 402),
+        //    covering participation::take, public_read (group_external_read & participant read),
+        //    independent::events (BOTH query_caller_events without groupId AND events() with groupId),
+        //    independent::receipt, AND group.task.get(publicOnly=true).
+        let root = std::env::temp_dir().join(format!("aliasagent-c1-cross-{}", new_id()));
+        std::fs::create_dir_all(&root).unwrap();
+        let core = fixture::core(&root);
+        let now = now_ms();
+        {
+            let c = db(&core).unwrap();
+            c.execute("INSERT INTO sessions(id,title,agent_type,kind,created_at,updated_at) VALUES('parent','Parent','t','group',?1,?1)", [now]).unwrap();
+            c.execute("INSERT INTO sessions(id,title,agent_type,kind,created_at,updated_at) VALUES('child','Child','t','group',?1,?1)", [now]).unwrap();
+            c.execute("INSERT INTO group_members(id,group_session_id,name,template_name,created_at) VALUES('m-own','parent','Owner','t',?1)", [now]).unwrap();
+            c.execute("INSERT INTO independent_callers(id,name,created) VALUES('caller-1','CLI',?1)", [now]).unwrap();
+
+            // Parent group participant in child (for participation::take & group_external_read)
+            c.execute(
+                "INSERT INTO external_participants(id,target,source,member,name,can_read,can_send,can_delegate,after_seq)
+                 VALUES('ep-parent','child','parent','m-own','ParentOwner',1,1,1,0)",
+                [],
+            ).unwrap();
+            // Independent caller participant in child (for participant events/read/receipt)
+            c.execute(
+                "INSERT INTO external_participants(id,target,source,member,name,can_read,can_send,can_delegate,after_seq)
+                 VALUES('ep-caller','child','@caller','caller-1','CLI',1,1,1,0)",
+                [],
+            ).unwrap();
+
+            // Delegation 1 (parent -> child): step s1 failed attempt 1 with HTTP 429,
+            // retried attempt 2 failed with HTTP 402 + private path in raw step.error!
+            // Meanwhile send_receipts still holds the old attempt 1 429 error (simulating step retry).
+            c.execute(
+                "INSERT INTO send_receipts(session_id,client_send_id,kind,fingerprint,user_seq,status,result_json)
+                 VALUES('child','send-retry','group','fp1',1,'failed',?1)",
+                params![
+                    json!({
+                        "status": "failed",
+                        "stopReason": "member_failed",
+                        "reasonCode": "provider_rate_limited",
+                        "error": "[openai / gpt-5] gateway code=1 stop=error: provider_rate_limited (HTTP 429) PRIVATE_SECRET_1"
+                    }).to_string()
+                ],
+            ).unwrap();
+            c.execute(
+                "INSERT OR REPLACE INTO group_tasks(group_id,client_send_id,status,stop_reason)
+                 VALUES('child','send-retry','failed','member_failed')",
+                [],
+            ).unwrap();
+            // Attempt 1 evidence: 429
+            c.execute(
+                "INSERT INTO group_task_evidence(group_id,client_send_id,kind,ref,detail)
+                 VALUES('child','send-retry','steps','att-1',?1)",
+                [json!({
+                    "stepId": "step-1",
+                    "attemptId": "att-1",
+                    "memberId": "m-child",
+                    "status": "failed",
+                    "provider": "openai",
+                    "model": "gpt-5",
+                    "reasonCode": "provider_rate_limited",
+                    "retryable": true,
+                    "error": "[openai / gpt-5] gateway code=1 stop=error: provider_rate_limited (HTTP 429) C:\\secret\\a.txt"
+                }).to_string()],
+            ).unwrap();
+            // Attempt 2 (retry) evidence: 402!
+            c.execute(
+                "INSERT INTO group_task_evidence(group_id,client_send_id,kind,ref,detail)
+                 VALUES('child','send-retry','steps','att-2',?1)",
+                [json!({
+                    "stepId": "step-1",
+                    "attemptId": "att-2",
+                    "memberId": "m-child",
+                    "status": "failed",
+                    "provider": "deepseek",
+                    "model": "deepseek-chat",
+                    "reasonCode": "provider_billing_exhausted",
+                    "retryable": false,
+                    "error": "[deepseek / deepseek-chat] gateway code=1 stop=error: provider_billing_exhausted (HTTP 402) C:\\secret\\private_tool_output.txt"
+                }).to_string()],
+            ).unwrap();
+            c.execute(
+                "INSERT INTO delegations(id,source,member,client_key,fingerprint,operation,target,participant,target_send,trigger_seq,status,reason,created)
+                 VALUES('req-parent-1','parent','m-own','ck-p1','fp-p1','send','child','ep-parent','send-retry',1,'failed','member_failed',?1)",
+                [now],
+            ).unwrap();
+            c.execute(
+                "INSERT INTO participation_events(participant,kind,ref,version,request,outcome)
+                 VALUES('ep-parent','result','send-retry',1,'req-parent-1','failed')",
+                [],
+            ).unwrap();
+
+            // Delegation 2 (@caller -> child) pointing to send-caller
+            c.execute(
+                "INSERT INTO send_receipts(session_id,client_send_id,kind,fingerprint,user_seq,status,result_json)
+                 VALUES('child','send-caller','group','fp2',2,'failed',?1)",
+                params![
+                    json!({
+                        "status": "failed",
+                        "stopReason": "member_failed",
+                        "reasonCode": "provider_billing_exhausted",
+                        "provider": "deepseek",
+                        "model": "deepseek-reasoner",
+                        "error": "[deepseek / deepseek-reasoner] gateway code=1 stop=error: provider_billing_exhausted (HTTP 402) C:\\secret\\caller_leak.txt"
+                    }).to_string()
+                ],
+            ).unwrap();
+            c.execute(
+                "INSERT INTO delegations(id,source,member,client_key,fingerprint,operation,target,participant,target_send,trigger_seq,status,reason,created)
+                 VALUES('req-caller-1','@caller','caller-1','ck-c1','fp-c1','send','child','ep-caller','send-caller',2,'failed','member_failed',?1)",
+                [now],
+            ).unwrap();
+            c.execute(
+                "INSERT INTO caller_receipts(caller,client_key,fingerprint,target,participant,seq,request)
+                 VALUES('caller-1','ck-c1','fp-c1','child','ep-caller',2,'req-caller-1')",
+                [],
+            ).unwrap();
+            c.execute(
+                "INSERT INTO participation_events(participant,kind,ref,version,request,outcome)
+                 VALUES('ep-caller','result','send-caller',1,'req-caller-1','failed')",
+                [],
+            ).unwrap();
+        }
+
+        // 2a. group.task.get(publicOnly=true) exposes closed reasonCode + provider + model + retryable,
+        //     strips raw step.error and receipt!
+        let public_task = ledger::task(
+            &core,
+            &json!({"groupId": "child", "clientSendId": "send-retry", "publicOnly": true}),
+        )
+        .unwrap();
+        assert!(public_task.get("receipt").is_none());
+        let steps = public_task["steps"].as_array().unwrap();
+        assert_eq!(steps.len(), 2);
+        assert_eq!(steps[1]["reasonCode"], "provider_billing_exhausted");
+        assert_eq!(steps[1]["provider"], "deepseek");
+        assert_eq!(steps[1]["model"], "deepseek-chat");
+        assert_eq!(steps[1]["retryable"], false);
+        assert!(steps[1].get("error").is_none());
+        assert!(!public_task.to_string().contains("private_tool_output.txt"));
+
+        // 2b. [跨群私有提醒] via participation::take reflects RETRIED 402 (not stale 429) and zero leak!
+        let owner_turn = Turn::begin(
+            &core,
+            "parent",
+            json!({"mode":"owner","memberId":"m-own","requestId":"r-p","stepId":"s-p","clientSendId":"p-s"}),
+        )
+        .unwrap();
+        let reminders = participation::take(&owner_turn).unwrap();
+        assert_eq!(reminders.len(), 1);
+        let reminder = &reminders[0];
+        assert!(reminder.contains("\"errorCode\":\"provider_billing_exhausted\""), "{reminder}");
+        assert!(reminder.contains("\"retryable\":false"), "{reminder}");
+        assert!(reminder.contains("deepseek"), "{reminder}");
+        assert!(reminder.contains("deepseek-chat"), "{reminder}");
+        assert!(!reminder.contains("private_tool_output.txt"), "{reminder}");
+        assert!(!reminder.contains("PRIVATE_SECRET_1"), "{reminder}");
+        owner_turn.finish();
+
+        // 2c. group_external_read(requestId) / public_read reflects RETRIED 402 & zero leak!
+        {
+            let c = db(&core).unwrap();
+            let a = json!({"id": "ep-parent", "after": 0, "delegate": true});
+            let read_res = public_read(
+                &c,
+                &a,
+                &json!({"groupId": "child", "requestId": "req-parent-1"}),
+                false,
+                false,
+            )
+            .unwrap();
+            assert_eq!(read_res["status"], "failed");
+            assert_eq!(read_res["errorCode"], "provider_billing_exhausted");
+            assert_eq!(read_res["retryable"], false);
+            assert!(read_res["errorSummary"].as_str().unwrap().contains("deepseek"));
+            assert!(!read_res.to_string().contains("private_tool_output.txt"));
+        }
+
+        // 2d. independent::invoke BOTH events paths (no groupId -> query_caller_events;
+        //     with groupId -> events()) AND receipt AND read!
+        let ev_all = crate::native::chat::independent::invoke(
+            &core,
+            "caller-1",
+            "events",
+            &json!({}),
+        )
+        .await
+        .unwrap();
+        let e1 = &ev_all["events"][0];
+        assert_eq!(e1["errorCode"], "provider_billing_exhausted");
+        assert_eq!(e1["retryable"], false);
+        assert!(e1["errorSummary"].as_str().unwrap().contains("deepseek-reasoner"));
+        assert!(!e1.to_string().contains("caller_leak.txt"));
+
+        let ev_group = crate::native::chat::independent::invoke(
+            &core,
+            "caller-1",
+            "events",
+            &json!({"groupId": "child"}),
+        )
+        .await
+        .unwrap();
+        let e2 = &ev_group["events"][0];
+        assert_eq!(e2["errorCode"], "provider_billing_exhausted");
+        assert_eq!(e2["retryable"], false);
+        assert!(e2["errorSummary"].as_str().unwrap().contains("deepseek-reasoner"));
+        assert!(!e2.to_string().contains("caller_leak.txt"));
+
+        let rec = crate::native::chat::independent::invoke(
+            &core,
+            "caller-1",
+            "receipt",
+            &json!({"groupId": "child", "requestId": "req-caller-1"}),
+        )
+        .await
+        .unwrap();
+        assert_eq!(rec["status"], "failed");
+        assert_eq!(rec["errorCode"], "provider_billing_exhausted");
+        assert_eq!(rec["retryable"], false);
+        assert!(!rec.to_string().contains("caller_leak.txt"));
+
+        // 3. Mobile redaction on ALL 7 exits: group.chain, send.status, agent.send,
+        //    group.send (incl. idempotent replay receipt), group.step.retry, group.step.end, turn.failed!
+        let raw_secret = "[deepseek / deepseek-chat] gateway code=1 stop=error: provider_billing_exhausted (HTTP 402) RAW_HOST_SECRET";
+        for method in [
+            "group.chain",
+            "send.status",
+            "agent.send",
+            "group.send",
+            "group.step.retry",
+            "group.step.end",
+        ] {
+            let mut payload = json!({
+                "status": "failed",
+                "error": raw_secret,
+                "steps": [{
+                    "stepId": "s1",
+                    "status": "failed",
+                    "error": raw_secret,
+                    "provider": "deepseek",
+                    "model": "deepseek-chat"
+                }],
+                "receipt": {
+                    "status": "failed",
+                    "result": {
+                        "status": "failed",
+                        "error": raw_secret
+                    }
+                },
+                "result": {
+                    "status": "failed",
+                    "error": raw_secret
+                }
+            });
+            sanitize_mobile_rpc_response(method, &mut payload);
+            let serialized = payload.to_string();
+            assert!(!serialized.contains("RAW_HOST_SECRET"), "{method}: {serialized}");
+            assert!(payload["error"].is_null(), "{method}");
+            assert_eq!(payload["reasonCode"], "provider_billing_exhausted", "{method}");
+            assert_eq!(payload["retryable"], false, "{method}");
+            assert_eq!(payload["provider"], "deepseek", "{method}");
+            assert_eq!(payload["model"], "deepseek-chat", "{method}");
+            assert!(payload["steps"][0]["error"].is_null(), "{method}");
+            assert_eq!(payload["steps"][0]["reasonCode"], "provider_billing_exhausted", "{method}");
+            assert!(payload["receipt"]["result"]["error"].is_null(), "{method}");
+            assert_eq!(payload["receipt"]["result"]["reasonCode"], "provider_billing_exhausted", "{method}");
+            assert!(payload["result"]["error"].is_null(), "{method}");
+        }
+
+        let tf_mobile = sanitize_mobile_turn_failed(&json!({
+            "type": "turn.failed",
+            "sessionId": "child",
+            "groupId": "child",
+            "memberId": "m1",
+            "data": {
+                "status": "failed",
+                "error": raw_secret,
+                "provider": "deepseek",
+                "model": "deepseek-chat"
+            }
+        }));
+        assert!(!tf_mobile.to_string().contains("RAW_HOST_SECRET"));
+        assert!(tf_mobile["data"].get("error").is_none());
+        assert_eq!(tf_mobile["data"]["reasonCode"], "provider_billing_exhausted");
+        assert_eq!(tf_mobile["data"]["retryable"], false);
+        assert_eq!(tf_mobile["data"]["provider"], "deepseek");
+        assert_eq!(tf_mobile["data"]["model"], "deepseek-chat");
+
         crate::native::chat::forget("parent");
         drop(core);
         let _ = std::fs::remove_dir_all(&root);

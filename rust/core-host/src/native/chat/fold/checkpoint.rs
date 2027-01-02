@@ -506,7 +506,7 @@ pub(super) async fn request(
                       EXISTS(SELECT 1 FROM gateway_attempts WHERE attempt_id=?1 AND status='failed')
                       AND EXISTS(SELECT 1 FROM history_events h JOIN history_bytes b ON h.payload=b.id
                           WHERE h.session_id=?2 AND h.owner=?3 AND h.attempt_id=?1 AND h.kind='http.status' AND b.codec='plain'
-                            AND CAST(b.data AS TEXT) IN ('400','401','403','404','413','415','422','429'))",
+                            AND CAST(b.data AS TEXT) IN ('400','401','402','403','404','413','415','422','429'))",
                         params![&record.id, &turn.sid, turn.member().unwrap_or("")])?;
                 }
                 return Err(err);

@@ -193,7 +193,7 @@ async fn dispatch(
             read(&mut server, &core.codex_auth).await
         }
         .await;
-        server.close().await;
+        server.close(false).await;
         return answer;
     }
     let started = server
@@ -205,7 +205,7 @@ async fn dispatch(
         let _ = server
             .request("account/login/cancel", json!({"loginId":login}))
             .await;
-        server.close().await;
+        server.close(false).await;
         return Err(e);
     }
     let op_id = new_id();
@@ -224,7 +224,7 @@ async fn dispatch(
         let mut result = finish(&mut server, &login, rx, &state)
             .await
             .unwrap_or_else(|_| json!({"state":"failed"}));
-        server.close().await;
+        server.close(false).await;
         let mut current = state.operation.lock().await;
         if let Some(op) = current.as_mut().filter(|o| o.id == op_id) {
             result["operationId"] = json!(op_id);

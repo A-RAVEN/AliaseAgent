@@ -1,7 +1,7 @@
 import { useVirtualizer } from '@tanstack/react-virtual';
 import { usePrivateHistory } from './usePrivateHistory';
 import { mergeLatest } from '../chat/paging';
-import { userErrorMessage } from '../chat/userError';
+import { knownProviderOrGatewayError, userErrorMessage } from '../chat/userError';
 import { CodexAccount } from '../components/CodexAccount';
 import { UsageDetails } from '../components/ContextRing';
 import { type Clip } from './videoDraft';
@@ -639,19 +639,34 @@ export function GroupView({
     }
   }, [chainCompletedTick, chain, members]);
 
-  // R.15：链失败真因跟随当前 `group.chain` —— 只有 failed 且有 error 时显示；
+  // R.15：链失败真因跟随当前 `group.chain` —— 只有 failed 且有 error 或封闭故障分类时显示；
   // completed / cancelled / running / idle 一律清掉（旧错不许残留）。
   useEffect(() => {
     // Step cards already identify member failures. Only a separate chain
     // error needs a banner, without raw provider diagnostics.
     const failures = chain?.steps.filter(step => step.status === 'failed') ?? [];
-    const explained = failures.some(step => step.error === chain?.error) ||
+    const hasError = Boolean(chain?.error);
+    const hasReasonCode = Boolean(chain?.reasonCode);
+    const knownChainError = chain?.status === 'failed'
+      ? knownProviderOrGatewayError({
+        error: remote ? undefined : chain.error,
+        reasonCode: chain.reasonCode,
+        provider: chain.provider,
+        model: chain.model,
+      })
+      : null;
+    const explained =
+      (hasError && failures.some(step => step.error === chain?.error)) ||
+      (!hasError && hasReasonCode && failures.some(step =>
+        Boolean(step.reasonCode) && step.reasonCode === chain?.reasonCode)) ||
       (chain?.stopReason === 'work_failed' && jobs.some(event => event.state === 'failed' &&
         event.clientSendId && chain.steps.some(step => step.clientSendId === event.clientSendId)));
-    setChainError(chain?.status === 'failed' && chain.error && !explained
-      ? chain.stopReason === 'work_failed' ? '有工作未完成，请查看任务记录' : '本次群聊执行中断'
+    setChainError(chain?.status === 'failed' && (hasError || Boolean(knownChainError) || (remote && hasReasonCode)) && !explained
+      ? chain.stopReason === 'work_failed'
+        ? '有工作未完成，请查看任务记录'
+        : knownChainError ?? '本次群聊执行中断'
       : null);
-  }, [chain, jobs]);
+  }, [chain, jobs, remote]);
 
   const toggleReactions = async (next: boolean) => { if (writesBlocked) return;
     setTogglingReactions(true);
@@ -1090,7 +1105,7 @@ export function GroupView({
       return <GroupCorrectionNotice
         key={JSON.stringify([chain?.groupId, step.stepId ?? index, step.attemptId])}
         step={step} member={member} groupId={chain?.groupId ?? group.id} client={client}
-        memberView={tab === 'members'} offline={writesBlocked} refresh={onReload}
+        memberView={!remote && tab === 'members'} remote={remote} offline={writesBlocked} refresh={onReload}
         openMember={tab === 'chat' && member ? trigger => openMemberFromStatus(member.id, trigger) : undefined} />;
     });
   const noticesBySend = new Map<string, typeof correctionNotices>();

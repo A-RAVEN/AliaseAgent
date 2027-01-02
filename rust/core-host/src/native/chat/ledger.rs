@@ -728,8 +728,10 @@ fn task_at(conn: &Connection, p: &Value) -> RpcResult {
             "steps"|"routingDecisions"=>{
                 let mut detail = serde_json::from_str::<Value>(&r.get::<_,String>(3)?)?;
                 if p["publicOnly"] == true && let Some(fields) = detail.as_object_mut() {
-                    fields.retain(|key,value| (key == "reasonCode" && (*value == model::recovery::BLOCKED || *value == model::CACHE_MISS_STORM_STOPPED || *value == "user_skipped"))
+                    fields.retain(|key,value| (key == "reasonCode" && value.as_str().is_some_and(|code| code == model::recovery::BLOCKED || code == model::CACHE_MISS_STORM_STOPPED || code == "user_skipped" || model::is_public_provider_reason_code(code)))
                         || (key == "hadToolError" && *value == true)
+                        || (key == "retryable" && value.is_boolean())
+                        || ((key == "provider" || key == "model") && value.as_str().is_some_and(|s| !s.trim().is_empty()))
                         || (key=="dispatchIssue" && matches!(value.as_str(),Some("mixed"|"member"|"goal"|"invalid"|"unknown")))
                         || matches!(key.as_str(),"memberId"|"stepId"|"attemptId"|"status"|
                         "source"|"triggerSeq"|"publicSeq"|"handoffResults"|"selectedMemberIds"|"correctionsUsed"|"resolution"));

@@ -167,6 +167,38 @@ it('展开详情的终态步骤把 user_skipped 清晰显示为「已由用户�
   expect((await screen.findByText(/已由用户跳过/)).textContent).toContain('甲 · 已由用户跳过');
 });
 
+it('混编群 publicOnly 过程行按步分别展示各失败成员的供应商、模型与中文原因，未知失败保持通用文案且绝不泄露原始错误', async () => {
+  const request = vi.fn(async (method: string) => method === 'group.task.get'
+    ? {
+      groupId: 'g-1', clientSendId: 'send-1', nextCursor: null, workEvents: [], toolSummaries: [], publicMessages: [], routingDecisions: [],
+      steps: [
+        {
+          memberId: 'm-1', source: 'reaction', status: 'failed', triggerSeq: 1, publicSeq: null,
+          stepId: 's-1', attemptId: 'a-1', reasonCode: 'provider_billing_exhausted',
+          provider: 'magpie', model: 'deepseek/deepseek-flash', error: 'PRIVATE_RAW_ERROR_1',
+        },
+        {
+          memberId: 'm-2', source: 'reaction', status: 'failed', triggerSeq: 1, publicSeq: null,
+          stepId: 's-2', attemptId: 'a-2', reasonCode: 'provider_rate_limited',
+          provider: 'openai', model: 'gpt-4o',
+        },
+        {
+          memberId: 'm-1', source: 'reaction', status: 'failed', triggerSeq: 1, publicSeq: null,
+          stepId: 's-3', attemptId: 'a-3', error: 'HTTP 400 PRIVATE_RAW_ERROR_2',
+        },
+      ],
+    }
+    : { ok: true });
+  const { view } = renderRow({ client: { request } as unknown as CoreClient, remote: true });
+  fireEvent.click(screen.getByRole('button', { name: /查看过程/ }));
+  const first = await screen.findByText(/供应商「magpie」（deepseek\/deepseek-flash）余额或额度不足（HTTP 402）/);
+  expect(first.textContent).toContain('甲 · 未成功 · 供应商「magpie」（deepseek/deepseek-flash）余额或额度不足（HTTP 402）');
+  expect(view.container.textContent).toContain('乙 · 未成功 · 供应商「openai」（gpt-4o）触发限流或配额受限（HTTP 429）');
+  expect(view.container.textContent).toContain('甲 · 未成功');
+  expect(view.container.textContent).not.toContain('PRIVATE_RAW_ERROR_1');
+  expect(view.container.textContent).not.toContain('PRIVATE_RAW_ERROR_2');
+});
+
 it('无 clientSendId 的活跃步由兜底状态条展示，本机可跳过、移动端隐藏按钮', async () => {
   const request = vi.fn(async () => ({ ok: true }));
   const step = stepOf({ clientSendId: null, correctionsUsed: 1, startedAt: Date.now() - 3000 });

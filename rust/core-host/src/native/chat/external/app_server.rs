@@ -604,16 +604,23 @@ impl Server {
         Ok(server)
     }
 
-    async fn finish(mut self) -> Result<(), String> {
-        finish_output(&mut self.run, &mut self.history, self.shutdown, true).await
+    async fn finish(mut self, allow_close_timeout: bool) -> Result<(), String> {
+        finish_output(
+            &mut self.run,
+            &mut self.history,
+            self.shutdown,
+            true,
+            allow_close_timeout,
+        )
+        .await
     }
 
-    pub async fn close(self) {
-        let _ = self.finish().await;
+    pub async fn close(self, allow_close_timeout: bool) {
+        let _ = self.finish(allow_close_timeout).await;
     }
 
     pub(super) async fn close_after_setup_error(self, mut error: RpcError) -> RpcError {
-        let Err(code) = self.finish().await else { return error };
+        let Err(code) = self.finish(false).await else { return error };
         // codex_execution returns these outcomes only after cleanup and wait
         // succeeded. A close during initialize is itself a pre-init command.
         let reason = match code.as_str() {
@@ -825,7 +832,7 @@ pub(crate) async fn models(core: &Core, provider: &Value) -> Result<Vec<Value>, 
     let result = server
         .pages("model/list", json!({"includeHidden":true}))
         .await;
-    server.close().await;
+    server.close(false).await;
     result
 }
 
@@ -879,18 +886,63 @@ mod tests {
     #[tokio::test]
     async fn forced_cleanup_still_fails_exchange_tail_audit() {
         let fixture = crate::native::chat::tests::SingleDisplay::new().await;
-        let mut core = fixture.turn.core.clone();
-        let (tx, mut rx) = tokio::sync::mpsc::channel(24);
-        core.tx = tx;
-        let mut server = Server::protocol_test(&core);
-        let history = ExchangeHistory::new(&fixture.turn, "thread", 1, false);
-        let failed = history.tail_failed.clone();
-        server.history = Some(history);
-        let started: Value = serde_json::from_slice(&rx.recv().await.unwrap()).unwrap();
-        core.event(json!({"generation":core.generation,"run":started["run"],
-            "sequence":1,"event":{"kind":"error","code":"codex_close_timeout"}}));
-        server.close().await;
-        assert!(failed.load(std::sync::atomic::Ordering::Acquire));
+        // 1. allow_close_timeout=false (non-turn or failed turn) still fails tail audit on codex_close_timeout.
+        {
+            let mut core = fixture.turn.core.clone();
+            let (tx, mut rx) = tokio::sync::mpsc::channel(24);
+            core.tx = tx;
+            let mut server = Server::protocol_test(&core);
+            let history = ExchangeHistory::new(&fixture.turn, "thread", 1, false);
+            let failed = history.tail_failed.clone();
+            server.history = Some(history);
+            let started: Value = serde_json::from_slice(&rx.recv().await.unwrap()).unwrap();
+            core.event(json!({"generation":core.generation,"run":started["run"],
+                "sequence":1,"event":{"kind":"error","code":"codex_close_timeout"}}));
+            server.close(false).await;
+            assert!(failed.load(std::sync::atomic::Ordering::Acquire));
+        }
+        // 2. allow_close_timeout=true (completed turn) with clean codex_close_timeout drain does NOT fail tail audit.
+        {
+            let mut core = fixture.turn.core.clone();
+            let (tx, mut rx) = tokio::sync::mpsc::channel(24);
+            core.tx = tx;
+            let mut server = Server::protocol_test(&core);
+            let history = ExchangeHistory::new(&fixture.turn, "thread", 2, false);
+            let failed = history.tail_failed.clone();
+            server.history = Some(history);
+            let started: Value = serde_json::from_slice(&rx.recv().await.unwrap()).unwrap();
+            core.event(json!({"generation":core.generation,"run":started["run"],
+                "sequence":1,"event":{"kind":"error","code":"codex_close_timeout"}}));
+            server.close(true).await;
+            assert!(!failed.load(std::sync::atomic::Ordering::Acquire));
+        }
+        // 3. Real reap failure (codex_job_reap_timeout), drain timeout (codex_stdout_drain_timeout),
+        //    or missing host terminal (Run::cancel) STILL fails tail audit even when allow_close_timeout=true.
+        for code in [
+            Some("codex_job_reap_timeout"),
+            Some("codex_stdout_drain_timeout"),
+            None,
+        ] {
+            let mut core = fixture.turn.core.clone();
+            let (tx, mut rx) = tokio::sync::mpsc::channel(24);
+            core.tx = tx;
+            let mut server = Server::protocol_test(&core);
+            let history = ExchangeHistory::new(&fixture.turn, "thread", 3, false);
+            let failed = history.tail_failed.clone();
+            server.history = Some(history);
+            let started: Value = serde_json::from_slice(&rx.recv().await.unwrap()).unwrap();
+            if let Some(code) = code {
+                core.event(json!({"generation":core.generation,"run":started["run"],
+                    "sequence":1,"event":{"kind":"error","code":code}}));
+            } else {
+                server.run.cancel();
+            }
+            server.close(true).await;
+            assert!(
+                failed.load(std::sync::atomic::Ordering::Acquire),
+                "expected tail_failed for {code:?}"
+            );
+        }
     }
 
     #[tokio::test]

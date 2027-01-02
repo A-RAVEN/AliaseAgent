@@ -11,6 +11,581 @@ pub(super) mod media;
 pub(super) mod projection;
 pub(super) use projection::{render_row, validate_attachment};
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct FailureSummary {
+    pub code: &'static str,
+    pub summary: String,
+    #[allow(dead_code)]
+    pub http_status: Option<u16>,
+    pub retryable: bool,
+}
+
+pub(super) fn is_public_provider_reason_code(code: &str) -> bool {
+    matches!(
+        code,
+        "provider_auth_failed"
+            | "provider_billing_exhausted"
+            | "provider_permission_denied"
+            | "provider_rate_limited"
+            | "provider_upstream_error"
+            | "gateway_timeout"
+            | "gateway_transport_error"
+            | "context_length_exceeded"
+    )
+}
+
+pub(super) fn is_closed_failure_code(code: &str) -> bool {
+    is_public_provider_reason_code(code)
+        || matches!(
+            code,
+            "tool_recovery_blocked"
+                | "cache_miss_storm_stopped"
+                | "protocol_corrections_exhausted"
+                | "delegation_expired"
+                | "cancelled"
+                | "participant_revoked"
+                | "interrupted"
+                | "member_failed"
+                | "user_skipped"
+                | "job_notice_failed"
+                | "group_execution_failed"
+        )
+}
+
+fn parse_http_status_code(text: &str) -> Option<u16> {
+    let bytes = text.as_bytes();
+    let mut i = 0;
+    while i + 8 <= bytes.len() {
+        if bytes[i..i + 5].eq_ignore_ascii_case(b"http ") {
+            let digits = &bytes[i + 5..i + 8];
+            let after_ok = bytes.get(i + 8).is_none_or(|b| !b.is_ascii_digit());
+            if digits.iter().all(u8::is_ascii_digit)
+                && after_ok
+                && let Ok(s) = std::str::from_utf8(digits)
+                && let Ok(code) = s.parse::<u16>()
+                && (100..=599).contains(&code)
+            {
+                return Some(code);
+            }
+        }
+        i += 1;
+    }
+    None
+}
+
+fn is_safe_public_label(s: &str) -> bool {
+    let trimmed = s.trim();
+    !trimmed.is_empty()
+        && trimmed.len() <= 128
+        && !trimmed.chars().any(|c| c.is_control() || c == '\n' || c == '\r')
+}
+
+/// Only extracts public `[provider / model]` from our own `Response::ingest`
+/// prefix format (`[provider / model] gateway code=...`), rejecting arbitrary text.
+pub(super) fn extract_safe_attribution(error: &str) -> (Option<String>, Option<String>) {
+    let Some(rest) = error.strip_prefix('[') else {
+        return (None, None);
+    };
+    let Some((inside, tail)) = rest.split_once("] gateway code=") else {
+        return (None, None);
+    };
+    let _ = tail;
+    if let Some((provider, model)) = inside.split_once(" / ") {
+        let p = provider.trim();
+        let m = model.trim();
+        return (
+            is_safe_public_label(p).then(|| p.to_owned()),
+            is_safe_public_label(m).then(|| m.to_owned()),
+        );
+    }
+    let single = inside.trim();
+    if is_safe_public_label(single) {
+        (Some(single.to_owned()), None)
+    } else {
+        (None, None)
+    }
+}
+
+fn attribution_suffix(provider: Option<&str>, model: Option<&str>) -> String {
+    let p = provider.map(str::trim).filter(|s| is_safe_public_label(s));
+    let m = model.map(str::trim).filter(|s| is_safe_public_label(s));
+    match (p, m) {
+        (Some(p), Some(m)) => format!("（供应商 {p} / 模型 {m}）"),
+        (Some(p), None) => format!("（供应商 {p}）"),
+        (None, Some(m)) => format!("（模型 {m}）"),
+        (None, None) => String::new(),
+    }
+}
+
+#[cfg(test)]
+pub(super) fn classify_failure(
+    error: &str,
+    reason_code: Option<&str>,
+    stop_reason: Option<&str>,
+) -> FailureSummary {
+    let (p, m) = extract_safe_attribution(error);
+    classify_failure_with_attribution(error, reason_code, stop_reason, p.as_deref(), m.as_deref())
+}
+
+pub(super) fn classify_failure_with_attribution(
+    error: &str,
+    reason_code: Option<&str>,
+    stop_reason: Option<&str>,
+    provider: Option<&str>,
+    model: Option<&str>,
+) -> FailureSummary {
+    let (extracted_p, extracted_m) = extract_safe_attribution(error);
+    let eff_provider = provider
+        .map(str::trim)
+        .filter(|s| is_safe_public_label(s))
+        .or(extracted_p.as_deref());
+    let eff_model = model
+        .map(str::trim)
+        .filter(|s| is_safe_public_label(s))
+        .or(extracted_m.as_deref());
+    let suffix = attribution_suffix(eff_provider, eff_model);
+
+    let rc = reason_code.map(str::trim).unwrap_or("");
+    let sr = stop_reason.map(str::trim).unwrap_or("");
+    let lower = error.to_ascii_lowercase();
+    let http_status = parse_http_status_code(error);
+
+    // 1. Explicit closed reason_code / stop_reason always takes precedence over
+    //    free-text heuristics so non-provider failures whose raw text happens to
+    //    mention words like "timeout", "eof", or "connection" are never misclassified.
+    match rc {
+        "context_length_exceeded" => {
+            return FailureSummary {
+                code: "context_length_exceeded",
+                summary: format!("上下文长度超过模型上限{suffix}，请压缩上下文或开启新会话"),
+                http_status,
+                retryable: false,
+            };
+        }
+        "provider_billing_exhausted" => {
+            return FailureSummary {
+                code: "provider_billing_exhausted",
+                summary: format!("模型供应商余额或额度不足（HTTP 402）{suffix}，请先充值或调整额度后重试"),
+                http_status: http_status.or(Some(402)),
+                retryable: false,
+            };
+        }
+        "provider_auth_failed" => {
+            return FailureSummary {
+                code: "provider_auth_failed",
+                summary: format!("模型供应商认证失败（HTTP 401）{suffix}，请检查 API Key 或登录凭据"),
+                http_status: http_status.or(Some(401)),
+                retryable: false,
+            };
+        }
+        "provider_permission_denied" => {
+            return FailureSummary {
+                code: "provider_permission_denied",
+                summary: format!("模型供应商拒绝访问或无权使用该模型（HTTP 403）{suffix}"),
+                http_status: http_status.or(Some(403)),
+                retryable: false,
+            };
+        }
+        "provider_rate_limited" => {
+            return FailureSummary {
+                code: "provider_rate_limited",
+                summary: format!("模型供应商触发限流或配额受限（HTTP 429）{suffix}，可稍后重试"),
+                http_status: http_status.or(Some(429)),
+                retryable: true,
+            };
+        }
+        "provider_upstream_error" => {
+            let code_text = http_status
+                .filter(|s| (500..=599).contains(s))
+                .map(|s| format!("（HTTP {s}）"))
+                .unwrap_or_default();
+            return FailureSummary {
+                code: "provider_upstream_error",
+                summary: format!("模型供应商上游服务异常{code_text}{suffix}，可稍后重试"),
+                http_status,
+                retryable: true,
+            };
+        }
+        "gateway_timeout" => {
+            return FailureSummary {
+                code: "gateway_timeout",
+                summary: format!("模型请求超时{suffix}，可稍后重试"),
+                http_status,
+                retryable: true,
+            };
+        }
+        "gateway_transport_error" => {
+            return FailureSummary {
+                code: "gateway_transport_error",
+                summary: format!("模型网络连接中断或上游无响应{suffix}，可稍后重试"),
+                http_status,
+                retryable: true,
+            };
+        }
+        code if code == CACHE_MISS_STORM_STOPPED => {
+            return FailureSummary {
+                code: CACHE_MISS_STORM_STOPPED,
+                summary: "检测到缓存异常波动，系统已自动熔断保护".into(),
+                http_status,
+                retryable: false,
+            };
+        }
+        code if code == recovery::BLOCKED => {
+            return FailureSummary {
+                code: recovery::BLOCKED,
+                summary: "工具调用连续异常，已停止自动重试".into(),
+                http_status,
+                retryable: false,
+            };
+        }
+        "protocol_corrections_exhausted" => {
+            return FailureSummary {
+                code: "protocol_corrections_exhausted",
+                summary: "成员回复格式多次不符合要求，已暂停等待处理".into(),
+                http_status,
+                retryable: true,
+            };
+        }
+        "delegation_expired" => {
+            return FailureSummary {
+                code: "delegation_expired",
+                summary: "跨群委托已超时失效".into(),
+                http_status,
+                retryable: false,
+            };
+        }
+        "cancelled" => {
+            return FailureSummary {
+                code: "cancelled",
+                summary: "本次执行已取消".into(),
+                http_status,
+                retryable: false,
+            };
+        }
+        "participant_revoked" => {
+            return FailureSummary {
+                code: "participant_revoked",
+                summary: "外部参与权限已撤销".into(),
+                http_status,
+                retryable: false,
+            };
+        }
+        "interrupted" => {
+            return FailureSummary {
+                code: "interrupted",
+                summary: "群聊执行中断，可检查状态后重试".into(),
+                http_status,
+                retryable: true,
+            };
+        }
+        _ => {}
+    }
+
+    match sr {
+        "delegation_expired" | "expired" => {
+            return FailureSummary {
+                code: "delegation_expired",
+                summary: "跨群委托已超时失效".into(),
+                http_status,
+                retryable: false,
+            };
+        }
+        "cancelled" => {
+            return FailureSummary {
+                code: "cancelled",
+                summary: "本次执行已取消".into(),
+                http_status,
+                retryable: false,
+            };
+        }
+        "participant_revoked" => {
+            return FailureSummary {
+                code: "participant_revoked",
+                summary: "外部参与权限已撤销".into(),
+                http_status,
+                retryable: false,
+            };
+        }
+        "interrupted" => {
+            return FailureSummary {
+                code: "interrupted",
+                summary: "群聊执行中断，可检查状态后重试".into(),
+                http_status,
+                retryable: true,
+            };
+        }
+        _ => {}
+    }
+
+    // 2. Structured gateway / HTTP error classification from error text.
+    if lower.contains("context_length_exceeded:") || fold::overflow(error) {
+        return FailureSummary {
+            code: "context_length_exceeded",
+            summary: format!("上下文长度超过模型上限{suffix}，请压缩上下文或开启新会话"),
+            http_status,
+            retryable: false,
+        };
+    }
+    if lower.contains("provider_billing_exhausted:")
+        || http_status == Some(402)
+        || lower.contains("insufficient_balance")
+        || lower.contains("balance or quota exhausted")
+        || lower.contains("quota exhausted")
+    {
+        return FailureSummary {
+            code: "provider_billing_exhausted",
+            summary: format!("模型供应商余额或额度不足（HTTP 402）{suffix}，请先充值或调整额度后重试"),
+            http_status: http_status.or(Some(402)),
+            retryable: false,
+        };
+    }
+    if lower.contains("provider_auth_failed:")
+        || http_status == Some(401)
+        || lower.contains("authentication_error")
+    {
+        return FailureSummary {
+            code: "provider_auth_failed",
+            summary: format!("模型供应商认证失败（HTTP 401）{suffix}，请检查 API Key 或登录凭据"),
+            http_status: http_status.or(Some(401)),
+            retryable: false,
+        };
+    }
+    if lower.contains("provider_permission_denied:")
+        || http_status == Some(403)
+        || lower.contains("permission_error")
+    {
+        return FailureSummary {
+            code: "provider_permission_denied",
+            summary: format!("模型供应商拒绝访问或无权使用该模型（HTTP 403）{suffix}"),
+            http_status: http_status.or(Some(403)),
+            retryable: false,
+        };
+    }
+    if lower.contains("provider_rate_limited:")
+        || http_status == Some(429)
+        || lower.contains("rate_limit_error")
+    {
+        return FailureSummary {
+            code: "provider_rate_limited",
+            summary: format!("模型供应商触发限流或配额受限（HTTP 429）{suffix}，可稍后重试"),
+            http_status: http_status.or(Some(429)),
+            retryable: true,
+        };
+    }
+    if lower.contains("provider_upstream_error:")
+        || http_status.is_some_and(|s| (500..=599).contains(&s))
+        || lower.contains("overloaded_error")
+    {
+        let code_text = http_status
+            .map(|s| format!("（HTTP {s}）"))
+            .unwrap_or_default();
+        return FailureSummary {
+            code: "provider_upstream_error",
+            summary: format!("模型供应商上游服务异常{code_text}{suffix}，可稍后重试"),
+            http_status,
+            retryable: true,
+        };
+    }
+
+    // 3. Exact non-gateway runtime failure markers before narrow gateway transport/timeout checks.
+    if error == CACHE_MISS_STORM_STOPPED {
+        return FailureSummary {
+            code: CACHE_MISS_STORM_STOPPED,
+            summary: "检测到缓存异常波动，系统已自动熔断保护".into(),
+            http_status,
+            retryable: false,
+        };
+    }
+    if error == recovery::BLOCKED {
+        return FailureSummary {
+            code: recovery::BLOCKED,
+            summary: "工具调用连续异常，已停止自动重试".into(),
+            http_status,
+            retryable: false,
+        };
+    }
+    if lower.contains("protocol_corrections_exhausted") {
+        return FailureSummary {
+            code: "protocol_corrections_exhausted",
+            summary: "成员回复格式多次不符合要求，已暂停等待处理".into(),
+            http_status,
+            retryable: true,
+        };
+    }
+    if error == "cancelled" {
+        return FailureSummary {
+            code: "cancelled",
+            summary: "本次执行已取消".into(),
+            http_status,
+            retryable: false,
+        };
+    }
+    if lower.contains("group_host_ended") || lower.contains("chain_interrupted") {
+        return FailureSummary {
+            code: "interrupted",
+            summary: "群聊执行中断，可检查状态后重试".into(),
+            http_status,
+            retryable: true,
+        };
+    }
+
+    let has_gateway_context = lower.contains("gateway code=")
+        || lower.contains("gateway ")
+        || lower.contains("end=timeout")
+        || lower.contains("end=transport_error")
+        || lower.contains("transfer idle timeout")
+        || lower.contains("connection error:");
+    if lower.contains("end=timeout")
+        || lower.contains("transfer idle timeout")
+        || (has_gateway_context && (lower.contains("timeout") || lower.contains("timed out")))
+    {
+        return FailureSummary {
+            code: "gateway_timeout",
+            summary: format!("模型请求超时{suffix}，可稍后重试"),
+            http_status,
+            retryable: true,
+        };
+    }
+    if lower.contains("end=transport_error")
+        || lower.contains("gateway_missing_terminal")
+        || lower.contains("connection error:")
+        || (has_gateway_context
+            && (lower.contains("connection")
+                || lower.contains("dns")
+                || lower.contains("tls")
+                || lower.contains("ssl")
+                || lower.contains("eof")))
+    {
+        return FailureSummary {
+            code: "gateway_transport_error",
+            summary: format!("模型网络连接中断或上游无响应{suffix}，可稍后重试"),
+            http_status,
+            retryable: true,
+        };
+    }
+
+    FailureSummary {
+        code: "member_failed",
+        summary: format!("子群或成员执行失败{suffix}，请查看目标群详情"),
+        http_status,
+        retryable: false,
+    }
+}
+
+fn sanitize_mobile_error_object(obj: &mut serde_json::Map<String, Value>) {
+    let raw_error = obj
+        .get("error")
+        .and_then(Value::as_str)
+        .map(str::to_owned);
+    let existing_rc = obj
+        .get("reasonCode")
+        .and_then(Value::as_str)
+        .map(str::to_owned);
+    let existing_sr = obj
+        .get("stopReason")
+        .and_then(Value::as_str)
+        .map(str::to_owned);
+    let existing_provider = obj
+        .get("provider")
+        .and_then(Value::as_str)
+        .filter(|s| is_safe_public_label(s))
+        .map(str::to_owned);
+    let existing_model = obj
+        .get("model")
+        .and_then(Value::as_str)
+        .filter(|s| is_safe_public_label(s))
+        .map(str::to_owned);
+
+    let has_raw_error = raw_error.as_deref().is_some_and(|s| !s.trim().is_empty());
+    let is_failed = obj.get("status").and_then(Value::as_str) == Some("failed");
+
+    if has_raw_error || (is_failed && existing_rc.is_some()) {
+        let err_str = raw_error.as_deref().unwrap_or("");
+        let (ext_p, ext_m) = extract_safe_attribution(err_str);
+        let provider = existing_provider.or(ext_p);
+        let model = existing_model.or(ext_m);
+        let summary = classify_failure_with_attribution(
+            err_str,
+            existing_rc.as_deref(),
+            existing_sr.as_deref(),
+            provider.as_deref(),
+            model.as_deref(),
+        );
+        // Strip raw error text completely for paired mobile views.
+        if obj.contains_key("error") {
+            obj.insert("error".into(), Value::Null);
+        }
+        let keep_existing_rc = existing_rc
+            .as_deref()
+            .is_some_and(|c| is_closed_failure_code(c) && c != "group_execution_failed");
+        if !keep_existing_rc {
+            obj.insert("reasonCode".into(), json!(summary.code));
+        }
+        obj.insert("retryable".into(), json!(summary.retryable));
+        if let Some(p) = provider {
+            obj.insert("provider".into(), json!(p));
+        }
+        if let Some(m) = model {
+            obj.insert("model".into(), json!(m));
+        }
+    } else if obj.get("error").is_some_and(|v| !v.is_null()) {
+        obj.insert("error".into(), Value::Null);
+    }
+}
+
+pub(crate) fn sanitize_mobile_rpc_response(method: &str, value: &mut Value) {
+    if !matches!(
+        method,
+        "group.chain"
+            | "send.status"
+            | "agent.send"
+            | "group.send"
+            | "group.step.retry"
+            | "group.step.end"
+    ) {
+        return;
+    }
+    let Some(obj) = value.as_object_mut() else {
+        return;
+    };
+    sanitize_mobile_error_object(obj);
+    if let Some(steps) = obj.get_mut("steps").and_then(Value::as_array_mut) {
+        for step in steps {
+            if let Some(step_obj) = step.as_object_mut() {
+                sanitize_mobile_error_object(step_obj);
+            }
+        }
+    }
+    if let Some(result_obj) = obj.get_mut("result").and_then(Value::as_object_mut) {
+        sanitize_mobile_error_object(result_obj);
+    }
+    if let Some(receipt_obj) = obj.get_mut("receipt").and_then(Value::as_object_mut) {
+        sanitize_mobile_error_object(receipt_obj);
+        if let Some(res_obj) = receipt_obj.get_mut("result").and_then(Value::as_object_mut) {
+            sanitize_mobile_error_object(res_obj);
+        }
+    }
+    if let Some(chain_obj) = obj.get_mut("chain").and_then(Value::as_object_mut) {
+        sanitize_mobile_error_object(chain_obj);
+        if let Some(steps) = chain_obj.get_mut("steps").and_then(Value::as_array_mut) {
+            for step in steps {
+                if let Some(step_obj) = step.as_object_mut() {
+                    sanitize_mobile_error_object(step_obj);
+                }
+            }
+        }
+    }
+}
+
+pub(crate) fn sanitize_mobile_turn_failed(params: &Value) -> Value {
+    let mut out = params.clone();
+    if let Some(data) = out.get_mut("data").and_then(Value::as_object_mut) {
+        sanitize_mobile_error_object(data);
+        data.remove("error");
+    }
+    out
+}
+
 // Scope the rows before parsing any tool result or historical attachment.
 // A lease may include its own later tool rounds, never another request's
 // subsequently accepted user text or a different author's private activity.
@@ -1058,7 +1633,7 @@ pub(super) async fn request(
             }),
             user_id: Some(cache_scope_user_id(turn)),
         },origin.writer(&turn.core), dispatch_counter(turn))?;
-        let mut response = Response::default();
+        let mut response = Response::for_config(cfg);
         let mut watch = turn.core.health.watch();
         let period = std::time::Duration::from_millis(turn.core.health.heartbeat_ms);
         let mut tick = tokio::time::interval_at(tokio::time::Instant::now() + period, period);
@@ -1188,9 +1763,23 @@ struct Response {
     ids: HashSet<String>,
     outside_catalog: bool,
     announced_single: usize,
+    provider_label: String,
+    model_name: String,
 }
 
 impl Response {
+    fn for_config(cfg: &Config) -> Self {
+        Self {
+            provider_label: cfg.template["provider"]
+                .as_str()
+                .unwrap_or("")
+                .trim()
+                .to_owned(),
+            model_name: cfg.model.trim().to_owned(),
+            ..Default::default()
+        }
+    }
+
     fn ingest(
         &mut self,
         turn: &Turn,
@@ -1206,6 +1795,8 @@ impl Response {
             ids,
             outside_catalog,
             announced_single,
+            provider_label,
+            model_name,
         } = self;
         match ev {
             GatewayEvent::Uploaded { .. } => return Ok(None),
@@ -1290,8 +1881,14 @@ impl Response {
                     )));
                 }
                 if code != 0 {
+                    let prefix = match (provider_label.as_str(), model_name.as_str()) {
+                        (p, m) if !p.is_empty() && !m.is_empty() => format!("[{p} / {m}] "),
+                        (p, _) if !p.is_empty() => format!("[{p}] "),
+                        (_, m) if !m.is_empty() => format!("[{m}] "),
+                        _ => String::new(),
+                    };
                     return Err(failed(format!(
-                        "gateway code={code} stop={stop_reason}: {error}"
+                        "{prefix}gateway code={code} stop={stop_reason}: {error}"
                     )));
                 }
                 reply.input = i64::from(input_tokens);

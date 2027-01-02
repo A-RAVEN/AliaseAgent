@@ -2746,4 +2746,101 @@ describe('GroupView：成员实时活动归属与可见工作状态胶囊', () =
     expect(screen.queryByTestId('member-streaming-a')).toBeNull();
     expect(screen.queryByTestId('member-streaming-b')).toBeNull();
   });
+
+  it('群聊链横幅识别已知供应商故障并标注供应商与模型，未知错误保持通用文案；配对移动端成员视图绝不渲染原始诊断 details', () => {
+    const members = [member('a', '编码员')];
+    const { update } = renderGroup({
+      members,
+      remote: false,
+      chain: {
+        groupId: 'g-1',
+        sessionId: 'g-1',
+        status: 'failed',
+        triggerSeq: 1,
+        rounds: 1,
+        stopReason: 'failed',
+        error: '[magpie / deepseek/deepseek-flash] provider_billing_exhausted: Provider account balance or quota exhausted (HTTP 402, content-type=application/json, end=http_error)',
+        steps: [],
+      },
+    });
+    expect(screen.getByTestId('group-chain-error').textContent).toBe(
+      '供应商「magpie」（deepseek/deepseek-flash）余额或额度不足（HTTP 402），请充值或切换模型后重试',
+    );
+
+    // 未知内部错误保持既有通用兜底文案，绝不泄露原文
+    update({
+      chain: {
+        groupId: 'g-1',
+        sessionId: 'g-1',
+        status: 'failed',
+        triggerSeq: 1,
+        rounds: 1,
+        stopReason: 'failed',
+        error: 'group_host_ended',
+        steps: [],
+      },
+    });
+    expect(screen.getByTestId('group-chain-error').textContent).toBe('本次群聊执行中断');
+
+    // 配对移动端：即使 chain.error 已被剥离为 null，凭封闭 reasonCode + provider/model 仍清晰展示中文原因
+    update({
+      remote: true,
+      chain: {
+        groupId: 'g-1',
+        sessionId: 'g-1',
+        status: 'failed',
+        triggerSeq: 1,
+        rounds: 1,
+        stopReason: 'failed',
+        error: null,
+        reasonCode: 'provider_rate_limited',
+        provider: 'openai',
+        model: 'gpt-4o',
+        steps: [],
+      },
+    });
+    expect(screen.getByTestId('group-chain-error').textContent).toBe(
+      '供应商「openai」（gpt-4o）触发限流或配额受限（HTTP 429），请稍后重试',
+    );
+
+    // 配对移动端切到成员视图：向 GroupCorrectionNotice 传 memberView 受 !remote 守卫保护，绝不渲染 <details> 原始诊断
+    const failedStep = {
+      requestId: 'req-1',
+      memberId: 'a',
+      source: 'reaction' as const,
+      status: 'failed' as const,
+      triggerSeq: 1,
+      publicSeq: null,
+      reasonCode: 'provider_billing_exhausted',
+      provider: 'magpie',
+      model: 'deepseek/deepseek-flash',
+      error: 'MOBILE_MUST_NOT_SEE_RAW_DIAG',
+    };
+    const stepChain = {
+      groupId: 'g-1',
+      sessionId: 'g-1',
+      status: 'failed' as const,
+      triggerSeq: 1,
+      rounds: 1,
+      stopReason: 'failed' as const,
+      error: null,
+      reasonCode: 'provider_billing_exhausted',
+      provider: 'magpie',
+      model: 'deepseek/deepseek-flash',
+      steps: [failedStep],
+    };
+    update({
+      remote: true,
+      chain: stepChain,
+    });
+    fireEvent.click(screen.getByTestId('group-tab-members'));
+    const memberView = screen.getByTestId('member-view');
+    expect(memberView.textContent).toContain('供应商「magpie」（deepseek/deepseek-flash）余额或额度不足（HTTP 402）');
+    expect(memberView.textContent).not.toContain('MOBILE_MUST_NOT_SEE_RAW_DIAG');
+    expect(memberView.querySelector('.group-step-status details')).toBeNull();
+
+    // 切回桌面端（remote: false）：成员视图允许展开原始诊断 <details>
+    update({ remote: false, chain: stepChain });
+    expect(memberView.querySelector('.group-step-status details')).not.toBeNull();
+  });
 });

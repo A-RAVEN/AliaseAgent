@@ -346,7 +346,7 @@ impl Migration {
             Ok(())
         }
         .await;
-        server.close().await;
+        server.close(false).await;
         result
     }
 }

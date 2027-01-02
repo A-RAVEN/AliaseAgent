@@ -288,6 +288,7 @@ impl Core {
         let desktop_params;
         let mobile_params;
         let is_job_progress = method == "agent.event" && params["type"] == "group.job.progress";
+        let is_turn_failed = method == "agent.event" && params["type"] == "turn.failed";
         let (desktop_view, mobile_view) = if is_step_progress || is_job_progress {
             let capability = if is_job_progress { "canKill" } else { "canSkip" };
             let enabled = !is_job_progress || (params["data"]["kind"] == "command"
@@ -310,6 +311,10 @@ impl Core {
             }
             desktop_params = params.clone();
             mobile_params = m;
+            (&desktop_params, &mobile_params)
+        } else if is_turn_failed {
+            desktop_params = params.clone();
+            mobile_params = chat::sanitize_mobile_turn_failed(&params);
             (&desktop_params, &mobile_params)
         } else if is_activity_notice {
             let notice_group = params["data"]["completionNotice"]["groupId"]
@@ -361,7 +366,7 @@ impl Core {
                     continue;
                 }
             }
-            let text = if is_mobile && (is_activity_notice || is_caller_presence || is_step_progress || is_job_progress) {
+            let text = if is_mobile && (is_activity_notice || is_caller_presence || is_step_progress || is_job_progress || is_turn_failed) {
                 if peer.compact {
                     mobile_compact
                         .get_or_insert_with(|| {
@@ -778,6 +783,15 @@ impl Run {
             return Err(RpcError::internal("Execution ended"));
         }
         self.core.command(&self.id, action, payload)
+    }
+    pub(crate) fn has_ended(&self) -> bool {
+        self.ended.load(Ordering::Acquire) || self.host_terminal.is_some()
+    }
+    pub(crate) fn host_terminal_error_code(&self) -> Option<&str> {
+        match self.host_terminal.as_ref() {
+            Some(Err(code)) => Some(code.as_str()),
+            _ => None,
+        }
     }
     pub fn cancel(&self) {
         if !self.ended.swap(true, Ordering::AcqRel) {

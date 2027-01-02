@@ -153,7 +153,14 @@ while ($null -ne ($line = [Console]::ReadLine())) {
         }
         'model/list' {
             if ($env:FAKE_MODE -ceq 'second') { exit 12 }
-            Reply $packet.id @{fixture=('x' * 600000)}
+            if ($env:FAKE_MODE -ceq 'burst') {
+                for ($i = 1; $i -le 12; $i++) {
+                    Emit @{method='item/agentMessage/delta'; params=@{threadId='fixture-thread'; turnId='fixture-turn'; delta="d$i"}}
+                }
+                Reply $packet.id @{ok=$true}
+            } else {
+                Reply $packet.id @{fixture=('x' * 600000)}
+            }
         }
         default { exit 11 }
     }
@@ -381,4 +388,57 @@ async fn codex_job_shutdown_timeout_keeps_tail_and_reports_failure() {
     assert_eq!(terminated["kind"], "error");
     assert_eq!(terminated["code"], "codex_close_timeout");
     assert_reaped(&processes);
+}
+
+#[tokio::test]
+async fn codex_event_backpressure_survives_four_second_ack_stall() {
+    let fixture = Fixture::new("burst");
+    let (tx, mut frames) = mpsc::channel(32);
+    let mut executions = Executions::new(Some(Context::for_test(GENERATION)), tx);
+    command(&mut executions, "1", "start", fixture.launch("burst"));
+    assert_eq!(event(&mut executions, &mut frames).await["kind"], "started");
+    // Trigger 12 rapid deltas (> STREAM_WINDOW=8) and intentionally withhold ACKs for 4s
+    // (exceeding old 3s IO_TIMEOUT, within 30s OUTPUT_DEADLINE).
+    rpc(&mut executions, "1", 1, "model/list", json!({}));
+    let mut buffered = Vec::new();
+    for _ in 0..8 {
+        match timeout(Duration::from_secs(10), frames.recv())
+            .await
+            .unwrap()
+            .unwrap()
+        {
+            HostFrame::ExecutionEvent {
+                run,
+                sequence,
+                event: ev,
+                ..
+            } => {
+                assert_ne!(ev["kind"], "error", "must not fail during window fill: {ev}");
+                buffered.push((run, sequence));
+            }
+            _ => panic!("unexpected host frame"),
+        }
+    }
+    tokio::time::sleep(Duration::from_secs(4)).await;
+    for (run, sequence) in buffered {
+        command(&mut executions, &run, "ack", json!({"sequence": sequence}));
+    }
+    let mut saw_reply = false;
+    while !saw_reply {
+        let ev = event(&mut executions, &mut frames).await;
+        assert_ne!(
+            ev["kind"], "error",
+            "4s backpressure stall must NOT trigger codex_event_backpressure: {ev}"
+        );
+        if ev["message"]["id"] == 1 {
+            saw_reply = true;
+        }
+    }
+    command(&mut executions, "1", "closeInput", json!({}));
+    let closing = event(&mut executions, &mut frames).await;
+    assert_eq!(closing["message"]["params"]["turn"]["id"], "closing");
+    let exited = event(&mut executions, &mut frames).await;
+    assert_eq!(exited["kind"], "exit");
+    let finished = event(&mut executions, &mut frames).await;
+    assert_eq!(finished["kind"], "complete");
 }

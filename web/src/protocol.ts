@@ -1470,6 +1470,11 @@ export interface GroupSendStep {
   stepId?: string;
   attemptId?: string;
   reasonCode?: string;
+  /** 失败步骤实际使用的公开供应商名称（不含凭据；`publicOnly=true` 与移动端亦放行）。 */
+  provider?: string | null;
+  /** 失败步骤实际使用的公开模型名称（`publicOnly=true` 与移动端亦放行）。 */
+  model?: string | null;
+  retryable?: boolean;
   correctionsUsed?: number;
   hadToolError?: boolean;
   dispatchIssue?: 'member'|'mixed'|'goal'|'invalid'|'unknown';
@@ -1537,8 +1542,13 @@ export interface GroupChainResult {
   /**
    * 失败真因（change `group-chat-layout` R.15）：`failed` 时非空且含可归因文本；
    * 其余状态为 null。界面以独立提示 `group-chain-error` 显示，一过性（下次发送清除）。
+   * 配对移动端连接由核心剥离原始诊断正文，改由封闭 `reasonCode` 与公开 `provider`/`model` 说明。
    */
   error?: string | null;
+  reasonCode?: string | null;
+  provider?: string | null;
+  model?: string | null;
+  retryable?: boolean;
   /**
    * 并行组当前在途的成员 id 集合（change `group-parallel-reactions` D7；串行组在
    * 成员间隙为空、至多一个元素）。`group.chain` 与 `group.list` 同形。

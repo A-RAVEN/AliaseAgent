@@ -82,8 +82,38 @@ TEST_CASE("Private gateway classifies protocol failures without echoing the resp
     SECTION("HTTP authentication error with a JSON entity") {
         status = 401;
         type = "application/json; charset=utf-8";
-        body = R"({"error":{"message":"fixture-private-body"}})";
-        expected = "HTTP 401, content-type=application/json, end=http_error";
+        body = R"({"error":{"message":"fixture-private-body synthetic-key"}})";
+        expected = "provider_auth_failed: API key invalid or unauthorized (HTTP 401, content-type=application/json, end=http_error)";
+    }
+    SECTION("HTTP 402 billing exhausted with a JSON entity") {
+        status = 402;
+        type = "application/json; charset=utf-8";
+        body = R"({"error":{"code":"insufficient_balance","message":"fixture-private-body synthetic-key"}})";
+        expected = "provider_billing_exhausted: Provider account balance or quota exhausted (HTTP 402, content-type=application/json, end=http_error)";
+    }
+    SECTION("HTTP 403 permission denied with a JSON entity") {
+        status = 403;
+        type = "application/json; charset=utf-8";
+        body = R"({"error":{"type":"permission_error","message":"fixture-private-body synthetic-key"}})";
+        expected = "provider_permission_denied: Provider rejected access or model permission (HTTP 403, content-type=application/json, end=http_error)";
+    }
+    SECTION("HTTP 429 rate limited with a JSON entity") {
+        status = 429;
+        type = "application/json; charset=utf-8";
+        body = R"({"error":{"type":"rate_limit_error","message":"fixture-private-body synthetic-key"}})";
+        expected = "provider_rate_limited: Provider rate limit or quota exceeded (HTTP 429, content-type=application/json, end=http_error)";
+    }
+    SECTION("HTTP 500 upstream service error") {
+        status = 500;
+        type = "application/json";
+        body = R"({"error":{"message":"fixture-private-body synthetic-key"}})";
+        expected = "provider_upstream_error: Provider upstream service error (HTTP 500, content-type=application/json, end=http_error)";
+    }
+    SECTION("HTTP 503 upstream service error") {
+        status = 503;
+        type = "application/json";
+        body = R"({"error":{"type":"overloaded_error","message":"fixture-private-body synthetic-key"}})";
+        expected = "provider_upstream_error: Provider upstream service error (HTTP 503, content-type=application/json, end=http_error)";
     }
     SECTION("HTTP successful status with an HTML entity") {
         type = "text/html; charset=utf-8";
@@ -102,6 +132,22 @@ TEST_CASE("Private gateway classifies protocol failures without echoing the resp
     SECTION("An upstream SSE error") {
         body = "data:{\"type\":\"error\",\"error\":{\"message\":\"fixture-private-body\"}}\n\n";
         expected = "HTTP 200, content-type=text/event-stream, end=sse_error";
+    }
+    SECTION("An upstream SSE rate_limit_error") {
+        body = "data:{\"type\":\"error\",\"error\":{\"type\":\"rate_limit_error\",\"message\":\"fixture-private-body synthetic-key\"}}\n\n";
+        expected = "provider_rate_limited: Provider rate limit or quota exceeded (HTTP 200, content-type=text/event-stream, end=sse_error)";
+    }
+    SECTION("An upstream SSE overloaded_error") {
+        body = "data:{\"type\":\"error\",\"error\":{\"type\":\"overloaded_error\",\"message\":\"fixture-private-body synthetic-key\"}}\n\n";
+        expected = "provider_upstream_error: Provider upstream service error (HTTP 200, content-type=text/event-stream, end=sse_error)";
+    }
+    SECTION("An upstream SSE billing error") {
+        body = "data:{\"type\":\"error\",\"error\":{\"code\":\"insufficient_balance\",\"message\":\"fixture-private-body synthetic-key\"}}\n\n";
+        expected = "provider_billing_exhausted: Provider account balance or quota exhausted (HTTP 200, content-type=text/event-stream, end=sse_error)";
+    }
+    SECTION("An upstream SSE context_length_exceeded keeps priority") {
+        body = "data:{\"type\":\"error\",\"error\":{\"type\":\"rate_limit_error\",\"code\":\"context_length_exceeded\",\"message\":\"fixture-private-body synthetic-key\"}}\n\n";
+        expected = "context_length_exceeded: (HTTP 200, content-type=text/event-stream, end=sse_error)";
     }
     SECTION("A malformed SSE JSON event") {
         body = "data:{fixture-private-body}\n\n";

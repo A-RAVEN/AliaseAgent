@@ -457,11 +457,37 @@ impl Chain {
                 step["canEnd"] = json!(allowed);
             }
         }
-        json!({"groupId":sid,"sessionId":sid,"status":if self.status.is_empty(){"idle"}else{self.status.as_str()},
+        let mut snap = json!({"groupId":sid,"sessionId":sid,"status":if self.status.is_empty(){"idle"}else{self.status.as_str()},
             "rounds":self.rounds,"triggerSeq":self.trigger,"stopReason":self.reason,"error":self.error,
             "runningMemberIds":running(sid),"runningSteps":running_step_values(sid,None,true),
             "backgroundJobs":background_job_values(sid,None,true),
-            "steps":steps,"routingDecisions":self.routes})
+            "steps":steps,"routingDecisions":self.routes});
+        if let Some(err) = self.error.as_deref().filter(|s| !s.trim().is_empty()) {
+            let matched_step = self.steps.iter().rev().find(|s| {
+                s["status"] == "failed" && s["error"].as_str() == Some(err)
+            });
+            let step_rc = matched_step.and_then(|s| s["reasonCode"].as_str());
+            let step_p = matched_step.and_then(|s| s["provider"].as_str());
+            let step_m = matched_step.and_then(|s| s["model"].as_str());
+            let summary = model::classify_failure_with_attribution(
+                err,
+                step_rc,
+                self.reason.as_deref(),
+                step_p,
+                step_m,
+            );
+            if model::is_public_provider_reason_code(summary.code) {
+                snap["reasonCode"] = json!(summary.code);
+                snap["retryable"] = json!(summary.retryable);
+            }
+            if let Some(p) = step_p {
+                snap["provider"] = json!(p);
+            }
+            if let Some(m) = step_m {
+                snap["model"] = json!(m);
+            }
+        }
+        snap
     }
 
     fn start(&mut self, core: &Core, sid: &str, resume: bool) -> Result<(), RpcError> {
@@ -565,6 +591,27 @@ impl Chain {
             tx.execute("UPDATE group_tasks SET status=?3,stop_reason=?4 WHERE group_id=?1 AND client_send_id=?2",params![sid,client,task_status,task_reason])?;
             let mut result = json!({"status":if task_status=="superseded"{"completed"}else{task_status},"stopReason":task_reason,"error":error});
             if task_status == "failed" {
+                let failed_step = self
+                    .steps
+                    .iter()
+                    .rev()
+                    .find(|step| {
+                        step["requestId"] == id
+                            && step["status"] == "failed"
+                            && step["stepId"]
+                                .as_str()
+                                .is_some_and(|sid_key| request.failures.contains_key(sid_key))
+                    });
+                let step_rc = failed_step.and_then(|s| s["reasonCode"].as_str());
+                let step_provider = failed_step.and_then(|s| s["provider"].as_str());
+                let step_model = failed_step.and_then(|s| s["model"].as_str());
+                let summary = model::classify_failure_with_attribution(
+                    error.as_deref().unwrap_or(""),
+                    step_rc,
+                    Some(task_reason),
+                    step_provider,
+                    step_model,
+                );
                 result["reasonCode"] = json!(if !request.failures.is_empty()
                     && request.failures.keys().all(|s| self.pauses.contains_key(s))
                 {
@@ -575,11 +622,20 @@ impl Chain {
                 } else if !request.failures.is_empty()
                     && request.failures.values().all(|e| e == model::CACHE_MISS_STORM_STOPPED) {
                     model::CACHE_MISS_STORM_STOPPED
+                } else if model::is_public_provider_reason_code(summary.code) {
+                    summary.code
                 } else if notice_only {
                     "job_notice_failed"
                 } else {
                     "group_execution_failed"
-                })
+                });
+                result["retryable"] = json!(summary.retryable);
+                if let Some(p) = step_provider {
+                    result["provider"] = json!(p);
+                }
+                if let Some(m) = step_model {
+                    result["model"] = json!(m);
+                }
             }
             result["sessionId"] = json!(sid);
             result["metering"] = request.meter.json();
@@ -1068,9 +1124,13 @@ impl Chain {
             let config = config.ok();
             let succeeded = result.is_ok();
             if let Err(err)=participation::finish(&turn,succeeded) {eprintln!("提醒确认失败 {}",err.message);}
+            let provider_name = config
+                .as_ref()
+                .and_then(|cfg| cfg.template["provider"].as_str())
+                .unwrap_or("");
             let model_name = config.as_ref().map_or("", |cfg| cfg.model.as_str());
             let completed = chain
-                .complete(&turn, result, &meter, model_name, context)
+                .complete_with_provider(&turn, result, &meter, provider_name, model_name, context)
                 .await;
             if completed.is_ok()
                 && succeeded
@@ -1108,11 +1168,25 @@ impl Chain {
         seq.ok_or_else(|| failed("group_publication_missing"))
     }
 
+    #[cfg(test)]
     async fn complete(
         &mut self,
         turn: &Turn,
         result: Result<Reply, RpcError>,
         meter: &Meter,
+        model: &str,
+        context: model::Attempt,
+    ) -> Result<(), RpcError> {
+        self.complete_with_provider(turn, result, meter, "", model, context)
+            .await
+    }
+
+    async fn complete_with_provider(
+        &mut self,
+        turn: &Turn,
+        result: Result<Reply, RpcError>,
+        meter: &Meter,
+        provider: &str,
         model: &str,
         mut context: model::Attempt,
     ) -> Result<(), RpcError> {
@@ -1225,10 +1299,28 @@ impl Chain {
                 }
                 Err(err) => {
                     step["error"] = json!(err.message);
+                    let eff_provider = (!provider.trim().is_empty()).then_some(provider.trim());
+                    let eff_model = (!model.trim().is_empty()).then_some(model.trim());
+                    if let Some(p) = eff_provider {
+                        step["provider"] = json!(p);
+                    }
+                    if let Some(m) = eff_model {
+                        step["model"] = json!(m);
+                    }
+                    let summary = model::classify_failure_with_attribution(
+                        &err.message,
+                        None,
+                        None,
+                        eff_provider,
+                        eff_model,
+                    );
                     if err.message == model::recovery::BLOCKED {
                         step["reasonCode"] = json!(model::recovery::BLOCKED);
                     } else if err.message == model::CACHE_MISS_STORM_STOPPED {
                         step["reasonCode"] = json!(model::CACHE_MISS_STORM_STOPPED);
+                    } else if model::is_public_provider_reason_code(summary.code) {
+                        step["reasonCode"] = json!(summary.code);
+                        step["retryable"] = json!(summary.retryable);
                     }
                     if context.exhausted {
                         step["reasonCode"] = json!("protocol_corrections_exhausted");
@@ -1242,10 +1334,20 @@ impl Chain {
                         );
                         retryable = true;
                     } else {
-                        turn.event(
-                            "turn.failed",
-                            json!({"status":"failed","source":lease["source"],"error":err.message}),
-                        );
+                        let mut failed_data = json!({
+                            "status": "failed",
+                            "source": lease["source"],
+                            "error": err.message,
+                            "reasonCode": step["reasonCode"].as_str().unwrap_or(summary.code),
+                            "retryable": summary.retryable,
+                        });
+                        if let Some(p) = eff_provider {
+                            failed_data["provider"] = json!(p);
+                        }
+                        if let Some(m) = eff_model {
+                            failed_data["model"] = json!(m);
+                        }
+                        turn.event("turn.failed", failed_data);
                     }
                     "failed"
                 }

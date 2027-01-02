@@ -1186,12 +1186,18 @@ fn query_caller_events(
         }
         let batch_len = raw_batch.len();
         let mut raw_last_seq = scan_after;
-        for (seq, gid, item) in raw_batch {
+        for (seq, gid, mut item) in raw_batch {
             raw_last_seq = seq;
             let allowed = *allowed_cache
                 .entry(gid.clone())
                 .or_insert_with(|| enforce_caller_workspace_scope(c, caller_id, &gid).is_ok());
             if allowed {
+                if item["event"] == "result"
+                    && item["status"] == "failed"
+                    && let Some(req) = item["requestId"].as_str().map(str::to_owned)
+                {
+                    cross::attach_delegation_failure_meta(c, &req, &mut item);
+                }
                 rows.push(item);
                 if rows.len() >= 100 {
                     let next = rows
@@ -1456,10 +1462,18 @@ fn events(c: &Connection, a: &Value, p: &Value) -> RpcResult {
         }
     }
     let mut q=c.prepare("SELECT seq,kind,ref,request,outcome FROM participation_events WHERE participant=? AND seq>? AND ((kind='mention' AND ? AND CAST(ref AS INTEGER)>?) OR (kind='result' AND ?)) ORDER BY seq LIMIT 100")?;
-    let rows=q.query_map(params![pid,after,a["read"].as_bool(),a["after"].as_i64(),a["delegate"].as_bool()],|r|{
+    let mut rows=q.query_map(params![pid,after,a["read"].as_bool(),a["after"].as_i64(),a["delegate"].as_bool()],|r|{
  let seq=r.get::<_,i64>(0)?;
  Ok(json!({"eventId":seq,"participantId":pid,"groupId":p["groupId"],"event":r.get::<_,String>(1)?,"ref":r.get::<_,String>(2)?,"requestId":r.get::<_,Option<String>>(3)?,"status":r.get::<_,Option<String>>(4)?}))
  })?.collect::<rusqlite::Result<Vec<_>>>()?;
+    for row in &mut rows {
+        if row["event"] == "result"
+            && row["status"] == "failed"
+            && let Some(req) = row["requestId"].as_str().map(str::to_owned)
+        {
+            cross::attach_delegation_failure_meta(c, &req, row);
+        }
+    }
     let next = rows
         .last()
         .and_then(|m| m["eventId"].as_i64())
@@ -1506,7 +1520,13 @@ fn receipt(
             .optional()?,
         (None, None) => return Err(invalid("缺少有效字符串 clientRequestId 或 requestId")),
     };
-    found.ok_or_else(|| invalid("当前参与身份下找不到这条回执"))
+    let mut row = found.ok_or_else(|| invalid("当前参与身份下找不到这条回执"))?;
+    if row["status"] == "failed"
+        && let Some(req) = row["requestId"].as_str().map(str::to_owned)
+    {
+        cross::attach_delegation_failure_meta(c, &req, &mut row);
+    }
+    Ok(row)
 }
 
 fn delivery_summary(c: &Connection, a: &Value, base: &Value) -> RpcResult {

@@ -452,7 +452,7 @@ impl Client {
             let params = json!({"sessionId":self.session["sessionId"]});
             clean=matches!(timeout(self.shutdown, self.request("session/close", params)).await,Ok(Ok(_)));
         }
-        let _ = finish_output(&mut self.run,&mut self.history,self.shutdown,clean).await;
+        let _ = finish_output(&mut self.run,&mut self.history,self.shutdown,clean,false).await;
     }
     async fn cancel(&mut self, sid: &str, id: u64) {
         if self

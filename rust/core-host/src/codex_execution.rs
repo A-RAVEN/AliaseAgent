@@ -302,7 +302,7 @@ impl CodexLifecycle {
 }
 
 async fn emit(sink: &ExecSink, event: Value) -> Result<(), &'static str> {
-    timeout(IO_TIMEOUT, sink.emit(event))
+    timeout(OUTPUT_DEADLINE, sink.emit(event))
         .await
         .map_err(|_| "codex_event_backpressure")?
 }

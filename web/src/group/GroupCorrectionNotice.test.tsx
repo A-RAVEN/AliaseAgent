@@ -73,3 +73,36 @@ it('keeps gateway categories in member diagnostics only', () => {
   fireEvent.click(screen.getByText('查看诊断'));
   expect(view.container.querySelector('details')?.textContent).toContain(step.error);
 });
+
+it('已知供应商封闭故障在桌面与移动端均展示清晰中文与归属，移动端绝不渲染原始诊断 details', () => {
+  const step: GroupSendStep = {
+    memberId: 'm', source: 'reaction', status: 'failed', triggerSeq: 1, publicSeq: null,
+    reasonCode: 'provider_billing_exhausted', provider: 'magpie', model: 'deepseek/deepseek-flash',
+    error: 'RAW_SECRET_GATEWAY_TRACE HTTP 402',
+  };
+  const props = {
+    step, groupId: 'g', offline: false, client: {} as CoreClient, refresh: () => {},
+    member: { id: 'm', name: '编码员', template: 'general', removedAt: null, overrides: null, effective: null },
+  };
+  // 共享群聊视图：展示清晰中文供应商与模型原因，不含原始诊断与 details
+  const view = render(<GroupCorrectionNotice {...props} />);
+  expect(view.container.textContent).toContain('供应商「magpie」（deepseek/deepseek-flash）余额或额度不足（HTTP 402）');
+  expect(view.container.textContent).not.toContain('RAW_SECRET_GATEWAY_TRACE');
+  expect(view.container.querySelector('details')).toBeNull();
+
+  // 配对移动端即使传 memberView=true 也禁止渲染 <details> 原始诊断
+  view.rerender(<GroupCorrectionNotice {...props} memberView remote />);
+  expect(view.container.textContent).toContain('供应商「magpie」（deepseek/deepseek-flash）余额或额度不足（HTTP 402）');
+  expect(view.container.textContent).not.toContain('RAW_SECRET_GATEWAY_TRACE');
+  expect(view.container.querySelector('details')).toBeNull();
+
+  // 移动端 step.error 已被核心剥离为 null 时，仅凭封闭 reasonCode + provider/model 仍准确展示
+  view.rerender(<GroupCorrectionNotice {...props} step={{ ...step, error: null }} memberView remote />);
+  expect(view.container.textContent).toContain('供应商「magpie」（deepseek/deepseek-flash）余额或额度不足（HTTP 402）');
+  expect(view.container.querySelector('details')).toBeNull();
+
+  // 桌面端非远程成员视图仍可展开查看原始诊断
+  view.rerender(<GroupCorrectionNotice {...props} memberView remote={false} />);
+  fireEvent.click(screen.getByText('查看诊断'));
+  expect(view.container.querySelector('details')?.textContent).toContain('RAW_SECRET_GATEWAY_TRACE');
+});

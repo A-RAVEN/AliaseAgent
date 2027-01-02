@@ -107,6 +107,68 @@ static const char* private_request_diagnostic(const std::string& body) {
   return "unknown: 未提供可识别的拒绝原因";
 }
 
+// Fixed diagnostics for common upstream HTTP statuses under private_transport.
+// Never echoes arbitrary upstream response bodies, unknown fields, or secrets.
+static const char* private_http_status_diagnostic(long http_code) {
+  if (http_code == 401) return "provider_auth_failed: API key invalid or unauthorized";
+  if (http_code == 402) return "provider_billing_exhausted: Provider account balance or quota exhausted";
+  if (http_code == 403) return "provider_permission_denied: Provider rejected access or model permission";
+  if (http_code == 429) return "provider_rate_limited: Provider rate limit or quota exceeded";
+  if (http_code >= 500 && http_code <= 599) return "provider_upstream_error: Provider upstream service error";
+  return nullptr;
+}
+
+// Fixed diagnostics for SSE/JSON provider error objects under private_transport.
+// Preserves context_length_exceeded priority and inspects error.type/error.code
+// (plus narrow safe keywords in error.message) without echoing raw text.
+static const char* private_sse_error_diagnostic(const json& error,
+                                                const char* fallback = "Gateway provider error") {
+  const std::string raw_msg = provider_error_message(error);
+  if (provider_context_error(raw_msg)) return "context_length_exceeded:";
+  if (!error.is_object()) return fallback;
+  const auto field = [&](const char* key) {
+    const auto it = error.find(key);
+    if (it == error.end() || !it->is_string()) return std::string();
+    auto value = it->get<std::string>();
+    for (char& c : value) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+    return value;
+  };
+  const auto type = field("type");
+  const auto code = field("code");
+  const auto message = field("message");
+  const auto match_tc = [&](const char* token) {
+    return type == token || code == token ||
+        type.find(token) != std::string::npos || code.find(token) != std::string::npos;
+  };
+  const auto has_msg = [&](const char* token) {
+    return message.find(token) != std::string::npos;
+  };
+
+  if (match_tc("authentication_error") || match_tc("invalid_api_key") || match_tc("unauthorized"))
+    return "provider_auth_failed: API key invalid or unauthorized";
+  if (match_tc("insufficient_balance") || match_tc("billing") || match_tc("payment") ||
+      match_tc("insufficient_quota") || match_tc("quota_exceeded") || match_tc("quota"))
+    return "provider_billing_exhausted: Provider account balance or quota exhausted";
+  if (match_tc("permission_error") || match_tc("permission_denied") || match_tc("forbidden"))
+    return "provider_permission_denied: Provider rejected access or model permission";
+  if (match_tc("rate_limit_error") || match_tc("rate_limit") || match_tc("too_many_requests"))
+    return "provider_rate_limited: Provider rate limit or quota exceeded";
+  if (match_tc("overloaded_error") || match_tc("overloaded") || match_tc("server_error") ||
+      match_tc("api_error") || match_tc("service_unavailable") || match_tc("internal_error"))
+    return "provider_upstream_error: Provider upstream service error";
+
+  if (has_msg("insufficient balance") || has_msg("insufficient_balance") ||
+      has_msg("credit balance is too low") || has_msg("payment required") ||
+      has_msg("billing"))
+    return "provider_billing_exhausted: Provider account balance or quota exhausted";
+  if (has_msg("rate limit") || has_msg("too many requests"))
+    return "provider_rate_limited: Provider rate limit or quota exceeded";
+  if (has_msg("overloaded"))
+    return "provider_upstream_error: Provider upstream service error";
+
+  return fallback;
+}
+
 std::string describe_api_error_reason(const std::string& raw_body) {
   if (raw_body.empty()) return std::string();
   bool parsed_as_json = false;
@@ -479,13 +541,12 @@ static bool process_sse_line(ModelGateway::Impl* impl, std::string line) {
         }
       }
       else if (type == "error") {
-        std::string msg = provider_error_message(ev.value("error", json::object()));
+        const auto err_obj = ev.value("error", json::object());
+        std::string msg = provider_error_message(err_obj);
         if (msg.empty()) msg = "Unknown API error";
         if (impl->private_transport) {
           if (!http_status_ok(impl)) return true; // Preserve HTTP error classification.
-          const bool context_error = provider_context_error(msg);
-          msg = gateway_failure(impl, context_error ? "context_length_exceeded:" : "Gateway provider error",
-                                "sse_error");
+          msg = gateway_failure(impl, private_sse_error_diagnostic(err_obj), "sse_error");
         } else LOG_ERR("SSE: error \"" + msg + "\"");
         // API-level error (HTTP 200 with error event): unconditional error done
         if (!impl->done_dispatched) {
@@ -1188,7 +1249,7 @@ int ModelGateway::execute(
     // 服务端给的原因要**交给模型与用户**，不能只写日志（fix-silent-truncation 8.6）：
     // 401 可能是"key 不对"，也可能是"余额不足"之类，只看一句固定话术判断不了。
     const std::string err = impl_->private_transport
-        ? gateway_failure(impl_, "Authentication failed", "http_error")
+        ? gateway_failure(impl_, private_http_status_diagnostic(http_code), "http_error")
         : reason.empty()
         ? std::string("Authentication failed — invalid API key（服务端没有给出更多信息）")
         : "Authentication failed — invalid API key（服务端说：" + reason + "）";
@@ -1204,14 +1265,18 @@ int ModelGateway::execute(
     LOG_ERR(err);
     const std::string reason = describe_api_error_reason(impl_->raw_body);
     if (impl_->private_transport) {
-      const bool context_error = (http_code == 400 || http_code == 413 || http_code == 422) &&
-          provider_context_error(reason);
-      if (context_error) err += " — context_length_exceeded:";
-      if (!context_error && (http_code == 400 || http_code == 422)) {
-        err += " — ";
-        err += private_request_diagnostic(impl_->raw_body);
+      if (const char* status_diag = private_http_status_diagnostic(http_code)) {
+        err = gateway_failure(impl_, status_diag, "http_error");
+      } else {
+        const bool context_error = (http_code == 400 || http_code == 413 || http_code == 422) &&
+            provider_context_error(reason);
+        if (context_error) err += " — context_length_exceeded:";
+        if (!context_error && (http_code == 400 || http_code == 422)) {
+          err += " — ";
+          err += private_request_diagnostic(impl_->raw_body);
+        }
+        err = gateway_failure(impl_, err, "http_error");
       }
-      err = gateway_failure(impl_, err, "http_error");
     } else if (!reason.empty()) {
       err += " — " + reason;
     } else if (!impl_->raw_body.empty()) {
@@ -1233,9 +1298,10 @@ int ModelGateway::execute(
         auto body = json::parse(impl_->raw_body, nullptr, false);
         if (body.is_object() && body.contains("error")) {
           const auto reason = describe_api_error_reason(impl_->raw_body);
-          incomplete = gateway_failure(impl_, provider_context_error(reason) ?
-              "context_length_exceeded:" : "Gateway returned a JSON error instead of SSE",
-              "json_error");
+          const char* diag = provider_context_error(reason)
+              ? "context_length_exceeded:"
+              : private_sse_error_diagnostic(body["error"], "Gateway returned a JSON error instead of SSE");
+          incomplete = gateway_failure(impl_, diag, "json_error");
         } else {
           incomplete = gateway_failure(impl_, "Gateway response contained no SSE data fields", "no_sse_data");
         }

@@ -100,3 +100,54 @@ it('suppresses only the matching work failure when its process supplies the reco
     messageSeqs={new Set([8])} failedWorkSends={new Set(['send'])} />);
   expect(container.textContent).toBe('');
 });
+
+it('renders clear Chinese provider failure on paired mobile single chat when raw error is stripped', () => {
+  const mobileSingle: TrackedSend = {
+    method: 'agent.send',
+    sessionId: 's1',
+    clientSendId: 'send-m1',
+    params: {},
+    phase: 'failed',
+    error: undefined,
+    reasonCode: 'provider_billing_exhausted',
+    provider: 'deepseek',
+    model: 'deepseek-chat',
+    retryable: false,
+  };
+  render(<SendProgress tracker={tracker} sends={[mobileSingle]} online messageSeqs={new Set()} />);
+  const text = screen.getByTestId('send-progress').textContent ?? '';
+  expect(text).toContain('deepseek');
+  expect(text).toContain('deepseek-chat');
+  expect(text).toContain('402');
+});
+
+it('deduplicates paired mobile group provider failure against step card when raw error is stripped, and shows Chinese cause when step is absent', () => {
+  const mobileGroup: TrackedSend = {
+    method: 'group.send',
+    sessionId: 'g',
+    clientSendId: 'send-m2',
+    params: {},
+    phase: 'failed',
+    error: undefined,
+    reasonCode: 'provider_billing_exhausted',
+    provider: 'deepseek',
+    model: 'deepseek-chat',
+    retryable: false,
+  };
+  const mobileStep: GroupSendStep = {
+    ...paused,
+    clientSendId: 'send-m2',
+    error: null,
+    reasonCode: 'provider_billing_exhausted',
+    provider: 'deepseek',
+    model: 'deepseek-chat',
+  };
+  const view = render(progress(mobileGroup, { ...chain, error: null, steps: [mobileStep] }));
+  expect(screen.queryByTestId('send-progress')).toBeNull();
+  view.rerender(progress(mobileGroup, { ...chain, error: null, steps: [] }));
+  const text = screen.getByTestId('send-progress').textContent ?? '';
+  expect(text).toContain('deepseek');
+  expect(text).toContain('deepseek-chat');
+  expect(text).toContain('402');
+  expect(text).not.toContain('群聊执行失败，请查看本次群聊的执行状态');
+});

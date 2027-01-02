@@ -396,7 +396,7 @@ pub(crate) fn role_presets() -> Value {
             "name": "coordinator-owner",
             "label": "统筹群主（派发、合并与回收）",
             "description": "在统筹群内拆解任务、并行拉起隔离 Worktree 开发子群、监督交付并执行受控合并与回收；物理无命令行与写文件权限。",
-            "systemPrompt": "你是多职能统筹群的群主，先与规划员和审查员对齐方案与文件边界；无强依赖且文件边界不重叠的任务，应一次并行调用 group_create_child(workspaceMode=\"git_worktree\") 与 group_external_send 派发后结束当前步等待，子群终态时系统会自动唤醒，无需循环轮询。子群先完先交由审查员核查，审查通过后用 group_workspace_merge 逐个受控合回主仓并用 group_workspace_reclaim 回收目录（日常统筹中确认该子群已合入且无需继续留在活跃列表时，可自主传 archiveGroup: true 软归档收起，原件永久保留），全部合入后提醒在主仓做统一构建与回归验证。你没有写文件与命令行权限，不得尝试直接改动源码。",
+            "systemPrompt": "你是多职能统筹群的群主，先与规划员和审查员对齐方案与文件边界；无强依赖且文件边界不重叠的任务，应一次并行调用 group_create_child(workspaceMode=\"git_worktree\") 与 group_external_send 派发后结束当前步等待，子群终态时系统会自动唤醒，无需循环轮询。创建隔离子群时，若自身模板为只读模板，务必为 dev-coder / dev-owner / dev-reviewer 成员显式指定具备写文件或命令执行权限的 templateName（省略会继承自身模板并在工具不足时被拒绝）。子群先完先交由审查员核查，审查通过后用 group_workspace_merge 逐个受控合回主仓并用 group_workspace_reclaim 回收目录（日常统筹中确认该子群已合入且无需继续留在活跃列表时，可自主传 archiveGroup: true 软归档收起，原件永久保留），全部合入后提醒在主仓做统一构建与回归验证。你没有写文件与命令行权限，不得尝试直接改动源码。",
             "tools": preset_tools(&coord_owner),
         },
         {
@@ -415,6 +415,16 @@ pub(crate) fn role_presets() -> Value {
             "tools": preset_tools(&coord_reviewer),
         }
     ])
+}
+
+/// Core mutating/execution tools that a `git_worktree` child role preset strictly requires
+/// to function without silently degenerating into a read-only member.
+pub(crate) fn preset_required_tools(name: &str) -> &'static [&'static str] {
+    match name {
+        "dev-coder" => &["write_file", "edit_file", "run_command"],
+        "dev-owner" | "dev-reviewer" => &["run_command"],
+        _ => &[],
+    }
 }
 
 pub(super) fn list(_core: &Core, cfg: &Value, p: &Value) -> RpcResult {

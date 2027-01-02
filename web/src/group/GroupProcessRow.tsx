@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { ChevronDown, ChevronRight } from 'lucide-react';
+import { knownProviderOrGatewayError } from '../chat/userError';
 import type { BackgroundJob, CoreClient, GroupSendStep, RunningStep } from '../protocol';
 import { WorkEvents } from './WorkEvents';
 import { currentJobs, activityStatusText, mergeGroupActivities, mergeWorkEvents, type ProcessRow } from './activity';
@@ -401,9 +402,17 @@ export function GroupProcessRow({ row, videoDetail, groupId, client, memberName,
             <>{memberName(step.memberId)} · 工具尝试未成功，随后已答复</>);
         }
         if (step.status === 'replied' && step.publicSeq != null && !step.correctionsUsed && step.source !== 'job-settled') continue;
+        const knownFailure = step.status === 'failed'
+          ? knownProviderOrGatewayError({
+            reasonCode: step.reasonCode,
+            provider: step.provider,
+            model: step.model,
+          })
+          : null;
         add('step-' + (step.attemptId ?? entries.length), step.evidenceOrder,
           <>{memberName(step.memberId)} · {step.source === 'job-settled' && '后台通知 · '}
-            {steps[step.status]}{step.correctionsUsed ? ' · 自动重试 ' + step.correctionsUsed + ' 次' : ''}</>);
+            {steps[step.status]}{knownFailure ? ' · ' + knownFailure : ''}
+            {step.correctionsUsed ? ' · 自动重试 ' + step.correctionsUsed + ' 次' : ''}</>);
       }
     }
     entries.sort((a, b) => a.order - b.order);

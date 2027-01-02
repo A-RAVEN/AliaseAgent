@@ -1,4 +1,5 @@
 import { useRef, useState } from 'react';
+import { isKnownProviderOrGatewayReasonCode, knownProviderOrGatewayError } from '../chat/userError';
 import type { CoreClient, GroupMemberSummary, GroupSendStep } from '../protocol';
 
 const correctionReasons = new Map<string, string>([
@@ -42,7 +43,7 @@ const stepStatus: Record<GroupSendStep['status'], string> = {
   cancelled: '已结束',
 };
 
-export function GroupCorrectionNotice({ step, member, groupId, client, offline, refresh, memberView = false, openMember }: {
+export function GroupCorrectionNotice({ step, member, groupId, client, offline, refresh, memberView = false, remote = false, openMember }: {
   step: GroupSendStep;
   member?: GroupMemberSummary;
   groupId: string;
@@ -50,6 +51,7 @@ export function GroupCorrectionNotice({ step, member, groupId, client, offline, 
   offline: boolean;
   refresh: () => Promise<boolean> | void;
   memberView?: boolean;
+  remote?: boolean;
   openMember?: (trigger: HTMLElement) => void;
 }) {
   const busy = useRef(false);
@@ -60,11 +62,20 @@ export function GroupCorrectionNotice({ step, member, groupId, client, offline, 
   // 优先判定并与 `correction` / `needsDetail` 彻底解耦 —— 即使带 `correctionsUsed`
   // （跳过前的重试次数）也不得误报为自动纠正故障暂停。
   const userSkipped = step.reasonCode === 'user_skipped';
-  const correction = !userSkipped && (step.reasonCode === 'protocol_corrections_exhausted' ||
+  const providerFailureCode = isKnownProviderOrGatewayReasonCode(step.reasonCode);
+  const correction = !userSkipped && !providerFailureCode && (step.reasonCode === 'protocol_corrections_exhausted' ||
     step.correctionsUsed !== undefined || step.canRetry || step.canEnd || resolved !== undefined);
   const blocked = step.reasonCode === 'tool_recovery_blocked' && step.status === 'failed';
   const noticeFailure = !blocked && !correction && step.status === 'failed' && step.source === 'job-settled';
   const ownerFailure = !correction && step.status === 'failed' && step.error?.includes('群主工具同步失败');
+  const knownFailure = !userSkipped && !blocked && !correction && step.status === 'failed'
+    ? knownProviderOrGatewayError({
+      reasonCode: step.reasonCode,
+      provider: step.provider,
+      model: step.model,
+      error: remote ? undefined : step.error,
+    })
+    : null;
   const summary = userSkipped ? '已由用户跳过'
     : blocked ? '操作受阻'
     : noticeFailure ? '后台命令结果回报失败'
@@ -80,8 +91,9 @@ export function GroupCorrectionNotice({ step, member, groupId, client, offline, 
   const needsDetail = !userSkipped && (correction || step.status === 'failed');
   const reason = blocked ? '多次尝试仍无法完成，未能给出答复。可查看过程后重新提问。'
     : correction ? publicCorrectionReason(step.error)
-    : noticeFailure ? '命令已结束，未能补充汇报结果'
-    : ownerFailure ? '群主暂时无法安排发言' : '成员未能完成本次回复';
+    : noticeFailure ? (knownFailure ?? '命令已结束，未能补充汇报结果')
+    : ownerFailure ? '群主暂时无法安排发言'
+    : knownFailure ?? '成员未能完成本次回复';
 
   async function act(method: 'group.step.retry' | 'group.step.end') {
     if (busy.current || offline || !step.stepId || !step.attemptId) return;
@@ -116,7 +128,7 @@ export function GroupCorrectionNotice({ step, member, groupId, client, offline, 
       {needsDetail && <span className="text-muted">{reason}
         {step.correctionsUsed !== undefined && ` · 纠正 ${step.correctionsUsed} 次`}</span>}
     </div>
-    {memberView && needsDetail && <details className="mt-1 text-muted">
+    {!remote && memberView && needsDetail && <details className="mt-1 text-muted">
       <summary className="cursor-pointer">查看诊断</summary>
       <p className="[overflow-wrap:anywhere]">{correction ? reason : step.error || reason}</p>
       {mayRetry && <p>重试只继续这一步。此前的工具可能已经执行。</p>}

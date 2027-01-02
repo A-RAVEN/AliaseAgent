@@ -2258,4 +2258,141 @@ mod tests {
         drop(core);
         let _ = std::fs::remove_dir_all(&base);
     }
+
+    #[tokio::test]
+    async fn group_create_child_rejects_readonly_template_for_dev_coder_and_lists_candidates() {
+        use crate::native::{chat, fixture, rpc};
+        let base = std::env::temp_dir().join(format!("aliasagent-child-preset-{}", crate::native::new_id()));
+        let repo_dir = base.join("repo");
+        let data_root = base.join("data");
+        std::fs::create_dir_all(&repo_dir).unwrap();
+        std::fs::create_dir_all(&data_root).unwrap();
+        init_temp_git_repo(&repo_dir);
+
+        let (core, _rx) = fixture::with_pipe(&data_root);
+        let cfg = json!({
+            "providers": {
+                "gateway": {
+                    "api_key": "test-key",
+                    "base_url": "https://example.invalid/v1",
+                    "models": [
+                        {"id": "gpt-4o", "context_window": 32768},
+                        {"id": "secret-model-name", "context_window": 32768}
+                    ]
+                }
+            },
+            "agent_types": {
+                "coord_readonly": {
+                    "provider": "gateway",
+                    "model": "gpt-4o",
+                    "system_prompt": "readonly coordinator",
+                    "tools": ["read_file", "list_dir", "group_create_child", "group_external_send", "group_external_read", "group_workspace_status", "group_workspace_merge", "group_workspace_reclaim"],
+                    "tools_explicit": true,
+                    "max_context_tokens": 32768
+                },
+                "dev_gw_full": {
+                    "provider": "gateway",
+                    "model": "secret-model-name",
+                    "system_prompt": "gw dev",
+                    "tools": ["read_file", "write_file", "edit_file", "run_command", "list_dir"],
+                    "tools_explicit": true,
+                    "max_context_tokens": 32768
+                },
+                "dev_codex_full": {
+                    "provider": "@local/codex",
+                    "model": "gpt-6.3-astra",
+                    "system_prompt": "codex dev",
+                    "tools": ["read_file", "write_file", "edit_file", "run_command", "list_dir"],
+                    "tools_explicit": true
+                },
+                "codex_readonly": {
+                    "provider": "@local/codex",
+                    "model": "gpt-6.3-astra",
+                    "system_prompt": "codex readonly",
+                    "tools": ["read_file", "run_command"],
+                    "tools_explicit": true
+                }
+            }
+        });
+        std::fs::write(&core.config, serde_json::to_vec_pretty(&cfg).unwrap()).unwrap();
+        *core.config_guard.lock().unwrap() = None;
+
+        let created = rpc::route(
+            &core,
+            1,
+            None,
+            "group.create",
+            &json!({
+                "title": "Readonly Coord Parent",
+                "workspace": repo_dir.to_string_lossy(),
+                "workspaceIsolationEnabled": true,
+                "owner": {"name": "统筹群主", "templateName": "coord_readonly"}
+            }),
+        )
+        .await
+        .unwrap();
+        let coord_gid = created["group"]["id"].as_str().unwrap().to_owned();
+        let owner_mid = created["group"]["ownerMemberId"].as_str().unwrap().to_owned();
+
+        // 1. Omitting templateName inherits coord_readonly -> hard rejected with missing tools & candidates.
+        let rej = chat::test_member_tool_call(
+            &core,
+            &coord_gid,
+            &owner_mid,
+            &json!({
+                "id": "c-reject-coder",
+                "name": "group_create_child",
+                "input": {
+                    "title": "Broken Child",
+                    "workspaceMode": "git_worktree",
+                    "clientRequestId": "req-broken-1",
+                    "members": [
+                        {"name": "编码员", "rolePreset": "dev-coder"}
+                    ]
+                }
+            }),
+        )
+        .await
+        .unwrap_err();
+        let rej_text = rej.message.as_str();
+        assert!(rej_text.contains("preset_required_tools_missing"), "{rej_text}");
+        assert!(rej_text.contains("write_file"), "{rej_text}");
+        assert!(rej_text.contains("edit_file"), "{rej_text}");
+        assert!(rej_text.contains("run_command"), "{rej_text}");
+        assert!(rej_text.contains("dev_gw_full"), "{rej_text}");
+        assert!(rej_text.contains("dev_codex_full"), "{rej_text}");
+        assert!(!rej_text.contains("codex_readonly"), "missing write/edit must not be listed: {rej_text}");
+        assert!(!rej_text.contains("secret-model-name"), "must never leak model/provider: {rej_text}");
+        // Verify zero child groups or worktrees were created on rejection.
+        let wt_parent = base.join("repo-worktrees");
+        assert!(!wt_parent.exists() || std::fs::read_dir(&wt_parent).unwrap().count() == 0);
+
+        // 2. Passing explicit writable templateName (both gateway and @local/codex) succeeds!
+        let ok_res = chat::test_member_tool_call(
+            &core,
+            &coord_gid,
+            &owner_mid,
+            &json!({
+                "id": "c-ok-coder",
+                "name": "group_create_child",
+                "input": {
+                    "title": "Valid Child",
+                    "workspaceMode": "git_worktree",
+                    "clientRequestId": "req-valid-1",
+                    "members": [
+                        {"name": "子群主", "rolePreset": "dev-owner", "templateName": "dev_codex_full"},
+                        {"name": "编码员", "rolePreset": "dev-coder", "templateName": "dev_gw_full"}
+                    ]
+                }
+            }),
+        )
+        .await
+        .unwrap();
+        let ok_json: Value = serde_json::from_str(ok_res["content"].as_str().unwrap()).unwrap();
+        let child_id = ok_json["groupId"].as_str().unwrap();
+        let _ = rpc::route(&core, 1, None, "group.workspace.reclaim", &json!({"groupId": child_id})).await;
+
+        drop(core);
+        let _ = std::fs::remove_dir_all(&base);
+    }
 }

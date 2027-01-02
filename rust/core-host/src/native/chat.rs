@@ -38,6 +38,7 @@ pub(crate) use model::projection::links::rewrite as rewrite_links;
 pub(super) use usage::last_usage;
 pub(in crate::native) use fold::first_marker_kind;
 pub(crate) use model::prompt_layers;
+pub(crate) use model::{sanitize_mobile_rpc_response, sanitize_mobile_turn_failed};
 /// Five-layer prompt metadata for the read-only diagnostics (`group.view`,
 /// `prompt.layers.inspect`). Loading never fails a view: callers decide.
 pub(crate) fn prompt_layers_for(
@@ -813,12 +814,37 @@ async fn send_single(
             result["status"] = json!("cancelled");
         }
         Err(err) => {
+            let provider = cfg.template["provider"]
+                .as_str()
+                .map(str::trim)
+                .filter(|s| !s.is_empty());
+            let model_name = (!cfg.model.trim().is_empty()).then_some(cfg.model.trim());
+            let summary = model::classify_failure_with_attribution(
+                &err.message,
+                None,
+                None,
+                provider,
+                model_name,
+            );
             result["status"] = json!("failed");
             result["error"] = json!(err.message);
-            turn.event(
-                "turn.failed",
-                json!({"error":err.message,"metering":meter.json()}),
-            );
+            result["reasonCode"] = json!(summary.code);
+            result["retryable"] = json!(summary.retryable);
+            let mut failed_event = json!({
+                "error": err.message,
+                "reasonCode": summary.code,
+                "retryable": summary.retryable,
+                "metering": meter.json(),
+            });
+            if let Some(p) = provider {
+                result["provider"] = json!(p);
+                failed_event["provider"] = json!(p);
+            }
+            if let Some(m) = model_name {
+                result["model"] = json!(m);
+                failed_event["model"] = json!(m);
+            }
+            turn.event("turn.failed", failed_event);
         }
     }
     if let Some(r) = receipt {

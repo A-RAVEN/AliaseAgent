@@ -88,7 +88,7 @@
   },
   "group_create_child": {
     "name": "group_create_child",
-    "description": "用当前已认领的工作建子群。普通子群 members 仅含 name 且继承你的模板与工具范围；仅当本群已开启隔离开发子群模式（workspaceIsolationEnabled）并传 workspaceMode=\"git_worktree\" 时，会在源仓同级目录创建独立 Git Worktree 子群，此时 members 可附带 rolePreset（dev-owner / dev-coder / dev-reviewer）与可选 templateName 以装配正常开发权限，并自动为同统筹群其他成员授予只读参与权限。重试用原 clientRequestId。",
+    "description": "用当前已认领的工作建子群。普通子群 members 仅含 name 且继承你的模板与工具范围；仅当本群已开启隔离开发子群模式（workspaceIsolationEnabled）并传 workspaceMode=\"git_worktree\" 时，会在源仓同级目录创建独立 Git Worktree 子群，此时 members 可附带 rolePreset（dev-owner / dev-coder / dev-reviewer）与可选 templateName 以装配正常开发权限，并自动为同统筹群其他成员授予只读参与权限。省略 templateName 会继承你的底层模板，若该模板缺少角色预设必需的写文件/命令行工具会被核心拒绝并返回候选开发模板名。重试用原 clientRequestId。",
     "input_schema": {
       "type": "object",
       "properties": {
@@ -115,7 +115,8 @@
               },
               "templateName": {
                 "type": "string",
-                "minLength": 1
+                "minLength": 1,
+                "description": "可选。省略时继承调用者底层模板；为 dev-coder / dev-owner / dev-reviewer 建子群时如自身模板为只读，请显式传入具备写文件或命令执行权限的模板名"
               }
             },
             "required": [

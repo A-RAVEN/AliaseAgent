@@ -141,23 +141,49 @@ async fn finish_output(
     history: &mut Option<ExchangeHistory>,
     grace: std::time::Duration,
     mut clean: bool,
+    allow_close_timeout: bool,
 ) -> Result<(), String> {
-    clean &= run.send("closeInput", json!({})).is_ok();
+    if !run.has_ended() {
+        clean &= run.send("closeInput", json!({})).is_ok();
+    }
+    let mut tail_write_failed = false;
     let drained = tokio::time::timeout(grace + std::time::Duration::from_secs(6), async {
         while let Some(frame) = run.next().await? {
-            if let Some(h) = history.as_mut() {
-                h.tail(&frame)?;
+            if let Some(h) = history.as_mut()
+                && let Err(err) = h.tail(&frame)
+            {
+                tail_write_failed = true;
+                return Err(err);
             }
         }
         Ok::<(), RpcError>(())
     })
     .await;
-    if !clean || !matches!(drained, Ok(Ok(()))) {
+    let clean_normal_close =
+        clean && matches!(drained, Ok(Ok(()))) && matches!(run.host_terminal, Some(Ok(())));
+    let clean_forced_close = clean
+        && allow_close_timeout
+        && !tail_write_failed
+        && drained.is_ok()
+        && run.host_terminal_error_code() == Some("codex_close_timeout");
+    if clean_forced_close {
+        eprintln!(
+            "[native] external forced close after completed turn (codex_close_timeout, stdout drained)"
+        );
+    } else if !clean_normal_close {
         if let Some(h) = history.as_ref() {
             h.tail_failed
                 .store(true, std::sync::atomic::Ordering::Release);
         }
-        eprintln!("[native] external shutdown incomplete");
+        eprintln!(
+            "[native] external shutdown incomplete: clean={} drained={:?} host_terminal={:?} allow_close_timeout={}",
+            clean,
+            drained
+                .as_ref()
+                .map(|r| r.as_ref().map_err(|e| e.message.as_str())),
+            run.host_terminal_error_code(),
+            allow_close_timeout
+        );
     }
     // Keep the exchange audit above independent of process-reaping evidence.
     // next() can also return None after a local cancel or a consumed error.
@@ -179,9 +205,9 @@ enum Runner {
     Antigravity(acp::Client),
 }
 impl Runner {
-    async fn close(self) {
+    async fn close(self, allow_close_timeout: bool) {
         match self {
-            Self::Codex(s) => s.close().await,
+            Self::Codex(s) => s.close(allow_close_timeout).await,
             Self::Antigravity(s) => s.close().await,
         }
     }
@@ -758,12 +784,12 @@ async fn deliver(
         Runner::Antigravity(s) => s.history.as_ref(),
     }
     .map(|h| h.tail_failed.clone());
-    server.close().await;
+    server.close(outcome.is_ok()).await;
+    turn.check()?;
+    let reply = outcome?;
     if tail_failed.is_some_and(|flag| flag.load(std::sync::atomic::Ordering::Acquire)) {
         return Err(failed("外部执行器尾帧未完整保存，停止后续操作"));
     }
-    turn.check()?;
-    let reply = outcome?;
     delivery.save(turn, cfg, &thread, &sent_ids)?;
     group::acknowledge_external_notices(turn, &sent_ids).await;
     turn.check()?;
@@ -1504,7 +1530,7 @@ exec "$ALIASAGENT_TEST_PROGRAM" --exact native::chat::external::tests::fake_app_
             let Runner::Codex(server) = runner else {
                 panic!("wrong runner")
             };
-            server.close().await;
+            server.close(false).await;
         };
         let host = async {
             let mut seq = 0i64;
@@ -1914,4 +1940,198 @@ async fn emit_phase_broadcasts_live_event_without_persisting_messages() {
         .unwrap();
     assert_eq!(msg_count_after, msg_count_before);
     turn.finish();
+}
+
+#[tokio::test]
+async fn deliver_preserves_primary_host_error_and_allows_clean_post_turn_close_timeout() {
+    use crate::native::chat::tests::Scratch;
+    use crate::native::fixture;
+    // Case A: completed turn + codex_close_timeout on closeInput -> succeeds with single turn/start.
+    {
+        let scratch = Scratch::new();
+        let (mut core, _) = fixture::with_pipe(&scratch.0);
+        let sid = new_id();
+        db(&core)
+            .unwrap()
+            .execute(
+                "INSERT INTO sessions(id,agent_type,kind,created_at,updated_at) VALUES(?1,'general','single',1,1)",
+                [&sid],
+            )
+            .unwrap();
+        let (tx, mut rx) = tokio::sync::mpsc::channel(64);
+        core.tx = tx;
+        let turn = Turn::begin(&core, &sid, Value::Null).unwrap();
+        let mut cfg = model::Config::load(&core, &sid, None).unwrap();
+        cfg.provider = json!({"kind":"codex","command":env!("CARGO")});
+        let worker = async {
+            let mut meter = Meter::default();
+            let mut attempt = model::Attempt::default();
+            execute(&turn, &cfg, &mut meter, &mut attempt, "role", &json!([])).await
+        };
+        let host = async {
+            use base64::{Engine, engine::general_purpose::STANDARD};
+            let send_msg = |seq: &mut i64, run: &Value, payload: Value| {
+                *seq += 1;
+                let frame_b64 = STANDARD.encode(payload.to_string().as_bytes());
+                core.event(json!({
+                    "generation": core.generation,
+                    "run": run,
+                    "sequence": *seq,
+                    "event": {"kind": "message", "frame": frame_b64, "message": payload}
+                }));
+            };
+            let mut seq = 0i64;
+            let mut turn_starts = 0usize;
+            while let Some(bytes) = rx.recv().await {
+                let frame: Value = serde_json::from_slice(&bytes).unwrap();
+                match frame["action"].as_str() {
+                    Some("start") => {
+                        seq = 1;
+                        core.event(json!({"generation":core.generation,"run":frame["run"],
+                            "sequence":1,"event":{"kind":"started","pid":42}}));
+                    }
+                    Some("write") => {
+                        let msg = &frame["payload"]["message"];
+                        let method = msg["method"].as_str().unwrap_or_default();
+                        match method {
+                            "initialize" => {
+                                send_msg(&mut seq, &frame["run"], json!({"id":msg["id"],"result":{"userAgent":"fake"}}));
+                            }
+                            "account/read" => {
+                                send_msg(&mut seq, &frame["run"], json!({"id":msg["id"],"result":{"account":{"email":"a@b"},"requiresOpenaiAuth":false}}));
+                            }
+                            "mcpServerStatus/list" => {
+                                send_msg(&mut seq, &frame["run"], json!({"id":msg["id"],"result":{"data":[{"name":"aliasagent","tools":{},"toolsError":null}]}}));
+                            }
+                            "thread/start" => {
+                                send_msg(&mut seq, &frame["run"], json!({"id":msg["id"],"result":{"thread":{"id":"t-clean"}}}));
+                            }
+                            "turn/start" => {
+                                turn_starts += 1;
+                                send_msg(&mut seq, &frame["run"], json!({"id":msg["id"],"result":{"turn":{"id":"turn-1"}}}));
+                                send_msg(&mut seq, &frame["run"], json!({"method":"item/agentMessage/delta","params":{"threadId":"t-clean","turnId":"turn-1","delta":"done-ok"}}));
+                                send_msg(&mut seq, &frame["run"], json!({"method":"turn/completed","params":{"threadId":"t-clean","turn":{"id":"turn-1","status":"completed"}}}));
+                            }
+                            _ => {}
+                        }
+                    }
+                    Some("closeInput") => {
+                        seq += 1;
+                        core.event(json!({"generation":core.generation,"run":frame["run"],"sequence":seq,
+                            "event":{"kind":"error","code":"codex_close_timeout"}}));
+                        break;
+                    }
+                    _ => {}
+                }
+            }
+            turn_starts
+        };
+        let (result, turn_starts) = tokio::time::timeout(std::time::Duration::from_secs(20), async {
+            tokio::join!(worker, host)
+        })
+        .await
+        .unwrap();
+        assert_eq!(turn_starts, 1);
+        let reply = match result {
+            Ok(r) => r,
+            Err(err) => panic!("clean codex_close_timeout after turn/completed must succeed, got: {err}"),
+        };
+        assert!(reply.text.contains("done-ok"), "reply={}", reply.text);
+        turn.finish();
+    }
+
+    // Case B: mid-turn host error (e.g. codex_event_backpressure) -> preserved verbatim, NOT overwritten by tail_failed.
+    {
+        let scratch = Scratch::new();
+        let (mut core, _) = fixture::with_pipe(&scratch.0);
+        let sid = new_id();
+        db(&core)
+            .unwrap()
+            .execute(
+                "INSERT INTO sessions(id,agent_type,kind,created_at,updated_at) VALUES(?1,'general','single',1,1)",
+                [&sid],
+            )
+            .unwrap();
+        let (tx, mut rx) = tokio::sync::mpsc::channel(64);
+        core.tx = tx;
+        let turn = Turn::begin(&core, &sid, Value::Null).unwrap();
+        let mut cfg = model::Config::load(&core, &sid, None).unwrap();
+        cfg.provider = json!({"kind":"codex","command":env!("CARGO")});
+        let worker = async {
+            let mut meter = Meter::default();
+            let mut attempt = model::Attempt::default();
+            execute(&turn, &cfg, &mut meter, &mut attempt, "role", &json!([])).await
+        };
+        let host = async {
+            use base64::{Engine, engine::general_purpose::STANDARD};
+            let send_msg = |seq: &mut i64, run: &Value, payload: Value| {
+                *seq += 1;
+                let frame_b64 = STANDARD.encode(payload.to_string().as_bytes());
+                core.event(json!({
+                    "generation": core.generation,
+                    "run": run,
+                    "sequence": *seq,
+                    "event": {"kind": "message", "frame": frame_b64, "message": payload}
+                }));
+            };
+            let mut seq = 0i64;
+            while let Some(bytes) = rx.recv().await {
+                let frame: Value = serde_json::from_slice(&bytes).unwrap();
+                match frame["action"].as_str() {
+                    Some("start") => {
+                        seq = 1;
+                        core.event(json!({"generation":core.generation,"run":frame["run"],
+                            "sequence":1,"event":{"kind":"started","pid":42}}));
+                    }
+                    Some("write") => {
+                        let msg = &frame["payload"]["message"];
+                        let method = msg["method"].as_str().unwrap_or_default();
+                        match method {
+                            "initialize" => {
+                                send_msg(&mut seq, &frame["run"], json!({"id":msg["id"],"result":{"userAgent":"fake"}}));
+                            }
+                            "account/read" => {
+                                send_msg(&mut seq, &frame["run"], json!({"id":msg["id"],"result":{"account":{"email":"a@b"},"requiresOpenaiAuth":false}}));
+                            }
+                            "mcpServerStatus/list" => {
+                                send_msg(&mut seq, &frame["run"], json!({"id":msg["id"],"result":{"data":[{"name":"aliasagent","tools":{},"toolsError":null}]}}));
+                            }
+                            "thread/start" => {
+                                send_msg(&mut seq, &frame["run"], json!({"id":msg["id"],"result":{"thread":{"id":"t-err"}}}));
+                            }
+                            "turn/start" => {
+                                send_msg(&mut seq, &frame["run"], json!({"id":msg["id"],"result":{"turn":{"id":"turn-err"}}}));
+                                seq += 1;
+                                core.event(json!({"generation":core.generation,"run":frame["run"],"sequence":seq,
+                                    "event":{"kind":"error","code":"codex_event_backpressure"}}));
+                                break;
+                            }
+                            _ => {}
+                        }
+                    }
+                    _ => {}
+                }
+            }
+        };
+        let (result, ()) = tokio::time::timeout(std::time::Duration::from_secs(20), async {
+            tokio::join!(worker, host)
+        })
+        .await
+        .unwrap();
+        let err = match result {
+            Err(e) => e,
+            Ok(_) => panic!("expected primary host error"),
+        };
+        assert!(
+            err.message.contains("codex_event_backpressure"),
+            "primary error must be preserved, got: {}",
+            err.message
+        );
+        assert!(
+            !err.message.contains("外部执行器尾帧未完整保存"),
+            "must not mask primary error with tail_failed: {}",
+            err.message
+        );
+        turn.finish();
+    }
 }

@@ -35,7 +35,7 @@ dev-group 全部 10 个子命令支持显式无值开关 --auto-start-background
 dev-group status 的顶层 runningSteps 直接给出活跃成员步的 stepId、attemptId、memberId、memberName、correctionsUsed、gatewayAttempts、startedAt、elapsedMs 与脱敏 lastCorrectionReason；用 aliasagent call group.step.skip 只跳过该步（仅限本机，不取消其他并发成员或整个委托）。
 dev-group status 的顶层 backgroundJobs 给出在途作业的 jobId、memberId、elapsedMs、silentMs、输出字节数与 canKill。用 aliasagent call group.job.kill 传 groupId、jobId 和可选 memberId，只请求终止这一条后台命令（仅限本机）。
 先验证核心身份，再发起调用。成功向 stdout 写一个 JSON 值。
-退出码：2 输入错误，3 连接或身份错误，4 核心方法错误，5 等待超时，6 任务失败、提前停止或证据不足，7 委托收尾但仍有未结单工单（如 open/active/submitted，stdout 含 incompleteWorks/unfinishedWorks，可接 dev-group resume 续推）。任务结果写 stdout，诊断写 stderr。
+退出码：2 输入错误，3 连接或身份错误，4 核心方法错误，5 等待超时，6 任务失败、提前停止或证据不足，7 委托收尾但仍有未结单工单（如 open/active/submitted，stdout 含 incompleteWorks/unfinishedWorks，可接 dev-group resume 续推）。任务结果写 stdout，诊断写 stderr（Windows PowerShell `-Command` 可能将非零退出码折叠为 1，脚本请在末尾追加 `; exit $LASTEXITCODE` 或结合 stdout JSON 的 `timedOut: true` 判别）。
 
 通过 call video.upload 传入 {"path":"clip.mp4"}，CLI 自动分块。用 video.overview 概览，video.frames 查看指定毫秒区间。
 

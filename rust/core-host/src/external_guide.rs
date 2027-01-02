@@ -54,7 +54,7 @@ pub fn render_external_agent_prompt(version: &str, profile: &str) -> String {
 ## 2. 关键约定与退出码
 - **禁止任何外部 Agent 关闭或重启运行中的 AliasAgent**（包括调用 `core.shutdown`、结束进程、重启实例等）。日常正式版（daily）的 CLI 默认拒绝 `call core.shutdown` 并以退出码 `2` 结束：仅允许人类用户通过桌面窗口或托盘关闭；发布升级确需停服时须显式追加 `--allow-daily-shutdown`，外部 Agent 不得使用该开关绕过。
 - 不猜测 RPC 参数：先运行 `{cmd} methods [方法名]` 离线查看完整说明；无参调用请显式传 `--empty`。
-- 退出码：`0` 完成、`2` 输入错误、`3` 连接或身份错误、`4` 核心方法拒绝、`5` 等待超时、`6` 任务失败或证据不足、`7` 委托已收尾但仍有未结单工单（stdout 含 `incompleteWorks: true` 与 `unfinishedWorks`，请用 `dev-group resume` 续推）。
+- 退出码：`0` 完成、`2` 输入错误、`3` 连接或身份错误、`4` 核心方法拒绝、`5` 等待超时、`6` 任务失败或证据不足、`7` 委托已收尾但仍有未结单工单（stdout 含 `incompleteWorks: true` 与 `unfinishedWorks`，请用 `dev-group resume` 续推）。Windows PowerShell 通过 `-Command` 包装调用时可能将所有非零退出码折叠为 `1`，自动化脚本请在 `-Command` 末尾追加 `; exit $LASTEXITCODE` 或同步检查 stdout JSON 的 `"timedOut": true`。
 - 默认只连接已运行核心；仅在获准自动拉起后台桌面壳时追加 `--auto-start-background`。
 
 ## 2.5 实时在线监听与 1 对 1 外部直聊房（`participant listen`）

@@ -24,7 +24,9 @@ pub(super) use video_tools::resolve as resolved_tools;
 pub(super) mod workspace_isolation;
 // Shared with the restricted caller channel (`participant templates`/`create`/`archive`).
 pub(crate) use sessions::{archive_ready, archive_write, archived_at, create_in, group_view};
-pub(crate) use templates::{caller_summary, effective_peer_notes, role_presets};
+pub(crate) use templates::{
+    caller_summary, effective_peer_notes, preset_required_tools, role_presets,
+};
 pub(crate) use workspace_isolation::{
     check_writable_path,
     merge_into_source as merge_group_workspace,

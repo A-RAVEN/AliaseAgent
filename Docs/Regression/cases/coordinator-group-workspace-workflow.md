@@ -58,6 +58,13 @@
 - **WHEN** 父任务正休眠等待在途跨群委托时，用户取消父任务或撤销该成员的跨群参与权限
 - **THEN** 取消父任务立即退出休眠并结算为 `cancelled`、触发子群终止；撤销参与权限使子群终止后活跃父链收到重算信号并自然收敛结算，绝不永久休眠或重新授权
 
+### S-016a83654abac297.034afbb5f954a194 只读统筹群主省略 templateName 建 dev-coder 子群被硬拒绝并获得候选可写模板名
+
+**`group_create_child` 对 `git_worktree` 子群开发预设执行必需工具硬校验并提示候选模板名** · 主规格
+
+- **WHEN** 使用只读底层模板（不含 `write_file`/`edit_file`/`run_command`）的统筹群主调用 `group_create_child(workspaceMode="git_worktree")` 创建含 `rolePreset: "dev-coder"` 成员的子群且省略 `templateName`（或显式传入只读模板）
+- **THEN** 核心在建群前拒绝请求，不创建任何子群或工作树，错误信息点名缺失 `write_file`/`edit_file`/`run_command` 并列出配置中具备这些工具的候选模板名；统筹群主改传合法可写 `templateName`（网关或具备对应工具的 `@local/codex` 模板）后建群成功且成员生效工具集包含全部必需工具
+
 ### S-2df534975d744001.91b7029176462ad8 非 Git 目录开启统筹群并并行拉起两个资产隔离子群
 
 **统筹群显式开关与子群隔离创建** · add-isolated-dir-workspace-backend (MODIFIED)
@@ -71,10 +78,3 @@
 
 - **WHEN** 两个 `isolated_dir` 子群分别产出候选文件并空闲后，统筹群主调用 `group_workspace_promote` 仅推广选定定稿文件，再调用 `group_workspace_reclaim(archiveGroup: true)`
 - **THEN** 仅选中定稿文件汇入父群源目录，两个子群隔离目录均被安全回收并软归档，聊天与工单历史完整保留
-
-### S-016a83654abac297.034afbb5f954a194 只读统筹群主省略 templateName 建 dev-coder 子群被硬拒绝并获得候选可写模板名
-
-**`group_create_child` 对 `git_worktree` 子群开发预设执行必需工具硬校验并提示候选模板名** · harden-child-preset-tools-and-delegate-timeout-exit (ADDED)
-
-- **WHEN** 使用只读底层模板（不含 `write_file`/`edit_file`/`run_command`）的统筹群主调用 `group_create_child(workspaceMode="git_worktree")` 创建含 `rolePreset: "dev-coder"` 成员的子群且省略 `templateName`（或显式传入只读模板）
-- **THEN** 核心在建群前拒绝请求，不创建任何子群或工作树，错误信息点名缺失 `write_file`/`edit_file`/`run_command` 并列出配置中具备这些工具的候选模板名；统筹群主改传合法可写 `templateName`（网关或具备对应工具的 `@local/codex` 模板）后建群成功且成员生效工具集包含全部必需工具

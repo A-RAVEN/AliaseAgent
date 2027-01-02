@@ -2887,3 +2887,215 @@ fn external_guide_forbids_external_agent_shutdown_for_all_profiles() {
         assert!(prompt.contains("外部 Agent 不得使用该开关绕过"), "{profile}");
     }
 }
+
+#[tokio::test]
+async fn dev_group_wait_and_resume_enforce_hard_timeout_and_return_exit_5() {
+    // 1. Slow initial resolve_receipt exceeding timeout_ms -> hard timeout exit code 5, timedOut=true.
+    let key = dev_group::ReceiptKey::Explicit {
+        client_request_id: Some("req-slow-init".into()),
+        request_id: None,
+    };
+    let (code1, out1) = dev_group::wait_for_delegation_with(
+        "G1",
+        "caller-1",
+        &key,
+        Some("srv-init-1".into()),
+        120,
+        || {},
+        |_action, _input| async move {
+            tokio::time::sleep(std::time::Duration::from_secs(2)).await;
+            Ok(json!({"status": "running"}))
+        },
+    )
+    .await
+    .unwrap();
+    assert_eq!(code1, 5);
+    assert_eq!(out1["timedOut"], true);
+    assert_eq!(out1["clientRequestId"], "req-slow-init");
+    assert_eq!(out1["requestId"], "srv-init-1");
+
+    // 2. Normal poll timeout when delegation stays running -> exit code 5, timedOut=true.
+    let (code2, out2) = dev_group::wait_for_delegation_with(
+        "G1",
+        "caller-1",
+        &key,
+        Some("srv-poll-1".into()),
+        180,
+        || {},
+        |action, _input| async move {
+            match action {
+                "receipt" => Ok(json!({
+                    "clientRequestId": "req-slow-init",
+                    "requestId": "srv-poll-1",
+                    "clientSendId": "send-poll-1",
+                    "status": "running"
+                })),
+                "events" => {
+                    tokio::time::sleep(std::time::Duration::from_millis(80)).await;
+                    Ok(json!({"events": [], "cursor": "p:0"}))
+                }
+                other => panic!("unexpected action {other}"),
+            }
+        },
+    )
+    .await
+    .unwrap();
+    assert_eq!(code2, 5);
+    assert_eq!(out2["timedOut"], true);
+    assert_eq!(out2["status"], "running");
+
+    // 3. run_resume_with from resumable failed state where new delegation stays running -> exit code 5.
+    let resume_args = dev_group::ResumeArgs {
+        group: "G1".into(),
+        caller_id: Some("caller-1".into()),
+        client_request_id: "req-resume-timeout".into(),
+        previous_request_id: None,
+        note: None,
+        timeout_ms: 180,
+        dry_run: false,
+        auto_start_background: false,
+    };
+    let (code3, out3) = dev_group::run_resume_with(
+        &resume_args,
+        |method, _params| async move {
+            match method {
+                "group.chain" => Ok(json!({
+                    "status": "failed",
+                    "rounds": 1,
+                    "triggerSeq": 5,
+                    "stopReason": "error",
+                    "error": "prior failure",
+                    "runningMemberIds": [],
+                    "runningSteps": [],
+                    "backgroundJobs": [],
+                    "steps": []
+                })),
+                "group.work.list" => Ok(json!({
+                    "work": [{"id": "W1", "title": "task", "state": "open", "runner": null, "updatedAt": 1}],
+                    "pendingDirectOperations": []
+                })),
+                other => panic!("unexpected rpc {other}"),
+            }
+        },
+        |action, _input| async move {
+            match action {
+                "delegate" => Ok(json!({"requestId": "srv-resume-99", "status": "accepted"})),
+                "receipt" => Ok(json!({
+                    "clientRequestId": "req-resume-timeout",
+                    "requestId": "srv-resume-99",
+                    "clientSendId": "send-resume-99",
+                    "status": "running"
+                })),
+                "events" => {
+                    tokio::time::sleep(std::time::Duration::from_millis(80)).await;
+                    Ok(json!({"events": [], "cursor": "p:0"}))
+                }
+                other => panic!("unexpected action {other}"),
+            }
+        },
+        || {},
+    )
+    .await
+    .unwrap();
+    assert_eq!(code3, 5);
+    assert_eq!(out3["timedOut"], true);
+}
+
+#[tokio::test]
+async fn dev_group_status_falls_back_to_persisted_task_failure_when_chain_error_empty() {
+    let report = dev_group::collect_status_with(
+        "G-fail",
+        Some("req-402"),
+        None,
+        Some("caller-1"),
+        |method, params| async move {
+            match method {
+                "group.chain" => Ok(json!({
+                    "status": "idle",
+                    "rounds": 0,
+                    "triggerSeq": null,
+                    "stopReason": null,
+                    "error": null,
+                    "runningMemberIds": [],
+                    "runningSteps": [],
+                    "backgroundJobs": [],
+                    "steps": []
+                })),
+                "group.work.list" => Ok(json!({"work": [], "pendingDirectOperations": []})),
+                "group.delegation.get" => Ok(json!({
+                    "requests": [{
+                        "requestId": "req-402",
+                        "clientRequestId": "ck-402",
+                        "clientSendId": "send-402",
+                        "groupId": "G-fail",
+                        "participantId": "p1",
+                        "status": "failed",
+                        "operation": "send",
+                        "callerId": "caller-1",
+                        "sourceKind": "independent",
+                        "createdAt": 1
+                    }]
+                })),
+                "group.task.get" => {
+                    assert_eq!(params["clientSendId"], "send-402");
+                    Ok(json!({
+                        "groupId": "G-fail",
+                        "clientSendId": "send-402",
+                        "status": "failed",
+                        "stopReason": "member_failed",
+                        "receipt": {
+                            "status": "failed",
+                            "result": {
+                                "status": "failed",
+                                "reasonCode": "provider_rate_limited",
+                                "retryable": true,
+                                "error": "[openai / gpt-5] HTTP 429"
+                            }
+                        },
+                        "steps": [
+                            {
+                                "stepId": "step-1",
+                                "attemptId": "att-1",
+                                "status": "failed",
+                                "reasonCode": "provider_rate_limited",
+                                "retryable": true,
+                                "provider": "openai",
+                                "model": "gpt-5",
+                                "error": "[openai / gpt-5] HTTP 429"
+                            },
+                            {
+                                "stepId": "step-1",
+                                "attemptId": "att-2",
+                                "status": "failed",
+                                "reasonCode": "provider_billing_exhausted",
+                                "retryable": false,
+                                "provider": "deepseek",
+                                "model": "deepseek-chat",
+                                "error": "[deepseek / deepseek-chat] gateway code=1 stop=error: provider_billing_exhausted (HTTP 402)"
+                            }
+                        ],
+                        "publicMessages": [],
+                        "toolSummaries": [],
+                        "workEvents": [],
+                        "nextCursor": null
+                    }))
+                }
+                other => panic!("unexpected rpc {other}"),
+            }
+        },
+    )
+    .await
+    .unwrap();
+
+    // Must backfill from the LATEST retried failed step (402), not stale receipt (429)!
+    assert_eq!(report["task"]["reasonCode"], "provider_billing_exhausted");
+    assert_eq!(report["task"]["retryable"], false);
+    assert_eq!(report["task"]["provider"], "deepseek");
+    assert_eq!(report["task"]["model"], "deepseek-chat");
+    assert_eq!(report["chain"]["reasonCode"], "provider_billing_exhausted");
+    assert_eq!(report["chain"]["errorCode"], "provider_billing_exhausted");
+    assert_eq!(report["chain"]["retryable"], false);
+    assert_eq!(report["chain"]["provider"], "deepseek");
+    assert_eq!(report["chain"]["model"], "deepseek-chat");
+    assert!(report["chain"]["error"].as_str().unwrap().contains("HTTP 402"));
+}

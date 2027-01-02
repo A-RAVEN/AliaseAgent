@@ -391,7 +391,7 @@ pub(crate) async fn route(core: &Core, id: u64, device: Option<&str>, method: &s
             core.mobile.writes.lock().unwrap()[i] += 1;
         }
     }
-    match method {
+    let mut outcome = match method {
         "codex.auth.start" | "codex.auth.status" | "codex.auth.cancel" | "codex.auth.logout"
             if device.is_none() =>
         {
@@ -641,14 +641,20 @@ pub(crate) async fn route(core: &Core, id: u64, device: Option<&str>, method: &s
         }
         _ => {
             if let Some(result) = store::handle(core, method, p).await {
-                return result;
+                result
+            } else if let Some(result) = chat::handle(core, method, p).await {
+                result
+            } else {
+                Err(unknown())
             }
-            if let Some(result) = chat::handle(core, method, p).await {
-                return result;
-            }
-            Err(unknown())
         }
+    };
+    if device.is_some()
+        && let Ok(ref mut value) = outcome
+    {
+        chat::sanitize_mobile_rpc_response(method, value);
     }
+    outcome
 }
 
 fn directories(root: &Path, value: Value) -> RpcResult {

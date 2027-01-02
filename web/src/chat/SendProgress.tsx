@@ -1,5 +1,9 @@
 import { sendIsTerminal, type SendTracker, type TrackedSend } from './sendTracker';
-import { userErrorMessage } from './userError';
+import {
+  isKnownProviderOrGatewayReasonCode,
+  knownProviderOrGatewayError,
+  userErrorMessage,
+} from './userError';
 import type { GroupChainResult } from '../protocol';
 import { useEffect, useRef } from 'react';
 
@@ -16,10 +20,26 @@ const labels = {
 };
 
 function progressText(send: TrackedSend) {
-  if (send.method === 'group.send' && send.phase === 'failed') {
-    if (send.reasonCode === 'tool_recovery_blocked') return '操作受阻，成员未能答复。可查看过程后重新提问。';
-    if (send.reasonCode === 'job_notice_failed') return '后台命令结果回报失败';
-    return '群聊执行失败，请查看本次群聊的执行状态';
+  if (send.phase === 'failed') {
+    if (send.method === 'group.send') {
+      if (send.reasonCode === 'tool_recovery_blocked') return '操作受阻，成员未能答复。可查看过程后重新提问。';
+      if (send.reasonCode === 'job_notice_failed') return '后台命令结果回报失败';
+      const known = knownProviderOrGatewayError({
+        error: send.error,
+        reasonCode: send.reasonCode,
+        provider: send.provider,
+        model: send.model,
+      });
+      if (known) return known;
+      return '群聊执行失败，请查看本次群聊的执行状态';
+    }
+    const known = knownProviderOrGatewayError({
+      error: send.error,
+      reasonCode: send.reasonCode,
+      provider: send.provider,
+      model: send.model,
+    });
+    if (known) return `失败：${known}`;
   }
   return labels[send.phase] + (send.error ? '：' + userErrorMessage(send.error) : '');
 }
@@ -46,7 +66,9 @@ export function SendProgress({ tracker, sends, online, messageSeqs, chain, faile
     if (send.reasonCode === 'group_execution_failed' && failedWorkSends?.has(send.clientSendId)) return false;
     if (send.reasonCode === 'job_notice_failed') return !(chain?.groupId === send.sessionId &&
       failures.some(step => step.clientSendId === send.clientSendId && step.source === 'job-settled'));
-    if (chain?.groupId === send.sessionId && failures.some(step =>
+    if (isKnownProviderOrGatewayReasonCode(send.reasonCode) && chain?.groupId === send.sessionId &&
+      failures.some(step => step.clientSendId === send.clientSendId && step.reasonCode === send.reasonCode)) return false;
+    if (chain?.groupId === send.sessionId && Boolean(send.error) && failures.some(step =>
       step.clientSendId === send.clientSendId &&
       step.error === send.error)) return false;
     if (send.reasonCode) return send.reasonCode !== 'protocol_corrections_exhausted';

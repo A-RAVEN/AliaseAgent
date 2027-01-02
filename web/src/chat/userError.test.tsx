@@ -6,7 +6,12 @@ import { applyAgentEvent } from './events';
 import { emptyChatView } from './model';
 import { SendProgress } from './SendProgress';
 import type { SendTracker, TrackedSend } from './sendTracker';
-import { formatUserError, userErrorMessage } from './userError';
+import {
+  formatTurnFailedNotice,
+  formatUserError,
+  knownProviderOrGatewayError,
+  userErrorMessage,
+} from './userError';
 import type { CoreClient, GroupChainResult, GroupSendStep } from '../protocol';
 import { KeepMessage } from '../group/ContextSources';
 import { GroupCorrectionNotice } from '../group/GroupCorrectionNotice';
@@ -71,6 +76,114 @@ describe('userError 统一错误格式化', () => {
     expect(userErrorMessage('网络已断开，请稍后重试')).toBe('网络已断开，请稍后重试');
     expect(userErrorMessage('')).toBe('操作失败，请稍后重试');
     expect(userErrorMessage('[-32000]   ', '自定义兜底')).toBe('自定义兜底');
+  });
+
+  it('knownProviderOrGatewayError 识别全部 8 个封闭分类码、供应商/模型归属与历史 HTTP 状态', () => {
+    expect(
+      knownProviderOrGatewayError({
+        reasonCode: 'provider_billing_exhausted',
+        provider: 'magpie',
+        model: 'deepseek/deepseek-flash',
+      }),
+    ).toBe('供应商「magpie」（deepseek/deepseek-flash）余额或额度不足（HTTP 402），请充值或切换模型后重试');
+
+    expect(
+      knownProviderOrGatewayError({
+        reasonCode: 'provider_billing_exhausted',
+      }),
+    ).toBe('模型供应商余额或额度不足（HTTP 402），请充值或切换模型后重试');
+
+    expect(
+      knownProviderOrGatewayError({
+        reasonCode: 'provider_auth_failed',
+        provider: 'anthropic',
+      }),
+    ).toBe('供应商「anthropic」鉴权失败（HTTP 401），请检查 API Key 或登录状态后重试');
+
+    expect(
+      knownProviderOrGatewayError({
+        reasonCode: 'provider_permission_denied',
+        model: 'claude-opus-4-6',
+      }),
+    ).toBe('模型「claude-opus-4-6」拒绝访问或无当前模型权限（HTTP 403），请检查账户权限或切换模型');
+
+    expect(
+      knownProviderOrGatewayError({
+        reasonCode: 'provider_rate_limited',
+        provider: 'openai',
+        model: 'gpt-4o',
+      }),
+    ).toBe('供应商「openai」（gpt-4o）触发限流或配额受限（HTTP 429），请稍后重试');
+
+    expect(
+      knownProviderOrGatewayError({
+        reasonCode: 'provider_upstream_error',
+        provider: 'magpie',
+        model: 'deepseek/deepseek-flash',
+        error: 'provider_upstream_error: Provider upstream service error (HTTP 503, end=http_error)',
+      }),
+    ).toBe('供应商「magpie」（deepseek/deepseek-flash）服务暂时不可用（HTTP 503），请稍后重试');
+
+    expect(
+      knownProviderOrGatewayError({
+        reasonCode: 'provider_upstream_error',
+        provider: 'magpie',
+        model: 'deepseek/deepseek-flash',
+      }),
+    ).toBe('供应商「magpie」（deepseek/deepseek-flash）服务暂时不可用（上游服务异常），请稍后重试');
+
+    expect(
+      knownProviderOrGatewayError({
+        reasonCode: 'gateway_timeout',
+        provider: 'magpie',
+        model: 'deepseek/deepseek-flash',
+      }),
+    ).toBe('供应商「magpie」（deepseek/deepseek-flash）响应超时，请稍后重试');
+
+    expect(
+      knownProviderOrGatewayError({
+        reasonCode: 'gateway_transport_error',
+        provider: 'magpie',
+      }),
+    ).toBe('供应商「magpie」网络连接中断，请检查网络或代理设置后重试');
+
+    expect(
+      knownProviderOrGatewayError({
+        reasonCode: 'context_length_exceeded',
+        provider: 'magpie',
+        model: 'deepseek/deepseek-flash',
+      }),
+    ).toBe('供应商「magpie」（deepseek/deepseek-flash）输入上下文超出模型长度限制，请精简内容或清理上下文后重试');
+
+    // 从 error 中的 [provider / model] 前缀和历史 HTTP 401/402/403/429/500/502/503/504 提取
+    expect(
+      knownProviderOrGatewayError({
+        error: '[-32000] [magpie / deepseek/deepseek-flash] gateway code=-1 stop=: provider_billing_exhausted: Provider account balance or quota exhausted (HTTP 402, content-type=application/json, end=http_error)',
+      }),
+    ).toBe('供应商「magpie」（deepseek/deepseek-flash）余额或额度不足（HTTP 402），请充值或切换模型后重试');
+
+    expect(knownProviderOrGatewayError({ error: 'API returned HTTP 401' })).toContain('鉴权失败（HTTP 401）');
+    expect(knownProviderOrGatewayError({ error: 'API returned HTTP 402' })).toContain('余额或额度不足（HTTP 402）');
+    expect(knownProviderOrGatewayError({ error: 'API returned HTTP 403' })).toContain('拒绝访问或无当前模型权限（HTTP 403）');
+    expect(knownProviderOrGatewayError({ error: 'API returned HTTP 429' })).toContain('触发限流或配额受限（HTTP 429）');
+    for (const status of ['500', '502', '503', '504']) {
+      expect(knownProviderOrGatewayError({ error: `API returned HTTP ${status}` })).toContain(`HTTP ${status}`);
+    }
+
+    // 未知错误与 HTTP 400 返回 null，绝不泄露原始诊断
+    expect(knownProviderOrGatewayError({ error: 'group_host_ended' })).toBeNull();
+    expect(knownProviderOrGatewayError({ error: 'HTTP 400 PRIVATE' })).toBeNull();
+    expect(knownProviderOrGatewayError({ error: 'secret internal panic' })).toBeNull();
+    expect(knownProviderOrGatewayError({ reasonCode: 'tool_recovery_blocked', error: 'HTTP 402' })).toBeNull();
+  });
+
+  it('formatUserError 自动将已知供应商/网关错误归口为中文并保留 detail', () => {
+    const raw = '[-32000] [magpie / deepseek/deepseek-flash] provider_billing_exhausted: Provider account balance or quota exhausted (HTTP 402, content-type=application/json, end=http_error)';
+    const formatted = formatUserError(raw);
+    expect(formatted.message).toBe(
+      '供应商「magpie」（deepseek/deepseek-flash）余额或额度不足（HTTP 402），请充值或切换模型后重试',
+    );
+    expect(formatted.detail).toBe(raw);
   });
 });
 
@@ -216,5 +329,29 @@ describe('展示层接入与原始串守卫', () => {
     });
     expect(v2.streamingPhase).toBeUndefined();
     expect(v2.streamingText).toBe('已恢复衔接');
+  });
+
+  it('formatTurnFailedNotice 在配对移动端消费 reasonCode/provider/model 且不退化为空文本或泄露原始 error', () => {
+    const mobileBilling = formatTurnFailedNotice(
+      { reasonCode: 'provider_billing_exhausted', provider: 'deepseek', model: 'deepseek-chat', retryable: false },
+      true,
+    );
+    expect(mobileBilling).toContain('整轮失败：');
+    expect(mobileBilling).toContain('deepseek');
+    expect(mobileBilling).toContain('deepseek-chat');
+    expect(mobileBilling).toContain('402');
+
+    const mobileUnknown = formatTurnFailedNotice(
+      { error: 'PRIVATE RAW HOST TRACE', reasonCode: 'member_failed' },
+      true,
+    );
+    expect(mobileUnknown).toBe('整轮失败：本次回复未完成，请稍后重试');
+    expect(mobileUnknown).not.toContain('PRIVATE RAW HOST TRACE');
+
+    const desktopUnknown = formatTurnFailedNotice(
+      { error: '' },
+      false,
+    );
+    expect(desktopUnknown).toBe('整轮失败：(没有错误文本)');
   });
 });
